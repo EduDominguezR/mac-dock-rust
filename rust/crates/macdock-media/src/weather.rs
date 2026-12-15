@@ -26,6 +26,64 @@ pub trait WeatherFetcher {
     fn forecast(&self, latitude: f64, longitude: f64) -> Option<(f64, i32)>;
 }
 
+/// Fetcher real por WinHTTP a Open-Meteo con plazo total de 3,5 s
+/// entre la geocodificación y el pronóstico, como `IslandWeather.Get`.
+pub struct WinHttpWeatherFetcher {
+    started: std::time::Instant,
+}
+
+impl Default for WinHttpWeatherFetcher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WinHttpWeatherFetcher {
+    pub fn new() -> Self {
+        WinHttpWeatherFetcher {
+            started: std::time::Instant::now(),
+        }
+    }
+    fn remaining_ms(&self) -> Option<i32> {
+        let elapsed = self.started.elapsed().as_millis() as i64;
+        let remaining = 3500 - elapsed;
+        if remaining <= 0 {
+            None
+        } else {
+            Some(remaining as i32)
+        }
+    }
+    fn get_json(&self, url: &str) -> Option<crate::json::Json> {
+        let timeout = self.remaining_ms()?;
+        let (status, body) = macdock_native::winhttp::get(url, timeout, 32 * 1024)?;
+        if status != 200 {
+            return None;
+        }
+        if self.started.elapsed().as_millis() >= 3500 {
+            return None;
+        }
+        crate::json::parse(&String::from_utf8_lossy(&body))
+    }
+}
+
+impl WeatherFetcher for WinHttpWeatherFetcher {
+    fn geocode(&self, city: &str) -> Option<(f64, f64)> {
+        let data = self.get_json(&geocode_url(city))?;
+        let first = data.get("results")?.as_array()?.first()?;
+        Some((
+            first.get("latitude")?.as_num()?,
+            first.get("longitude")?.as_num()?,
+        ))
+    }
+    fn forecast(&self, latitude: f64, longitude: f64) -> Option<(f64, i32)> {
+        let data = self.get_json(&forecast_url(latitude, longitude))?;
+        let current = data.get("current")?;
+        let temperature = current.get("temperature_2m")?.as_num()?;
+        let code = current.get("weather_code")?.as_num()?;
+        Some((temperature, code as i32))
+    }
+}
+
 pub struct NoFetcher;
 impl WeatherFetcher for NoFetcher {
     fn geocode(&self, _city: &str) -> Option<(f64, f64)> {

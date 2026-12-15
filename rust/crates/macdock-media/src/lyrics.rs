@@ -35,7 +35,58 @@ pub trait LyricsFetcher {
     ) -> Option<String>;
 }
 
-/// Fetcher que nunca descarga (red pendiente): la caché sigue funcionando.
+/// Fetcher real por WinHTTP a lrclib.net (como `Lyrics.Load`).
+pub struct WinHttpLyricsFetcher;
+
+impl LyricsFetcher for WinHttpLyricsFetcher {
+    fn fetch_synced(
+        &self,
+        title: &str,
+        artist: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Option<String> {
+        if cancelled() {
+            return None;
+        }
+        let url = format!(
+            "https://lrclib.net/api/search?track_name={}&artist_name={}",
+            crate::weather::escape_data_string(title),
+            crate::weather::escape_data_string(artist)
+        );
+        let (status, body) = macdock_native::winhttp::get(&url, 3500, MAX_RESPONSE_BYTES)?;
+        if status != 200 {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&body).to_string();
+        let parsed = crate::json::parse(&text)?;
+        let replies = parsed.as_array()?;
+        for reply in replies {
+            let Some(text) = reply.get("syncedLyrics").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            if text.is_empty() {
+                continue;
+            }
+            let Some(r_title) = reply.get("trackName").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let Some(r_artist) = reply.get("artistName").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            // OrdinalIgnoreCase ≈ minúsculas en la práctica para títulos.
+            if r_title.to_lowercase() == title.to_lowercase()
+                && r_artist.to_lowercase() == artist.to_lowercase()
+            {
+                return Some(text.to_string());
+            }
+        }
+        None
+    }
+}
+
+const MAX_RESPONSE_BYTES: usize = 512 * 1024;
+
+/// Fetcher que nunca descarga: la caché sigue funcionando.
 pub struct NoFetcher;
 impl LyricsFetcher for NoFetcher {
     fn fetch_synced(&self, _t: &str, _a: &str, _c: &dyn Fn() -> bool) -> Option<String> {

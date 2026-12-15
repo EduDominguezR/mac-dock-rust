@@ -3,6 +3,7 @@
 //! `IslandWeather.cs`. La red (HTTPS) no existe en `std`: entra por los
 //! traits `LyricsFetcher`/`WeatherFetcher` (pendiente WinHTTP en native).
 
+pub mod json;
 pub mod lyrics;
 pub mod sha256;
 pub mod weather;
