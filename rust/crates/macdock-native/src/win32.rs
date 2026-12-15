@@ -199,6 +199,13 @@ extern "system" {
         written: *mut u32,
         reserved: *mut std::ffi::c_void,
     ) -> i32;
+    fn WriteFile(
+        handle: isize,
+        buffer: *const u8,
+        bytes: u32,
+        written: *mut u32,
+        overlapped: *mut std::ffi::c_void,
+    ) -> i32;
     fn GetStdHandle(which: u32) -> isize;
     fn CloseHandle(handle: isize) -> i32;
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
@@ -519,16 +526,29 @@ pub fn console_println(text: &str) {
         if handle == -1 || handle == 0 {
             return;
         }
-        let line = format!("{text}\r\n");
+        let mut line = text.replace("\r\n", "\n").replace('\n', "\r\n");
+        if !line.ends_with("\r\n") {
+            line.push_str("\r\n");
+        }
         let units: Vec<u16> = line.encode_utf16().collect();
         let mut written: u32 = 0;
-        WriteConsoleW(
+        if WriteConsoleW(
             handle,
             units.as_ptr(),
             units.len() as u32,
             &mut written,
             std::ptr::null_mut(),
-        );
+        ) == 0
+        {
+            // Salida redirigida (pipe/archivo): WriteConsoleW no aplica.
+            WriteFile(
+                handle,
+                line.as_ptr(),
+                line.len() as u32,
+                &mut written,
+                std::ptr::null_mut(),
+            );
+        }
         CloseHandle(handle);
     }
 }

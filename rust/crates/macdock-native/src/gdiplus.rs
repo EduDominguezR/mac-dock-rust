@@ -52,6 +52,7 @@ extern "system" {
     fn GdipDeletePen(pen: usize) -> i32;
     fn GdipFillRectangleI(graphics: usize, brush: usize, x: i32, y: i32, w: i32, h: i32) -> i32;
     fn GdipFillEllipseI(graphics: usize, brush: usize, x: i32, y: i32, w: i32, h: i32) -> i32;
+    fn GdipDrawEllipseI(graphics: usize, pen: usize, x: i32, y: i32, w: i32, h: i32) -> i32;
     fn GdipDrawRectangleI(graphics: usize, pen: usize, x: i32, y: i32, w: i32, h: i32) -> i32;
     fn GdipDrawLineI(graphics: usize, pen: usize, x1: i32, y1: i32, x2: i32, y2: i32) -> i32;
     fn GdipCreatePath(fill_mode: i32, path: *mut usize) -> i32;
@@ -163,6 +164,9 @@ impl Graphics {
     }
     pub fn fill_ellipse(&self, brush: &Brush, x: i32, y: i32, w: i32, h: i32) {
         unsafe { GdipFillEllipseI(self.handle, brush.handle, x, y, w, h) };
+    }
+    pub fn draw_ellipse(&self, pen: &Pen, x: i32, y: i32, w: i32, h: i32) {
+        unsafe { GdipDrawEllipseI(self.handle, pen.handle, x, y, w, h) };
     }
     pub fn draw_rectangle(&self, pen: &Pen, x: i32, y: i32, w: i32, h: i32) {
         unsafe { GdipDrawRectangleI(self.handle, pen.handle, x, y, w, h) };

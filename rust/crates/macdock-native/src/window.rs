@@ -1,1 +1,262 @@
-// placeholder Ola 1
+//! Ventanas propias: clases registradas con WndProc trampolín que
+//! despacha a una clausura guardada en GWLP_USERDATA, creación de
+//! ventanas en capa (WS_EX_LAYERED) y bombeo de mensajes. Es la base
+//! de Spotlight/QuickLook/Dock en las siguientes olas, sin `unsafe`
+//! fuera de este crate.
+
+use crate::{wide, Hwnd, LayeredSurface};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+pub type WindowHandler = Box<dyn FnMut(Hwnd, u32, usize, isize) -> Option<isize>>;
+
+pub const WM_CLOSE: u32 = 0x0010;
+pub const WM_DESTROY: u32 = 0x0002;
+pub const WM_NCDESTROY: u32 = 0x0082;
+pub const WM_PAINT: u32 = 0x000F;
+pub const WM_KEYDOWN: u32 = 0x0100;
+const WM_QUIT: u32 = 0x0012;
+const GWLP_USERDATA: i32 = -21;
+
+const WS_POPUP: u32 = 0x8000_0000;
+const WS_EX_LAYERED: u32 = 0x0008_0000;
+const WS_EX_TOPMOST: u32 = 0x0000_0008;
+const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
+const SW_SHOWNOACTIVATE: i32 = 4;
+const PM_REMOVE: u32 = 1;
+
+#[repr(C)]
+struct WndClassW {
+    style: u32,
+    proc: Option<unsafe extern "system" fn(Hwnd, u32, usize, isize) -> isize>,
+    cb_cls_extra: i32,
+    cb_wnd_extra: i32,
+    instance: isize,
+    icon: isize,
+    cursor: isize,
+    background: isize,
+    menu_name: *const u16,
+    class_name: *const u16,
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct Msg {
+    hwnd: Hwnd,
+    message: u32,
+    w_param: usize,
+    l_param: isize,
+    time: u32,
+    pt: crate::Point,
+}
+
+extern "system" {
+    fn RegisterClassW(class: *const WndClassW) -> u16;
+    fn UnregisterClassW(class: *const u16, instance: isize) -> i32;
+    fn CreateWindowExW(
+        ex_style: u32,
+        class_name: *const u16,
+        window_name: *const u16,
+        style: u32,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        parent: Hwnd,
+        menu: isize,
+        instance: isize,
+        param: *const std::ffi::c_void,
+    ) -> Hwnd;
+    fn DestroyWindow(hwnd: Hwnd) -> i32;
+    fn DefWindowProcW(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> isize;
+    fn PeekMessageW(
+        msg: *mut Msg,
+        hwnd: Hwnd,
+        min_filter: u32,
+        max_filter: u32,
+        remove: u32,
+    ) -> i32;
+    fn TranslateMessage(msg: *const Msg) -> i32;
+    fn DispatchMessageW(msg: *const Msg) -> isize;
+    fn PostMessageW(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> i32;
+    fn GetModuleHandleW(name: *const u16) -> isize;
+    fn ShowWindow(hwnd: Hwnd, cmd: i32) -> i32;
+}
+
+unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> isize {
+    let data = crate::win32::get_window_long_ptr(hwnd, GWLP_USERDATA);
+    if msg == WM_NCDESTROY {
+        if data != 0 {
+            crate::win32::set_window_long_ptr(hwnd, GWLP_USERDATA, 0);
+            drop(Box::from_raw(data as *mut WindowHandler));
+        }
+        return DefWindowProcW(hwnd, msg, w, l);
+    }
+    if data != 0 {
+        let handler = &mut *(data as *mut WindowHandler);
+        if let Some(result) = handler(hwnd, msg, w, l) {
+            return result;
+        }
+    }
+    DefWindowProcW(hwnd, msg, w, l)
+}
+
+static CLASS_COUNTER: AtomicU32 = AtomicU32::new(1);
+
+/// Ventana en capa propia con su superficie DIBSection.
+pub struct LayeredWindow {
+    hwnd: Hwnd,
+    class_name: Vec<u16>,
+    instance: isize,
+    pub surface: Option<LayeredSurface>,
+    destroyed: bool,
+}
+
+impl LayeredWindow {
+    pub fn create(
+        base_class: &str,
+        title: &str,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        handler: WindowHandler,
+    ) -> Option<LayeredWindow> {
+        unsafe {
+            let instance = GetModuleHandleW(std::ptr::null());
+            let class_name = wide(&format!(
+                "{base_class}_{}",
+                CLASS_COUNTER.fetch_add(1, Ordering::Relaxed)
+            ));
+            let class = WndClassW {
+                style: 0,
+                proc: Some(wnd_proc),
+                cb_cls_extra: 0,
+                cb_wnd_extra: 0,
+                instance,
+                icon: 0,
+                cursor: 0,
+                background: 0,
+                menu_name: std::ptr::null(),
+                class_name: class_name.as_ptr(),
+            };
+            if RegisterClassW(&class) == 0 {
+                return None;
+            }
+            let title_w = wide(title);
+            let hwnd = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                class_name.as_ptr(),
+                title_w.as_ptr(),
+                WS_POPUP,
+                x,
+                y,
+                width,
+                height,
+                0,
+                0,
+                instance,
+                std::ptr::null(),
+            );
+            if hwnd == 0 {
+                UnregisterClassW(class_name.as_ptr(), instance);
+                return None;
+            }
+            let boxed = Box::new(handler);
+            let ptr = Box::leak(boxed) as *mut WindowHandler;
+            crate::win32::set_window_long_ptr(hwnd, GWLP_USERDATA, ptr as isize);
+            let surface = LayeredSurface::create(hwnd, width, height);
+            Some(LayeredWindow {
+                hwnd,
+                class_name,
+                instance,
+                surface,
+                destroyed: false,
+            })
+        }
+    }
+
+    pub fn hwnd(&self) -> Hwnd {
+        self.hwnd
+    }
+    pub fn dc(&self) -> Option<isize> {
+        self.surface.as_ref().map(|s| s.dc())
+    }
+    pub fn show_no_activate(&self) {
+        unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
+    }
+    pub fn present(&self, x: i32, y: i32, alpha: u8) -> bool {
+        match &self.surface {
+            Some(s) => s.present_existing(x, y, alpha),
+            None => false,
+        }
+    }
+    pub fn post(&self, msg: u32, w: usize, l: isize) -> bool {
+        unsafe { PostMessageW(self.hwnd, msg, w, l) != 0 }
+    }
+    pub fn close(&self) {
+        self.post(WM_CLOSE, 0, 0);
+    }
+    /// Destruye la ventana (libera la clausura en WM_NCDESTROY).
+    pub fn destroy(&mut self) {
+        if !self.destroyed && self.hwnd != 0 {
+            unsafe { DestroyWindow(self.hwnd) };
+            self.destroyed = true;
+        }
+    }
+}
+
+impl Drop for LayeredWindow {
+    fn drop(&mut self) {
+        self.destroy();
+        unsafe {
+            UnregisterClassW(self.class_name.as_ptr(), self.instance);
+        }
+    }
+}
+
+/// Bombeo: procesa mensajes pendientes hasta `timeout_ms` sin bloquear
+/// del todo. Devuelve false si llegó WM_QUIT. `idle` corre entre tandas.
+pub fn pump_for<F: FnMut()>(timeout_ms: u32, idle: &mut F) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms as u64);
+    loop {
+        let mut msg = Msg::default();
+        let got = unsafe { PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) };
+        if got != 0 {
+            if msg.message == WM_QUIT {
+                return;
+            }
+            unsafe {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            continue;
+        }
+        if std::time::Instant::now() >= deadline {
+            return;
+        }
+        idle();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn create_destroy_layered_window() {
+        let mut window = LayeredWindow::create(
+            "MacDockTestWindow",
+            "Prueba",
+            0,
+            0,
+            32,
+            32,
+            Box::new(|_, _, _, _| None),
+        )
+        .expect("ventana de prueba");
+        assert_ne!(window.hwnd(), 0);
+        window.destroy();
+    }
+}

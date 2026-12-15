@@ -37,10 +37,16 @@ version = "3.7.0"
 [[package]]
 name = "macdock-dock"
 version = "3.7.0"
+dependencies = [
+ "macdock-core",
+]
 
 [[package]]
 name = "macdock-finder"
 version = "3.7.0"
+dependencies = [
+ "macdock-native",
+]
 
 [[package]]
 name = "macdock-installer"

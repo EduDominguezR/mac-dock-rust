@@ -1,0 +1,176 @@
+//! Ejecución de operaciones de archivo con el motor de Windows
+//! (`FileOps.cs`): `SHFileOperationW` (mover/copiar/papelera/renombrar,
+//! con deshacer), propiedades y «Abrir con». La lógica de planificación
+//! (qué se mueve/copia y con qué banderas) está en `macdock-finder::ops`.
+
+use crate::{wide, Hwnd};
+
+#[repr(C)]
+struct ShFileOpStruct {
+    hwnd: Hwnd,
+    w_func: u32,
+    p_from: *const u16,
+    p_to: *const u16,
+    f_flags: u16,
+    f_any_aborted: i32,
+    h_name_mappings: isize,
+    progress_title: *const u16,
+}
+
+#[repr(C)]
+struct ShellExecuteInfo {
+    cb_size: u32,
+    f_mask: u32,
+    hwnd: Hwnd,
+    verb: *const u16,
+    file: *const u16,
+    parameters: *const u16,
+    directory: *const u16,
+    n_show: i32,
+    inst_app: isize,
+    id_list: *const std::ffi::c_void,
+    class_name: *const u16,
+    key_class: isize,
+    hot_key: u32,
+    _pad: u32,
+    icon: isize,
+    process: isize,
+}
+
+#[repr(C)]
+struct OpenAsInfo {
+    file: *const u16,
+    class: *const u16,
+    flags: u32,
+    _pad: u32,
+}
+
+extern "system" {
+    fn SHFileOperationW(op: *mut ShFileOpStruct) -> i32;
+    fn ShellExecuteExW(info: *mut ShellExecuteInfo) -> i32;
+    fn SHOpenWithDialog(owner: Hwnd, info: *const OpenAsInfo) -> i32;
+}
+
+pub const FO_MOVE: u32 = 1;
+pub const FO_COPY: u32 = 2;
+pub const FO_DELETE: u32 = 3;
+pub const FO_RENAME: u32 = 4;
+
+fn multi_wide(paths: &[String]) -> Vec<u16> {
+    let mut out: Vec<u16> = Vec::new();
+    for p in paths {
+        out.extend(p.encode_utf16());
+        out.push(0);
+    }
+    out.push(0);
+    out
+}
+
+fn double_wide(s: &str) -> Vec<u16> {
+    let mut out: Vec<u16> = s.encode_utf16().collect();
+    out.push(0);
+    out.push(0);
+    out
+}
+
+/// `FileOps.Run`: true si no hubo error ni cancelación.
+pub fn run_file_operation(
+    owner: Hwnd,
+    func: u32,
+    from: &[String],
+    to: Option<&str>,
+    flags: u16,
+) -> bool {
+    let from_w = multi_wide(from);
+    let to_w = to.map(double_wide);
+    let mut op = ShFileOpStruct {
+        hwnd: owner,
+        w_func: func,
+        p_from: from_w.as_ptr(),
+        p_to: to_w.as_ref().map_or(std::ptr::null(), |w| w.as_ptr()),
+        f_flags: flags,
+        f_any_aborted: 0,
+        h_name_mappings: 0,
+        progress_title: std::ptr::null(),
+    };
+    let rc = unsafe { SHFileOperationW(&mut op) };
+    rc == 0 && op.f_any_aborted == 0
+}
+
+/// `FileOps.Properties`: fMask 0xC (SEE_MASK_INVOKEIDLIST|SEE_MASK_FLAG_NO_UI), verb properties.
+pub fn show_properties(path: &str) -> bool {
+    let verb = wide("properties");
+    let file = wide(path);
+    let mut info = ShellExecuteInfo {
+        cb_size: std::mem::size_of::<ShellExecuteInfo>() as u32,
+        f_mask: 0xC,
+        hwnd: 0,
+        verb: verb.as_ptr(),
+        file: file.as_ptr(),
+        parameters: std::ptr::null(),
+        directory: std::ptr::null(),
+        n_show: 5,
+        inst_app: 0,
+        id_list: std::ptr::null(),
+        class_name: std::ptr::null(),
+        key_class: 0,
+        hot_key: 0,
+        _pad: 0,
+        icon: 0,
+        process: 0,
+    };
+    unsafe { ShellExecuteExW(&mut info) != 0 }
+}
+
+/// `FileOps.OpenWith`: Flags=5 (OAIF_ALLOW_REGISTRATION|OAIF_REGISTER_EXT).
+pub fn open_with_dialog(path: &str) {
+    let file = wide(path);
+    let info = OpenAsInfo {
+        file: file.as_ptr(),
+        class: std::ptr::null(),
+        flags: 5,
+        _pad: 0,
+    };
+    unsafe {
+        SHOpenWithDialog(0, &info);
+    }
+}
+
+/// `FileOps.ShowInExplorer`: explorer.exe /select,"<path>".
+pub fn show_in_explorer(path: &str) {
+    let params = wide(&format!("/select,\"{path}\""));
+    let exe = wide("explorer.exe");
+    let mut info = ShellExecuteInfo {
+        cb_size: std::mem::size_of::<ShellExecuteInfo>() as u32,
+        f_mask: 0,
+        hwnd: 0,
+        verb: std::ptr::null(),
+        file: exe.as_ptr(),
+        parameters: params.as_ptr(),
+        directory: std::ptr::null(),
+        n_show: 1,
+        inst_app: 0,
+        id_list: std::ptr::null(),
+        class_name: std::ptr::null(),
+        key_class: 0,
+        hot_key: 0,
+        _pad: 0,
+        icon: 0,
+        process: 0,
+    };
+    unsafe {
+        ShellExecuteExW(&mut info);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn struct_sizes() {
+        assert_eq!(std::mem::size_of::<ShFileOpStruct>(), 56);
+        assert_eq!(std::mem::size_of::<ShellExecuteInfo>(), 104);
+        assert_eq!(std::mem::size_of::<OpenAsInfo>(), 24);
+    }
+}

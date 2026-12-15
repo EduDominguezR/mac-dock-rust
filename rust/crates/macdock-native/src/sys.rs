@@ -603,6 +603,53 @@ pub fn paired_bluetooth_devices() -> Vec<PairedBluetooth> {
     }
 }
 
+// ---------- Acciones de energía (WindowsPowerBackend) ----------
+
+extern "system" {
+    fn LockWorkStation() -> i32;
+    fn SetSuspendState(hibernate: i32, force_critical: i32, disable_wake: i32) -> i32;
+    fn ExitWindowsEx(flags: u32, reason: u32) -> i32;
+    fn CallNtPowerInformation(
+        level: i32,
+        input: *const std::ffi::c_void,
+        input_size: u32,
+        output: *mut u8,
+        output_size: u32,
+    ) -> i32;
+}
+
+pub fn lock_work_station() -> bool {
+    unsafe { LockWorkStation() != 0 }
+}
+
+/// Suspensión sin hibernar: SetSuspendState(false,false,false), como el original.
+pub fn set_suspend_state() -> bool {
+    unsafe { SetSuspendState(0, 0, 0) != 0 }
+}
+
+pub const EWX_LOGOFF: u32 = 0x0000_0000;
+pub const EWX_SHUTDOWN: u32 = 0x0000_0001;
+pub const EWX_REBOOT: u32 = 0x0000_0002;
+pub const EWX_POWEROFF: u32 = 0x0000_0008;
+
+pub fn exit_windows_ex(flags: u32) -> bool {
+    if !crate::win32::enable_token_privilege("SeShutdownPrivilege") {
+        return false;
+    }
+    unsafe { ExitWindowsEx(flags, 0) != 0 }
+}
+
+/// S3 o AoAc: bytes 5 y 20 de SYSTEM_POWER_CAPABILITIES (nivel 4).
+/// Si la consulta falla se devuelve true, igual que el original.
+pub fn sleep_supported() -> bool {
+    let mut buffer = [0u8; 256];
+    let rc = unsafe { CallNtPowerInformation(4, std::ptr::null(), 0, buffer.as_mut_ptr(), 256) };
+    if rc != 0 {
+        return true;
+    }
+    buffer[5] != 0 || buffer[20] != 0
+}
+
 // ---------- ntdll/WNF: No molestar ----------
 
 extern "system" {
