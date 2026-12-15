@@ -553,3 +553,49 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    más arranques queda para la integración final (T10/T11).
    Tests: 132. Borrado el `CARGO_TARGET_DIR` (2.376.713.811 B;
    entrega en `dist-rust\`).
+
+## T5/Ola H: servicios de medios (GSMTC único, audio, Saver)
+
+1. **Lector único** `sys::now_playing()`: GSMTC por tipos WinRT
+   directos (sustituye la reflexión del juez), sondeo de estado
+   como las radios, hilo MTA corto compartido. Devuelve
+   título/artista/álbum/fuente/reproduciendo/posición y bytes de
+   carátula (tope 8 MiB). Lo consumen el Centro y la Isla (un solo
+   lector, como `MediaMonitor`).
+2. **Fallback del juez** (`GetNowPlaying`): sin sesión GSMTC se
+   replica tal cual — procesos con sesión de audio activa
+   (`active_audio_pids`, WASAPI) con `FormatTrack`, y segunda
+   pasada de procesos media con título de ventana. Verificado en
+   vivo: «Nueva pestaña…»/Edge por fallback. La pista exacta que
+   mostraba el original en la puerta («Migración de MacDo…»/Edge)
+   procede de una sesión GSMTC viva en su proceso que nuestro
+   lector no veía en ese instante (0 sesiones en la sonda): el
+   contenido depende del estado vivo del escritorio entre
+   capturas; el mecanismo es el mismo y queda registrado en
+   PUERTAS-PENDIENTES.md.
+3. **Bug preexistente corregido de raíz**: `ProcessEntry32` tenía
+   un `_pad2` sobrante que desplazaba `szExeFile` 4 bytes (los
+   nombres perdían 2 caracteres: «edge.exe», «wershell.exe»…).
+   Afectaba a `process_running` desde antes; corregido en el struct
+   compartido.
+4. **Centro**: datos reales al abrir, carátula GDI+ desde stream
+   (`GdipCreateBitmapFromStream`, como el `Bitmap(Stream)` del
+   juez), transporte por teclas multimedia (0xB0/0xB1/0xB3) con
+   relectura tras la tecla; en Cápsulas los botones mandan antes
+   que la pieza. Sin sesión: «Reproductor multimedia» / «Control
+   de música y video» (fallback del juez), siempre dibujados.
+5. **Isla**: sondeo en hilo corto (2 s reproduciendo, 5 s pausa),
+   panel Música ofrecido solo con pista (`HasMusic`), dibujo
+   desde `DrawMusicPanel` (carátula, título/artista, triángulos,
+   play/pausa, barra de volumen maestro con clic para fijar) y
+   teclas multimedia al pulsar triángulos. **Fuera** (PARCIAL):
+   ecualizador PeakMeter, letras, compacta de música, color de
+   carátula y arrastre de la barra de volumen.
+6. **Saver/AppNap**: `active_audio_pids` (base de AppNap y del
+   fallback) queda portado; el modo eficiencia AppNap con batería
+   sigue pendiente (Ola de Ajustes). Puerta clásica tras T5:
+   3,082 % total (interior 2,296 %; sin medios 1,705 % — el residuo
+   es AA de texto; la banda de medios baja a 5,665 % y su contenido
+   es dependiente del estado vivo). BASE (1×60 s de comprobación):
+   12,6 MiB en arranque frío, dentro de la varianza ya medida
+   (11,42–12,46); 133 tests.

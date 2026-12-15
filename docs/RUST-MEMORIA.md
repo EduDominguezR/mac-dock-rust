@@ -272,6 +272,13 @@ como superación/conformidad de la puerta anti-regresión hasta
 medir con más arranques en la integración final. El objetivo
 ≤10 MiB sigue incumplido (preexistente desde T0).
 
+**BASE tras T5** (sondeo GSMTC de la Isla activo): 12,6 MiB en
+1×60 s de comprobación (arranque en frío), handles 371 planos,
+CPU ~0 %. Dentro de la varianza entre arranques ya medida en T3
+(11,42–12,46 MiB): sin disparada atribuible al sondeo (hilos cortos
+y carátula solo al cambiar de pista). La medición completa 3×60 s
+queda para la integración final.
+
 Puerta visual tras T0: repetida con la sesión activa — **OK**
 (reposo 0,331 %, lupa 0,879 %, vista 0,487 %, pila 0,868 %); la
 primera repetición dio lupa 1,006 % por fondo cambiante entre

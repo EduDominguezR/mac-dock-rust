@@ -747,7 +747,6 @@ struct ProcessEntry32 {
     parent_pid: u32,
     pri_class_base: i32,
     flags: u32,
-    _pad2: u32,
     exe_file: [u16; 260],
 }
 
@@ -775,7 +774,6 @@ pub fn process_running(exe_name: &str) -> bool {
             parent_pid: 0,
             pri_class_base: 0,
             flags: 0,
-            _pad2: 0,
             exe_file: [0; 260],
         };
         let mut found = false;
@@ -796,6 +794,44 @@ pub fn process_running(exe_name: &str) -> bool {
         CloseHandle(snapshot);
         found
     }
+}
+
+/// Snapshot de procesos (pid, nombre de ejecutable) vía ToolHelp,
+/// como el `Process.GetProcesses()` del juez.
+pub fn process_list() -> Vec<(u32, String)> {
+    let mut out = Vec::new();
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(0x0000_0002, 0);
+        if snapshot == -1 || snapshot == 0 {
+            return out;
+        }
+        let mut entry = ProcessEntry32 {
+            dw_size: std::mem::size_of::<ProcessEntry32>() as u32,
+            cnt_usage: 0,
+            pid: 0,
+            _pad: 0,
+            heap_id: 0,
+            module_id: 0,
+            cnt_threads: 0,
+            parent_pid: 0,
+            pri_class_base: 0,
+            flags: 0,
+            exe_file: [0; 260],
+        };
+        if Process32FirstW(snapshot, &mut entry) != 0 {
+            loop {
+                let name = String::from_utf16_lossy(&entry.exe_file)
+                    .trim_end_matches('\0')
+                    .to_string();
+                out.push((entry.pid, name));
+                if Process32NextW(snapshot, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snapshot);
+    }
+    out
 }
 
 pub fn process_path(pid: u32) -> Option<String> {

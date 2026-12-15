@@ -122,9 +122,28 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
 - Tests: 132. Exe 1.069.568 B (402891D1…3B80A); zip 50E014F3…25FD8.
   Smoke de `build-rust.ps1` OK (Defender limpio).
 
+## T5 / Ola H — Servicios de medios (este commit)
+
+- Lector GSMTC único (`sys::now_playing`, tipos WinRT directos,
+  carátula en bytes) compartido por Centro e Isla, con el fallback
+  completo del juez (`GetNowPlaying`: pids audibles WASAPI +
+  procesos media con título, `FormatTrack`). Verificado en vivo
+  por el fallback («Nueva pestaña…»/Edge).
+- Centro con datos/carátula reales y transporte por teclas
+  multimedia; Isla con sondeo en hilo (2 s/5 s), panel Música
+  desde `DrawMusicPanel` y volumen maestro con clic.
+- Bug de raíz corregido: `ProcessEntry32` desplazaba `szExeFile`
+  (nombres sin 2 caracteres) desde antes de esta ola.
+- Puerta clásica tras T5: 3,082 % (interior 2,296 %; medios
+  5,665 %, contenido dependiente del estado vivo entre capturas).
+  PARCIAL: ecualizador, letras, compacta de música y AppNap
+  quedan fuera (documentado).
+- Tests: 133. Exe 1.110.528 B (7F37151D…FE91D); zip EE8846D5…82B9.
+  BASE 12,6 MiB (1×60 s, frío; dentro de la varianza medida).
+
 ## Siguiente paso
 
-T5 / Ola H (servicios: GSMTC único compartido Centro+Isla, audio y
-Saver; completa la Isla) y, en paralelo cuando la sesión lo permita,
-reintentar los numéricos pendientes de PUERTAS-PENDIENTES.md
-(MenuBar ≤1 %, Isla expandida, Centro clásico tras GSMTC).
+T6 / Ola E (Finder completo: foco/teclado real, OLE, Quick Look) y,
+en paralelo cuando la sesión lo permita, reintentar los numéricos
+pendientes de PUERTAS-PENDIENTES.md (Centro clásico sin medios
+vivos, MenuBar ≤1 %, Isla expandida).

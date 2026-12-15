@@ -53,6 +53,9 @@ extern "system" {
     ) -> i32;
     fn GdiplusShutdown(token: usize);
     fn GdipCreateFromHDC(hdc: isize, graphics: *mut usize) -> i32;
+    fn GdipCreateBitmapFromStream(stream: *const std::ffi::c_void, image: *mut usize) -> i32;
+    fn GdipGetImageWidth(image: usize, width: *mut u32) -> i32;
+    fn GdipGetImageHeight(image: usize, height: *mut u32) -> i32;
     fn GdipCreateBitmapFromScan0(
         width: i32,
         height: i32,
@@ -503,6 +506,57 @@ pub struct BitmapImage {
 }
 
 impl BitmapImage {
+    /// Bitmap GDI+ desde bytes de imagen (PNG/JPEG de la carátula
+    /// GSMTC), vía `GdipCreateBitmapFromStream` sobre un IStream en
+    /// memoria — el mismo camino que el `Bitmap(Stream)` del juez.
+    pub fn from_image_bytes(bytes: &[u8]) -> Option<BitmapImage> {
+        use windows::core::Interface;
+        use windows::Win32::Foundation::HGLOBAL;
+        use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
+        extern "system" {
+            fn GlobalAlloc(flags: u32, bytes: usize) -> isize;
+            fn GlobalLock(handle: isize) -> *mut u8;
+            fn GlobalUnlock(handle: isize) -> i32;
+        }
+        if bytes.is_empty() || bytes.len() > 16 * 1024 * 1024 {
+            return None;
+        }
+        unsafe {
+            // SAFETY: GMEM_MOVEABLE=2; el HGLOBAL pasa a ser dueño del
+            // IStream (fdeleteonrelease=1) y se libera con el stream.
+            let hg = GlobalAlloc(2, bytes.len());
+            if hg == 0 {
+                return None;
+            }
+            let dst = GlobalLock(hg);
+            if dst.is_null() {
+                return None;
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
+            let _ = GlobalUnlock(hg);
+            let stream = CreateStreamOnHGlobal(HGLOBAL(hg as *mut _), true).ok()?;
+            let iface: windows::core::IUnknown = stream.cast().ok()?;
+            let mut img: usize = 0;
+            let rc = GdipCreateBitmapFromStream(iface.as_raw() as *const _, &mut img);
+            if !ok(rc) || img == 0 {
+                return None;
+            }
+            let (mut w, mut h) = (0u32, 0u32);
+            let _ = GdipGetImageWidth(img, &mut w);
+            let _ = GdipGetImageHeight(img, &mut h);
+            if w == 0 || h == 0 {
+                let _ = GdipDisposeImage(img);
+                return None;
+            }
+            Some(BitmapImage {
+                handle: img,
+                width: w as i32,
+                height: h as i32,
+                pixels: Vec::new(),
+            })
+        }
+    }
+
     /// Bitmap transparente nuevo (destino de la caché de iconos escalados).
     pub fn new_transparent(width: i32, height: i32) -> Option<BitmapImage> {
         Self::from_argb_pixels(

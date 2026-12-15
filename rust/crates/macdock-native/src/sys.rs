@@ -1048,6 +1048,329 @@ pub fn set_near_share(on: bool) -> bool {
     ) && near_share() == Some(on)
 }
 
+/// Pista actual según GSMTC (`MediaControl.GetArtwork` de Saver.cs,
+/// sin reflexión: tipos WinRT directos). `position` en segundos o -1.
+#[derive(Clone, Debug, Default)]
+pub struct NowPlaying {
+    pub key: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub source: String,
+    pub playing: bool,
+    pub position: f64,
+    pub thumb: Option<Vec<u8>>,
+}
+
+/// Espera un IAsyncOperation por sondeo de estado (como las radios):
+/// hasta ~4 s, el timeout del `AwaitOp` del juez.
+fn await_op<T: windows::core::RuntimeType>(op: windows_future::IAsyncOperation<T>) -> Option<T> {
+    use windows_future::AsyncStatus;
+    for _ in 0..800 {
+        match op.Status() {
+            Ok(AsyncStatus::Completed) => return op.GetResults().ok(),
+            Ok(AsyncStatus::Started) => {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Lee la sesión GSMTC actual en el hilo MTA corto compartido.
+/// None si no hay sesión o no trae título/artista/álbum (como el juez).
+pub fn now_playing() -> Option<NowPlaying> {
+    gsmc_now_playing().or_else(fallback_now_playing)
+}
+
+fn gsmc_now_playing() -> Option<NowPlaying> {
+    radio_thread(|| {
+        use windows::Media::Control::{
+            GlobalSystemMediaTransportControlsSessionManager,
+            GlobalSystemMediaTransportControlsSessionPlaybackStatus,
+        };
+        let mgr = await_op(GlobalSystemMediaTransportControlsSessionManager::RequestAsync().ok()?)?;
+        // Sin sesión actual, GetCurrentSession devuelve error (nulo).
+        let session = mgr.GetCurrentSession().ok()?;
+        let playing = session
+            .GetPlaybackInfo()
+            .and_then(|i| i.PlaybackStatus())
+            .map(|s| s == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+            .unwrap_or(false);
+        let mut position = -1.0f64;
+        if let Ok(tl) = session.GetTimelineProperties() {
+            let end = tl
+                .EndTime()
+                .map(|d| d.Duration as f64 / 10_000_000.0)
+                .unwrap_or(0.0);
+            if end > 0.0 {
+                let elapsed = tl
+                    .Position()
+                    .map(|d| d.Duration as f64 / 10_000_000.0)
+                    .unwrap_or(0.0);
+                let mut pos = elapsed;
+                if playing {
+                    if let Ok(upd) = tl.LastUpdatedTime() {
+                        let now_ft = {
+                            let unix = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default();
+                            (unix.as_secs() + 11_644_473_600) * 10_000_000
+                                + (unix.subsec_nanos() / 100) as u64
+                        } as i64;
+                        let delta = ((now_ft - upd.UniversalTime).max(0) as f64) / 10_000_000.0;
+                        pos += delta;
+                    }
+                }
+                position = pos.min(end).max(0.0);
+            }
+        }
+        let props = await_op(session.TryGetMediaPropertiesAsync().ok()?)?;
+        let title = props.Title().map(|s| s.to_string()).unwrap_or_default();
+        let artist = props.Artist().map(|s| s.to_string()).unwrap_or_default();
+        let album = props
+            .AlbumTitle()
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        if title.is_empty() && artist.is_empty() && album.is_empty() {
+            return None;
+        }
+        let source = session
+            .SourceAppUserModelId()
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        // Carátula: bytes del stream de miniatura (tope 8 MiB).
+        let thumb = read_thumb(&props);
+        Some(NowPlaying {
+            key: format!("{source}|{title}|{artist}|{album}"),
+            title,
+            artist,
+            album,
+            source,
+            playing,
+            position,
+            thumb,
+        })
+    })
+}
+
+fn read_thumb(
+    props: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties,
+) -> Option<Vec<u8>> {
+    use windows::Storage::Streams::{Buffer, DataReader};
+    use windows_future::AsyncStatus;
+    let thumb = props.Thumbnail().ok()?;
+    let stream = await_op(thumb.OpenReadAsync().ok()?)?;
+    let size = stream.Size().ok()?;
+    if size == 0 || size > 8 * 1024 * 1024 {
+        return None;
+    }
+    let buffer = Buffer::Create(size as u32).ok()?;
+    let op = stream
+        .ReadAsync(
+            &buffer,
+            size as u32,
+            windows::Storage::Streams::InputStreamOptions(0),
+        )
+        .ok()?;
+    for _ in 0..800 {
+        match op.Status() {
+            Ok(AsyncStatus::Completed) => break,
+            Ok(AsyncStatus::Started) => {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            _ => return None,
+        }
+    }
+    op.GetResults().ok()?;
+    let len = buffer.Length().ok()? as usize;
+    if len == 0 {
+        return None;
+    }
+    let reader = DataReader::FromBuffer(&buffer).ok()?;
+    let mut v = vec![0u8; len];
+    reader.ReadBytes(&mut v).ok()?;
+    Some(v)
+}
+
+/// Teclas multimedia del juez (`MediaControl.PlayPause/Next/Prev`):
+/// VK_MEDIA_PLAY_PAUSE 0xB3, NEXT 0xB0, PREVIOUS 0xB1 vía keybd_event.
+pub fn media_key(codes: &[u8]) {
+    crate::win32::press_keys(codes);
+}
+
+/// Procesos con sesión de audio activa en el endpoint de
+/// reproducción por defecto (`AudioSessions.ActivePids` de Saver.cs:
+/// estado 1 = AudioSessionStateActive).
+pub fn active_audio_pids() -> Vec<u32> {
+    radio_thread(|| {
+        use windows::core::Interface;
+        use windows::Win32::Media::Audio::{
+            eMultimedia, eRender, AudioSessionStateActive, IAudioSessionControl2,
+            IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator,
+        };
+        use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+        let enumerator: IMMDeviceEnumerator =
+            unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.ok()?;
+        let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia) }.ok()?;
+        let mgr: IAudioSessionManager2 = unsafe { device.Activate(CLSCTX_ALL, None) }.ok()?;
+        let sessions = unsafe { mgr.GetSessionEnumerator() }.ok()?;
+        let count = unsafe { sessions.GetCount() }.ok()?;
+        let mut pids = Vec::new();
+        for i in 0..count {
+            let Ok(s) = (unsafe { sessions.GetSession(i) }) else {
+                continue;
+            };
+            let state = unsafe { s.GetState() };
+            let Ok(s2) = s.cast::<IAudioSessionControl2>() else {
+                continue;
+            };
+            let pid = unsafe { s2.GetProcessId() };
+            if state == Ok(AudioSessionStateActive) {
+                if let Ok(pid) = pid {
+                    if pid != 0 && !pids.contains(&pid) {
+                        pids.push(pid);
+                    }
+                }
+            }
+        }
+        Some(pids)
+    })
+    .unwrap_or_default()
+}
+
+/// Título de la ventana principal visible de un proceso (aprox. de
+/// `Process.MainWindowTitle` del juez): primera ventana visible del
+/// pid con título no vacío.
+fn main_window_title(pid: u32) -> Option<String> {
+    let mut found: Option<String> = None;
+    crate::win32::enum_windows(|hwnd| {
+        if crate::win32::window_process_id(hwnd) == pid && crate::win32::is_window_visible(hwnd) {
+            let text = crate::win32::window_text(hwnd);
+            if !text.trim().is_empty() {
+                found = Some(text);
+                return false;
+            }
+        }
+        true
+    });
+    found
+}
+
+/// `FormatTrack` de Saver.cs: etiqueta de app por nombre de proceso y
+/// recorte de sufijos de título conocidos.
+fn format_track(raw_title: &str, proc_name: &str) -> (String, String) {
+    let pn = proc_name.to_lowercase();
+    let app = if pn.contains("spotify") {
+        "Spotify"
+    } else if pn.contains("music") {
+        "Música"
+    } else if pn.contains("vlc") {
+        "VLC"
+    } else if pn.contains("chrome") {
+        "Chrome"
+    } else if pn.contains("msedge") {
+        "Edge"
+    } else if pn.contains("brave") {
+        "Brave"
+    } else if pn.contains("firefox") {
+        "Firefox"
+    } else {
+        proc_name
+    };
+    let mut title = raw_title.trim().to_string();
+    for sf in [
+        " - Google Chrome",
+        " - Microsoft\u{200B} Edge",
+        " - Microsoft Edge",
+        " - Brave",
+        " - YouTube",
+        " \u{2014} Mozilla Firefox",
+        " - VLC media player",
+    ] {
+        if title.len() >= sf.len() && title[title.len() - sf.len()..].eq_ignore_ascii_case(sf) {
+            title = title[..title.len() - sf.len()].trim().to_string();
+            break;
+        }
+    }
+    (title, app.to_string())
+}
+
+/// Fallback sin sesión GSMTC (`MediaControl.GetNowPlaying` de
+/// Saver.cs): primero procesos audibles con título; después,
+/// escaneo de procesos media (`IsMediaProcess`) con título.
+fn is_media_process(pn: &str) -> bool {
+    let pn = pn.to_lowercase();
+    pn.contains("spotify")
+        || pn.contains("applemusic")
+        || pn.contains("music.ui")
+        || pn.contains("vlc")
+        || pn.contains("foobar")
+        || pn.contains("aimp")
+        || pn.contains("wmplayer")
+        || pn.contains("chrome")
+        || pn.contains("msedge")
+        || pn.contains("brave")
+        || pn.contains("firefox")
+        || pn.contains("opera")
+}
+
+fn fallback_now_playing() -> Option<NowPlaying> {
+    let audible = active_audio_pids();
+    for &pid in &audible {
+        let Some(raw) = main_window_title(pid) else {
+            continue;
+        };
+        let path = crate::win32::process_path(pid).unwrap_or_default();
+        let exe = path.rsplit(['\\', '/']).next().unwrap_or("");
+        let proc = exe.strip_suffix(".exe").unwrap_or(exe);
+        if proc.is_empty() {
+            continue;
+        }
+        let (title, app) = format_track(&raw, proc);
+        if title.is_empty() {
+            continue;
+        }
+        return Some(NowPlaying {
+            key: format!("{pid}|{title}|{app}"),
+            title,
+            artist: app.clone(),
+            album: String::new(),
+            source: proc.to_string(),
+            playing: true,
+            position: -1.0,
+            thumb: None,
+        });
+    }
+    // Segunda pasada del juez: procesos media con título de ventana.
+    // `playing` conserva "hay procesos audibles" de la primera pasada.
+    for (pid, exe) in crate::win32::process_list() {
+        let proc = exe.strip_suffix(".exe").unwrap_or(&exe);
+        if !is_media_process(proc) {
+            continue;
+        }
+        let Some(raw) = main_window_title(pid) else {
+            continue;
+        };
+        let (title, app) = format_track(&raw, proc);
+        if title.is_empty() {
+            continue;
+        }
+        return Some(NowPlaying {
+            key: format!("{pid}|{title}|{app}"),
+            title,
+            artist: app.clone(),
+            album: String::new(),
+            source: proc.to_string(),
+            playing: !audible.is_empty(),
+            position: -1.0,
+            thumb: None,
+        });
+    }
+    None
+}
+
 /// Estado de radios WinRT: (Wi-Fi, Bluetooth) encendida si se conoce.
 pub fn radio_states() -> Option<(Option<bool>, Option<bool>)> {
     use windows::Devices::Radios::{Radio, RadioKind, RadioState};
@@ -1134,6 +1457,29 @@ pub fn radio_set(wifi: bool, on: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_only_media_query_does_not_crash() {
+        // Sin sesión GSMTC devuelve None; con sesión, la pista. Nunca panics.
+        let _ = now_playing();
+        let _ = active_audio_pids();
+    }
+
+    #[test]
+    fn format_track_matches_judge() {
+        assert_eq!(
+            format_track("Canción - YouTube", "msedge"),
+            ("Canción".into(), "Edge".into())
+        );
+        assert_eq!(
+            format_track("Tema - Spotify", "Spotify"),
+            ("Tema - Spotify".into(), "Spotify".into())
+        );
+        assert_eq!(
+            format_track("  Vídeo  ", "vlc"),
+            ("Vídeo".into(), "VLC".into())
+        );
+    }
 
     #[test]
     fn struct_sizes() {

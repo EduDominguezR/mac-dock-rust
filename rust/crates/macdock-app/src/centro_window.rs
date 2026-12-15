@@ -129,6 +129,7 @@ struct CentroState {
     media_title: String,
     media_app: String,
     media_playing: bool,
+    media_art: Option<macdock_native::gdiplus::BitmapImage>,
     // pie
     has_battery: bool,
     battery_pct: f32,
@@ -240,6 +241,35 @@ fn read_state(
         })
         .unwrap_or(false);
     let (cpu_pct, ram_used_gb, ram_total_gb) = footer_stats();
+    // Medios: GSMTC compartido con la Isla (T5). Sin sesión, los
+    // valores por defecto del ctor del juez.
+    let np = macdock_native::sys::now_playing();
+    let (media_title, media_app, media_playing, media_art) = match &np {
+        Some(np) => (
+            if np.title.is_empty() {
+                "Reproductor multimedia".to_string()
+            } else {
+                np.title.clone()
+            },
+            if !np.artist.is_empty() {
+                np.artist.clone()
+            } else if !np.source.is_empty() {
+                np.source.clone()
+            } else {
+                "Ahora suena".to_string()
+            },
+            np.playing,
+            np.thumb
+                .as_deref()
+                .and_then(macdock_native::gdiplus::BitmapImage::from_image_bytes),
+        ),
+        None => (
+            "Reproductor multimedia".to_string(),
+            "Control de música y video".to_string(),
+            false,
+            None,
+        ),
+    };
     CentroState {
         s: scale,
         light,
@@ -261,9 +291,10 @@ fn read_state(
         capsule_brightness,
         volume,
         muted,
-        media_title: "Reproductor multimedia".into(),
-        media_app: "Ahora suena".into(),
-        media_playing: false,
+        media_title,
+        media_app,
+        media_playing,
+        media_art,
         has_battery,
         battery_pct,
         charging,
@@ -1130,19 +1161,35 @@ fn draw_classic(canvas: &Canvas, st: &CentroState) {
         true,
         true,
     );
-    // 6) medios (sin GSMTC hasta la Ola H: título por defecto)
+    // 6) ahora suena (GSMTC de T5; carátula o icono, como el juez)
     draw_card(canvas, l.media, 12.0 * s, &pal, false, s);
-    canvas.fill_rounded_rect(pal.off, l.media_icon.rectf(), 8.0 * s);
-    canvas.draw_text_named_styled(
-        "\u{EC4F}",
-        ICON,
-        13.5 * s,
-        0,
-        l.media_icon.rectf(),
-        pal.fg,
-        true,
-        true,
-    );
+    if let Some(art) = &st.media_art {
+        canvas.draw_image_rect_f(art, l.media_icon.rectf());
+    } else {
+        canvas.fill_rounded_rect(
+            if st.media_playing {
+                argb(255, 255, 55, 95)
+            } else {
+                pal.off
+            },
+            l.media_icon.rectf(),
+            8.0 * s,
+        );
+        canvas.draw_text_named_styled(
+            "\u{EC4F}",
+            ICON,
+            13.5 * s,
+            0,
+            l.media_icon.rectf(),
+            if st.media_playing {
+                argb(255, 255, 255, 255)
+            } else {
+                pal.fg
+            },
+            true,
+            true,
+        );
+    }
     let tx = l.media_icon.x + l.media_icon.w + 10.0 * s;
     let max_tw = (l.prev_btn.x - tx - 6.0 * s).max(40.0 * s);
     canvas.draw_text_named_default(
@@ -1160,7 +1207,7 @@ fn draw_classic(canvas: &Canvas, st: &CentroState) {
         false,
         true,
     );
-    if !st.media_app.is_empty() && st.media_app != "Ahora suena" {
+    if !st.media_app.is_empty() {
         canvas.draw_text_named_default(
             &st.media_app,
             REG,
@@ -1706,17 +1753,21 @@ fn draw_piece(canvas: &Canvas, st: &CentroState, l: &CapsuleLayout, i: usize, r:
     let s = st.s;
     match i {
         P_MUSIC => {
-            canvas.fill_rounded_rect(st_off(st), l.media_icon.rectf(), 8.0 * s);
-            canvas.draw_text_named_styled(
-                "\u{EC4F}",
-                ICON,
-                13.5 * s,
-                0,
-                l.media_icon.rectf(),
-                ink,
-                true,
-                true,
-            );
+            if let Some(art) = &st.media_art {
+                canvas.draw_image_rect_f(art, l.media_icon.rectf());
+            } else {
+                canvas.fill_rounded_rect(st_off(st), l.media_icon.rectf(), 8.0 * s);
+                canvas.draw_text_named_styled(
+                    "\u{EC4F}",
+                    ICON,
+                    13.5 * s,
+                    0,
+                    l.media_icon.rectf(),
+                    ink,
+                    true,
+                    true,
+                );
+            }
             canvas.stroke_rounded_rect(argb(70, 0, 0, 0), 1.0, l.media_icon.rectf(), 8.0 * s);
             let title = if st.media_title.trim().is_empty() {
                 "No se reproduce"
@@ -2035,6 +2086,16 @@ fn capsule_hit(st: &CentroState, px: f32, py: f32) -> i32 {
     if l.edit_pill.contains(px, py) {
         return 100;
     }
+    // Transporte dentro de la pieza de música (antes que la pieza).
+    if l.prev_btn.contains(px, py) {
+        return 104;
+    }
+    if l.play_btn.contains(px, py) {
+        return 105;
+    }
+    if l.next_btn.contains(px, py) {
+        return 106;
+    }
     for (i, piece) in l.pieces.iter().enumerate() {
         if let Some(r) = piece {
             if r.contains(px, py) {
@@ -2340,6 +2401,37 @@ fn apply_primary_brightness(st: &CentroState) {
     }
 }
 
+/// Relee GSMTC tras una tecla de transporte (RefreshSoon del juez,
+/// simplificado a una relectura tras la tecla).
+fn refresh_media(shared: &Rc<RefCell<CentroState>>) {
+    let np = macdock_native::sys::now_playing();
+    let mut st = shared.borrow_mut();
+    match np {
+        Some(np) => {
+            if !np.title.is_empty() {
+                st.media_title = np.title.clone();
+            }
+            if !np.artist.is_empty() {
+                st.media_app = np.artist.clone();
+            } else if !np.source.is_empty() {
+                st.media_app = np.source.clone();
+            }
+            st.media_playing = np.playing;
+            if let Some(bytes) = &np.thumb {
+                if let Some(img) = macdock_native::gdiplus::BitmapImage::from_image_bytes(bytes) {
+                    st.media_art = Some(img);
+                }
+            }
+        }
+        None => {
+            st.media_title = "Reproductor multimedia".into();
+            st.media_app = "Control de música y video".into();
+            st.media_playing = false;
+            st.media_art = None;
+        }
+    }
+}
+
 /// Aplica la acción de un clic (parte clásica, pieza de cápsula o
 /// especial de slider). Devuelve true si cambió el tema.
 fn apply_click(
@@ -2368,6 +2460,19 @@ fn apply_click(
                 // Botón de silencio (track de sonido clásico).
                 st.muted = !st.muted;
                 let _ = macdock_native::sys::set_master_volume(st.volume, Some(st.muted));
+            }
+            4 | 5 | 6 | 104 | 105 | 106 => {
+                // Transporte del juez: teclas multimedia + refresco.
+                let vk = match part {
+                    4 | 104 => 0xB1u8,
+                    6 | 106 => 0xB0u8,
+                    _ => 0xB3u8,
+                };
+                drop(st);
+                macdock_native::sys::media_key(&[vk]);
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                refresh_media(shared);
+                return theme_changed;
             }
             1 | 13 if !st.capsules => {
                 if st.wifi_state == -1 && st.is_ethernet {

@@ -214,10 +214,14 @@ fn draw_weather_glyph(canvas: &Canvas, cx: f32, cy: f32, r: f32, code: i32, pal:
 
 /// Entradas del usuario en la ventana de la Isla (las recoge el handler
 /// y las consume `tick`): clic para expandir/contraer, rueda para panel.
+type MediaRx =
+    std::sync::mpsc::Receiver<(Option<macdock_native::sys::NowPlaying>, Option<(f32, bool)>)>;
+
 pub struct IslandUi {
     toggle: bool,
     wheel: i32,
     arrow: i32,
+    click: Option<(i32, i32)>,
 }
 
 pub struct IslandRuntime {
@@ -257,6 +261,21 @@ pub struct IslandRuntime {
     stats: macdock_render::FrameStats,
     // Datos de la prueba
     track_pos: f64,
+    // Pista GSMTC (T5): la alimenta un hilo corto; el panel Música
+    // solo se ofrece con título (HasMusic del juez).
+    track_key: String,
+    track_title: String,
+    track_artist: String,
+    track_playing: bool,
+    track_art: Option<macdock_native::gdiplus::BitmapImage>,
+    media_rx: Option<MediaRx>,
+    media_due_ms: i64,
+    vol_level: f32,
+    vol_muted: bool,
+    rect_prev: RectF,
+    rect_play: RectF,
+    rect_next: RectF,
+    rect_volbar: RectF,
     peripherals: Vec<PeripheralEntry>,
     weather: Option<(i32, i32)>,
     cpu_prev: Option<(u64, u64, u64)>,
@@ -530,7 +549,7 @@ impl IslandRuntime {
             }
             return;
         }
-        let has_music = self.nav.current == IslandPanel::Music;
+        let has_music = self.has_music();
         let has_dev = !self.peripherals.is_empty();
         let panel_count = self.nav.count(has_music, has_dev, &self.style);
         if boxr.height < 106.0 * s || panel_count == 0 {
@@ -621,125 +640,165 @@ impl IslandRuntime {
         }
     }
 
+    fn fill_tri(&self, cx: f32, cy: f32, dir: f32, hw: f32, hh: f32, color: u32) {
+        if let Some(path) = macdock_native::gdiplus::Path::new() {
+            let pts = [
+                macdock_native::gdiplus::PointF {
+                    x: cx - dir * hw,
+                    y: cy - hh,
+                },
+                macdock_native::gdiplus::PointF {
+                    x: cx - dir * hw,
+                    y: cy + hh,
+                },
+                macdock_native::gdiplus::PointF {
+                    x: cx + dir * hw,
+                    y: cy,
+                },
+            ];
+            path.add_polygon_f(&pts);
+            self.canvas.fill_path(&path, color);
+        }
+    }
+
+    /// Panel Música (DrawMusicPanel): carátula, título/artista,
+    /// anterior/play/siguiente y barra de volumen. Sin ecualizador
+    /// animado (PeakMeter) ni letras: documentado en RUST-PARITY.md.
     fn draw_music(&mut self, content: RectF) {
-        let s = self.scale;
+        let s = (content.width / 350.0).min(content.height / 106.0);
+        if s <= 0.0 {
+            return;
+        }
         let pal = palette(&self.style);
-        let gutter = 14.0 * s;
-        let cover = (content.height * 0.62).min(64.0 * s);
-        let cx = content.x + gutter;
-        let cy = content.y + (content.height - cover) / 2.0;
-        self.canvas.fill_rect_gradient_v(
-            cx as i32,
-            cy as i32,
-            cover as i32,
-            cover as i32,
-            0xFF0A84FF,
-            0xFF5E5CE6,
-        );
-        self.canvas.stroke_rounded_rect(
-            pal.edge,
-            1.0,
+        let ox = content.x + (content.width - 350.0 * s) / 2.0;
+        let oy = content.y + (content.height - 106.0 * s) / 2.0;
+        // Carátula (sin ella, el juez no dibuja nada en ese hueco).
+        let cover = RectF {
+            x: ox + 17.0 * s,
+            y: oy + 8.0 * s,
+            width: 84.0 * s,
+            height: 84.0 * s,
+        };
+        if let Some(art) = &self.track_art {
+            self.canvas.draw_image_rect_f(art, cover);
+        }
+        self.canvas.draw_text_named_styled(
+            &self.track_title.clone(),
+            "Inter SemiBold",
+            17.0 * s,
+            1,
             RectF {
-                x: cx,
-                y: cy,
-                width: cover,
-                height: cover,
-            },
-            8.0 * s,
-        );
-        let tx = cx + cover + 12.0 * s;
-        self.canvas.draw_text(
-            "Canción de prueba",
-            FontKind::SemiBold,
-            14.0 * s,
-            RectF {
-                x: tx,
-                y: content.y + 8.0 * s,
-                width: content.width - cover - 30.0 * s,
-                height: 20.0 * s,
+                x: ox + 114.0 * s,
+                y: oy + 1.0 * s,
+                width: 188.0 * s,
+                height: 23.0 * s,
             },
             pal.text,
             false,
+            false,
         );
-        self.canvas.draw_text(
-            "Artista de prueba",
-            FontKind::Regular,
-            12.0 * s,
+        if !self.track_artist.is_empty() {
+            self.canvas.draw_text_named_styled(
+                &self.track_artist.clone(),
+                "Inter",
+                13.0 * s,
+                0,
+                RectF {
+                    x: ox + 114.0 * s,
+                    y: oy + 23.0 * s,
+                    width: 220.0 * s,
+                    height: 19.0 * s,
+                },
+                pal.muted,
+                false,
+                false,
+            );
+        }
+        self.rect_prev = RectF {
+            x: ox + 114.0 * s,
+            y: oy + 42.0 * s,
+            width: 63.0 * s,
+            height: 33.0 * s,
+        };
+        self.rect_play = RectF {
+            x: ox + 186.0 * s,
+            y: oy + 42.0 * s,
+            width: 76.0 * s,
+            height: 33.0 * s,
+        };
+        self.rect_next = RectF {
+            x: ox + 270.0 * s,
+            y: oy + 42.0 * s,
+            width: 64.0 * s,
+            height: 33.0 * s,
+        };
+        let cy = oy + 59.0 * s;
+        self.fill_tri(ox + 142.0 * s, cy, -1.0, 7.0 * s, 8.0 * s, pal.text);
+        self.fill_tri(ox + 153.0 * s, cy, -1.0, 7.0 * s, 8.0 * s, pal.text);
+        if self.track_playing {
+            self.canvas.fill_rect(
+                pal.text,
+                (ox + 216.0 * s) as i32,
+                (cy - 10.0 * s) as i32,
+                (5.0 * s) as i32,
+                (20.0 * s) as i32,
+            );
+            self.canvas.fill_rect(
+                pal.text,
+                (ox + 227.0 * s) as i32,
+                (cy - 10.0 * s) as i32,
+                (5.0 * s) as i32,
+                (20.0 * s) as i32,
+            );
+        } else {
+            self.fill_tri(ox + 224.0 * s, cy, 1.0, 10.0 * s, 11.0 * s, pal.text);
+        }
+        self.fill_tri(ox + 291.0 * s, cy, 1.0, 7.0 * s, 8.0 * s, pal.text);
+        self.fill_tri(ox + 302.0 * s, cy, 1.0, 7.0 * s, 8.0 * s, pal.text);
+        // Volumen: altavoz + pista rellenada al nivel maestro.
+        self.canvas.draw_text_named_styled(
+            "\u{E992}",
+            "Segoe MDL2 Assets",
+            13.0 * s,
+            0,
             RectF {
-                x: tx,
-                y: content.y + 30.0 * s,
-                width: content.width - cover - 30.0 * s,
+                x: ox + 113.0 * s,
+                y: oy + 81.0 * s,
+                width: 20.0 * s,
                 height: 18.0 * s,
             },
             pal.muted,
             false,
+            false,
         );
-        // Progreso
-        let bar_y = content.y + content.height - 34.0 * s;
+        self.rect_volbar = RectF {
+            x: ox + 135.0 * s,
+            y: oy + 76.0 * s,
+            width: 171.0 * s,
+            height: 24.0 * s,
+        };
+        let bar_y = oy + 86.0 * s;
         self.canvas.fill_rounded_rect(
             pal.track,
             RectF {
-                x: tx,
+                x: ox + 135.0 * s,
                 y: bar_y,
-                width: content.width - cover - 30.0 * s,
-                height: 4.0 * s,
+                width: 171.0 * s,
+                height: 5.0 * s,
             },
             2.0 * s,
         );
-        let frac = ((self.track_pos / 213.0) % 1.0) as f32;
-        self.canvas.fill_rounded_rect(
-            pal.text,
-            RectF {
-                x: tx,
-                y: bar_y,
-                width: (content.width - cover - 30.0 * s) * frac,
-                height: 4.0 * s,
-            },
-            2.0 * s,
-        );
-        // Controles: anterior / play-pausa / siguiente (triángulos y barras).
-        let midx = content.x + content.width / 2.0;
-        let midy = content.y + content.height - 16.0 * s;
-        let r = 7.0 * s;
-        for (dx, kind) in [(-34.0 * s, 0), (0.0, 1), (34.0 * s, 2)] {
-            let cxp = midx + dx;
-            if kind == 1 {
-                self.canvas.fill_rect(
-                    pal.text,
-                    (cxp - r * 0.8) as i32,
-                    (midy - r) as i32,
-                    (r * 0.6) as i32,
-                    (r * 2.0) as i32,
-                );
-                self.canvas.fill_rect(
-                    pal.text,
-                    (cxp + r * 0.2) as i32,
-                    (midy - r) as i32,
-                    (r * 0.6) as i32,
-                    (r * 2.0) as i32,
-                );
-            } else {
-                let dir = if kind == 0 { -1.0 } else { 1.0 };
-                let path = macdock_native::gdiplus::Path::new();
-                if let Some(path) = path {
-                    let pts = [
-                        macdock_native::gdiplus::PointF {
-                            x: cxp - dir * r,
-                            y: midy - r,
-                        },
-                        macdock_native::gdiplus::PointF {
-                            x: cxp - dir * r,
-                            y: midy + r,
-                        },
-                        macdock_native::gdiplus::PointF {
-                            x: cxp + dir * r,
-                            y: midy,
-                        },
-                    ];
-                    path.add_polygon_f(&pts);
-                    self.canvas.fill_path(&path, pal.text);
-                }
-            }
+        if self.vol_level > 0.0 {
+            self.canvas.fill_rounded_rect(
+                pal.text,
+                RectF {
+                    x: ox + 135.0 * s,
+                    y: bar_y,
+                    width: 171.0 * s * self.vol_level,
+                    height: 5.0 * s,
+                },
+                2.0 * s,
+            );
         }
     }
 
@@ -958,6 +1017,62 @@ impl IslandRuntime {
     /// fundido, ecualizador) = pasos de 16 ms hasta asentar; en reposo,
     /// el mínimo entre el plazo del parpadeo, el siguiente minuto del
     /// reloj (si se muestra reloj o el panel Hoy) y la auto-contracción.
+    /// ¿Hay pista con título? (`HasMusic` del juez).
+    fn has_music(&self) -> bool {
+        self.style.media && !self.track_title.is_empty()
+    }
+
+    /// Sondeo GSMTC en hilo corto (como el ThreadPool del juez):
+    /// al vencer el plazo lanza una lectura y recoge la anterior.
+    /// Intervalo: 2 s reproduciendo, 5 s en pausa/sin pista.
+    fn poll_media(&mut self, now: i64) {
+        if !self.style.media {
+            return;
+        }
+        if let Some(rx) = &self.media_rx {
+            if let Ok((np, vol)) = rx.try_recv() {
+                self.media_rx = None;
+                if let Some((v, m)) = vol {
+                    self.vol_level = v;
+                    self.vol_muted = m;
+                }
+                match np {
+                    Some(np) => {
+                        if np.key != self.track_key {
+                            self.track_key = np.key.clone();
+                            self.track_art = np
+                                .thumb
+                                .as_deref()
+                                .and_then(macdock_native::gdiplus::BitmapImage::from_image_bytes);
+                        }
+                        self.track_title = np.title.clone();
+                        self.track_artist = np.artist.clone();
+                        self.track_playing = np.playing;
+                        self.media_due_ms = now + if np.playing { 2000 } else { 5000 };
+                    }
+                    None => {
+                        self.track_key.clear();
+                        self.track_title.clear();
+                        self.track_artist.clear();
+                        self.track_playing = false;
+                        self.track_art = None;
+                        self.media_due_ms = now + 5000;
+                    }
+                }
+            }
+        }
+        if self.media_rx.is_none() && now >= self.media_due_ms {
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.media_rx = Some(rx);
+            std::thread::spawn(move || {
+                let _ = tx.send((
+                    macdock_native::sys::now_playing(),
+                    macdock_native::sys::master_volume(),
+                ));
+            });
+        }
+    }
+
     pub fn wake_ms(&self) -> Option<u64> {
         self.wake_ms_at(now_ms())
     }
@@ -980,6 +1095,11 @@ impl IslandRuntime {
         } else {
             None
         };
+        let media_in = if self.style.media && self.media_rx.is_none() {
+            Some(((self.media_due_ms - now).max(16)) as u64)
+        } else {
+            None
+        };
         let auto_in = if self.expanded_flag && self.style.auto_contract {
             Some(
                 ((self.last_input_ms + self.style.auto_contract_seconds.max(0) as i64 * 1000 - now)
@@ -988,7 +1108,7 @@ impl IslandRuntime {
         } else {
             None
         };
-        wake_from_parts(animating, blink_in, clock_in, auto_in)
+        wake_from_parts(animating, blink_in, clock_in, auto_in, media_in)
     }
 
     /// `--trim`: soltar la captura retenida del fundido.
@@ -1007,23 +1127,57 @@ impl IslandRuntime {
     /// (runtime real) y el arnés de prueba.
     pub fn tick(&mut self) {
         let now = now_ms();
-        let (mut toggle, wheel, arrow) = {
+        self.poll_media(now);
+        let (mut toggle, wheel, arrow, click) = {
             let mut u = self.ui.borrow_mut();
-            let v = (u.toggle, u.wheel, u.arrow);
+            let v = (u.toggle, u.wheel, u.arrow, u.click.take());
             u.toggle = false;
             u.wheel = 0;
             u.arrow = 0;
             v
         };
+        // Clic en transporte/volumen del panel Música (Island.cs):
+        // teclas multimedia y volumen maestro; no expande/contrae.
+        if let Some((cx, cy)) = click {
+            if self.expanded_flag && self.nav.current == IslandPanel::Music && self.settled() {
+                let (px, py) = (cx as f32, cy as f32);
+                let inr =
+                    |r: RectF| px >= r.x && px < r.x + r.width && py >= r.y && py < r.y + r.height;
+                let vk = if inr(self.rect_prev) {
+                    Some(0xB1u8)
+                } else if inr(self.rect_play) {
+                    Some(0xB3u8)
+                } else if inr(self.rect_next) {
+                    Some(0xB0u8)
+                } else {
+                    None
+                };
+                if let Some(vk) = vk {
+                    macdock_native::sys::media_key(&[vk]);
+                    self.media_due_ms = now + 300;
+                    toggle = false;
+                } else if inr(self.rect_volbar) {
+                    let v = ((px - self.rect_volbar.x) / self.rect_volbar.width.max(1.0))
+                        .clamp(0.0, 1.0);
+                    if macdock_native::sys::set_master_volume(v, Some(false)) {
+                        self.vol_level = v;
+                        self.vol_muted = false;
+                    }
+                    toggle = false;
+                }
+            }
+        }
         if arrow != 0 {
             self.last_input_ms = now;
             if self.expanded_flag {
                 // ArrowAt exige la forma asentada (Island.cs:698).
                 if self.settled() {
-                    if let Some((_from, to)) =
-                        self.nav
-                            .switch(arrow, false, !self.peripherals.is_empty(), &self.style)
-                    {
+                    if let Some((_from, to)) = self.nav.switch(
+                        arrow,
+                        self.has_music(),
+                        !self.peripherals.is_empty(),
+                        &self.style,
+                    ) {
                         self.begin_fade_to(to, arrow);
                     }
                 }
@@ -1036,7 +1190,7 @@ impl IslandRuntime {
                 self.expanded_flag = false;
             } else if self
                 .nav
-                .count(false, !self.peripherals.is_empty(), &self.style)
+                .count(self.has_music(), !self.peripherals.is_empty(), &self.style)
                 > 0
             {
                 self.expanded_flag = true;
@@ -1044,7 +1198,7 @@ impl IslandRuntime {
                     self.nav.current = IslandPanel::Music;
                     if !self.nav.available(
                         IslandPanel::Music,
-                        false,
+                        self.has_music(),
                         !self.peripherals.is_empty(),
                         &self.style,
                     ) {
@@ -1127,8 +1281,8 @@ impl IslandRuntime {
 
 /// Isla del runtime real (Ola B): cápsula compacta visible junto al Dock;
 /// clic = expandir/contraer, rueda = cambiar de panel, auto-contracción
-/// según `IslaAutoContraer`. Sin pista GSMTC todavía (Ola H): el panel
-/// Música no se ofrece en runtime y Hoy/Sistema/Dispositivos son reales.
+/// según `IslaAutoContraer`. La pista GSMTC (T5) alimenta el panel
+/// Música en runtime; Hoy/Sistema/Dispositivos también son reales.
 #[allow(clippy::too_many_arguments)] // espejo de los parámetros de colocación
 pub fn create_runtime(
     cfg: &Config,
@@ -1148,6 +1302,7 @@ pub fn create_runtime(
         toggle: false,
         wheel: 0,
         arrow: 0,
+        click: None,
     }));
     let ui_handler = ui.clone();
     let (cap_motion, cap_expanded, cap_scale) = (motion, expanded, scale);
@@ -1180,6 +1335,7 @@ pub fn create_runtime(
                 {
                     ui.arrow = 1;
                 } else {
+                    ui.click = Some((px, py));
                     ui.toggle = true;
                 }
                 Some(0)
@@ -1233,6 +1389,19 @@ pub fn create_runtime(
         last_draw_ms: 0,
         stats: macdock_render::FrameStats::default(),
         track_pos: 42.0,
+        track_key: String::new(),
+        track_title: String::new(),
+        track_artist: String::new(),
+        track_playing: false,
+        track_art: None,
+        media_rx: None,
+        media_due_ms: 0,
+        vol_level: 0.0,
+        vol_muted: false,
+        rect_prev: RectF::default(),
+        rect_play: RectF::default(),
+        rect_next: RectF::default(),
+        rect_volbar: RectF::default(),
         peripherals,
         weather,
         cpu_prev: None,
@@ -1336,6 +1505,19 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         last_draw_ms: 0,
         stats: macdock_render::FrameStats::default(),
         track_pos: 42.0,
+        track_key: String::new(),
+        track_title: String::new(),
+        track_artist: String::new(),
+        track_playing: false,
+        track_art: None,
+        media_rx: None,
+        media_due_ms: 0,
+        vol_level: 0.0,
+        vol_muted: false,
+        rect_prev: RectF::default(),
+        rect_play: RectF::default(),
+        rect_next: RectF::default(),
+        rect_volbar: RectF::default(),
         peripherals: synthetic_peripherals(now_ms()),
         weather,
         cpu_prev: None,
@@ -1344,6 +1526,7 @@ pub fn run_island_test(data_dir: &str) -> i32 {
             toggle: false,
             wheel: 0,
             arrow: 0,
+            click: None,
         })),
         last_input_ms: now_ms(),
         clock12: false,
@@ -1486,11 +1669,12 @@ fn wake_from_parts(
     blink_in: Option<u64>,
     clock_in: Option<u64>,
     auto_in: Option<u64>,
+    media_in: Option<u64>,
 ) -> Option<u64> {
     if animating {
         return Some(16);
     }
-    [blink_in, clock_in, auto_in]
+    [blink_in, clock_in, auto_in, media_in]
         .into_iter()
         .flatten()
         .min()
@@ -1511,15 +1695,19 @@ mod tests {
     #[test]
     fn wake_prefers_nearest_deadline() {
         assert_eq!(
-            wake_from_parts(true, Some(5000), Some(1000), None),
+            wake_from_parts(true, Some(5000), Some(1000), None, None),
             Some(16)
         );
         assert_eq!(
-            wake_from_parts(false, Some(5000), Some(1000), None),
+            wake_from_parts(false, Some(5000), Some(1000), None, None),
             Some(1000)
         );
-        assert_eq!(wake_from_parts(false, None, None, Some(42)), Some(42));
-        assert_eq!(wake_from_parts(false, None, None, None), None);
+        assert_eq!(wake_from_parts(false, None, None, Some(42), None), Some(42));
+        assert_eq!(wake_from_parts(false, None, None, None, None), None);
+        assert_eq!(
+            wake_from_parts(false, None, None, None, Some(2000)),
+            Some(2000)
+        );
     }
 
     #[test]
