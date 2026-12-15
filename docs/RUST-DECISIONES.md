@@ -652,3 +652,46 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    visores COM de Quick Look, Papelera como carpeta navegable
    (abre el Explorador del sistema). BASE no re-medido: el
    Finder no reside (sin cambios en reposo). Tests: 135.
+
+## T7/Ola F: Spotlight, Launcher y Quick Look completo
+
+1. **Foco al abrir**: `activate_window` une temporalmente nuestra
+   cola de entrada a la del hilo en primer plano
+   (`AttachThreadInput`) además de `SetForegroundWindow`. Sin
+   esto, las ventanas abiertas por mensaje (`--spotlight`,
+   `--launcher`) quedaban sin foco y el teclado sintético caía en
+   la aplicación del usuario (visto en la puerta: Spotlight
+   visible pero sordo). Verificado tras el arreglo.
+2. **Spotlight**: calc (con «Enter para copiar» al portapapeles
+   de texto), apps de menú Inicio/Escritorio/`Apps` ranqueadas
+   con el scorer del juez (`Norm` sin acentos, términos,
+   iniciales) y ajustes `ms-settings:` al instante; archivos en
+   hilo corto sobre el HOME (excluye AppData/node_modules/.git,
+   recientes primero) en vez del índice OLE DB
+   `Search.CollatorDSO` del juez (desviación consciente y
+   acotada). Recientes persistidos en `recientes.txt`
+   (kind\tpath, máx. 50) como el juez; perder el foco cierra;
+   clic ejecuta, rueda/hovers mueven, Ctrl+Intro revela en
+   Explorer y Shift+Espacio abre Quick Look. Verificado en
+   vivo: «10/4» → «= 2.5» y «nota» → apps/ajustes (la vista de
+   8 filas se llena con los rápidos; los archivos llegan
+   detrás, sin verificación visual de su fila).
+3. **Launcher mínimo**: panel centrado (`layout_bounds`) con
+   buscador y cuadrícula de accesos directos con iconos
+   reales; filtro al teclear, flechas/In-Pág, rueda, clic
+   selecciona y doble clic/Intro abre y cierra. Cableado en
+   Dock (icono y menú «Lanzador»), MenuBar (cuadrícula) y
+   `--launcher`. Fuera: categorías, anclados, apps
+   empaquetadas UWP, buscador web y menú de energía del juez.
+4. **Quick Look completo**: orden del juez — extensiones de
+   texto directas, imagen, visor COM (`IPreviewHandler` vía
+   `AssocQueryString` ASSOCSTR_SHELLEXTENSION +
+   `IInitializeWithFile`/`IInitializeWithStream`, ventana hija
+   anfitriona en `ole::try_preview_handler`), texto legible de
+   respaldo e icono grande. Verificado en vivo con un PDF
+   real (el visor renderiza «Hola PDF de prueba» con su
+   barra), un .txt y un .png. Todo el COM vive en
+   `macdock-native` (cero `windows` en la app).
+5. Tests: 136 (+`parse_clsid`). BASE no re-medido: Spotlight,
+   Launcher y Quick Look no residen. Puertas numéricas de
+   estas tres ventanas: pendientes (ver PUERTAS-PENDIENTES.md).

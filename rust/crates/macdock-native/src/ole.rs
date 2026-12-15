@@ -89,6 +89,7 @@ extern "system" {
     fn SetClipboardData(format: u32, data: isize) -> isize;
     fn GetClipboardData(format: u32) -> isize;
     fn RegisterClipboardFormatW(name: *const u16) -> u32;
+    fn DestroyWindow(hwnd: isize) -> i32;
 }
 
 unsafe fn add_ref_impl(this: *mut c_void) -> u32 {
@@ -576,6 +577,39 @@ fn parse_dropfiles(data: &[u8]) -> Vec<String> {
     out
 }
 
+/// Copia texto como CF_UNICODETEXT (calculadora/copiar ruta de
+/// Spotlight del juez). El HGLOBAL pasa al sistema al entregarlo.
+pub fn clipboard_set_text(text: &str) -> bool {
+    const CF_UNICODETEXT: u32 = 13;
+    let mut wide: Vec<u16> = text.encode_utf16().collect();
+    wide.push(0);
+    let bytes: &[u8] =
+        unsafe { std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2) };
+    let owned: Vec<u8> = bytes.to_vec();
+    unsafe {
+        if OpenClipboard(0) == 0 {
+            return false;
+        }
+        let mut ok = false;
+        if EmptyClipboard() != 0 {
+            let hg = GlobalAlloc(2, owned.len());
+            if hg != 0 {
+                let dst = GlobalLock(hg);
+                if !dst.is_null() {
+                    std::ptr::copy_nonoverlapping(owned.as_ptr(), dst, owned.len());
+                    GlobalUnlock(hg);
+                    ok = SetClipboardData(CF_UNICODETEXT, hg) != 0;
+                    if !ok {
+                        GlobalFree(hg);
+                    }
+                }
+            }
+        }
+        CloseClipboard();
+        ok
+    }
+}
+
 pub fn do_drag_drop_files(files: &[String]) -> bool {
     if files.is_empty() {
         return false;
@@ -604,9 +638,212 @@ pub fn do_drag_drop_files(files: &[String]) -> bool {
     hr == 0
 }
 
+extern "system" {
+    fn AssocQueryStringW(
+        flags: u32,
+        str_id: u32,
+        assoc: *const u16,
+        extra: *const u16,
+        out: *mut u16,
+        out_len: *mut u32,
+    ) -> i32;
+    fn SHCreateStreamOnFileEx(
+        file: *const u16,
+        mode: u32,
+        attr: u32,
+        create: i32,
+        template: *const std::ffi::c_void,
+        out: *mut *mut std::ffi::c_void,
+    ) -> i32;
+    fn CreateWindowExW(
+        ex_style: u32,
+        class_name: *const u16,
+        window_name: *const u16,
+        style: u32,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        parent: isize,
+        menu: isize,
+        instance: isize,
+        param: *const std::ffi::c_void,
+    ) -> isize;
+    fn GetModuleHandleW(name: *const u16) -> isize;
+}
+
+/// Visor COM activo (Quick Look): handler + ventana hija anfitriona.
+/// Al terminar hay que llamar a `unload()` (descarga el visor y
+/// destruye la hija), como el `Unload` del juez en FormClosed.
+pub struct PreviewHost {
+    handler: windows::Win32::UI::Shell::IPreviewHandler,
+    child: isize,
+}
+
+impl PreviewHost {
+    pub fn unload(self) {
+        unsafe {
+            let _ = self.handler.Unload();
+            DestroyWindow(self.child);
+        }
+    }
+}
+
+/// Intenta presentar `path` con su visor COM registrado
+/// (`TryPreviewHandler` de QuickLook.cs): CLSID por extensión vía
+/// AssocQueryString (ASSOCSTR_SHELLEXTENSION para IPreviewHandler),
+/// inicialización con archivo o stream, ventana hija en (x,y,w,h)
+/// del padre. None si no hay visor o falla cualquier paso.
+pub fn try_preview_handler(
+    parent: isize,
+    path: &str,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> Option<PreviewHost> {
+    use windows::core::{Interface, PCWSTR};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    use windows::Win32::UI::Shell::IPreviewHandler;
+    use windows::Win32::UI::Shell::PropertiesSystem::{IInitializeWithFile, IInitializeWithStream};
+    let ext = std::path::Path::new(path)
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    if ext.is_empty() {
+        return None;
+    }
+    let ext_w: Vec<u16> = ext.encode_utf16().chain(std::iter::once(0)).collect();
+    let extra_s = "{8895b1c6-b41f-4c1c-a562-0d564250836f}";
+    let extra_w: Vec<u16> = extra_s.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut buf = vec![0u16; 64];
+    let mut n = buf.len() as u32;
+    let hr = unsafe {
+        AssocQueryStringW(
+            0x4,
+            16,
+            ext_w.as_ptr(),
+            extra_w.as_ptr(),
+            buf.as_mut_ptr(),
+            &mut n,
+        )
+    };
+    if hr != 0 {
+        return None;
+    }
+    let clsid_s = String::from_utf16_lossy(&buf)
+        .trim_matches('\0')
+        .trim()
+        .trim_start_matches('{')
+        .trim_end_matches('}')
+        .to_string();
+    let clsid = parse_clsid(&clsid_s)?;
+    let obj: windows::core::IUnknown =
+        unsafe { CoCreateInstance(&clsid, None, CLSCTX_ALL) }.ok()?;
+    let handler: IPreviewHandler = obj.cast().ok()?;
+    let path_w: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    let init_ok = if let Ok(wf) = obj.cast::<IInitializeWithFile>() {
+        unsafe { wf.Initialize(PCWSTR::from_raw(path_w.as_ptr()), 0) }.is_ok()
+    } else if let Ok(ws) = obj.cast::<IInitializeWithStream>() {
+        let mut raw: *mut std::ffi::c_void = std::ptr::null_mut();
+        let hr = unsafe {
+            SHCreateStreamOnFileEx(path_w.as_ptr(), 0x40, 0, 0, std::ptr::null(), &mut raw)
+        };
+        if hr < 0 || raw.is_null() {
+            false
+        } else {
+            let stream = unsafe { windows::Win32::System::Com::IStream::from_raw(raw) };
+            unsafe { ws.Initialize(&stream, 0) }.is_ok()
+        }
+    } else {
+        false
+    };
+    if !init_ok {
+        return None;
+    }
+    let static_w: Vec<u16> = "STATIC".encode_utf16().chain(std::iter::once(0)).collect();
+    let empty_w: Vec<u16> = vec![0u16];
+    let instance = unsafe { GetModuleHandleW(std::ptr::null()) };
+    let child = unsafe {
+        CreateWindowExW(
+            0,
+            static_w.as_ptr(),
+            empty_w.as_ptr(),
+            0x5000_0000, // WS_CHILD | WS_VISIBLE
+            x,
+            y,
+            w,
+            h,
+            parent,
+            0,
+            instance,
+            std::ptr::null(),
+        )
+    };
+    if child == 0 {
+        return None;
+    }
+    let rect = windows::Win32::Foundation::RECT {
+        left: 0,
+        top: 0,
+        right: w,
+        bottom: h,
+    };
+    if unsafe { handler.SetWindow(HWND(child as *mut _), &rect) }.is_err() {
+        unsafe { DestroyWindow(child) };
+        return None;
+    }
+    if unsafe { handler.DoPreview() }.is_err() {
+        unsafe {
+            let _ = handler.Unload();
+            DestroyWindow(child);
+        }
+        return None;
+    }
+    Some(PreviewHost { handler, child })
+}
+
+/// Parsea un CLSID "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" (sin
+/// llaves) a GUID: data1/data2/data3 son los enteros hex tal cual
+/// (el struct los serializa en little-endian al comparar en memoria).
+fn parse_clsid(s: &str) -> Option<windows::core::GUID> {
+    let parts: Vec<&str> = s.split('-').collect();
+    if parts.len() != 5 {
+        return None;
+    }
+    let data1 = u32::from_str_radix(parts[0], 16).ok()?;
+    let data2 = u16::from_str_radix(parts[1], 16).ok()?;
+    let data3 = u16::from_str_radix(parts[2], 16).ok()?;
+    let tail = format!("{}{}", parts[3], parts[4]);
+    if tail.len() != 16 || !tail.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut data4 = [0u8; 8];
+    for k in 0..8 {
+        data4[k] = u8::from_str_radix(&tail[k * 2..k * 2 + 2], 16).ok()?;
+    }
+    Some(windows::core::GUID {
+        data1,
+        data2,
+        data3,
+        data4,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_clsid_fields() {
+        let g = parse_clsid("8895b1c6-b41f-4c1c-a562-0d564250836f").unwrap();
+        assert_eq!(g.data1, 0x8895b1c6);
+        assert_eq!(g.data2, 0xb41f);
+        assert_eq!(g.data3, 0x4c1c);
+        assert_eq!(g.data4[0], 0xa5);
+        assert!(parse_clsid("basura").is_none());
+    }
 
     #[test]
     fn dropfiles_parse_roundtrip() {

@@ -1143,6 +1143,11 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
         height: height as f32 - 72.0 * scale,
     };
     let mut drew = false;
+    let is_text_ext = [
+        "txt", "md", "json", "js", "ts", "tsx", "jsx", "py", "ps1", "cs", "css", "scss", "html",
+        "htm", "xml", "ini", "log", "csv",
+    ]
+    .contains(&ext.trim_start_matches('.'));
     if ["png", "jpg", "jpeg", "gif", "bmp", "webp", "ico"].contains(&ext.trim_start_matches('.')) {
         if let Ok(bytes) = std::fs::read(path) {
             if let Some(img) = BitmapImage::from_image_bytes(&bytes) {
@@ -1163,7 +1168,42 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
             }
         }
     }
+    if !drew && is_text_ext {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if !text[..text.len().min(4096)].contains('\0') {
+                for (i, line) in text.lines().take(16).enumerate() {
+                    canvas.draw_text(
+                        line,
+                        FontKind::Regular,
+                        14.0 * scale,
+                        RectF {
+                            x: box_r.x,
+                            y: box_r.y + i as f32 * 22.0 * scale,
+                            width: box_r.width,
+                            height: 20.0 * scale,
+                        },
+                        fg,
+                        false,
+                    );
+                }
+                drew = true;
+            }
+        }
+    }
+    let mut preview = None;
     if !drew {
+        preview = macdock_native::ole::try_preview_handler(
+            window.hwnd(),
+            path,
+            box_r.x as i32,
+            box_r.y as i32,
+            box_r.width as i32,
+            box_r.height as i32,
+        );
+        drew = preview.is_some();
+    }
+    if !drew {
+        // LooksLikeText: contenido legible sin NUL inicial.
         if let Ok(text) = std::fs::read_to_string(path) {
             if !text[..text.len().min(4096)].contains('\0') {
                 for (i, line) in text.lines().take(16).enumerate() {
@@ -1209,6 +1249,9 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
         if macdock_native::window::wait_for_message(Some(250)) {
             pump_for(0, &mut || {});
         }
+    }
+    if let Some(host) = preview.take() {
+        host.unload();
     }
     window.destroy();
     0

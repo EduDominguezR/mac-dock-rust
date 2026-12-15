@@ -10,6 +10,7 @@ mod centro_window;
 mod dock_window;
 mod finder_window;
 mod island_window;
+mod launcher_window;
 mod menubar_window;
 
 use macdock_battery::pnp::scan_pnp;
@@ -36,6 +37,7 @@ Uso: MacDock [--datos <carpeta absoluta>] [opción]
   --battery-probe     Lectura de baterías Bluetooth presentes (PnP)
   --finder            Abrir el Finder (mensaje a la ventana; si no hay, Explorer)
   --spotlight         Abrir Spotlight (mensaje a la ventana)
+  --launcher          Abrir el Lanzador (mensaje a la ventana)
   --exit              Cerrar MacDock (mensaje a la ventana)
   --trim              Recortar memoria de la instancia en curso (mensaje)
   --install           Instalar (pendiente: solo en seco, ver docs)
@@ -192,9 +194,13 @@ fn main() {
     if !args.is_empty() && args[0] == "--battery-probe" {
         exit(battery_probe());
     }
-    if !args.is_empty() && (args[0] == "--finder" || args[0] == "--spotlight") {
+    if !args.is_empty()
+        && (args[0] == "--finder" || args[0] == "--spotlight" || args[0] == "--launcher")
+    {
         let name = if args[0] == "--finder" {
             "MacDockOpenFinder"
+        } else if args[0] == "--launcher" {
+            "MacDockOpenLauncher"
         } else {
             "MacDockOpenSpotlight"
         };
@@ -477,31 +483,772 @@ fn draw_spotlight(
     );
 }
 
-/// Spotlight persistente del runtime (Ola 0/F): ventana de entrada con
-/// texto real; Esc o WM_CLOSE la cierra y destruye.
+/// Resultado de Spotlight (Kind del juez: 0 app, 1 archivo,
+/// 2 carpeta, 3 cálculo, 4 ajuste).
+#[derive(Clone, Debug)]
+pub struct SpotResult {
+    pub title: String,
+    pub sub: String,
+    pub path: String,
+    pub kind: i32,
+}
+
+const SPOT_SETTINGS: &[(&str, &str)] = &[
+    ("Configuración", "ms-settings:"),
+    ("Wi-Fi", "ms-settings:network-wifi"),
+    ("Bluetooth", "ms-settings:bluetooth"),
+    ("Pantalla y brillo", "ms-settings:display"),
+    ("Sonido", "ms-settings:sound"),
+    ("Batería y energía", "ms-settings:batterysaver"),
+    ("Notificaciones", "ms-settings:notifications"),
+    (
+        "Fondo de pantalla",
+        "ms-settings:personalization-background",
+    ),
+    ("Aplicaciones instaladas", "ms-settings:appsfeatures"),
+    ("Actualizaciones de Windows", "ms-settings:windowsupdate"),
+    ("Impresoras", "ms-settings:printers"),
+    ("Almacenamiento", "ms-settings:storagesense"),
+    ("Fecha y hora", "ms-settings:dateandtime"),
+    ("Administrador de tareas", "taskmgr.exe"),
+    ("Panel de control", "control.exe"),
+    ("Papelera de reciclaje", "shell:RecycleBinFolder"),
+];
+
+/// Índices de accesos directos (menú Inicio recursivo, Escritorio
+/// y `<datos>/Apps` superficiales): título y ruta de cada .lnk/.url,
+/// sin desinstaladores ni ayudas, dedup por título (`CollectApps`).
+pub fn collect_shortcuts(data_dir: &str) -> Vec<(String, String)> {
+    fn safe_find(dir: &str, deep: bool, depth_p: usize, out: &mut Vec<String>) {
+        let rd = match std::fs::read_dir(dir) {
+            Ok(r) => r,
+            Err(_) => return,
+        };
+        let mut subdirs: Vec<String> = Vec::new();
+        for e in rd.flatten() {
+            let path = e.path().to_string_lossy().into_owned();
+            let is_lnk =
+                path.to_lowercase().ends_with(".lnk") || path.to_lowercase().ends_with(".url");
+            if e.file_type().map(|f| f.is_dir()).unwrap_or(false) {
+                subdirs.push(path);
+            } else if is_lnk {
+                out.push(path);
+            }
+        }
+        if !deep || depth_p > 6 {
+            return;
+        }
+        for d in subdirs {
+            // Saltar enlaces antiguos (reparse points) como el juez.
+            let is_link = std::fs::symlink_metadata(&d)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false);
+            if !is_link {
+                safe_find(&d, deep, depth_p + 1, out);
+            }
+        }
+    }
+    let mut dirs: Vec<(String, bool)> = Vec::new();
+    if let Ok(pd) = std::env::var("ProgramData") {
+        dirs.push((format!(r"{pd}\Microsoft\Windows\Start Menu\Programs"), true));
+    }
+    if let Ok(ad) = std::env::var("APPDATA") {
+        dirs.push((format!(r"{ad}\Microsoft\Windows\Start Menu\Programs"), true));
+    }
+    if let Ok(up) = std::env::var("USERPROFILE") {
+        dirs.push((format!(r"{up}\Desktop"), false));
+    }
+    dirs.push((format!(r"{data_dir}\Apps"), false));
+    let mut files: Vec<String> = Vec::new();
+    for (d, deep) in &dirs {
+        if std::path::Path::new(d).is_dir() {
+            safe_find(d, *deep, 0, &mut files);
+        }
+    }
+    let mut seen: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    for f in files {
+        let name = std::path::Path::new(&f)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let low = name.to_lowercase();
+        if low.contains("uninstall")
+            || low.contains("desinstal")
+            || low.contains("readme")
+            || low.contains("léame")
+            || low.contains("help")
+            || low.contains("ayuda")
+        {
+            continue;
+        }
+        if seen.iter().any(|x| x.eq_ignore_ascii_case(&name)) {
+            continue;
+        }
+        seen.push(name.clone());
+        out.push((name, f));
+    }
+    out
+}
+
+/// Normalización del juez (`Norm`): sin acentos ni separadores,
+/// minúsculas, espacios colapsados.
+fn spot_norm(text: &str) -> String {
+    let mut sb = String::with_capacity(text.len());
+    let mut space = false;
+    for c in text.chars() {
+        let mapped: &str = match c {
+            'á' | 'à' | 'ä' | 'â' | 'ã' | 'å' => "a",
+            'Á' | 'À' | 'Ä' | 'Â' | 'Ã' | 'Å' => "a",
+            'é' | 'è' | 'ë' | 'ê' => "e",
+            'É' | 'È' | 'Ë' | 'Ê' => "e",
+            'í' | 'ì' | 'ï' | 'î' => "i",
+            'Í' | 'Ì' | 'Ï' | 'Î' => "i",
+            'ó' | 'ò' | 'ö' | 'ô' | 'õ' => "o",
+            'Ó' | 'Ò' | 'Ö' | 'Ô' | 'Õ' => "o",
+            'ú' | 'ù' | 'ü' | 'û' => "u",
+            'Ú' | 'Ù' | 'Ü' | 'Û' => "u",
+            'ñ' => "n",
+            'Ñ' => "n",
+            'ç' => "c",
+            'Ç' => "c",
+            'ß' => "ss",
+            '_' | '-' | '.' | '·' | '/' | '\\' => " ",
+            _ => "",
+        };
+        if mapped == " " {
+            if !space && !sb.is_empty() {
+                sb.push(' ');
+            }
+            space = true;
+            continue;
+        }
+        if mapped.is_empty() {
+            if c == ' ' {
+                if !space && !sb.is_empty() {
+                    sb.push(' ');
+                }
+                space = true;
+            } else {
+                for l in c.to_lowercase() {
+                    sb.push(l);
+                }
+                space = false;
+            }
+        } else {
+            sb.push_str(mapped);
+            space = false;
+        }
+    }
+    sb.trim_end().to_string()
+}
+
+fn spot_term_score(title: &str, term: &str) -> i32 {
+    if title == term {
+        return 100;
+    }
+    if title.starts_with(term) {
+        return 85;
+    }
+    let words: Vec<&str> = title.split(' ').collect();
+    for w in &words {
+        if *w == term {
+            return 75;
+        }
+    }
+    for w in &words {
+        if w.starts_with(term) {
+            return 60;
+        }
+    }
+    if title.contains(term) {
+        return 45;
+    }
+    if term.chars().count() >= 2 {
+        // Iniciales de palabras al principio / en orden (juez).
+        let tchars: Vec<char> = term.chars().collect();
+        let mut i = 0usize;
+        let mut word_start = true;
+        let mut all = true;
+        for c in title.chars() {
+            if c == ' ' {
+                word_start = true;
+                continue;
+            }
+            if !word_start {
+                continue;
+            }
+            if i >= tchars.len() {
+                break;
+            }
+            if c != tchars[i] {
+                all = false;
+                break;
+            }
+            i += 1;
+        }
+        if all && i == tchars.len() {
+            return 40;
+        }
+        let mut j = 0usize;
+        for c in title.chars() {
+            if c == ' ' {
+                continue;
+            }
+            if j < tchars.len() && c == tchars[j] {
+                j += 1;
+            }
+        }
+        if j == tchars.len() {
+            return 25;
+        }
+    }
+    0
+}
+
+fn spot_score(title: &str, q_norm: &str) -> i32 {
+    if q_norm.is_empty() {
+        return 0;
+    }
+    let t = spot_norm(title);
+    if t.is_empty() {
+        return 0;
+    }
+    let terms: Vec<&str> = q_norm.split(' ').filter(|s| !s.is_empty()).collect();
+    if terms.is_empty() {
+        return 0;
+    }
+    let mut total = 0;
+    for term in &terms {
+        let part = spot_term_score(&t, term);
+        if part == 0 {
+            return 0;
+        }
+        total += part;
+    }
+    let mut score = total / terms.len() as i32;
+    if t == q_norm {
+        score += 40;
+    } else if t.starts_with(q_norm) {
+        score += 15;
+    }
+    score
+}
+
+fn spot_rank(items: &[SpotResult], q: &str) -> Vec<SpotResult> {
+    let k = spot_norm(q);
+    let mut scored: Vec<(i32, usize, SpotResult)> = items
+        .iter()
+        .enumerate()
+        .map(|(i, r)| (spot_score(&r.title, &k), i, r.clone()))
+        .filter(|(s, _, _)| *s > 0)
+        .collect();
+    scored.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.2.title.len().cmp(&b.2.title.len()))
+            .then_with(|| a.1.cmp(&b.1))
+    });
+    scored.into_iter().map(|(_, _, r)| r).collect()
+}
+
+fn spot_local_path(path: &str, kind: i32) -> bool {
+    let b = path.as_bytes();
+    if b.len() < 3 || b[1] != b':' || b[2] != b'\\' {
+        return false;
+    }
+    let ty = unsafe {
+        extern "system" {
+            fn GetDriveTypeW(root: *const u16) -> u32;
+        }
+        let w: Vec<u16> = path[..3].encode_utf16().collect();
+        GetDriveTypeW(w.as_ptr())
+    };
+    if !matches!(ty, 2..=5) {
+        return false;
+    }
+    if kind == 2 {
+        std::path::Path::new(path).is_dir()
+    } else {
+        std::path::Path::new(path).is_file()
+    }
+}
+
+fn spot_read_history(data_dir: &str) -> Vec<SpotResult> {
+    let file = PathBuf::from(data_dir).join("recientes.txt");
+    let Ok(text) = std::fs::read_to_string(&file) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let Some(tab) = line.find('\t') else { continue };
+        let Ok(kind) = line[..tab].parse::<i32>() else {
+            continue;
+        };
+        if !(0..=2).contains(&kind) {
+            continue;
+        }
+        let path = &line[tab + 1..];
+        if path.is_empty() || seen.iter().any(|x| x.eq_ignore_ascii_case(path)) {
+            continue;
+        }
+        seen.push(path.to_string());
+        if !spot_local_path(path, kind) {
+            continue;
+        }
+        let title = std::path::Path::new(path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        out.push(SpotResult {
+            title,
+            sub: "Reciente".into(),
+            path: path.to_string(),
+            kind,
+        });
+        if out.len() >= 50 {
+            break;
+        }
+    }
+    out
+}
+
+fn spot_remember_history(data_dir: &str, kind: i32, path: &str) {
+    if !(0..=2).contains(&kind) || path.is_empty() || !spot_local_path(path, kind) {
+        return;
+    }
+    let file = PathBuf::from(data_dir).join("recientes.txt");
+    let mut lines: Vec<String> = vec![format!("{kind}\t{path}")];
+    if let Ok(text) = std::fs::read_to_string(&file) {
+        for line in text.lines() {
+            let Some(tab) = line.find('\t') else { continue };
+            let Ok(old) = line[..tab].parse::<i32>() else {
+                continue;
+            };
+            if !(0..=2).contains(&old) {
+                continue;
+            }
+            let p = &line[tab + 1..];
+            if p.eq_ignore_ascii_case(path) || !spot_local_path(p, old) {
+                continue;
+            }
+            lines.push(line.to_string());
+            if lines.len() >= 50 {
+                break;
+            }
+        }
+    }
+    let _ = std::fs::create_dir_all(data_dir);
+    let tmp = file.with_extension("txt.tmp");
+    if std::fs::write(&tmp, lines.join("\n")).is_ok() {
+        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::rename(&tmp, &file);
+    }
+}
+
+/// Búsqueda de archivos en el HOME (sustituye al índice OLE DB del
+/// juez: nombres que contienen la consulta, recientes primero,
+/// sin AppData/node_modules/.git). Corre en un hilo corto.
+fn spot_search_files(q: &str) -> Vec<SpotResult> {
+    let home = std::env::var("USERPROFILE").unwrap_or_default();
+    if home.is_empty() {
+        return Vec::new();
+    }
+    let ql = q.to_lowercase();
+    let mut hits: Vec<(i64, String, bool)> = Vec::new();
+    let mut stack = vec![home.clone()];
+    let mut visited = 0usize;
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            visited += 1;
+            if visited > 40_000 {
+                break;
+            }
+            let name = e.file_name().to_string_lossy().into_owned();
+            let is_dir = e.file_type().map(|f| f.is_dir()).unwrap_or(false);
+            let is_link = e.file_type().map(|f| f.is_symlink()).unwrap_or(false);
+            if is_dir && !is_link {
+                let low = name.to_lowercase();
+                if low != "appdata" && low != "node_modules" && low != ".git" {
+                    stack.push(e.path().to_string_lossy().into_owned());
+                }
+            }
+            if name.to_lowercase().contains(&ql) {
+                let modified = e
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_millis() as i64);
+                hits.push((modified, e.path().to_string_lossy().into_owned(), is_dir));
+            }
+        }
+        if visited > 40_000 {
+            break;
+        }
+    }
+    hits.sort_by_key(|a| std::cmp::Reverse(a.0));
+    hits.truncate(12);
+    hits.into_iter()
+        .map(|(_, path, is_dir)| {
+            let folder = std::path::Path::new(&path)
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let folder =
+                if folder.len() >= home.len() && folder[..home.len()].eq_ignore_ascii_case(&home) {
+                    format!("~{}", &folder[home.len()..])
+                } else {
+                    folder
+                };
+            SpotResult {
+                title: std::path::Path::new(&path)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                sub: format!("{}{folder}", if is_dir { "Carpeta · " } else { "" }),
+                path,
+                kind: if is_dir { 2 } else { 1 },
+            }
+        })
+        .collect()
+}
+
+struct SpotState {
+    query: String,
+    results: Vec<SpotResult>,
+    quick: Vec<SpotResult>,
+    sel: usize,
+    top: usize,
+    closed: bool,
+    dirty: bool,
+    light: bool,
+    apps: Vec<SpotResult>,
+    recent: Vec<SpotResult>,
+    icons: std::collections::HashMap<String, macdock_native::gdiplus::BitmapImage>,
+    file_rx: Option<std::sync::mpsc::Receiver<(u64, Vec<SpotResult>)>>,
+    seq: u64,
+    pending_run: Option<(SpotResult, bool)>,
+    pending_quicklook: Option<String>,
+}
+
+impl SpotState {
+    fn recompute(&mut self) {
+        self.seq += 1;
+        self.sel = 0;
+        self.top = 0;
+        let q = self.query.trim().to_string();
+        if q.is_empty() {
+            self.results = self.recent.clone();
+            self.quick.clear();
+            self.file_rx = None;
+        } else {
+            let mut quick: Vec<SpotResult> = Vec::new();
+            if let Some(calc) = macdock_core::calc::try_eval(&q) {
+                quick.push(SpotResult {
+                    title: format!("= {calc}"),
+                    sub: "Calculadora · Enter para copiar".into(),
+                    path: calc,
+                    kind: 3,
+                });
+            }
+            quick.extend(spot_rank(&self.apps, &q).into_iter().take(5));
+            let settings: Vec<SpotResult> = SPOT_SETTINGS
+                .iter()
+                .map(|(t, p)| SpotResult {
+                    title: t.to_string(),
+                    sub: "Ajuste de Windows".into(),
+                    path: p.to_string(),
+                    kind: 4,
+                })
+                .collect();
+            quick.extend(spot_rank(&settings, &q));
+            self.results = quick.clone();
+            self.quick = quick;
+            if q.chars().count() >= 2 {
+                let (tx, rx) = std::sync::mpsc::channel();
+                self.file_rx = Some(rx);
+                let seq = self.seq;
+                let qq = q.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send((seq, spot_search_files(&qq)));
+                });
+            } else {
+                self.file_rx = None;
+            }
+        }
+        self.load_icons();
+        self.dirty = true;
+    }
+    fn load_icons(&mut self) {
+        let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        for r in self.results.iter().take(12).cloned().collect::<Vec<_>>() {
+            if r.kind == 3 || self.icons.contains_key(&r.path) {
+                continue;
+            }
+            let icon_path = if r.kind == 4 {
+                if r.path.to_lowercase().starts_with("ms-settings") {
+                    format!(r"{sysroot}\System32\control.exe")
+                } else {
+                    r.path.clone()
+                }
+            } else {
+                r.path.clone()
+            };
+            let flags = if r.kind == 1 { 0 } else { 4 };
+            if let Some((iw, ih, px)) = macdock_native::shell_com::shell_icon(&icon_path, 48, flags)
+            {
+                if let Some(img) =
+                    macdock_native::gdiplus::BitmapImage::from_argb_pixels(iw, ih, &px)
+                {
+                    self.icons.insert(r.path.clone(), img);
+                }
+            }
+        }
+    }
+    fn move_sel(&mut self, d: i32) {
+        if self.results.is_empty() {
+            return;
+        }
+        let cur = self.sel as i32;
+        self.sel = (cur + d).clamp(0, self.results.len() as i32 - 1) as usize;
+        if self.sel < self.top {
+            self.top = self.sel;
+        }
+        if self.sel >= self.top + 8 {
+            self.top = self.sel - 7;
+        }
+        self.dirty = true;
+    }
+}
+
+fn draw_spotlight_full(
+    canvas: &macdock_render::canvas::Canvas,
+    st: &SpotState,
+    width: i32,
+    height: i32,
+    s: f32,
+) {
+    use macdock_native::gdiplus::RectF;
+    let (bg, fg, sub, border) = if st.light {
+        (0xFFF6F6F8, 0xFF1C1C1E, 0xFF5D5D67, 0xFFD8D8DE)
+    } else {
+        (0xFF28282C, 0xFFECECF0, 0xFF9696A0, 0xFF3A3A40)
+    };
+    let accent = 0xFF0A84FF;
+    let box_h = 58.0 * s;
+    let row_h = 44.0 * s;
+    let rows_y = box_h + 5.0 * s;
+    let rows = 8.min(st.results.len());
+    let total_h = if st.results.is_empty() {
+        box_h
+    } else {
+        rows_y + rows as f32 * row_h + 5.0 * s
+    };
+    canvas.clear(0, width, height);
+    canvas.fill_rounded_rect(
+        bg,
+        RectF {
+            x: 0.0,
+            y: 0.0,
+            width: width as f32,
+            height: total_h,
+        },
+        12.0 * s,
+    );
+    // Lupa.
+    let cx = 26.0 * s;
+    let cy = box_h / 2.0 - 2.0 * s;
+    let r = 8.0 * s;
+    canvas.stroke_ellipse(
+        sub,
+        2.2 * s,
+        (cx - r) as i32,
+        (cy - r) as i32,
+        (r * 2.0) as i32,
+        (r * 2.0) as i32,
+    );
+    canvas.draw_line(
+        sub,
+        2.2 * s,
+        (cx + r * 0.7) as i32,
+        (cy + r * 0.7) as i32,
+        (cx + r * 1.6) as i32,
+        (cy + r * 1.6) as i32,
+    );
+    if st.query.is_empty() {
+        canvas.draw_text(
+            "Búsqueda Spotlight",
+            macdock_render::canvas::FontKind::Regular,
+            19.0 * s,
+            RectF {
+                x: 52.0 * s - 2.0,
+                y: (box_h - 28.0 * s) / 2.0,
+                width: width as f32 - 70.0 * s,
+                height: 28.0 * s,
+            },
+            sub,
+            false,
+        );
+    } else {
+        canvas.draw_text_named_styled(
+            &st.query,
+            "Inter",
+            19.0 * s,
+            0,
+            RectF {
+                x: 52.0 * s,
+                y: (box_h - 28.0 * s) / 2.0,
+                width: width as f32 - 70.0 * s,
+                height: 28.0 * s,
+            },
+            fg,
+            false,
+            true,
+        );
+    }
+    if st.results.is_empty() {
+        return;
+    }
+    canvas.fill_rect(border, 0, (box_h - 1.0) as i32, width, 1);
+    let end = (st.top + rows).min(st.results.len());
+    for i in st.top..end {
+        let r = &st.results[i];
+        let y = rows_y + (i - st.top) as f32 * row_h;
+        let on = i == st.sel;
+        if on {
+            canvas.fill_rounded_rect(
+                accent,
+                RectF {
+                    x: 6.0 * s,
+                    y: y + 2.0 * s,
+                    width: width as f32 - 12.0 * s,
+                    height: row_h - 4.0 * s,
+                },
+                8.0 * s,
+            );
+        }
+        let ix = 16.0 * s;
+        let isz = 28.0 * s;
+        let tx = ix + isz + 12.0 * s;
+        if r.kind == 3 {
+            canvas.draw_text_named_styled(
+                "=",
+                "Inter SemiBold",
+                18.0 * s,
+                0,
+                RectF {
+                    x: ix + 6.0 * s,
+                    y: y + 6.0 * s,
+                    width: 20.0 * s,
+                    height: 24.0 * s,
+                },
+                if on { 0xFF000000 } else { fg },
+                false,
+                false,
+            );
+        } else if let Some(img) = st.icons.get(&r.path) {
+            canvas.graphics().draw_image_full(
+                img,
+                (
+                    ix as i32,
+                    (y + (row_h - isz) / 2.0 - s) as i32,
+                    isz as i32,
+                    isz as i32,
+                ),
+            );
+        }
+        let row_fg = if on { 0xFF000000 } else { fg };
+        let row_sub = if on { 0xFF000000 } else { sub };
+        canvas.draw_text_named_default(
+            &r.title,
+            "Inter",
+            14.0 * s,
+            RectF {
+                x: tx,
+                y: y + 4.0 * s,
+                width: width as f32 - tx - 16.0 * s,
+                height: 20.0 * s,
+            },
+            row_fg,
+            false,
+            false,
+            true,
+        );
+        canvas.draw_text_named_default(
+            &r.sub,
+            "Inter",
+            11.5 * s,
+            RectF {
+                x: tx,
+                y: y + 22.0 * s,
+                width: width as f32 - tx - 16.0 * s,
+                height: 18.0 * s,
+            },
+            row_sub,
+            false,
+            false,
+            true,
+        );
+    }
+}
+
+/// Spotlight del runtime (Ola F): calc + apps + ajustes al
+/// instante, archivos en hilo corto (índice del HOME), recientes
+/// persistidos. Esc limpia o cierra; perder el foco cierra (juez).
 pub fn run_spotlight_window(data_dir: &str) -> i32 {
     use macdock_native::window::{pump_for, wait_for_message, LayeredWindow, WM_CLOSE};
     use std::cell::RefCell;
     use std::rc::Rc;
     const WM_KEYDOWN: u32 = 0x0100;
     const WM_CHAR: u32 = 0x0102;
+    const WM_MOUSEMOVE: u32 = 0x0200;
+    const WM_LBUTTONDOWN: u32 = 0x0201;
+    const WM_MOUSEWHEEL: u32 = 0x020A;
+    const WM_KILLFOCUS: u32 = 0x0008;
+    extern "system" {
+        fn GetKeyState(vk: i32) -> i16;
+    }
+    fn key_down(vk: i32) -> bool {
+        unsafe { GetKeyState(vk) as u16 & 0x8000 != 0 }
+    }
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let _ = std::fs::create_dir_all(data_dir);
     let (wl, wt, ww, wh, scale) = primary_work();
-    let width = (640.0 * scale) as i32;
-    let height = (120.0 * scale) as i32;
+    let width = (680.0 * scale).min(ww as f32) as i32;
+    let height = (425.0 * scale) as i32;
     let x = wl + (ww - width) / 2;
     let y = wt + (wh * 22) / 100;
-    struct SpotState {
-        query: String,
-        closed: bool,
-        dirty: bool,
-    }
+    let apps: Vec<SpotResult> = collect_shortcuts(data_dir)
+        .into_iter()
+        .map(|(t, p)| SpotResult {
+            title: t,
+            sub: "Aplicación".into(),
+            path: p,
+            kind: 0,
+        })
+        .collect();
     let state = Rc::new(RefCell::new(SpotState {
         query: String::new(),
+        results: Vec::new(),
+        quick: Vec::new(),
+        sel: 0,
+        top: 0,
         closed: false,
         dirty: true,
+        light: macdock_native::registry::system_uses_light_theme(),
+        apps,
+        recent: spot_read_history(data_dir),
+        icons: std::collections::HashMap::new(),
+        file_rx: None,
+        seq: 0,
+        pending_run: None,
+        pending_quicklook: None,
     }));
+    state.borrow_mut().recompute();
     let handler_state = state.clone();
     let Some(mut window) = LayeredWindow::create(
         "MacDockSpotlight",
@@ -510,20 +1257,88 @@ pub fn run_spotlight_window(data_dir: &str) -> i32 {
         y,
         width,
         height,
-        Box::new(move |_hwnd, msg, w, _l| {
+        Box::new(move |hwnd, msg, w, l| {
             let mut st = handler_state.borrow_mut();
             match msg {
                 WM_CLOSE => {
                     st.closed = true;
                     Some(0)
                 }
+                WM_KILLFOCUS => {
+                    st.closed = true;
+                    Some(0)
+                }
+                WM_LBUTTONDOWN => {
+                    macdock_native::window::activate_window(hwnd);
+                    let px = (l & 0xFFFF) as i16 as i32 as f32;
+                    let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
+                    let rows_y = 63.0 * scale;
+                    if px >= 6.0 * scale && px < width as f32 - 6.0 * scale && py >= rows_y {
+                        let slot = ((py - rows_y) / (44.0 * scale)) as usize;
+                        let idx = st.top + slot;
+                        if slot < 8 && idx < st.results.len() {
+                            let r = st.results[idx].clone();
+                            st.pending_run = Some((r, false));
+                        }
+                    }
+                    Some(0)
+                }
+                WM_MOUSEMOVE => {
+                    let px = (l & 0xFFFF) as i16 as i32 as f32;
+                    let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
+                    let rows_y = 63.0 * scale;
+                    if px >= 6.0 * scale && px < width as f32 - 6.0 * scale && py >= rows_y {
+                        let slot = ((py - rows_y) / (44.0 * scale)) as usize;
+                        let idx = st.top + slot;
+                        if slot < 8 && idx < st.results.len() && idx != st.sel {
+                            st.sel = idx;
+                            st.dirty = true;
+                        }
+                    }
+                    Some(0)
+                }
+                WM_MOUSEWHEEL => {
+                    let d = ((w >> 16) & 0xFFFF) as i16 as i32;
+                    st.move_sel(if d > 0 { -1 } else { 1 });
+                    Some(0)
+                }
                 WM_KEYDOWN => {
                     st.dirty = true;
                     match w {
-                        0x1B => st.closed = true, // VK_ESCAPE
+                        0x1B => {
+                            if !st.query.is_empty() {
+                                st.query.clear();
+                                st.recompute();
+                            } else {
+                                st.closed = true;
+                            }
+                        }
                         0x08 => {
                             st.query.pop();
-                        } // VK_BACK
+                            st.recompute();
+                        }
+                        0x26 => st.move_sel(-1), // VK_UP
+                        0x28 => st.move_sel(1),  // VK_DOWN
+                        0x20 if key_down(0x10) => {
+                            // Shift+Espacio: Quick Look (Kind 1/2).
+                            if let Some(r) = st.results.get(st.sel).cloned() {
+                                if r.kind == 1 || r.kind == 2 {
+                                    st.pending_quicklook = Some(r.path.clone());
+                                    st.closed = true;
+                                }
+                            }
+                        }
+                        0x43 if key_down(0x11) => {
+                            if let Some(r) = st.results.get(st.sel).cloned() {
+                                macdock_native::ole::clipboard_set_text(&r.path);
+                            }
+                        }
+                        0x0D => {
+                            if let Some(r) = st.results.get(st.sel).cloned() {
+                                let reveal = key_down(0x11);
+                                st.pending_run = Some((r, reveal));
+                            }
+                        }
                         _ => {}
                     }
                     Some(0)
@@ -533,6 +1348,7 @@ pub fn run_spotlight_window(data_dir: &str) -> i32 {
                     let c = char::from_u32(w as u32).unwrap_or('\0');
                     if !c.is_control() {
                         st.query.push(c);
+                        st.recompute();
                     }
                     Some(0)
                 }
@@ -551,29 +1367,97 @@ pub fn run_spotlight_window(data_dir: &str) -> i32 {
         return 1;
     };
     window.show_no_activate();
-    draw_spotlight(&canvas, width, height, scale, "");
+    window.activate();
+    draw_spotlight_full(&canvas, &state.borrow(), width, height, scale);
     state.borrow_mut().dirty = false;
     window.present(x, y, 255);
+    let mut quicklook_path: Option<String> = None;
     loop {
+        // Resultados de archivos del hilo corto (si siguen vigentes).
+        let arrived = {
+            let mut st = state.borrow_mut();
+            match &st.file_rx {
+                Some(rx) => match rx.try_recv() {
+                    Ok((seq, files)) => {
+                        st.file_rx = None;
+                        if seq == st.seq {
+                            let quick = st.quick.clone();
+                            st.results = quick;
+                            st.results.extend(files);
+                            if st.sel >= st.results.len() {
+                                st.sel = st.results.len().saturating_sub(1);
+                            }
+                            st.load_icons();
+                            st.dirty = true;
+                        }
+                        true
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        st.file_rx = None;
+                        true
+                    }
+                    Err(_) => false,
+                },
+                None => false,
+            }
+        };
+        let _ = arrived;
+        // Apertura pedida por teclado/ratón: fuera del handler.
+        let run = state.borrow_mut().pending_run.take();
+        if let Some((r, reveal)) = run {
+            spot_remember_history(data_dir, r.kind, &r.path);
+            match r.kind {
+                3 => {
+                    macdock_native::ole::clipboard_set_text(&r.path);
+                }
+                4 if r.path.to_lowercase().starts_with("shell:") => {
+                    macdock_native::shell_execute_open_args(
+                        std::path::Path::new("explorer.exe"),
+                        &r.path,
+                    );
+                }
+                4 => {
+                    macdock_native::shell_execute_open(std::path::Path::new(&r.path));
+                }
+                0 => {
+                    macdock_native::shell_execute_open(std::path::Path::new(&r.path));
+                }
+                _ => {
+                    if reveal {
+                        macdock_native::fileops::show_in_explorer(&r.path);
+                    } else {
+                        macdock_native::shell_execute_open(std::path::Path::new(&r.path));
+                    }
+                }
+            }
+            break;
+        }
+        if state.borrow().pending_quicklook.is_some() {
+            quicklook_path = state.borrow_mut().pending_quicklook.take();
+            break;
+        }
         {
             let st = state.borrow();
             if st.closed {
                 break;
             }
             if st.dirty {
-                let q = st.query.clone();
                 drop(st);
-                draw_spotlight(&canvas, width, height, scale, &q);
+                draw_spotlight_full(&canvas, &state.borrow(), width, height, scale);
                 window.present(x, y, 255);
                 state.borrow_mut().dirty = false;
                 continue;
             }
         }
-        if wait_for_message(Some(250)) {
+        if wait_for_message(Some(120)) {
             pump_for(0, &mut || {});
         }
     }
     window.destroy();
+    if let Some(p) = quicklook_path {
+        let light = state.borrow().light;
+        finder_window::run_quicklook(&p, light);
+    }
     0
 }
 

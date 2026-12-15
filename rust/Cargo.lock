@@ -11,6 +11,7 @@ dependencies = [
  "macdock-dock",
  "macdock-finder",
  "macdock-island",
+ "macdock-launcher",
  "macdock-media",
  "macdock-native",
  "macdock-render",

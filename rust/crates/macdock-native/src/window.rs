@@ -91,6 +91,9 @@ extern "system" {
     fn SetActiveWindow(hwnd: Hwnd) -> Hwnd;
     fn SetFocus(hwnd: Hwnd) -> Hwnd;
     fn AllowSetForegroundWindow(process_id: u32) -> i32;
+    fn GetForegroundWindow() -> Hwnd;
+    fn GetWindowThreadProcessId(hwnd: Hwnd, process_id: *mut u32) -> u32;
+    fn AttachThreadInput(thread_id: u32, attach_to: u32, attach: i32) -> i32;
     fn DragAcceptFiles(hwnd: Hwnd, accept: i32) -> i32;
     fn ChangeWindowMessageFilterEx(
         hwnd: Hwnd,
@@ -132,9 +135,26 @@ pub fn activate_window(hwnd: Hwnd) {
         ShowWindow(hwnd, SW_SHOW);
         // ASFW_ANY (0xFFFF_FFFF): gesto del usuario en este proceso.
         AllowSetForegroundWindow(u32::MAX);
+        // El proceso puede estar en segundo plano (abrir Spotlight
+        // por mensaje): unir temporalmente nuestra cola de entrada
+        // a la del hilo en primer plano para poder activar/focalizar
+        // (truco clásico; sin él SetForegroundWindow falla en silencio).
+        let fg = GetForegroundWindow();
+        let fg_thread = if fg != 0 {
+            GetWindowThreadProcessId(fg, std::ptr::null_mut())
+        } else {
+            0
+        };
+        let my_thread = GetCurrentThreadId();
+        let attached = fg_thread != 0
+            && fg_thread != my_thread
+            && AttachThreadInput(my_thread, fg_thread, 1) != 0;
         SetForegroundWindow(hwnd);
         SetActiveWindow(hwnd);
         SetFocus(hwnd);
+        if attached {
+            AttachThreadInput(my_thread, fg_thread, 0);
+        }
     }
 }
 

@@ -81,6 +81,7 @@ struct BarUi {
     click: Option<i32>,
     rects: HashMap<i32, (f32, f32, f32, f32)>,
     open_centro: bool,
+    open_launcher: bool,
 }
 
 impl BarUi {
@@ -141,6 +142,7 @@ impl MenuBarWin {
             click: None,
             rects: HashMap::new(),
             open_centro: false,
+            open_launcher: false,
         }));
         let ui_handler = ui.clone();
         let window = LayeredWindow::create(
@@ -825,7 +827,10 @@ impl MenuBarWin {
             PART_WIFI | PART_VOLUME | PART_BATTERY | PART_CC => {
                 self.ui.borrow_mut().open_centro = true;
             }
-            // Launcher (Ola F), App/Tray (bandeja del sistema): pendientes.
+            PART_LAUNCHER => {
+                self.ui.borrow_mut().open_launcher = true;
+            }
+            // App/Tray (bandeja del sistema): pendiente.
             _ => {}
         }
     }
@@ -835,6 +840,14 @@ impl MenuBarWin {
         let mut u = self.ui.borrow_mut();
         let v = u.open_centro;
         u.open_centro = false;
+        v
+    }
+
+    /// ¿Se pidió el Lanzador (clic en el icono de cuadrícula)?
+    pub fn take_open_launcher(&mut self) -> bool {
+        let mut u = self.ui.borrow_mut();
+        let v = u.open_launcher;
+        u.open_launcher = false;
         v
     }
 

@@ -166,8 +166,31 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
 - Tests: 135. Exe 1.138.176 B (A7F20332…2BCF); zip
   86D590B5…5E0E1. BASE no re-medido (el Finder no reside).
 
+## T7 / Ola F — Spotlight, Launcher y Quick Look (este commit)
+
+- `activate_window` con `AttachThreadInput`: las ventanas
+  abiertas por mensaje reciben el foco (sin esto el teclado
+  caía en la aplicación del usuario; visto y corregido).
+- Spotlight completo mínimo: calc con copia al portapapeles,
+  apps ranqueadas (scorer del juez), ajustes, archivos en hilo
+  desde el HOME (sustituye al índice OLE DB), recientes en
+  `recientes.txt`, pérdida de foco cierra. En vivo: «10/4» →
+  «= 2.5»; «nota» → apps/ajustes.
+- Launcher mínimo buscable (cuadrícula de accesos con iconos),
+  cableado en Dock/MenuBar/`--launcher`. Verificado en vivo
+  (filtro «not» → 3 resultados).
+- Quick Look con visores COM reales (`IPreviewHandler` en
+  `ole::try_preview_handler`): un PDF de prueba renderiza su
+  contenido («Hola PDF de prueba») con la barra del visor;
+  texto e imagen también verificados. Orden del juez:
+  texto→imagen→visor→texto legible→icono.
+- Tests: 136 (nuevo `parse_clsid`). Exe 1.203.712 B
+  (4378DF6A…CCEA8); zip 575CEC61…DB4A. Smoke build-rust OK.
+  PARCIAL: Launcher sin categorías/anclados/UWP; fila de
+  archivos de Spotlight sin verificar tras scroll.
+
 ## Siguiente paso
 
-T7 / Ola F (Spotlight, Quick Look completo con visores COM y
-Launcher) y, en paralelo cuando la sesión lo permita, reintentar
-los numéricos pendientes de PUERTAS-PENDIENTES.md.
+T8 / Ola G (Ajustes: todas las categorías con controles reales) y,
+en paralelo cuando la sesión lo permita, los numéricos de
+PUERTAS-PENDIENTES.md.

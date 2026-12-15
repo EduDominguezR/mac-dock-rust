@@ -26,4 +26,7 @@ powershell -ExecutionPolicy Bypass -File tools\visual-diff.ps1
 | Centro clásico (T3/Ola D, actualizada tras T5) | Clic real en CC con sesión activa; captura física 432×560 (1480,30) contra el portable, mismo config/tema | **Corrida válida tras T5: 3,082 %** (interior 2,296 %; sin medios 1,705 %; banda de medios 5,665 %). Rellenos idénticos; residuo: AA del texto y contenido vivo de la pista (distinto entre capturas). Repetir sin medios en reproducción para el ≤1 %. |
 | Centro Cápsulas (T3/Ola D) | Igual que el clásico con `CentroEstilo=1` | **Corrida válida: 70,7 %**. El original compone cristal sobre el fondo real (colores por píxel); el Static neutro no lo iguala. Pendiente de la Ola K (Live) + GSMTC (T5). |
 | Finder (T6/Ola E) | Captura física contra el formulario WinForms del portable con la misma carpeta/tema | Sin corrida numérica: el cromo difiere (ventana en capa propia frente a Form). Evidencia funcional en vivo sí hay (barra lateral, F2, Quick Look); la puerta numérica queda para la integración final. |
-| Spotlight / Quick Look / Launcher / Ajustes | Puertas propias de T7 en adelante | Ventanas de arnés sin comparador todavía. |
+| Spotlight (T7/Ola F) | Captura física contra el portable con la misma consulta/tema | Verificada funcionalmente en vivo (calc, apps, ajustes); sin puerta numérica todavía. |
+| Launcher (T7/Ola F) | Captura física contra el portable | Verificado funcionalmente en vivo (cuadrícula y filtro); sin puerta numérica. |
+| Quick Look (T7/Ola F) | Captura física contra el portable | Verificado funcionalmente en vivo (texto, imagen, PDF por visor COM); sin puerta numérica. |
+| Ajustes | Puerta propia de T8 | Ventana de arnés sin comparador todavía. |

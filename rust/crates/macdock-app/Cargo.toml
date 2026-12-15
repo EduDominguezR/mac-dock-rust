@@ -18,3 +18,4 @@ macdock-render = { path = "../macdock-render" }
 macdock-island = { path = "../macdock-island" }
 macdock-dock = { path = "../macdock-dock" }
 macdock-finder = { path = "../macdock-finder" }
+macdock-launcher = { path = "../macdock-launcher" }

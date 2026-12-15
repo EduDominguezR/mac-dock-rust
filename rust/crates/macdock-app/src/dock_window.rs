@@ -174,6 +174,7 @@ struct DockState {
     closed: bool,
     open_finder: bool,
     open_spotlight: bool,
+    open_launcher: bool,
     open_battery: bool,
     open_centro: bool,
     preview: Option<PreviewWin>,
@@ -3634,7 +3635,10 @@ fn execute_menu_action(
         return;
     };
     match &item.action {
-        MenuAction::None | MenuAction::OpenSettings | MenuAction::OpenLauncher => {}
+        MenuAction::OpenLauncher => {
+            state.borrow_mut().open_launcher = true;
+        }
+        MenuAction::None | MenuAction::OpenSettings => {}
         MenuAction::TogglePeripherals => {
             state.borrow_mut().open_battery = true;
         }
@@ -3771,6 +3775,12 @@ fn burst_loop(
             st.open_spotlight = false;
             drop(st);
             crate::run_spotlight_window(data_dir);
+            continue;
+        }
+        if st.open_launcher {
+            st.open_launcher = false;
+            drop(st);
+            crate::launcher_window::run_launcher_window(data_dir);
             continue;
         }
         if st.open_battery {
@@ -4228,11 +4238,17 @@ fn burst_loop(
             if let Some(isl) = st.island.as_mut() {
                 isl.tick();
             }
-            if let Some(mb) = st.menubar.as_mut() {
+            let (want_centro, want_launcher) = if let Some(mb) = st.menubar.as_mut() {
                 mb.tick(cursor);
-                if mb.take_open_centro() {
-                    st.open_centro = true;
-                }
+                (mb.take_open_centro(), mb.take_open_launcher())
+            } else {
+                (false, false)
+            };
+            if want_centro {
+                st.open_centro = true;
+            }
+            if want_launcher {
+                st.open_launcher = true;
             }
         }
         // BH1/T1: refresco PnP con plazo único de 2 s solo mientras el
@@ -4482,6 +4498,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         closed: false,
         open_finder: false,
         open_spotlight: false,
+        open_launcher: false,
         open_battery: false,
         open_centro: false,
         preview: None,
@@ -4515,6 +4532,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
     let msg_finder = macdock_native::register_window_message("MacDockOpenFinder");
     let msg_spot = macdock_native::register_window_message("MacDockOpenSpotlight");
     let msg_trim = macdock_native::register_window_message("MacDockTrim");
+    let msg_launcher = macdock_native::register_window_message("MacDockOpenLauncher");
     let Some(window) = LayeredWindow::create(
         class_name,
         "MacDockWindow",
@@ -4570,6 +4588,11 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     st.pressed = None;
                                     return Some(0);
                                 }
+                                if kind == ItemKind::Launcher {
+                                    st.open_launcher = true;
+                                    st.pressed = None;
+                                    return Some(0);
+                                }
                                 if kind == ItemKind::Downloads || kind == ItemKind::Stack {
                                     if kind == ItemKind::Downloads {
                                         st.items[idx].badge = 0;
@@ -4600,6 +4623,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     closed: false,
                                     open_finder: false,
                                     open_spotlight: false,
+                                    open_launcher: false,
                                     open_battery: false,
                                     open_centro: false,
                                     preview: None,
@@ -4647,6 +4671,10 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                 }
                 m if m == msg_spot => {
                     st.open_spotlight = true;
+                    Some(0)
+                }
+                m if m == msg_launcher => {
+                    st.open_launcher = true;
                     Some(0)
                 }
                 m if m == msg_trim => {
