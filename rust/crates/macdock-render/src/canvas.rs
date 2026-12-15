@@ -116,6 +116,9 @@ impl Canvas {
         let graphics = Graphics::from_image(image)?;
         graphics.set_smoothing_antialias();
         graphics.set_text_rendering_antialias();
+        // Sin CompositingQualityHighQuality, GDI+ altera el alfa al
+        // dibujar sobre bitmaps semitransparentes (medido: 150→38).
+        graphics.set_compositing_high_quality();
         Some(Canvas {
             graphics,
             fonts: RefCell::new(HashMap::new()),

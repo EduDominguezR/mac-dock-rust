@@ -47,6 +47,11 @@ const MONTHS_ES: [&str; 12] = [
     "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic",
 ];
 
+/// ¿El bitmap temporal persistente falta o ya no coincide en tamaño?
+fn tmp_stale(img: Option<&macdock_native::gdiplus::BitmapImage>, w: i32, h: i32) -> bool {
+    img.is_none_or(|i| i.width != w || i.height != h)
+}
+
 /// `MenuBar.BarHeight`.
 pub fn bar_height(scale: f32) -> i32 {
     (26.0 * scale).round_ties_even() as i32
@@ -302,24 +307,22 @@ impl MenuBarWin {
         self.last_key = key;
         // Bitmap temporal persistente (RenderSurface): crearlo por
         // repintado dejaba ~1 MiB retenidos en el heap de GDI+ (T0).
-        let stale = self
-            .tmp_img
-            .as_ref()
-            .map_or(true, |i| i.width != self.w || i.height != self.h);
+        let stale = tmp_stale(self.tmp_img.as_ref(), self.w, self.h);
         if stale {
             self.tmp_canvas = None;
             self.tmp_img =
                 macdock_native::gdiplus::BitmapImage::new_pargb_allocated(self.w, self.h);
-            self.tmp_canvas = self
-                .tmp_img
-                .as_ref()
-                .and_then(|img| Canvas::from_image(img));
+            self.tmp_canvas = self.tmp_img.as_ref().and_then(Canvas::from_image);
         }
         let Some(canvas) = self.tmp_canvas.as_ref() else {
             return;
         };
         let rects = self.draw_bar(canvas, clock, net, bat_pct, bat_online);
         self.ui.borrow_mut().rects = rects;
+        // Composición del temporal sobre la superficie en capa. La copia
+        // directa de píxeles se probó en T1 y presentaba en negro
+        // (LockBits premultiplicado no compone igual en esta ruta);
+        // DrawImage es la ruta verificada (franja al 2,45 %).
         self.canvas.clear(0, self.w, self.h);
         if let Some(img) = self.tmp_img.as_ref() {
             self.canvas.draw_image_rect_f(
@@ -401,7 +404,7 @@ impl MenuBarWin {
             if self.launcher_enabled {
                 let r = (0.0, 0.0, 27.0 * s, h);
                 rects.insert(PART_LAUNCHER, r);
-                self.draw_hover(&canvas, PART_LAUNCHER, r);
+                self.draw_hover(canvas, PART_LAUNCHER, r);
                 let size = 2.1 * s;
                 let gap = 3.8 * s;
                 for row in -1..=1 {
@@ -423,7 +426,7 @@ impl MenuBarWin {
                 let ly = cy - lq - lg / 2.0;
                 let r = (x - 8.0 * s, 0.0, lq * 2.0 + lg + 16.0 * s, h);
                 rects.insert(PART_LOGO, r);
-                self.draw_hover(&canvas, PART_LOGO, r);
+                self.draw_hover(canvas, PART_LOGO, r);
                 for (dx, dy) in [
                     (0.0, 0.0),
                     (lq + lg, 0.0),
@@ -436,7 +439,7 @@ impl MenuBarWin {
                 let (an_w, an_h) = canvas.measure_text_named(&self.app_name, BOLD, fs);
                 let r = (x - 8.0 * s, 0.0, an_w + 16.0 * s, h);
                 rects.insert(PART_APP, r);
-                self.draw_hover(&canvas, PART_APP, r);
+                self.draw_hover(canvas, PART_APP, r);
                 canvas.draw_text_named_point(&self.app_name, BOLD, fs, x, cy - an_h / 2.0, fg);
                 x += an_w + 16.0 * s;
             }
@@ -445,7 +448,7 @@ impl MenuBarWin {
             rx -= cs_w;
             let r = (rx - 8.0 * s, 0.0, cs_w + 16.0 * s, h);
             rects.insert(PART_CLOCK, r);
-            self.draw_hover(&canvas, PART_CLOCK, r);
+            self.draw_hover(canvas, PART_CLOCK, r);
             canvas.draw_text_named_point(&clock, REG, fs, rx, cy - cs_h / 2.0, fg);
             rx -= 16.0 * s;
             // Icono del Centro de Control (dos píldoras con punto).
@@ -454,8 +457,8 @@ impl MenuBarWin {
             rx -= cc_w;
             let r = (rx - 6.0 * s, 0.0, cc_w + 12.0 * s, h);
             rects.insert(PART_CC, r);
-            self.draw_hover(&canvas, PART_CC, r);
-            self.draw_cc_icon(&canvas, rx, cy - cc_h / 2.0, cc_w, cc_h, fg);
+            self.draw_hover(canvas, PART_CC, r);
+            self.draw_cc_icon(canvas, rx, cy - cc_h / 2.0, cc_w, cc_h, fg);
             rx -= 16.0 * s;
             if bat_pct >= 0 {
                 let pt = format!("{bat_pct}%");
@@ -467,7 +470,7 @@ impl MenuBarWin {
                 let text_x = rx - (pts_w + 3.0 * s);
                 let r = (text_x - 6.0 * s, 0.0, pts_w + bw + 18.0 * s, h);
                 rects.insert(PART_BATTERY, r);
-                self.draw_hover(&canvas, PART_BATTERY, r);
+                self.draw_hover(canvas, PART_BATTERY, r);
                 if let Some(pen) = Pen::new(dim, (1.1 * s).max(1.0)) {
                     canvas.stroke_rounded_rect(
                         dim,
@@ -509,14 +512,14 @@ impl MenuBarWin {
             rx -= vs_w;
             let r = (rx - 6.0 * s, 0.0, vs_w + 12.0 * s, h);
             rects.insert(PART_VOLUME, r);
-            self.draw_hover(&canvas, PART_VOLUME, r);
+            self.draw_hover(canvas, PART_VOLUME, r);
             canvas.draw_text_named_point("\u{E767}", ICON, fs, rx, cy - vs_h / 2.0, fg);
             rx -= 16.0 * s;
             let (ws_w, ws_h) = canvas.measure_text_named("\u{E701}", ICON, fs);
             rx -= ws_w;
             let r = (rx - 6.0 * s, 0.0, ws_w + 12.0 * s, h);
             rects.insert(PART_WIFI, r);
-            self.draw_hover(&canvas, PART_WIFI, r);
+            self.draw_hover(canvas, PART_WIFI, r);
             canvas.draw_text_named_point(
                 "\u{E701}",
                 ICON,
@@ -541,7 +544,7 @@ impl MenuBarWin {
             rx -= tr_w;
             let r = (rx - 6.0 * s, 0.0, tr_w + 12.0 * s, h);
             rects.insert(PART_TRAY, r);
-            self.draw_hover(&canvas, PART_TRAY, r);
+            self.draw_hover(canvas, PART_TRAY, r);
             canvas.draw_text_named_point("\u{E70E}", ICON, fs, rx, cy - tr_h / 2.0, fg);
             rx -= 24.0 * s;
             if !self.minimal
@@ -599,10 +602,8 @@ impl MenuBarWin {
             ph / 2.0,
         );
         let d = ph - 1.6 * s;
-        self.canvas
-            .fill_ellipse_f(fg, x + w - d - 0.8 * s, y + 0.8 * s, d, d);
-        self.canvas
-            .fill_ellipse_f(fg, x + 0.8 * s, y + h - ph + 0.8 * s, d, d);
+        canvas.fill_ellipse_f(fg, x + w - d - 0.8 * s, y + 0.8 * s, d, d);
+        canvas.fill_ellipse_f(fg, x + 0.8 * s, y + h - ph + 0.8 * s, d, d);
     }
 
     /// `MenuBar.UpdateActive`: nombre/título de la ventana en primer plano.
@@ -904,6 +905,17 @@ mod tests {
         // "dom 1 ene   09:05" (día/mes variables, forma fija con 3 espacios).
         assert!(t.contains("   "), "tres espacios antes de la hora: {t}");
         assert_eq!(t.matches(' ').count(), 5, "forma: {t}");
+    }
+
+    #[test]
+    fn tmp_stale_tracks_size() {
+        assert!(tmp_stale(None, 1920, 32));
+        let _token = macdock_native::gdiplus::Token::start().expect("gdi+");
+        let img = macdock_native::gdiplus::BitmapImage::new_pargb_allocated(1920, 32)
+            .expect("bitmap temporal");
+        assert!(!tmp_stale(Some(&img), 1920, 32));
+        assert!(tmp_stale(Some(&img), 1280, 32));
+        assert!(tmp_stale(Some(&img), 1920, 40));
     }
 
     #[test]

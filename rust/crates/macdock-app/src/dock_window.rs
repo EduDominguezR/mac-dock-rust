@@ -167,6 +167,8 @@ struct DockState {
     dragging: bool,
     last_cursor: (i32, i32),
     peripherals: Vec<PeripheralEntry>,
+    pstate: macdock_battery::PeripheralState,
+    last_pnp_scan: Option<std::time::Instant>,
     icon_bitmaps: IconCache,
     bg_column: Option<BgColumnCache>,
     closed: bool,
@@ -183,6 +185,7 @@ struct DockState {
     menubar: Option<crate::menubar_window::MenuBarWin>,
     caps_scratch: Option<BitmapImage>,
     frame_scratch: Vec<u32>,
+    frame_release_at: Option<std::time::Instant>,
     last_icon_insert: Option<std::time::Instant>,
     slide: f32,
     slide_target: f32,
@@ -590,6 +593,47 @@ fn draw_background_g(
     }
 }
 
+/// Firma comparable de las entradas (para detectar cambios tras un
+/// escaneo PnP sin depender de campos volátiles como last_seen).
+fn peripheral_signature(
+    entries: &[PeripheralEntry],
+) -> Vec<(String, Option<i32>, Option<bool>, bool)> {
+    entries
+        .iter()
+        .map(|e| (e.id.clone(), e.percent, e.charging, e.connected))
+        .collect()
+}
+
+/// Plazo BH1: toca reescanear si han pasado 2 s desde el último escaneo.
+fn pnp_due(last: Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    match last {
+        None => true,
+        Some(t) => now.duration_since(t).as_millis() >= 2000,
+    }
+}
+
+/// Adquiere el buffer de frame (reutiliza la asignación si el tamaño
+/// coincide, limpiándola; si no, la ajusta). Lo devuelto se guarda de
+/// nuevo en el scratch tras componer (ver draw_background_layered).
+fn acquire_frame(scratch: &mut Vec<u32>, width: i32, height: i32) -> Vec<u32> {
+    let mut frame = std::mem::take(scratch);
+    let need = (width.max(0) as usize) * (height.max(0) as usize);
+    if frame.len() != need {
+        frame.clear();
+        frame.resize(need, 0);
+    } else {
+        frame.fill(0);
+    }
+    frame
+}
+
+/// Libera el buffer de frame en reposo: devuelve las páginas al SO
+/// (shrink sobre una asignación grande por VirtualAlloc).
+fn release_frame_idle(scratch: &mut Vec<u32>) {
+    scratch.clear();
+    scratch.shrink_to_fit();
+}
+
 /// Fondo en capas del original (DrawDockBackgroundLayered): el cuerpo se
 /// pinta en un bitmap Argb y se copia por columnas (bytes), las tapas se
 /// redibujan directas sobre la superficie recortadas a sus regiones.
@@ -600,6 +644,7 @@ fn draw_background_layered(
     cache: &mut Option<BgColumnCache>,
     scratch: &mut Option<BitmapImage>,
     frame_scratch: &mut Vec<u32>,
+    used_at: &mut Option<std::time::Instant>,
     left: f32,
     top: f32,
     right: f32,
@@ -658,13 +703,7 @@ fn draw_background_layered(
                 // Copia por bytes solo del cuerpo (TileColumn). El clear
                 // del fotograma (SourceCopy) dejó el DIB a cero: no hace
                 // falta releerlo; se reutiliza el buffer entre fotogramas.
-                let mut frame = std::mem::take(frame_scratch);
-                if frame.len() != (width as usize) * (height as usize) {
-                    frame.clear();
-                    frame.resize((width as usize) * (height as usize), 0);
-                } else {
-                    frame.fill(0);
-                }
+                let mut frame = acquire_frame(frame_scratch, width, height);
                 // TileColumn: la columna central (W/2) replicada en la banda.
                 for row in 0..height as usize {
                     let px = column[row];
@@ -713,18 +752,13 @@ fn draw_background_layered(
                         }
                     }
                 }
-                // El bitmap de tapas se crea y se libera por fotograma
-                // (retenerlo dejaba ~0,3 MiB comprometidos en el heap de
-                // GDI+; medido en la bisección T0, palanca 2).
+                // Tapas: crear/liberar por fotograma (retener el bitmap
+                // dejaba ~1 MiB en el pool de GDI+; el frame sí se retiene
+                // en animación por coste de p50, con liberación ociosa).
                 drop(caps_opt);
                 surface.write_pixels_argb(&frame);
-                // Liberar el buffer grande (1 MiB) tras el fotograma: la
-                // asignación por VirtualAlloc vuelve al SO al liberarse
-                // (como el vec! por fotograma original); retenerlo le
-                // costaba ~1 MiB permanentes al reposo (bisección T0).
-                frame.clear();
-                frame.shrink_to_fit();
                 *frame_scratch = frame;
+                *used_at = Some(std::time::Instant::now());
                 done = true;
             }
         }
@@ -804,6 +838,7 @@ fn draw_dock(
         &mut state.bg_column,
         &mut state.caps_scratch,
         &mut state.frame_scratch,
+        &mut state.frame_release_at,
         left,
         top,
         right,
@@ -3067,6 +3102,7 @@ fn hide_fullscreen(state: &Rc<RefCell<DockState>>, window: &LayeredWindow) {
     st.bg_column = None;
     st.caps_scratch = None;
     st.frame_scratch = Vec::new();
+    st.frame_release_at = None;
     st.last_icon_insert = None;
 }
 
@@ -3802,6 +3838,7 @@ fn burst_loop(
                     st.bg_column = None;
                     st.caps_scratch = None;
                     st.frame_scratch = Vec::new();
+                    st.frame_release_at = None;
                     st.last_icon_insert = None;
                 }
             }
@@ -4161,12 +4198,54 @@ fn burst_loop(
                 mb.tick(cursor);
             }
         }
+        // BH1/T1: refresco PnP con plazo único de 2 s solo mientras el
+        // anillo de periféricos es visible (sin trabajo si no se ve).
+        {
+            let due = {
+                let st = state.borrow();
+                st.cfg.perifericos_dock
+                    && st.items.iter().any(|it| it.kind == ItemKind::Peripheral)
+                    && pnp_due(st.last_pnp_scan, std::time::Instant::now())
+            };
+            if due {
+                let mut errors = Vec::new();
+                let pnp = macdock_battery::pnp::PnpBatteryProvider;
+                let readings = macdock_battery::scan_hub(&[&pnp], &|| false, &|| 0, &mut errors);
+                let now_ms = crate::anim_engine::now_ms();
+                let mut st = state.borrow_mut();
+                st.last_pnp_scan = Some(std::time::Instant::now());
+                st.pstate.apply(&readings, now_ms);
+                let new_entries = st.pstate.entries.clone();
+                let changed =
+                    peripheral_signature(&new_entries) != peripheral_signature(&st.peripherals);
+                if changed {
+                    st.peripherals = new_entries;
+                    drop(st);
+                    let mut st2 = state.borrow_mut();
+                    draw_dock(canvas, window, &mut st2, stats);
+                    let m2 = dock_metrics(st2.cfg.icon_size as f32, st2.scale);
+                    let spy = (st2.slide * (m2.bottom_m + m2.bar_h + 8.0 * st2.scale)) as i32;
+                    window.present(x, y + spy, 255);
+                }
+            }
+        }
         if let Some(d) = duration_ms {
             if started.elapsed().as_millis() >= d as u128 {
                 break;
             }
         }
         if scripted_mouse.is_none() && st_is_settled(state) {
+            // Liberación ociosa del frame/tapas a los 1,5 s sin uso
+            // (un disparo; en animación se retienen para no recrearlos).
+            let release_at = state.borrow().frame_release_at;
+            if let Some(at) = release_at {
+                if at.elapsed().as_millis() >= 1500 {
+                    let mut st = state.borrow_mut();
+                    st.caps_scratch = None;
+                    release_frame_idle(&mut st.frame_scratch);
+                    st.frame_release_at = None;
+                }
+            }
             // Tras el pico de arranque (primer dibujo asentado), devolver
             // las páginas libres del heap una sola vez (T0, palanca 4).
             if !state.borrow().startup_compacted {
@@ -4193,6 +4272,20 @@ fn burst_loop(
                         let cm = cm.max(1);
                         w = Some(w.map_or(cm, |x| x.min(cm)));
                     }
+                }
+                if st.cfg.perifericos_dock
+                    && st.items.iter().any(|it| it.kind == ItemKind::Peripheral)
+                {
+                    if let Some(last) = st.last_pnp_scan {
+                        let remain = (2000u128.saturating_sub(last.elapsed().as_millis())) as u64;
+                        let remain = remain.max(16);
+                        w = Some(w.map_or(remain, |x| x.min(remain)));
+                    }
+                }
+                if let Some(at) = st.frame_release_at {
+                    let remain = (1500u128.saturating_sub(at.elapsed().as_millis())) as u64;
+                    let remain = remain.max(16);
+                    w = Some(w.map_or(remain, |x| x.min(remain)));
                 }
                 w
             };
@@ -4345,6 +4438,8 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         dragging: false,
         last_cursor: (i32::MIN, i32::MIN),
         peripherals,
+        pstate,
+        last_pnp_scan: Some(std::time::Instant::now()),
         icon_bitmaps: IconCache::new(),
         bg_column: None,
         closed: false,
@@ -4361,6 +4456,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         menubar,
         caps_scratch: None,
         frame_scratch: Vec::new(),
+        frame_release_at: None,
         last_icon_insert: None,
         slide: 0.0,
         slide_target: 0.0,
@@ -4454,6 +4550,8 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     dragging: false,
                                     last_cursor: st.last_cursor,
                                     peripherals: st.peripherals.clone(),
+                                    pstate: macdock_battery::PeripheralState::default(),
+                                    last_pnp_scan: None,
                                     icon_bitmaps: IconCache::new(),
                                     bg_column: None,
                                     closed: false,
@@ -4470,6 +4568,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     menubar: None,
                                     caps_scratch: None,
                                     frame_scratch: Vec::new(),
+                                    frame_release_at: None,
                                     last_icon_insert: None,
                                     slide: 0.0,
                                     slide_target: 0.0,
@@ -4511,6 +4610,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                     st.bg_column = None;
                     st.caps_scratch = None;
                     st.frame_scratch = Vec::new();
+                    st.frame_release_at = None;
                     st.last_icon_insert = None;
                     if let Some(isl) = st.island.as_mut() {
                         isl.trim();
@@ -5270,6 +5370,67 @@ mod tests {
         cache.insert("k".to_string(), bmp(), 40);
         assert_eq!(cache.len(), 1);
         assert_eq!(cache.bytes(), 40);
+    }
+
+    #[test]
+    fn pnp_due_after_two_seconds() {
+        let t0 = std::time::Instant::now();
+        assert!(pnp_due(None, t0));
+        assert!(!pnp_due(
+            Some(t0),
+            t0 + std::time::Duration::from_millis(1999)
+        ));
+        assert!(pnp_due(
+            Some(t0),
+            t0 + std::time::Duration::from_millis(2000)
+        ));
+    }
+
+    #[test]
+    fn peripheral_signature_detects_changes() {
+        let mk = |pct: i32| PeripheralEntry {
+            id: "a".into(),
+            name: "Ratón".into(),
+            device_type: "Ratón".into(),
+            glyph: macdock_battery::glyph_for("Ratón", "Ratón"),
+            percent: Some(pct),
+            charging: None,
+            last_seen_ms: 0,
+            connected: true,
+        };
+        assert_eq!(
+            peripheral_signature(&[mk(50)]),
+            peripheral_signature(&[mk(50)])
+        );
+        assert_ne!(
+            peripheral_signature(&[mk(50)]),
+            peripheral_signature(&[mk(51)])
+        );
+    }
+
+    #[test]
+    fn frame_lifecycle_acquire_release_reuse() {
+        let mut scratch: Vec<u32> = Vec::new();
+        let mut frame = acquire_frame(&mut scratch, 4, 3);
+        assert_eq!(frame.len(), 12);
+        assert!(frame.iter().all(|&v| v == 0));
+        frame[0] = 7;
+        scratch = frame;
+        let cap = scratch.capacity();
+        assert!(cap >= 12);
+        // Re-adquirir el mismo tamaño: reutiliza la asignación y limpia.
+        let frame2 = acquire_frame(&mut scratch, 4, 3);
+        assert_eq!(frame2.capacity(), cap);
+        assert!(frame2.iter().all(|&v| v == 0));
+        scratch = frame2;
+        // Liberación ociosa: sin elementos ni capacidad retenida.
+        release_frame_idle(&mut scratch);
+        assert!(scratch.is_empty());
+        assert_eq!(scratch.capacity(), 0);
+        // Re-adquirir tras liberar: tamaño exacto de nuevo.
+        let frame3 = acquire_frame(&mut scratch, 2, 2);
+        assert_eq!(frame3.len(), 4);
+        assert!(frame3.iter().all(|&v| v == 0));
     }
 
     #[test]

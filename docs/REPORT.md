@@ -216,10 +216,22 @@ Estado tras Ola 1-7: tests **85 en verde** (ver desglose abajo),
   `QueryProcessCycleTime` (0 ciclos en reposo). **Puerta visual tras
   T0: NO VERIFICADA en esta corrida** (sesión bloqueada durante las
   capturas; la última corrida válida, pre-T0, fue verde completa).
-- Entrega: `build-rust.ps1` — `dist-rust\MacDock.exe` (987.136 B) SHA-256
-  `E5F312E6F156DB785BDE835211BD54316A4B5E3FD5899BE021C55B6117DB0C9E`;
+- **Post-T0 + T1**: banco continuo (3 corridas, n=512): liberar por
+  fotograma subía el p50 un 13 %; con retención en animación +
+  liberación ociosa a 1,5 s el coste desaparece (p50 5,71/p95 7,07 ms,
+  como pre-T0). Palancas restantes medidas (COM perezoso ✓ en el
+  arrastre; hilo corto de iconos y superficie al contenido ✘ con
+  números en RUST-MEMORIA.md). **BASE final: 11,15 MiB** (3×60 s) con
+  **puerta anti-regresión** registrada (≤+0,10 MiB por tarea sin
+  compensación). Puerta Dock repetida con sesión activa: **OK**
+  (0,331/0,879/0,487/0,868 %); `visual-diff.ps1` aborta con código 2
+  si la sesión está bloqueada y las pendientes viven en
+  `docs/PUERTAS-PENDIENTES.md`. BH1 con refresco PnP por plazo único
+  de 2 s solo con el anillo visible. Tests: **130**.
+- Entrega: `build-rust.ps1` — `dist-rust\MacDock.exe` (989.184 B) SHA-256
+  `19DBF687500C3EEC3787E044BC011CED21B3A6A61926651BA4800FA04F365CC1`;
   `Releases-rust\MacDock-Portable.zip` SHA-256
-  `F1CAD71A3852DB96F1280A97111604D4002D76C7139B9B5F6EC6A907369B81BA`.
+  `920A1748266464CCC2391833AD7F34EEF244CCC6669E4677A516933FA49EA532`.
 
 ## NO VERIFICADO / límites conocidos
 

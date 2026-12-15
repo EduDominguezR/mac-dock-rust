@@ -31,8 +31,24 @@ public static class GateInput {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
     [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
+    [DllImport("user32.dll", SetLastError=true)] public static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint desiredAccess);
+    [DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr h);
 }
 '@
+
+# Guarda de sesión (ajuste v5 §3): con la sesión bloqueada las capturas
+# salen del escritorio pelado y la puerta no vale. Se aborta con código 2
+# sin reintentar: la puerta queda registrada en docs/PUERTAS-PENDIENTES.md.
+function Test-SessionActive {
+    $h = [GateInput]::OpenInputDesktop(0, $false, 1)
+    if ($h -eq [IntPtr]::Zero) { return $false }
+    [void][GateInput]::CloseDesktop($h)
+    return $true
+}
+if (-not (Test-SessionActive)) {
+    Write-Host "PUERTA NO VERIFICADA (sesión no activa): escritorio de entrada bloqueado. Ver docs/PUERTAS-PENDIENTES.md"
+    exit 2
+}
 
 function Capture-Rect([int]$X, [int]$Y, [int]$W, [int]$H, [string]$Path) {
     $env:MACDOCK_TEST_CAPTURE_RECT = "$X,$Y,$W,$H,$Path"

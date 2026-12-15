@@ -449,9 +449,36 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 3. **Contextos**: `tools/contextos.ps1` pasa a `QueryProcessCycleTime`
    (ciclos reales, sin quantum de 15,6 ms): 0 ciclos en reposo.
    Contextos/s sigue NO DISPONIBLE (sin PDH `\Process`).
-4. **Puerta visual tras T0**: NO VERIFICADA en esta corrida — la
-   sesión estaba bloqueada y las capturas salieron con el escritorio
-   pelado en ambos lados (una corrida a negro y otra al escritorio).
-   Las palancas no alteran píxeles (mismos buffers de composición);
-   la última corrida válida (pre-T0) fue verde completa. Repetir la
-   puerta con la sesión activa en T1.
+4. **Puerta visual tras T0**: repetida con la sesión activa en T1 —
+   **OK** (0,331/0,879/0,487/0,868 %). `tools/visual-diff.ps1` aborta
+   ahora con código 2 si el escritorio de entrada está bloqueado
+   (`OpenInputDesktop`), y las puertas pendientes se registran en
+   `docs/PUERTAS-PENDIENTES.md` (sin reintentos en bucle).
+
+## Ajustes post-T0 (banco, palancas ≤10 MiB, puerta anti-regresión)
+
+1. **Banco**: liberar el frame por fotograma subía el p50 un 13 %
+   (6,47 vs 5,72 ms pre-T0). Política final: frame retenido durante
+   la actividad y liberado con un disparo único a los 1,5 s ocioso
+   (p50 5,71 ms, p95 7,07 ms: indistinguible de pre-T0); las tapas
+   siguen creándose/liberándose por fotograma (retenerlas dejaba
+   ~1 MiB en el pool de GDI+). Tabla en RUST-MEMORIA.md.
+2. **Palancas restantes medidas**: sonda sin COM = 5,03 MiB y con COM
+   sin iconos = 5,36 MiB (la inicialización COM retiene ~0,33 MiB; el
+   resto es churn de extracción en arena → el hilo corto no compensa);
+   superficie al contenido rechazada (el original usa ventana fija con
+   hueco de magnificación); buffer de la Isla ya liberado al contraer;
+   `OleInitialize` perezoso (`Once`) en `ole::do_drag_drop_files`.
+   BASE final: **11,15 MiB** (3×60 s).
+3. **PUERTA ANTI-REGRESIÓN**: ninguna tarea posterior puede subir el
+   BASE más de 0,10 MiB sobre el valor vigente (11,15 MiB) sin
+   justificación registrada y optimización compensatoria en la misma
+   tarea. El objetivo ≤10 MiB no se relaja.
+4. **MenuBar**: la copia directa de píxeles PArgb presentaba en negro
+   (LockBits con Graphics vivo / ruta no equivalente); se revierte a
+   la composición por `DrawImage` verificada (2,45 %). Hallazgo
+   colateral: `SmoothingModeAntiAlias` divide el alfa de los rellenos
+   semitransparentes por ~4 en ambas rutas (original incluido), por
+   lo que no explica el 2,45 %; queda registrado como límite conocido.
+5. **Tests**: 130 (+2 de ciclo de vida: frame adquirir/liberar/reutilizar
+   y temporal de MenuBar).

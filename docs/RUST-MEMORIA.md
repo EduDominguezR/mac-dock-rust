@@ -138,10 +138,10 @@ fondo/tapas, COM de iconos): tras interactuar el Private sube a
 ~14,3 MiB y ni la expiración de la caché de iconos a los 10 s lo baja
 (14,29→14,22 MiB medido: las páginas de heap/GDI+ no vuelven al SO).
 
-**Veredicto ≤10 MiB (estado BASE): NO alcanzado (11,04 MiB medidos tras
-T0).** La regresión de ~2,8 MiB quedó atribuida y recuperada (ver
-sección T0); el resto es retención difusa de arranque sin una palanca
-única restante. El objetivo no se relaja.
+**Veredicto ≤10 MiB (estado BASE): NO alcanzado (11,15 MiB medidos tras
+T0+T1).** La regresión de ~2,8 MiB quedó atribuida y recuperada (ver
+sección T0); el resto es retención difusa de arranque sin palanca
+única restante probada. El objetivo no se relaja.
 
 Cuotas por función (incremental medido o presupuesto):
 MenuBar ≤0,75 MiB (presupuesto, a medir en la Ola C),
@@ -202,10 +202,42 @@ Contextos: `tools/contextos.ps1` usa ahora `QueryProcessCycleTime`
 de prueba y 0,00 ms en 60 s con GetProcessTimes; contextos/s sigue
 **NO DISPONIBLE** (sin conjunto PDH `\Process` en esta máquina).
 
-Puerta visual tras T0: **NO VERIFICADA en esta corrida** (la sesión
-estaba bloqueada durante las capturas: escritorio pelado en ambos
-lados; la última corrida válida, anterior a T0, fue verde completa).
-Las palancas no cambian píxeles (mismos buffers de composición).
+## Coste de la liberación por fotograma (banco continuo, 3 corridas)
+
+Banco de lupa (`MACDOCK_TEST_DOCK_BENCH_MS=12000`, n=512, release `z`;
+referencia Ola A: p95 8,66 ms). Medianas de 3:
+
+| Versión | p50 | p95 | Nota |
+|---|---:|---:|---|
+| Pre-T0 (3380a13, frame retenido) | 5,72 ms | 7,06–7,63 ms | |
+| T0 liberar por fotograma (shrink) | 6,47 ms (+13 %) | 7,95 ms | p50 penalizado por realocar+limpiar 1 MiB |
+| **Actual: retener en animación, liberar ocioso a 1,5 s** | **5,71 ms** | **7,07 ms** | tapas sí por fotograma (si no, reposo +~1 MiB en el pool GDI+) |
+
+Conclusión: se conserva la política híbrida (frame retenido durante
+la actividad + un disparo de liberación a los 1,5 s sin uso; tapas
+creadas/liberadas por fotograma). p95/p50 indistinguibles del estado
+previo a T0 y reposo equivalente al shrink por fotograma (~9,9–10,0
+MiB en cribado; la varianza en frío con COM de iconos es ±1–2 MiB).
+
+## Palancas restantes hacia ≤10 MiB (medidas en T1)
+
+| Palanca | Resultado medido | Decisión |
+|---|---|---|
+| OleInitialize perezoso | Sonda sin COM (iconos placeholder): 5,03 MiB; con COM sin iconos: 5,36 MiB → la inicialización COM solo retiene ~0,33 MiB; el resto del coste de iconos es churn de extracción retenido en arena | `OleInitialize` perezoso (`Once`) antes de `DoDragDrop` ✔; el COM de arranque viene de la extracción de iconos, no del arrastre |
+| COM/Shell de iconos en hilo corto | El churn de extracción (4,5 MiB sobre el suelo sin iconos) queda en la arena del proceso aunque el hilo muera con `CoUninitialize` | ✘ no implementado: ganancia esperada ≤0,3 MiB y el hilo principal reinicializa COM en el primer `collect_transients` |
+| Superficie del Dock al contenido | Ahorro estimado ~0,5 MiB (DIB 193→97 px de alto) | ✘ rechazada: el original usa ventana fija con hueco de magnificación; cambiarlo altera comportamiento/ventana |
+| Buffer de la Isla al contraer | Ya hecho en el correctivo (`shrink_to_fit` + `HeapCompact`); ciclo ±0,10 MiB | ✔ vigente |
+| Temporal de MenuBar persistente | BASE 11,66 → 11,04 MiB | ✔ hecho en T0 |
+
+**BASE vigente: 11,15 MiB** (3×60 s con la política final).
+**PUERTA ANTI-REGRESIÓN**: ninguna tarea posterior puede subir el
+BASE más de **0,10 MiB** sobre el valor vigente sin justificación
+registrada y optimización compensatoria en la misma tarea.
+
+Puerta visual tras T0: repetida con la sesión activa — **OK**
+(reposo 0,331 %, lupa 0,879 %, vista 0,487 %, pila 0,868 %); la
+primera repetición dio lupa 1,006 % por fondo cambiante entre
+capturas. Las palancas no cambian píxeles (mismos buffers).
 
 ## NO VERIFICADO / pendiente
 

@@ -424,6 +424,19 @@ pub fn do_drag_drop_files(files: &[String]) -> bool {
     if files.is_empty() {
         return false;
     }
+    // OleInitialize perezoso (T0): solo al iniciar un arrastre, una vez
+    // por proceso. Antes dependía de que la extracción de iconos hubiera
+    // inicializado COM en el arranque; ahora el arrastre no depende de
+    // ese orden. SAFETY: CoInitializeEx(STA) es la inicialización OLE
+    // documentada; el resultado se ignora (S_FALSE si ya estaba) y el
+    // apartamento no se deshace nunca (mismo criterio que ensure_com).
+    static OLE_INIT: std::sync::Once = std::sync::Once::new();
+    OLE_INIT.call_once(|| unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+        );
+    });
     let obj = create_file_drop_object(files.to_vec());
     let mut effect: u32 = 0;
     let hr = unsafe { DoDragDrop(obj, 1 | 2 | 4, &mut effect) };

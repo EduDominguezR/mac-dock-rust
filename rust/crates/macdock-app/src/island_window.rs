@@ -819,7 +819,7 @@ impl IslandRuntime {
                 let dt = (total - pt) as f64;
                 let di = (idle - pi) as f64;
                 if dt > 0.0 {
-                    format!("{:.0} %", ((dt - di) / dt * 100.0).clamp(0.0, 100.0))
+                    format!("{:.0}%", ((dt - di) / dt * 100.0).clamp(0.0, 100.0))
                 } else {
                     "—".into()
                 }
@@ -836,7 +836,7 @@ impl IslandRuntime {
             .map(|m| {
                 if m.total_phys() > 0 {
                     format!(
-                        "{:.0} %",
+                        "{:.0}%",
                         (1.0 - m.avail_phys() as f64 / m.total_phys() as f64) * 100.0
                     )
                 } else {
@@ -845,12 +845,9 @@ impl IslandRuntime {
             })
             .unwrap_or_else(|| "—".into());
         let batt = macdock_native::sys::system_battery()
-            .and_then(|(pct, charging, present)| {
+            .and_then(|(pct, _charging, present)| {
                 if present && pct >= 0 {
-                    Some(format!(
-                        "{pct} %{}",
-                        if charging { " · Cargando" } else { "" }
-                    ))
+                    Some(format!("{pct}%"))
                 } else {
                     None
                 }
@@ -926,7 +923,7 @@ impl IslandRuntime {
             );
             let level = entry
                 .percent
-                .map(|p| format!("{p} %"))
+                .map(|p| format!("{p}%"))
                 .unwrap_or_else(|| "—".into());
             self.canvas.draw_text_named_styled(
                 &level,

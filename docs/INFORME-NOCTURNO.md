@@ -62,8 +62,28 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   cambian píxeles; última corrida válida (pre-T0) verde completa.
 - Exe 987.136 B (E5F312E6…), tests 126, smoke OK.
 
+## Post-T0 + T1 (este commit)
+
+- Banco continuo (3 corridas): liberar por fotograma +13 % de p50;
+  política final (retener en animación, liberar ocioso a 1,5 s; tapas
+  por fotograma) recupera p50 5,71/p95 7,07 ms ≈ pre-T0.
+- Palancas ≤10 MiB medidas: COM en arranque +0,33 MiB (sondas sin COM
+  5,03 / con COM sin iconos 5,36); el resto es churn de extracción en
+  arena (hilo corto sin ganancia esperable); superficie al contenido
+  rechazada (el original usa ventana fija). `OleInitialize` perezoso
+  en el arrastre. **BASE final: 11,15 MiB** (3×60 s) + anti-regresión.
+- Puertas: Dock repetida con sesión activa **OK** (0,331/
+  0,879/0,487/0,868 %). `visual-diff.ps1` aborta con código 2 si la
+  sesión está bloqueada; pendientes en `docs/PUERTAS-PENDIENTES.md`.
+  Isla Hoy/Sistema: contenido idéntico en ambos lados (flecha
+  alcanzada con ratón real); numérico >1 % por desplazamiento ~2 px,
+  valores instantáneos y fondo. MenuBar: copia directa de píxeles
+  probada y revertida (presentaba en negro); queda 2,45 %.
+- BH1: refresco PnP por plazo único de 2 s solo con el anillo visible.
+- Tests: 130. Exe 989.184 B (19DBF687…).
+
 ## Siguiente paso
 
-T1 v5: repetir la puerta Dock con la sesión activa; MenuBar ≤1 %;
-puerta Sistema de la Isla; BH1 con refresco por plazo de 2 s. Después
-T2/K0 (experimento del cristal).
+T2 / Ola K0 (experimento del cristal acotado) y, en paralelo cuando la
+sesión lo permita, reintentar los numéricos pendientes de
+PUERTAS-PENDIENTES.md (MenuBar ≤1 %, Isla expandida).
