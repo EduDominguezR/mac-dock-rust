@@ -95,6 +95,9 @@ pub struct MemoryStatusEx {
 }
 
 impl MemoryStatusEx {
+    pub fn avail_phys(&self) -> u64 {
+        self.avail_phys
+    }
     pub fn total_phys(&self) -> u64 {
         self.total_phys
     }
@@ -580,6 +583,54 @@ pub fn trim_working_set() {
 }
 
 /// AttachConsole(ATTACH_PARENT_PROCESS) para el subsistema windows.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct SystemTime {
+    year: u16,
+    month: u16,
+    day_of_week: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+    second: u16,
+    milliseconds: u16,
+}
+
+extern "system" {
+    fn GetLocalTime(time: *mut SystemTime);
+    fn GetSystemTime(time: *mut SystemTime);
+}
+
+/// (año, mes, día, día_semana(0=domingo), hora, minuto, segundo) locales.
+pub fn local_time() -> (u16, u16, u16, u16, u16, u16, u16) {
+    let mut t = SystemTime::default();
+    unsafe { GetLocalTime(&mut t) };
+    (
+        t.year,
+        t.month,
+        t.day,
+        t.day_of_week,
+        t.hour,
+        t.minute,
+        t.second,
+    )
+}
+
+/// Como `local_time` pero en UTC.
+pub fn system_time_utc() -> (u16, u16, u16, u16, u16, u16, u16) {
+    let mut t = SystemTime::default();
+    unsafe { GetSystemTime(&mut t) };
+    (
+        t.year,
+        t.month,
+        t.day,
+        t.day_of_week,
+        t.hour,
+        t.minute,
+        t.second,
+    )
+}
+
 pub fn attach_parent_console() -> bool {
     unsafe { AttachConsole(u32::MAX) != 0 }
 }

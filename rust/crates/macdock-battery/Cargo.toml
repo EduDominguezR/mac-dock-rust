@@ -7,3 +7,4 @@ description.workspace = true
 
 [dependencies]
 macdock-native = { path = "../macdock-native" }
+macdock-render = { path = "../macdock-render" }

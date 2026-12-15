@@ -112,6 +112,52 @@ impl Canvas {
             self.graphics.draw_ellipse(&pen, x, y, w, h);
         }
     }
+    #[allow(clippy::too_many_arguments)] // espejo de GdipDrawArc
+    pub fn draw_arc(
+        &self,
+        argb: u32,
+        width: f32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        start: f32,
+        sweep: f32,
+    ) {
+        if let Some(pen) = Pen::new(argb, width) {
+            self.graphics.draw_arc(&pen, x, y, w, h, start, sweep);
+        }
+    }
+    /// Rellena un Path GDI+ ya construido (glifos, rayo).
+    pub fn fill_path(&self, path: &macdock_native::gdiplus::Path, argb: u32) {
+        if let Some(brush) = Brush::solid(argb) {
+            self.graphics.fill_path(&brush, path);
+        }
+    }
+    /// Traza un Path GDI+ ya construido.
+    pub fn stroke_path(&self, path: &macdock_native::gdiplus::Path, argb: u32, width: f32) {
+        if let Some(pen) = Pen::new(argb, width) {
+            self.graphics.draw_path(&pen, path);
+        }
+    }
+    /// Rect con degradado lineal vertical (carátulas, cristal).
+    pub fn fill_rect_gradient_v(&self, x: i32, y: i32, w: i32, h: i32, c1: u32, c2: u32) {
+        let grad = Brush::linear_gradient(
+            macdock_native::gdiplus::PointF {
+                x: x as f32,
+                y: y as f32,
+            },
+            macdock_native::gdiplus::PointF {
+                x: x as f32,
+                y: (y + h) as f32,
+            },
+            c1,
+            c2,
+        );
+        if let Some(brush) = grad {
+            self.graphics.fill_rectangle(&brush, x, y, w, h);
+        }
+    }
     pub fn draw_line(&self, argb: u32, width: f32, x1: i32, y1: i32, x2: i32, y2: i32) {
         if let Some(pen) = Pen::new(argb, width) {
             self.graphics.draw_line(&pen, x1, y1, x2, y2);

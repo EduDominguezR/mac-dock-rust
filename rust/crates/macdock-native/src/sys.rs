@@ -650,6 +650,38 @@ pub fn sleep_supported() -> bool {
     buffer[5] != 0 || buffer[20] != 0
 }
 
+// ---------- Batería del sistema (GetSystemPowerStatus) ----------
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct SystemPowerStatus {
+    ac_line_status: u8,
+    battery_flag: u8,
+    battery_life_percent: u8,
+    system_status_flag: u8,
+    battery_life_time: u32,
+    battery_full_life_time: u32,
+}
+
+extern "system" {
+    fn GetSystemPowerStatus(status: *mut SystemPowerStatus) -> i32;
+}
+
+/// (percent, charging, present): percent 255 = desconocido (se devuelve 0-100 si hay batería).
+pub fn system_battery() -> Option<(i32, bool, bool)> {
+    let mut status = SystemPowerStatus::default();
+    if unsafe { GetSystemPowerStatus(&mut status) } == 0 {
+        return None;
+    }
+    let present = status.battery_flag & 0x80 == 0 && status.battery_flag != 255;
+    let percent = if status.battery_life_percent <= 100 {
+        status.battery_life_percent as i32
+    } else {
+        -1
+    };
+    Some((percent, status.ac_line_status == 1, present))
+}
+
 // ---------- ntdll/WNF: No molestar ----------
 
 extern "system" {

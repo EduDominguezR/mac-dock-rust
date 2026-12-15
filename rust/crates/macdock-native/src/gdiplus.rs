@@ -71,6 +71,20 @@ extern "system" {
     fn GdipFillRectangleI(graphics: usize, brush: usize, x: i32, y: i32, w: i32, h: i32) -> i32;
     fn GdipFillEllipseI(graphics: usize, brush: usize, x: i32, y: i32, w: i32, h: i32) -> i32;
     fn GdipDrawEllipseI(graphics: usize, pen: usize, x: i32, y: i32, w: i32, h: i32) -> i32;
+    fn GdipDrawArc(
+        graphics: usize,
+        pen: usize,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        start: f32,
+        sweep: f32,
+    ) -> i32;
+    fn GdipAddPathLine2(path: usize, points: *const PointF, count: i32) -> i32;
+    fn GdipAddPathArc(path: usize, x: f32, y: f32, w: f32, h: f32, start: f32, sweep: f32) -> i32;
+    fn GdipAddPathEllipse(path: usize, x: f32, y: f32, w: f32, h: f32) -> i32;
+    fn GdipAddPathRectangle(path: usize, x: f32, y: f32, w: f32, h: f32) -> i32;
     fn GdipDrawRectangleI(graphics: usize, pen: usize, x: i32, y: i32, w: i32, h: i32) -> i32;
     fn GdipDrawLineI(graphics: usize, pen: usize, x1: i32, y1: i32, x2: i32, y2: i32) -> i32;
     fn GdipCreatePath(fill_mode: i32, path: *mut usize) -> i32;
@@ -185,6 +199,11 @@ impl Graphics {
     }
     pub fn draw_ellipse(&self, pen: &Pen, x: i32, y: i32, w: i32, h: i32) {
         unsafe { GdipDrawEllipseI(self.handle, pen.handle, x, y, w, h) };
+    }
+    /// GdipDrawArc: ángulos REAL (grados, desde el eje +x en el sentido horario).
+    #[allow(clippy::too_many_arguments)] // espejo de GdipDrawArc
+    pub fn draw_arc(&self, pen: &Pen, x: i32, y: i32, w: i32, h: i32, start: f32, sweep: f32) {
+        unsafe { GdipDrawArc(self.handle, pen.handle, x, y, w, h, start, sweep) };
     }
     pub fn draw_rectangle(&self, pen: &Pen, x: i32, y: i32, w: i32, h: i32) {
         unsafe { GdipDrawRectangleI(self.handle, pen.handle, x, y, w, h) };
@@ -405,6 +424,25 @@ impl Path {
     }
     pub fn close_figure(&self) {
         unsafe { GdipClosePathFigure(self.handle) };
+    }
+    pub fn add_line_f(&self, x1: f32, y1: f32, x2: f32, y2: f32) {
+        let points = [PointF { x: x1, y: y1 }, PointF { x: x2, y: y2 }];
+        unsafe { GdipAddPathLine2(self.handle, points.as_ptr(), 2) };
+    }
+    pub fn add_polygon_f(&self, points: &[PointF]) {
+        if points.len() >= 2 {
+            unsafe { GdipAddPathLine2(self.handle, points.as_ptr(), points.len() as i32) };
+            self.close_figure();
+        }
+    }
+    pub fn add_arc_f(&self, x: f32, y: f32, w: f32, h: f32, start: f32, sweep: f32) {
+        unsafe { GdipAddPathArc(self.handle, x, y, w, h, start, sweep) };
+    }
+    pub fn add_ellipse_f(&self, x: f32, y: f32, w: f32, h: f32) {
+        unsafe { GdipAddPathEllipse(self.handle, x, y, w, h) };
+    }
+    pub fn add_rectangle_f(&self, x: f32, y: f32, w: f32, h: f32) {
+        unsafe { GdipAddPathRectangle(self.handle, x, y, w, h) };
     }
 }
 
