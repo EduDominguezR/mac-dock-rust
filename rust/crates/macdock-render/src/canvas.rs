@@ -92,6 +92,32 @@ impl Canvas {
     pub fn graphics(&self) -> &Graphics {
         &self.graphics
     }
+    pub fn save(&self) -> usize {
+        self.graphics.save()
+    }
+    pub fn restore(&self, state: usize) {
+        self.graphics.restore(state);
+    }
+    /// Recorta al Path (Intersect) hasta restore().
+    pub fn clip_path_intersect(&self, path: &macdock_native::gdiplus::Path) {
+        self.graphics.set_clip_path(path, true);
+    }
+    pub fn set_interpolation_bilinear(&self) {
+        self.graphics.set_interpolation_bilinear();
+    }
+    pub fn set_interpolation_high_quality_bilinear(&self) {
+        self.graphics.set_interpolation_high_quality_bilinear();
+    }
+    pub fn set_pixel_offset_half(&self) {
+        self.graphics.set_pixel_offset_half();
+    }
+    pub fn set_pixel_offset_high_quality(&self) {
+        self.graphics.set_pixel_offset_high_quality();
+    }
+    /// DrawImage con rect REAL (iconos del Dock).
+    pub fn draw_image_rect_f(&self, image: &macdock_native::gdiplus::BitmapImage, dst: RectF) {
+        self.graphics.draw_image_rect_f(image, dst);
+    }
     pub fn clear(&self, argb: u32, width: i32, height: i32) {
         if let Some(brush) = Brush::solid(argb) {
             self.graphics.fill_rectangle(&brush, 0, 0, width, height);

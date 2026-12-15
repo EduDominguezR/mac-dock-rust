@@ -9,6 +9,7 @@ pub mod capture;
 pub mod dwm;
 pub mod fileops;
 pub mod gdiplus;
+pub mod registry;
 pub mod shell_com;
 pub mod shell_menu;
 pub mod sys;

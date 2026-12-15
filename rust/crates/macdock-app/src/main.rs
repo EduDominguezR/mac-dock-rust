@@ -171,6 +171,32 @@ fn main() {
         return;
     }
 
+    // Captura de un rectángulo de pantalla (puerta visual, tools/visual-diff.ps1).
+    if let Ok(spec) = std::env::var("MACDOCK_TEST_CAPTURE_RECT") {
+        let fields: Vec<&str> = spec.splitn(5, ',').collect();
+        if fields.len() == 5 {
+            let nums: Vec<i32> = fields[..4].iter().filter_map(|f| f.parse().ok()).collect();
+            if nums.len() == 4 {
+                let rect = macdock_native::Rect {
+                    left: nums[0],
+                    top: nums[1],
+                    right: nums[0] + nums[2],
+                    bottom: nums[1] + nums[3],
+                };
+                match macdock_native::capture::capture_rect(rect) {
+                    Some((w, h, pixels)) => {
+                        let bmp = macdock_native::capture::encode_bmp_argb(w, h, &pixels);
+                        match std::fs::write(fields[4], bmp) {
+                            Ok(()) => exit(0),
+                            Err(_) => exit(1),
+                        }
+                    }
+                    None => exit(1),
+                }
+            }
+        }
+        exit(2);
+    }
     // Sondas de red (WinHTTP) y ventanas de prueba aisladas (Olas 1c/2).
     if !args.is_empty() && args[0] == "--lyrics-probe" {
         exit(lyrics_probe(&args[1..], &data_dir));

@@ -56,6 +56,19 @@ extern "system" {
     fn GdipSetSmoothingMode(graphics: usize, mode: i32) -> i32;
     fn GdipSetInterpolationMode(graphics: usize, mode: i32) -> i32;
     fn GdipSetTextRenderingHint(graphics: usize, mode: i32) -> i32;
+    fn GdipSaveGraphics(graphics: usize, state: *mut usize) -> i32;
+    fn GdipRestoreGraphics(graphics: usize, state: usize) -> i32;
+    fn GdipSetClipPath(graphics: usize, path: usize, combine: i32) -> i32;
+    fn GdipSetPixelOffsetMode(graphics: usize, mode: i32) -> i32;
+    fn GdipDrawImageRect(
+        graphics: usize,
+        image: usize,
+        dx: f32,
+        dy: f32,
+        dw: f32,
+        dh: f32,
+        unit: i32,
+    ) -> i32;
     fn GdipCreateSolidFill(argb: u32, brush: *mut usize) -> i32;
     fn GdipCreateLineBrushI(
         p1: *const PointF,
@@ -186,6 +199,55 @@ impl Graphics {
     /// InterpolationModeHighQualityBicubic = 7 (iconos, como en PERF4).
     pub fn set_interpolation_high_quality_bicubic(&self) {
         unsafe { GdipSetInterpolationMode(self.handle, 7) };
+    }
+    pub fn save(&self) -> usize {
+        unsafe {
+            let mut state: usize = 0;
+            GdipSaveGraphics(self.handle, &mut state);
+            state
+        }
+    }
+    pub fn restore(&self, state: usize) {
+        unsafe { GdipRestoreGraphics(self.handle, state) };
+    }
+    /// CombineMode: Replace=0, Intersect=1.
+    pub fn set_clip_path(&self, path: &Path, combine_intersect: bool) {
+        unsafe {
+            GdipSetClipPath(
+                self.handle,
+                path.handle,
+                if combine_intersect { 1 } else { 0 },
+            )
+        };
+    }
+    /// PixelOffsetModeHalf = 4 (el que usa DrawIcon del original).
+    pub fn set_pixel_offset_half(&self) {
+        unsafe { GdipSetPixelOffsetMode(self.handle, 4) };
+    }
+    /// PixelOffsetModeHighQuality = 2.
+    pub fn set_pixel_offset_high_quality(&self) {
+        unsafe { GdipSetPixelOffsetMode(self.handle, 2) };
+    }
+    /// InterpolationModeBilinear = 3, HighQualityBilinear = 6.
+    pub fn set_interpolation_bilinear(&self) {
+        unsafe { GdipSetInterpolationMode(self.handle, 3) };
+    }
+    pub fn set_interpolation_high_quality_bilinear(&self) {
+        unsafe { GdipSetInterpolationMode(self.handle, 6) };
+    }
+    /// DrawImage con rect REAL destino (UnitPixel=2).
+    pub fn draw_image_rect_f(&self, image: &BitmapImage, dst: RectF) {
+        unsafe {
+            GdipDrawImageRect(
+                self.handle,
+                image.handle,
+                dst.x,
+                dst.y,
+                dst.width.max(1.0),
+                dst.height.max(1.0),
+                2,
+            );
+        }
     }
     /// TextRenderingHintAntiAliasGridFit = 4.
     pub fn set_text_rendering_antialias(&self) {
