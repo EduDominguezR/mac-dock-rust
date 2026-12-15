@@ -81,6 +81,32 @@ extern "system" {
     fn PostMessageW(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> i32;
     fn GetModuleHandleW(name: *const u16) -> isize;
     fn ShowWindow(hwnd: Hwnd, cmd: i32) -> i32;
+    fn GetMessageW(msg: *mut Msg, hwnd: Hwnd, min_filter: u32, max_filter: u32) -> i32;
+    fn GetCurrentThreadId() -> u32;
+    fn PostThreadMessageW(thread_id: u32, msg: u32, w: usize, l: isize) -> i32;
+}
+
+pub fn current_thread_id() -> u32 {
+    unsafe { GetCurrentThreadId() }
+}
+
+pub fn post_quit_to_thread(thread_id: u32) -> bool {
+    unsafe { PostThreadMessageW(thread_id, WM_QUIT, 0, 0) != 0 }
+}
+
+/// Bucle bloqueante clásico (Application.Run): 0 % CPU en reposo.
+pub fn run_blocking() {
+    let mut msg = Msg::default();
+    loop {
+        let r = unsafe { GetMessageW(&mut msg, 0, 0, 0) };
+        if r <= 0 || msg.message == WM_QUIT {
+            break;
+        }
+        unsafe {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
 }
 
 unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> isize {

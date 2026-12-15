@@ -69,22 +69,25 @@ fn make_font(kind: FontKind, size_px: f32) -> Option<(FontFamily, Font)> {
     None
 }
 
-/// Lienzo GDI+ listo para dibujar; el token vive el último en caer.
+/// Token GDI+ único de proceso: apagarlo entre lienzos dejaría
+/// colgando la colección de fuentes privada (crash al segundo uso).
+fn global_token() -> Option<&'static Token> {
+    static TOKEN: OnceLock<Option<Token>> = OnceLock::new();
+    TOKEN.get_or_init(Token::start).as_ref()
+}
+
+/// Lienzo GDI+ listo para dibujar.
 pub struct Canvas {
     graphics: Graphics,
-    _token: Token,
 }
 
 impl Canvas {
     pub fn from_hdc(hdc: isize) -> Option<Canvas> {
-        let token = Token::start()?;
+        global_token()?;
         let graphics = Graphics::from_hdc(hdc)?;
         graphics.set_smoothing_antialias();
         graphics.set_text_rendering_antialias();
-        Some(Canvas {
-            graphics,
-            _token: token,
-        })
+        Some(Canvas { graphics })
     }
     pub fn graphics(&self) -> &Graphics {
         &self.graphics

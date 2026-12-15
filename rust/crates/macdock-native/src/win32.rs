@@ -501,6 +501,63 @@ pub fn system_times() -> Option<(u64, u64, u64)> {
     }
 }
 
+#[repr(C)]
+struct ProcessMemoryCounters {
+    cb: u32,
+    page_fault_count: u32,
+    peak_working_set_size: usize,
+    working_set_size: usize,
+    quota_peak_paged_pool_usage: usize,
+    quota_paged_pool_usage: usize,
+    quota_peak_non_paged_pool_usage: usize,
+    quota_non_paged_pool_usage: usize,
+    pagefile_usage: usize,
+    peak_pagefile_usage: usize,
+}
+
+extern "system" {
+    fn GetProcessHandleCount(process: isize, count: *mut u32) -> i32;
+    fn GetProcessMemoryInfo(process: isize, counters: *mut ProcessMemoryCounters, size: u32)
+        -> i32;
+}
+
+/// Handles del proceso (para el banco de fugas de 60 ciclos).
+pub fn process_handle_count() -> u32 {
+    let mut count: u32 = 0;
+    unsafe {
+        GetProcessHandleCount(GetCurrentProcess(), &mut count);
+    }
+    count
+}
+
+/// Memoria privada (PagefileUsage) en bytes, como `PrivateMemorySize64`.
+pub fn process_private_bytes() -> u64 {
+    let mut counters = ProcessMemoryCounters {
+        cb: std::mem::size_of::<ProcessMemoryCounters>() as u32,
+        page_fault_count: 0,
+        peak_working_set_size: 0,
+        working_set_size: 0,
+        quota_peak_paged_pool_usage: 0,
+        quota_paged_pool_usage: 0,
+        quota_peak_non_paged_pool_usage: 0,
+        quota_non_paged_pool_usage: 0,
+        pagefile_usage: 0,
+        peak_pagefile_usage: 0,
+    };
+    let ok = unsafe {
+        GetProcessMemoryInfo(
+            GetCurrentProcess(),
+            &mut counters,
+            std::mem::size_of::<ProcessMemoryCounters>() as u32,
+        )
+    };
+    if ok != 0 {
+        counters.pagefile_usage as u64
+    } else {
+        0
+    }
+}
+
 /// `N.SetProcessWorkingSetSize(-1,-1)`: recorta el working set (TrimMemory).
 pub fn trim_working_set() {
     unsafe {

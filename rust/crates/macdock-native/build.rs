@@ -6,7 +6,7 @@ fn main() {
         for lib in [
             "user32", "kernel32", "gdi32", "gdiplus", "shell32", "ole32", "cfgmgr32", "shcore",
             "dwmapi", "shlwapi", "winhttp", "powrprof", "dxva2", "wlanapi", "msimg32", "uxtheme",
-            "bthprops", "advapi32", "ntdll",
+            "bthprops", "advapi32", "ntdll", "psapi",
         ] {
             println!("cargo:rustc-link-lib={lib}");
         }
