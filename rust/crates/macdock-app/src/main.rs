@@ -6,6 +6,7 @@
 //! arranque normal avisa y sale con código 3 (ver docs/RUST-INVENTARIO.md).
 
 mod anim_engine;
+mod island_window;
 
 use macdock_battery::pnp::scan_pnp;
 use macdock_core::config::Config;
@@ -174,6 +175,9 @@ fn main() {
     if !args.is_empty() && args[0] == "--weather-probe" {
         exit(weather_probe(&args[1..], &data_dir));
     }
+    if std::env::var_os("MACDOCK_TEST_ISLA_WINDOW").is_some() {
+        exit(island_window::run_island_test(&data_dir));
+    }
     if std::env::var_os("MACDOCK_TEST_ANIM_WINDOW").is_some() {
         exit(test_anim_window(&data_dir));
     }
@@ -211,7 +215,7 @@ fn main() {
     let cfg = load_or_create_config(&data_dir);
     let _ = cfg;
     let _ = macdock_render::Surface::new(1, 1);
-    let _ = macdock_island::panel_from_index(0);
+    let _ = macdock_island::IslandPanel::Music;
     let _ = macdock_control_center::glass_blur_factor(cfg.centro_vidrio_desenfoque);
     let _ = macdock_spotlight::try_eval("1+1");
     let _ = macdock_media::weather::now_ticks();
