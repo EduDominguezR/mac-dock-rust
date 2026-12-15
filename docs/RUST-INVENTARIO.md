@@ -87,3 +87,23 @@ native/render → ventanas (dock/island/menubar/…) → app/instalador. Cada m�
 Instalado con `cargo install rust-anything` (v6.1.0). Primer intento con MSVC falló:
 `linker link.exe not found`. Reintento con toolchain GNU en curso; si no termina,
 se registra como NO VERIFICADO y se sigue con `cargo test`/diff manual documentado.
+
+## Actualización Ola 1-7 (continuación)
+
+- **Ola 1a native**: familias completas en `macdock-native` (win32, sys,
+  fileops, shell_com, shell_menu, dwm, capture, winhttp, gdiplus) con el
+  crate `windows` 0.62 para COM/DWM/Consola (features en su Cargo.toml).
+- **Ola 1b render**: canvas GDI+ (`macdock-render::canvas`) con Inter desde
+  memoria y `Ui.RoundPath`; token GDI+ único de proceso.
+- **Ola 1c red**: WinHTTP real para letras y clima, verificado en vivo.
+- **Ola 2**: ventanas de prueba Spotlight/QuickLook/idle y 60 ciclos en el
+  binario (`MACDOCK_TEST_*`), `PowerActions` puro, `AnimationShape`,
+  `FileOps` completo (salvo portapapeles OLE), menú shell nativo.
+- **Ola 3-5 (parcial)**: gamma de Saver, popup BH1, tabla WindowsTuning +
+  backup TSV, reglas LegacySettings, layout del Dock. Ventanas de
+  Launcher/Finder/MenuBar/Centro/Ajustes: **siguen pendientes**.
+- **Ola 6**: planes de instalación/desinstalación en seco (`setup_plan`);
+  ejecución real **no** (decisión de seguridad del encargo).
+- **Ola 7**: 60 ciclos sin fuga, idle bloqueante medido con
+  `tools/medir.ps1` (1,34 MiB / 0,000 % del arnés, no del Dock),
+  entrega con `build-rust.ps1`. Ver detalle en REPORT.md.

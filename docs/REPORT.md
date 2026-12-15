@@ -1,66 +1,92 @@
 # REPORT — Migración C# → Rust (MacDock)
 
-Método de comparación: `rust-anything analyze` (plan en
-`docs/RUST-ANYTHING-PLAN.md`: 0 unidades bridgeables — las clases son
-`internal`/UI de WinForms, `bridge` no tiene export público que llevarse)
-+ caracterización con tests Rust que codifican los valores del original
-leídos de `src/*.cs` y cruzados con las aserciones de `tools/DryRun.cs`.
-El lane `record/diff/gate` de rust-anything queda **NO VERIFICADO** (no
-compilamos el original C#: Defender ha marcado builds de MacDock antes;
-ver CLAUDE.md). `cargo test`: **44 tests, 0 fallos**; `clippy -D warnings`
-limpio; `cargo build --release` OK (GNU; MSVC **NO VERIFICADO**, sin
-`link.exe` en esta máquina).
+Método: tests Rust que codifican valores leídos de `src/*.cs` y casos de
+`tools/DryRun.cs`, más ejecución real del binario Rust en ventanas de
+prueba aisladas (`--datos` en %TEMP%) con captura BMP. El lane
+`record/diff/gate` de rust-anything sigue **NO VERIFICADO** (`analyze`:
+0 unidades bridgeables; no se compila el original por riesgo Defender).
+Estado tras Ola 1-7: tests **83 en verde** (ver desglose abajo),
+`clippy -D warnings` limpio, `cargo build --release` OK en GNU
+(MSVC **NO VERIFICADO**: sin `link.exe` aquí). Defender no marcó nada.
 
 ## Por módulo
 
 | Módulo C# | Crate Rust | Estado | Evidencia |
 |---|---|---|---|
-| `Config`, `WinTapState`, `Program.UseDataDir` | `macdock-core` | **Migrado** | 18 tests: defaults, clamps, alias `AnimCerrarScale`, migración `AnimApertura`, `BatteryHubDevice`, round-trip `config.ini` byte a byte, casos DryRun L5/entradas |
-| `DisplayGeometry.cs` + `Ui.FitToArea` + `HotCorners.PhysicalCorner` | `macdock-core::geometry` | **Migrado** | Casos exactos de DryRun (580,240 / 1140×840 / DPI 125 %) |
-| `Ui.cs` (tokens) | `macdock-core::tokens` | **Migrado** (solo literales) | Test de ARGB exactos y de franja de cristal |
-| `Calc.cs` | `macdock-core::calc` | **Migrado** | Aritmética, `%`, `^`, conversiones y rechazos; redondeo ties-to-even como `Math.Round` |
-| `BatteryHub.cs` | `macdock-battery` | **Migrado** (scan puro) | Dedup sin caso, preferencia por % presente, plazo 2 s entre lecturas |
-| `PeripheralBattery.cs` (lógica) | `macdock-battery` | **Migrado** (sin pintado) | `StatusText`/`Bucket`/`GlyphFor`/paleta/contraste con textos exactos |
-| `PnpBatteryProvider.cs` | `macdock-battery::pnp` + `macdock-native` (cfgmgr32) | **Migrado** | `--battery-probe` ejecuta la lectura PnP real (exit 0; en esta máquina: «ningún periférico con lectura») |
-| `DeviceDrawer.cs` (`DisplayName`) | `macdock-battery` | **Migrado** | Casos Realtek/audio |
-| `MediaMonitor.cs` (lógica) | `macdock-media` | **Migrado** parcial | `SamePausedTrack` sí; timers/hilo UI **pendientes** |
-| `Lyrics.cs` (Parse + caché) | `macdock-media::lyrics` | **Migrado** parcial | Parser LRC (offset, palabras, orden estable) + caché 32×128 KiB con SHA-256; la descarga HTTPS **pendiente** (sin TLS en std) |
-| `IslandWeather.cs` (caché) | `macdock-media::weather` | **Migrado** parcial | Formato `clima.txt`, frescura 30 min, validación y URLs Open-Meteo; la descarga **pendiente** |
-| `InstallerBackups.cs` + parte pura de `LegacySettings.cs` | `macdock-installer` | **Migrado en seco** | Parser `.reg` UTF-16 (dword/hex de StuckRects3), plan desde `setup-settings-backup.json` o `respaldo/`, archivado `.restaurado`; **nunca** escribe registro |
-| `Native.cs` (subconjunto) | `macdock-native` | **Migrado** parcial | DPI, FindWindow/PostMessage, monitores+DPI, capa GDI/DIBSection, mutex singleton, marcadores atómicos, Descargas; iconos COM/AUMID **pendientes** |
-| `RenderSurface.cs` | `macdock-render` + native | **Migrado** (lógica) | Premultiplicado, source-over, `TileColumn`, anillo de fotogramas p50/p95/max; el pintado GDI+ de las ventanas **pendiente** |
-| `ControlCenterCapsules.cs` (validación) | `macdock-control-center` | **Migrado** (reglas) | `ValidatePieceOrder/Sizes`, `ClampGlass`, factor de desenfoque |
-| `Island.cs` (`BoundOffset`) | `macdock-island` | **Migrado** (regla) | Clamp ±16384 |
-| `Launcher.cs` (`LayoutBounds`) | `macdock-launcher` | **Migrado** (regla) | Caso DryRun L2 al 100/125/150 % |
-| `Spotlight.cs` (vía Calc) | `macdock-spotlight` | **Migrado** parcial | `Calc.Try` primero, como el original |
-| Resto de GUI: DockForm, DockPreview, Stack, WindowAnimations, Ajustes(+Controls), Finder, Launcher (ventana), MenuBar, Island (ventana), Centro (ventana), Spotlight (ventana), QuickLook, Saver, SysToggles, WindowsPreferences (UI), Setup/AdminRestart (ejecución), PowerActions (ejecución) | crates `dock`, `menubar`, `finder`, `quicklook`, `island`, `control-center`, `launcher` | **PENDIENTE** | Constan en `PENDING_REASON` de cada crate y en RUST-INVENTARIO.md; el binario sale con aviso y código 3 al arrancar sin opción |
+| `Config`, `WinTapState`, `Program.UseDataDir` | `core` | **Migrado** | defaults/clamps/alias/round-trip; casos DryRun L5/entradas |
+| `DisplayGeometry.cs`, `Ui.FitToArea`, `HotCorners` | `core::geometry` | **Migrado** | Casos exactos de DryRun (580,240; 1140×840; DPI 125 %) |
+| `Ui.cs` tokens | `core::tokens` | **Migrado** | ARGB exactos + franja de cristal |
+| `Calc.cs` | `core::calc` | **Migrado** | Igualdad con ties-to-even de `Math.Round` |
+| `PowerActions.cs` (lógica) | `core::power` + backend en `native::sys`/app | **Migrado** | Casos EN1 con backend falso (1 llamada, cancelar=0, doble=bloqueado, sin S3 no llama); textos exactos. Acciones reales nunca en pruebas |
+| `BatteryHub.cs` | `battery` | **Migrado** | Dedup + plazo 2 s |
+| `PeripheralBattery.cs` lógica + popup BH1 | `battery` (+`popup`) | **Migrado** (sin pintado) | StatusText/Bucket/Glyph/paleta; navegación AvPag/RePag/Inicio/Fin/rueda y selección por id |
+| `PnpBatteryProvider.cs` | `battery::pnp` + cfgmgr32 | **Migrado** | `--battery-probe` real (exit 0 en esta máquina) |
+| `Saver.cs` gamma | `battery::gamma` | **Migrado** (puro) | RampLooksValid, base64 1536 B, tabla `0.45+0.55·clamp` lineal con ties-to-even |
+| `MediaMonitor.cs` | `media` | **Parcial** | `SamePausedTrack` sí; GSMTC/timers **pendientes** |
+| `Lyrics.cs` | `media::lyrics` | **Migrado** | Parser LRC + caché 32×128 KiB + **red WinHTTP verificada en vivo** (Bohemian Rhapsody cacheada en disco, 2605 B) |
+| `IslandWeather.cs` | `media::weather` | **Migrado** | Caché `clima.txt` + **red WinHTTP verificada** (Madrid: 0° código 45 escritos a clima.txt), plazo total 3,5 s |
+| `InstallerBackups.cs` + `LegacySettings` reglas | `installer` (+`legacy_rules`) | **Migrado en seco** | Parser `.reg`, plan JSON/heredado, tabla Rules/`AllowedKind`/`LocalPath` |
+| `WindowsPreferences.cs` (WindowsTuning) | `installer::windows_tuning` | **Migrado en seco** | Tabla Options verbatim, `Valid`, backup TSV cabecera `MacDock.WindowsTuning/1` con rechazos |
+| `Setup.cs` + auto-inicio | `installer::setup_plan` | **Migrado en seco** | Planes install/uninstall como datos, guardas y clasificador de auto-inicio; nunca escribe registro/Inicio |
+| `AdminRestart.cs` | — | **PENDIENTE** | Elevación/reinicio administrativo sin portar |
+| `Native.cs` | `native` | **Parcial-avanzado** | Ola 1a completa por familias: user32 (hooks WH_KEYBOARD_LL/WinEvent en hilo propio, SendInput, hotkeys, timers, SPI, cursor), gdi32 (captura BitBlt/PrintWindow/GetDIBits), dwmapi (atributos+thumbnails vía crate `windows`), shell32/ole32 COM (iconos `IShellItemImageFactory`, .lnk, AUMID), powrprof, dxva2, wlanapi, bthprops, WNF, advapi32 (token), DEVMODE, cfgmgr32. Sin portar: `Saver` audio (IMMDevice), `IContextMenu3`/verbos extra, `SHCreateStreamOnFileEx` |
+| `RenderSurface.cs` + GDI+ | `render` (+`native::gdiplus`) | **Migrado** (pipeline) | Canvas GDI+ plano: rutas redondeadas de `Ui.RoundPath`, degradados, elipses, texto Inter desde memoria; test píxel-exacto en DC real |
+| `Ui.cs` (resto) | `render`/`native` | Parcial | Tokens+RoundPath sí; sombras/menús Mac **pendientes** |
+| `ControlCenterCapsules.cs` | `control-center` | Parcial | Validación de piezas/cristal sí; ventana **pendiente** |
+| `Island.cs` | `island` | Parcial | `BoundOffset` sí; paneles/clima (red ya migrada) y ventana **pendientes** |
+| `WindowAnimations.cs` | `dock::animations` | Parcial | Config + matemática `AnimationShape` sí; motor de captura/overlay **pendiente** |
+| `Dock.cs` (layout) | `dock::layout` | Parcial | `DoLayout` lupa (coseno, spread Ic·2.7), HitIndex, rebote 3 saltos, suavizado exp; DockForm/items/iconos **pendientes** |
+| `DockPreview.cs` | `native::dwm` | Parcial | Registro/actualización de miniaturas DWM listos; ventana **pendiente** |
+| `Stack.cs` | `dock` | **PENDIENTE** | Sin portar |
+| `Ajustes.cs` + `AjustesControls.cs` | app | **PENDIENTE** | GUI de ajustes sin portar (el catálogo de opciones de `InitMacFeatures` no se transcribió) |
+| `Finder.cs` | `finder` | Parcial | `FileOps` puro+ejecución sí; la ventana **pendiente** |
+| `FileOps.cs` | `finder::ops` + `native::fileops` | **Migrado** | SHFileOperation (papelera/mover/copiar/renombrar), propiedades, Abrir con, mostrar en Explorador. Portapapeles OLE **pendiente** |
+| `ShellMenu.cs` | `native::shell_menu` | **Migrado** (núcleo) | Lectura del menú real (IShellFolder/IContextMenu2) con limpieza/separadores del original; invocar comandos. Sin UI que lo muestre aún |
+| `Launcher.cs` + `LauncherSurface.cs` | `launcher` | Parcial | `LayoutBounds` sí (caso DryRun L2); catálogo/ventana **pendientes** |
+| `MenuBar.cs` | `menubar` | **PENDIENTE** | Sin ventana (sí: tokens, SysToggles nativos, reloj no portado) |
+| `Spotlight.cs` | `spotlight` + ventana de prueba | Parcial | Calc primero + ventana real Ola 2 con captura (ver números); búsqueda/resultados **pendientes** |
+| `QuickLook.cs` | ventana de prueba | Parcial | Vista previa de texto propia renderizada; preview handlers COM **pendientes** |
+| `WinWatch.cs` | `native::win32::WinWatch` | **Migrado** | Un hook 0x03-0x17 + 0x8000-0x8003 en hilo propio con bucle bloqueante |
+| `SystemActions.cs` | `native` (piezas) | Parcial | PressKeys/ShellExecute/ShutdownPrivilege listos; sin UI que los dispare |
+| `SysToggles.cs` | `native::sys` | Parcial | wlanapi (interfaces/redes), bthprops, WNF No molestar; UI **pendiente** |
+| `Saver.cs` (resto) | `battery::gamma` + `native::sys` | Parcial | Gamma/CPU/memoria/brillo dxva2 listos; audio/AppNap/timers **pendientes** |
+| `ShellIconRecovery.cs` | — | **PENDIENTE** | Solo constaría el XML; no portado |
+| `DeviceDrawer.cs` | `battery` | Parcial | `DisplayName` sí; la ventana **pendiente** |
 
-## Números medidos
+## Números medidos (esta tanda)
 
-- `cargo build --release` (GNU): OK. `dist\MacDock.exe` **673.280 B**
-  (C# original: 1.066.496 B). SHA-256 en la salida de `build-rust.ps1`
-  y en el `LEEME.txt` portable. Imports: solo DLL del sistema
-  (KERNEL32/USER32/SHELL32/CFGMGR32/NTDLL/msvcrt/…), sin runtime extra.
-- Manifiesto PerMonitorV2 y `dock.ico` **incrustados** como recursos
-  (`.rsrc` presente, `PerMonitorV2` verificable en el binario) e
-  Inter embebida con `#[used]`.
-- Tests: 44 en verde (core 18, battery 6, installer 5, media 8,
-  render 3, geometry incluidos en core, launcher 1, spotlight 1,
-  island 1, control-center 1).
-- `--datos` inválido (relativo o carpeta real) → exit 2, como el original.
-- **NO VERIFICADO**: reposo 3×60 s y CPU con `tools/medir.ps1` (la GUI
-  no arranca todavía: igualar ~36 MiB / 0,000 % queda pendiente de la
-  Fase 3), paridad visual por píxel, instalador/desinstalador reales
-  (solo en seco por diseño), build MSVC, Windows 10, multimonitor
-  real (solo geometría simulada de DryRun), `Start-MpScan` del exe.
+- Tests por crate: core 20, battery 12, media 10, native 10, installer 14,
+  render 4, dock 6, finder 3, launcher 1, island 1, control-center 1,
+  spotlight 1 = **83 en total**.
+- Red real: `--weather-probe Madrid` → 0° código 45 (escribió
+  `clima.txt`); `--lyrics-probe "Bohemian Rhapsody|Queen"` → exit 0 y
+  fichero `.lrc` de 2605 B en la caché aislada.
+- Ventanas Ola 2 (proceso aislado `--datos` en %TEMP%, captura PrintWindow):
+  Spotlight 800×150 (escala 1,25): centro píxel exacto (40,40,44) del token
+  oscuro, esquina con alfa 0 en la capa, texto renderizado (~293 píxeles
+  claros); QuickLook 700×475: centro (246,246,248). Banco de 60/30
+  fotogramas ejecutado en cada prueba (salida a consola del padre).
+- **60 ciclos** crear/dibujar/destruir ventana: handles 145→155 en el
+  ciclo 10 y **planos en 155** hasta el 60; Private 1,78→2,52 MiB y plano
+  desde el ciclo 10. Sin fuga lineal (criterio CLAUDE.md: sube y se estabiliza).
+- **Reposo del arnés idle** (`MACDOCK_TEST_IDLE`, ventana oculta 1×1 con
+  bucle bloqueante, release): mediana 3×60 s = **1,34 MiB Private,
+  0,000 % CPU**, 110 handles planos, 2 hilos. Es el coste base del proceso,
+  **NO VERIFICADO como reposo del Dock** (la ventana del Dock no existe aún;
+  el original da ~36 MiB / 0,000 % con Dock+Isla).
+- Entrega: ver SHA-256 de la última corrida de `build-rust.ps1` en la
+  salida de la sesión y en `dist\LEEME.txt` (portable).
 
-## Diferencias justificadas
+## NO VERIFICADO / límites conocidos
 
-- `windows` crate no usado: bindings propios en `macdock-native`
-  (decisión 3 de RUST-DECISIONES.md).
-- HTTPS sin implementar (traits `LyricsFetcher`/`WeatherFetcher`):
-  std no trae TLS y no se añade dependencia sin MSVC.
-- `PnpBatteryProvider` materializa la lista en vez de `yield`: el
-  plazo de 2 s se comprueba entre proveedores.
-- `Cfg` de isla: el umbral de batería se limita a 5..50 como en el
-  código (la doc antigua decía 75).
+- Paridad visual completa contra el original (sin builds C# por Defender;
+  solo tokens/píxeles propios y geometría de DryRun).
+- Reposo del Dock real y bench contra el original: imposibles sin la GUI.
+- Ola 3-5 completas: faltan las ventanas de Launcher/Finder/MenuBar/Centro/
+  Ajustes y el motor de animaciones; la lógica pura y los nativos están.
+- `windows` crate en MSVC (aquí GNU), Windows 10, multimonitor real,
+  instalador ejecutable (solo planes en seco), firma digital.
+- Diferencias menores anotadas: WinHTTP sin proxy del sistema
+  (`NO_PROXY`); `Home`/`End` del popup con lista vacía replican el original
+  incluyendo el quirk de `PageDown`; `enable_token_privilege` no devuelve
+  el matiz ERROR_NOT_ALL_ASSIGNED (1300) del original.

@@ -4,3 +4,5 @@ Behavior the port must keep exactly, learned from corrections. Every agent promp
 
 - ValidatePieceSizes acepta cualquier 0/1 en las posiciones 0-7; solo las 8-9 deben ser '1' (1111111111 es valido).
 - Math.Round en C# redondea al par: usar round_ties_even, nunca round.
+- GdipDrawString y GdipMeasureString reciben el handle StringFormat por valor (usize), nunca su direccion.
+- GDI+ se arranca una sola vez por proceso: nunca apagar el token entre lienzos si hay colecciones de fuentes vivas.

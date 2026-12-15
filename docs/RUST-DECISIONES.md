@@ -2,6 +2,29 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ola 1 (continuación, decisiones del encargo)
+
+1. **HTTPS por WinHTTP** en `macdock-native` (TLS del sistema, cero
+   dependencias nuevas): `winhttp.rs` propio (10 funciones, trivial).
+   `Lyrics`/`IslandWeather` completan red+caché sobre ese cliente con
+   los mismos plazos (3,5 s) y topes (512 KiB / 32 KiB) del original.
+2. **Render GDI+ plano** (`gdiplus.dll`) desde `macdock-native` con
+   envoltorios seguros en `macdock-render`, para igualar píxel a píxel.
+   Direct2D/tiny-skia solo si el diff de píxeles no empeora (de momento no).
+3. **Crate `windows` 0.62 adoptado** en `macdock-native` (compila y corre
+   en GNU; sonda previa en %TEMP%). Features mínimas justificadas:
+   `Win32_Foundation`, `Win32_System_Com`, `Win32_System_Console`,
+   `Win32_System_PropertiesSystem`, `Win32_UI_Shell`,
+   `Win32_UI_WindowsAndMessaging`, `Win32_Graphics_Dwm`,
+   `Win32_Graphics_Gdi`. Se usa para COM de Shell (iconos, .lnk, AUMID,
+   menú contextual), DWM y consola. Bindings propios donde son triviales
+   (cfgmgr32, powrprof, wlanapi, hooks, WinHTTP) o el crate no llega.
+4. **Subsistema `windows`** en el exe final: `--help/--version/--battery-probe`
+   hacen `AttachConsole(ATTACH_PARENT_PROCESS)` y escriben a esa consola
+   (`macdock-native::console_println`, CreateFileW CONOUT$).
+5. **Toolchain**: MSVC primero; sin `link.exe` se usa GNU
+   (`+stable-x86_64-pc-windows-gnu`). En esta máquina: **GNU**.
+
 ## Decisiones
 
 1. **Raíz del trabajo**: `mac-os-rust/` replica la estructura original
@@ -71,3 +94,26 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   rust-anything (`C:\dev\so-target` y registro de cargo, compartidos y
   en parte preexistentes): no se borra el registro de cargo porque
   quedan >5 GiB libres y la regla solo lo permite bajo ese umbral.
+
+## Ola 1-7 (continuación): notas y limpiezas
+
+- `windows` 0.62 adoptado en `macdock-native` para COM de Shell, DWM y
+  consola (sonda previa OK en GNU); bindings propios en el resto de
+  familias (cfgmgr32, powrprof, wlanapi, hooks, WinHTTP) por triviales.
+  Features: Foundation, System_Com (+StructuredStorage), System_Console,
+  UI_Shell (+PropertiesSystem), UI_WindowsAndMessaging, Graphics_Dwm,
+  Graphics_Gdi, Storage_FileSystem, System_Variant.
+- Token GDI+ **único de proceso** (OnceLock): apagarlo entre lienzos
+  dejaba colgando la colección de fuentes y rompía el 2.º uso (AV en el
+  banco de 60 ciclos; corregido y re-verificado: handles planos).
+  `GdipDrawString` recibe el StringFormat por valor, no su dirección.
+- Borrado intermedio de esta tanda: sonda `%TEMP%\opencode\winprobe`
+  (129.020.522 B).
+- Al cerrar la entrega: borrados el `CARGO_TARGET_DIR`
+  `%TEMP%\opencode\macdock-rust-target` (743.873.656 B) y la carpeta de
+  datos de prueba `%TEMP%\opencode\macdock-test-data` (1.813.370 B,
+  capturas ya resumidas en REPORT.md). Total liberado en la entrega:
+  745.687.026 B.
+- Espacio libre: al empezar esta tanda 11.771.023.360 B; al terminar
+  11.839.565.824 B (neto +68.542.464 B; el resto lo consumió la caché de
+  `windows`/dependencias en el registro de cargo, que se conserva).
