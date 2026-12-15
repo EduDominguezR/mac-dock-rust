@@ -5,6 +5,8 @@
 //! instancia única. La GUI (DockForm) está PENDIENTE: sin ella el
 //! arranque normal avisa y sale con código 3 (ver docs/RUST-INVENTARIO.md).
 
+mod anim_engine;
+
 use macdock_battery::pnp::scan_pnp;
 use macdock_core::config::Config;
 use macdock_core::datadir::use_data_dir;
@@ -171,6 +173,9 @@ fn main() {
     }
     if !args.is_empty() && args[0] == "--weather-probe" {
         exit(weather_probe(&args[1..], &data_dir));
+    }
+    if std::env::var_os("MACDOCK_TEST_ANIM_WINDOW").is_some() {
+        exit(test_anim_window(&data_dir));
     }
     if std::env::var_os("MACDOCK_TEST_SPOTLIGHT_WINDOW").is_some() {
         exit(test_spotlight_window(&data_dir));
@@ -531,6 +536,136 @@ fn test_quicklook_window(data_dir: &str) -> i32 {
         0
     } else {
         1
+    }
+}
+
+/// Ola A: ventana de prueba animada (apertura → Genie → cierre) con el
+/// motor real, captura a mitad del Genie y banco de fotogramas.
+fn test_anim_window(data_dir: &str) -> i32 {
+    use macdock_dock::animations::WindowAnimationConfig;
+    use macdock_native::gdiplus::RectF;
+    use macdock_native::window::{pump_for, LayeredWindow};
+    macdock_native::set_process_dpi_awareness_per_monitor_v2();
+    let _ = std::fs::create_dir_all(data_dir);
+    let (wl, wt, ww, wh, scale) = primary_work();
+    let width = (480.0 * scale) as i32;
+    let height = (220.0 * scale) as i32;
+    let x = wl + (ww - width) / 2;
+    let y = wt + (wh - height) / 2;
+    let Some(mut target) = LayeredWindow::create(
+        "MacDockAnimTestTarget",
+        "Prueba",
+        x,
+        y,
+        width,
+        height,
+        Box::new(|_, _, _, _| None),
+    ) else {
+        out("ANIM_WINDOW_FAIL crear destino");
+        return 1;
+    };
+    let Some(dc) = target.dc() else {
+        out("ANIM_WINDOW_FAIL sin DC");
+        return 1;
+    };
+    let Some(canvas) = macdock_render::canvas::Canvas::from_hdc(dc) else {
+        out("ANIM_WINDOW_FAIL sin canvas");
+        return 1;
+    };
+    canvas.clear(0, width, height);
+    canvas.fill_rounded_rect(
+        0xFFF6F6F8,
+        RectF {
+            x: 0.0,
+            y: 0.0,
+            width: width as f32,
+            height: height as f32,
+        },
+        14.0 * scale,
+    );
+    canvas.fill_rect(
+        0xFF0A84FF,
+        (20.0 * scale) as i32,
+        (64.0 * scale) as i32,
+        (180.0 * scale) as i32,
+        (28.0 * scale) as i32,
+    );
+    canvas.draw_text(
+        "Ventana de prueba",
+        macdock_render::canvas::FontKind::SemiBold,
+        22.0 * scale,
+        RectF {
+            x: 20.0 * scale,
+            y: 20.0 * scale,
+            width: width as f32 - 40.0 * scale,
+            height: 30.0 * scale,
+        },
+        0xFF1C1C1E,
+        false,
+    );
+    target.present(x, y, 255);
+    target.show_no_activate();
+    pump_for(500, &mut || {});
+
+    let mut engine = anim_engine::AnimEngine::new(WindowAnimationConfig {
+        anim_ventanas: true,
+        ..WindowAnimationConfig::default()
+    });
+    engine.log = true;
+    engine.fallback_target = (wl + ww / 2, wt + wh - (28.0 * scale) as i32);
+    let hwnd = target.hwnd();
+    if !engine.test_capture(hwnd) {
+        out("ANIM_WINDOW_FAIL captura inicial");
+        return 1;
+    }
+    // La ventana real se oculta y el overlay hace la apertura.
+    macdock_native::win32::show_window(hwnd, 0);
+    engine.test_start_open(hwnd);
+    run_engine_until_done(&mut engine);
+
+    engine.test_start_genie(hwnd);
+    // Captura a mitad del Genie.
+    let genie_started = std::time::Instant::now();
+    let mut captured = false;
+    while engine.active_count() > 0 && genie_started.elapsed().as_millis() < 1500 {
+        pump_for(2, &mut || engine.tick());
+        if !captured && genie_started.elapsed().as_millis() > 120 {
+            if let Some(oh) = engine.overlay_hwnds().first().copied() {
+                let bmp = std::path::Path::new(data_dir).join("anim-genie.bmp");
+                captured = save_capture(oh, &bmp);
+            }
+        }
+    }
+
+    engine.test_start_close(hwnd);
+    run_engine_until_done(&mut engine);
+
+    let dpi = (scale * 96.0).round() as u32;
+    let summary = engine.stats.summary_line(scale as f64, dpi);
+    out(&format!("Fotogramas (prueba): {summary}"));
+    let report = std::path::Path::new(data_dir).join("anim-frames.txt");
+    let _ = std::fs::write(
+        &report,
+        format!(
+            "{summary}\ncaptura_genie={captured}\nframes={}\n",
+            engine.stats.len()
+        ),
+    );
+    engine.destroy_all();
+    target.destroy();
+    if captured && !engine.stats.is_empty() {
+        out("ANIM_WINDOW_OK");
+        0
+    } else {
+        out("ANIM_WINDOW_FAIL sin captura o sin fotogramas");
+        1
+    }
+}
+
+fn run_engine_until_done(engine: &mut anim_engine::AnimEngine) {
+    let started = std::time::Instant::now();
+    while engine.active_count() > 0 && started.elapsed().as_millis() < 3000 {
+        macdock_native::window::pump_for(2, &mut || engine.tick());
     }
 }
 

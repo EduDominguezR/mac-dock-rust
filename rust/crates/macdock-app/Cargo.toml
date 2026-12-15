@@ -18,3 +18,4 @@ macdock-render = { path = "../macdock-render" }
 macdock-control-center = { path = "../macdock-control-center" }
 macdock-island = { path = "../macdock-island" }
 macdock-spotlight = { path = "../macdock-spotlight" }
+macdock-dock = { path = "../macdock-dock" }
