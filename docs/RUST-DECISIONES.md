@@ -749,3 +749,41 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    de los interruptores sin portar aún (p. ej. Quick Look en
    Explorador solo persiste). Tests: 136 (sin cambios: la
    ventana no añade lógica pura nueva salvo el wrap de texto).
+
+## T10/Olas K-O: cristal, volumen por app, letras
+
+1. **K (cristal en producción, ruta ligera de K0)**: el
+   Lanzador con `LanzadorVidrio=1` captura su fondo al abrir
+   (BitBlt a 1/8 + blur CPU + ampliación GDI+, la ruta ligera
+   medida en K0) y lo dibuja tras un velo de color según
+   `LanzadorVidrioIntensidad`. Una sola captura previa a mostrar
+   la ventana: sin `WDA_EXCLUDEFROMCAPTURE` a propósito (con él,
+   nuestra propia captura de puerta no ve la ventana; la
+   autocaptura no aplica al ser única y anterior). Verificado
+   en vivo (present=true con log temporal ya retirado; sobre
+   el fondo oscuro del escritorio el efecto es apenas visible
+   en la captura, pero la ventana se presenta con el fondo
+   capturado). GPU/D3D sigue desactivado (+19,3 MiB de K0).
+2. **M (volumen por app)**: `sys::audio_sessions` enumera las
+   sesiones del endpoint por defecto (nombre visible o del
+   proceso, nivel y silencio vía `ISimpleAudioVolume`) y
+   `set_audio_session_volume` escribe por pid. El popup
+   (`volume_popup.rs`) se abre desde el botón de salida de
+   audio del Centro clásico (parte 10) y desde la pieza
+   Dispositivos de Cápsulas; deslizador y altavoz por fila.
+   Verificado en vivo: OpenCode 100 % y brave 46 % reales,
+   sin tocar ningún nivel durante la puerta. Cierra con Esc
+   o clic fuera de las filas (sin WM_KILLFOCUS: la activación
+   con AttachThreadInput lo disparaba al instante, medido).
+3. **L (letras)**: el panel Música de la Isla carga la letra
+   en un hilo cuando cambia la pista (`LyricsCache` con el
+   fetcher WinHTTP real ya portado) y dibuja la línea según
+   la posición interpolada desde el último sondeo (con la
+   duración del timeline GSMTC). Sin verificación visual en
+   esta máquina (la sesión viva era la ventana de Edge por
+   fallback, sin letra): queda NO VERIFICADO en vivo.
+4. **N (widgets)**: el clima ya se dibujaba en la Isla desde
+   la Ola B (caché en disco); no se añade nada nuevo.
+   Tests: 136 (sin tests nuevos: el parseo y los accesores
+   ya estaban cubiertos; el popup y el cristal se verifican
+   en vivo).

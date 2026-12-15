@@ -1059,6 +1059,7 @@ pub struct NowPlaying {
     pub source: String,
     pub playing: bool,
     pub position: f64,
+    pub duration: f64,
     pub thumb: Option<Vec<u8>>,
 }
 
@@ -1099,6 +1100,7 @@ fn gsmc_now_playing() -> Option<NowPlaying> {
             .map(|s| s == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
             .unwrap_or(false);
         let mut position = -1.0f64;
+        let mut duration = -1.0f64;
         if let Ok(tl) = session.GetTimelineProperties() {
             let end = tl
                 .EndTime()
@@ -1124,6 +1126,7 @@ fn gsmc_now_playing() -> Option<NowPlaying> {
                     }
                 }
                 position = pos.min(end).max(0.0);
+                duration = end;
             }
         }
         let props = await_op(session.TryGetMediaPropertiesAsync().ok()?)?;
@@ -1150,6 +1153,7 @@ fn gsmc_now_playing() -> Option<NowPlaying> {
             source,
             playing,
             position,
+            duration,
             thumb,
         })
     })
@@ -1340,6 +1344,7 @@ fn fallback_now_playing() -> Option<NowPlaying> {
             source: proc.to_string(),
             playing: true,
             position: -1.0,
+            duration: -1.0,
             thumb: None,
         });
     }
@@ -1365,10 +1370,136 @@ fn fallback_now_playing() -> Option<NowPlaying> {
             source: proc.to_string(),
             playing: !audible.is_empty(),
             position: -1.0,
+            duration: -1.0,
             thumb: None,
         });
     }
     None
+}
+
+/// Una sesión de audio por proceso (volumen por app, Ola M):
+/// nombre visible, nivel 0..1 y silencio.
+#[derive(Clone, Debug)]
+pub struct AudioSessionInfo {
+    pub pid: u32,
+    pub name: String,
+    pub volume: f32,
+    pub muted: bool,
+}
+
+fn audio_session_manager() -> Option<windows::Win32::Media::Audio::IAudioSessionManager2> {
+    use windows::Win32::Media::Audio::{
+        eMultimedia, eRender, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator,
+    };
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    let enumerator: IMMDeviceEnumerator =
+        unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.ok()?;
+    let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia) }.ok()?;
+    unsafe { device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) }.ok()
+}
+
+/// Lista las sesiones de audio con proceso (todos los estados
+/// salvo expiradas), con nombre visible o nombre del proceso.
+pub fn audio_sessions() -> Vec<AudioSessionInfo> {
+    radio_thread(|| {
+        use windows::core::Interface;
+        use windows::Win32::Media::Audio::{
+            AudioSessionStateExpired, IAudioSessionControl2, ISimpleAudioVolume,
+        };
+        let mgr = audio_session_manager()?;
+        let sessions = unsafe { mgr.GetSessionEnumerator() }.ok()?;
+        let count = unsafe { sessions.GetCount() }.ok()?;
+        let mut out: Vec<AudioSessionInfo> = Vec::new();
+        for i in 0..count {
+            let Ok(s) = (unsafe { sessions.GetSession(i) }) else {
+                continue;
+            };
+            if unsafe { s.GetState() } == Ok(AudioSessionStateExpired) {
+                continue;
+            }
+            let Ok(s2) = s.cast::<IAudioSessionControl2>() else {
+                continue;
+            };
+            let Ok(pid) = (unsafe { s2.GetProcessId() }) else {
+                continue;
+            };
+            if pid == 0 {
+                continue;
+            }
+            let mut name = String::new();
+            if let Ok(pw) = unsafe { s2.GetDisplayName() } {
+                if !pw.is_null() {
+                    name = unsafe { pw.to_string() }.unwrap_or_default();
+                }
+            }
+            if name.is_empty() {
+                let path = crate::win32::process_path(pid).unwrap_or_default();
+                name = path
+                    .rsplit(['\\', '/'])
+                    .next()
+                    .unwrap_or("Proceso")
+                    .trim_end_matches(".exe")
+                    .to_string();
+                if name.is_empty() {
+                    name = format!("Proceso {pid}");
+                }
+            }
+            let (mut volume, mut muted) = (1.0f32, false);
+            if let Ok(sv) = s2.cast::<ISimpleAudioVolume>() {
+                if let Ok(v) = unsafe { sv.GetMasterVolume() } {
+                    volume = v.clamp(0.0, 1.0);
+                }
+                if let Ok(m) = unsafe { sv.GetMute() } {
+                    muted = m.as_bool();
+                }
+            }
+            if let Some(prev) = out.iter_mut().find(|x| x.pid == pid) {
+                // Múltiples sesiones del mismo proceso: se queda la
+                // primera enumerada (misma app, un control).
+                let _ = prev;
+                continue;
+            }
+            out.push(AudioSessionInfo {
+                pid,
+                name,
+                volume,
+                muted,
+            });
+        }
+        Some(out)
+    })
+    .unwrap_or_default()
+}
+
+/// Fija nivel/silencio de todas las sesiones de un proceso
+/// (volumen por app). Devuelve true si alguna se aplicó.
+pub fn set_audio_session_volume(pid: u32, level: f32, muted: bool) -> bool {
+    radio_thread(move || {
+        use windows::core::Interface;
+        use windows::Win32::Media::Audio::{IAudioSessionControl2, ISimpleAudioVolume};
+        let mgr = audio_session_manager()?;
+        let sessions = unsafe { mgr.GetSessionEnumerator() }.ok()?;
+        let count = unsafe { sessions.GetCount() }.ok()?;
+        let mut any = false;
+        for i in 0..count {
+            let Ok(s) = (unsafe { sessions.GetSession(i) }) else {
+                continue;
+            };
+            let Ok(s2) = s.cast::<IAudioSessionControl2>() else {
+                continue;
+            };
+            if unsafe { s2.GetProcessId() } != Ok(pid) {
+                continue;
+            }
+            if let Ok(sv) = s2.cast::<ISimpleAudioVolume>() {
+                let _ = unsafe { sv.SetMasterVolume(level.clamp(0.0, 1.0), std::ptr::null()) };
+                let _ = unsafe { sv.SetMute(muted, std::ptr::null()) };
+                any = true;
+            }
+        }
+        Some(any)
+    })
+    .unwrap_or(false)
 }
 
 /// Estado de radios WinRT: (Wi-Fi, Bluetooth) encendida si se conoce.

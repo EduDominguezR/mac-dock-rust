@@ -206,9 +206,25 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   8C5374D9…B2A2. Smoke build-rust OK. PARCIAL: buscador de
   ajustes, radios con vista previa, Windows solo lectura.
 
+## T10/Olas K-O — cristal, volumen por app y letras (este commit)
+
+- K: cristal ligero de producción en el Lanzador (`LanzadorVidrio`):
+  captura 1/8 + blur al abrir, velo por intensidad. Sin WDA a
+  propósito (captura única previa; con WDA la propia puerta no
+  ve la ventana). GPU sigue fuera (+19,3 MiB medido en K0).
+- M: volumen por aplicación desde el Centro (botón de audio y
+  pieza Dispositivos): enumera sesiones reales y permite
+  deslizar/silenciar por app. Verificado en vivo (OpenCode
+  100 %, brave 46 %) sin tocar niveles. El popup no cierra por
+  WM_KILLFOCUS (la activación lo disparaba; medido con log).
+- L: letras en el panel Música de la Isla (hilo con el fetcher
+  WinHTTP real; línea por posición+duración GSMTC). NO
+  VERIFICADO en vivo (la sesión viva era fallback de Edge).
+- N: el clima ya existía en la Isla. Tests: 136. Exe
+  1.262.592 B (BB68A212…63E2); zip 13DC4130…8B59.
+
 ## Siguiente paso
 
-T10 (Olas K–O: cristal Live en producción sobre la ruta ligera
-de K0, volumen por app, widgets y demás funciones nuevas) y
-T11 (integración final: 60 ciclos/ventana, banco ×3, re-medición
-del BASE, perfil de tamaño y cierre de puertas).
+T11 (integración final): puerta visual del Dock con el binario
+actual, re-medición del BASE (3×60 s), ciclos de ventanas,
+perfil de tamaño y cierre documental de puertas pendientes.

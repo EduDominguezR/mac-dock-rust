@@ -267,6 +267,13 @@ pub struct IslandRuntime {
     track_title: String,
     track_artist: String,
     track_playing: bool,
+    track_duration: f64,
+    track_pos_at: f64,
+    track_poll_ms: i64,
+    lyric_lines: Vec<macdock_media::lyrics::Line>,
+    lyric_key: String,
+    lyric_rx: Option<std::sync::mpsc::Receiver<(String, Vec<macdock_media::lyrics::Line>)>>,
+    data_dir: String,
     track_art: Option<macdock_native::gdiplus::BitmapImage>,
     media_rx: Option<MediaRx>,
     media_due_ms: i64,
@@ -697,9 +704,27 @@ impl IslandRuntime {
             false,
             false,
         );
-        if !self.track_artist.is_empty() {
+        let lyric_now = {
+            let pos = if self.track_playing && self.track_poll_ms > 0 {
+                self.track_pos_at + ((now_ms() - self.track_poll_ms).max(0) as f64) / 1000.0
+            } else {
+                self.track_pos_at
+            };
+            self.lyric_lines
+                .iter()
+                .rev()
+                .find(|l| l.at <= pos)
+                .map(|l| l.text.clone())
+                .unwrap_or_default()
+        };
+        let artist_shown = if !lyric_now.is_empty() {
+            lyric_now
+        } else {
+            self.track_artist.clone()
+        };
+        if !artist_shown.is_empty() {
             self.canvas.draw_text_named_styled(
-                &self.track_artist.clone(),
+                &artist_shown,
                 "Inter",
                 13.0 * s,
                 0,
@@ -1029,6 +1054,15 @@ impl IslandRuntime {
         if !self.style.media {
             return;
         }
+        if let Some(rx) = &self.lyric_rx {
+            if let Ok((key, lines)) = rx.try_recv() {
+                self.lyric_rx = None;
+                if key == self.track_key {
+                    self.lyric_key = key;
+                    self.lyric_lines = lines;
+                }
+            }
+        }
         if let Some(rx) = &self.media_rx {
             if let Ok((np, vol)) = rx.try_recv() {
                 self.media_rx = None;
@@ -1048,6 +1082,27 @@ impl IslandRuntime {
                         self.track_title = np.title.clone();
                         self.track_artist = np.artist.clone();
                         self.track_playing = np.playing;
+                        self.track_duration = np.duration;
+                        self.track_pos_at = np.position;
+                        self.track_poll_ms = now;
+                        if np.key != self.lyric_key && self.lyric_rx.is_none() {
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            self.lyric_rx = Some(rx);
+                            let key = np.key.clone();
+                            let dir = std::path::PathBuf::from(self.data_dir.clone());
+                            let (title, artist) = (np.title.clone(), np.artist.clone());
+                            std::thread::spawn(move || {
+                                let cache = macdock_media::lyrics::LyricsCache::new();
+                                let lines = cache.load(
+                                    &dir,
+                                    &title,
+                                    &artist,
+                                    &|| false,
+                                    &macdock_media::lyrics::WinHttpLyricsFetcher,
+                                );
+                                let _ = tx.send((key, lines));
+                            });
+                        }
                         self.media_due_ms = now + if np.playing { 2000 } else { 5000 };
                     }
                     None => {
@@ -1055,6 +1110,9 @@ impl IslandRuntime {
                         self.track_title.clear();
                         self.track_artist.clear();
                         self.track_playing = false;
+                        self.track_duration = -1.0;
+                        self.lyric_lines.clear();
+                        self.lyric_key.clear();
                         self.track_art = None;
                         self.media_due_ms = now + 5000;
                     }
@@ -1293,6 +1351,7 @@ pub fn create_runtime(
     weather: Option<(i32, i32)>,
     bar_hidden: bool,
     bar_height_px: i32,
+    data_dir: &str,
 ) -> Option<IslandRuntime> {
     let style = IslandStyle::from_config(cfg, light, scale);
     let rest = dimensions(&style, scale);
@@ -1393,6 +1452,13 @@ pub fn create_runtime(
         track_title: String::new(),
         track_artist: String::new(),
         track_playing: false,
+        track_duration: -1.0,
+        track_pos_at: 0.0,
+        track_poll_ms: 0,
+        lyric_lines: Vec::new(),
+        lyric_key: String::new(),
+        lyric_rx: None,
+        data_dir: data_dir.to_string(),
         track_art: None,
         media_rx: None,
         media_due_ms: 0,
@@ -1509,6 +1575,13 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         track_title: String::new(),
         track_artist: String::new(),
         track_playing: false,
+        track_duration: -1.0,
+        track_pos_at: 0.0,
+        track_poll_ms: 0,
+        lyric_lines: Vec::new(),
+        lyric_key: String::new(),
+        lyric_rx: None,
+        data_dir: data_dir.to_string(),
         track_art: None,
         media_rx: None,
         media_due_ms: 0,

@@ -4472,6 +4472,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
             weather,
             false,
             if cfg.menu_bar { bar_h } else { 0 },
+            data_dir,
         )
     } else {
         None

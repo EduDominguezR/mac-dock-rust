@@ -53,7 +53,15 @@ fn grid_cols(width: i32, s: f32) -> usize {
     (((width as f32 - 48.0 * s) / (110.0 * s)).floor() as usize).max(1)
 }
 
-fn draw_launcher(canvas: &Canvas, st: &mut LauncherState, width: i32, height: i32, s: f32) {
+fn draw_launcher(
+    canvas: &Canvas,
+    st: &mut LauncherState,
+    width: i32,
+    height: i32,
+    s: f32,
+    glass: Option<&BitmapImage>,
+    glass_alpha: u8,
+) {
     let (bg, fg, sub, box_bg) = if st.light {
         (
             argb(255, 246, 246, 248),
@@ -71,8 +79,34 @@ fn draw_launcher(canvas: &Canvas, st: &mut LauncherState, width: i32, height: i3
     };
     let accent = argb(255, 10, 132, 255);
     canvas.clear(0, width, height);
+    if let Some(img) = glass {
+        // Cristal ligero (K): fondo difuminado capturado al abrir,
+        // velo de color según la intensidad configurada.
+        canvas
+            .graphics()
+            .draw_image_full(img, (0, 0, width, height));
+        let (r, g, b) = if st.light {
+            (246, 246, 248)
+        } else {
+            (40, 40, 44)
+        };
+        canvas.fill_rounded_rect(
+            argb(glass_alpha, r, g, b),
+            RectF {
+                x: 0.0,
+                y: 0.0,
+                width: width as f32,
+                height: height as f32,
+            },
+            18.0 * s,
+        );
+    }
     canvas.fill_rounded_rect(
-        bg,
+        if glass.is_some() {
+            argb(0, 0, 0, 0)
+        } else {
+            bg
+        },
         RectF {
             x: 0.0,
             y: 0.0,
@@ -235,6 +269,33 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
         let h = (640.0 * scale0) as i32;
         (wl + (ww - w) / 2, wt + (wh - h) / 2, w, h)
     };
+    // Cristal líquido del Lanzador (config del juez): captura
+    // ligera del fondo (1/8 + blur CPU, ruta de K0) una sola vez
+    // al abrir, antes de mostrar la ventana. Sin config, sólido.
+    let cfg = crate::load_or_create_config(data_dir);
+    let (glass_img, glass_alpha) = if cfg.lanzador_vidrio {
+        let rect = macdock_native::Rect {
+            left: x,
+            top: y,
+            right: x + width,
+            bottom: y + height,
+        };
+        let (sw, sh) = (((width + 7) / 8).max(1), ((height + 7) / 8).max(1));
+        let img = macdock_native::capture::capture_rect_scaled(rect, sw, sh).and_then(
+            |(_w, _h, mut px)| {
+                for p in px.iter_mut() {
+                    *p |= 0xFF00_0000;
+                }
+                let radius = cfg.lanzador_vidrio_desenfoque.clamp(1, 24);
+                let blurred = crate::glass_blur(&px, sw, sh, radius, 2);
+                BitmapImage::from_argb_pixels(sw, sh, &blurred)
+            },
+        );
+        let alpha = (cfg.lanzador_vidrio_intensidad.clamp(0, 100) as u32 * 255 / 100) as u8;
+        (img, alpha)
+    } else {
+        (None, 0)
+    };
     let mut state = LauncherState {
         entries: crate::collect_shortcuts(data_dir),
         filtered: Vec::new(),
@@ -396,7 +457,15 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
     };
     window.show_no_activate();
     window.activate();
-    draw_launcher(&canvas, &mut state.borrow_mut(), width, height, scale);
+    draw_launcher(
+        &canvas,
+        &mut state.borrow_mut(),
+        width,
+        height,
+        scale,
+        glass_img.as_ref(),
+        glass_alpha,
+    );
     state.borrow_mut().dirty = false;
     window.present(x, y, 255);
     loop {
@@ -411,7 +480,15 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
             }
             if st.dirty {
                 drop(st);
-                draw_launcher(&canvas, &mut state.borrow_mut(), width, height, scale);
+                draw_launcher(
+                    &canvas,
+                    &mut state.borrow_mut(),
+                    width,
+                    height,
+                    scale,
+                    glass_img.as_ref(),
+                    glass_alpha,
+                );
                 window.present(x, y, 255);
                 state.borrow_mut().dirty = false;
                 continue;

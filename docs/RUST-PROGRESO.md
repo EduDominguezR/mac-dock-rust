@@ -24,12 +24,12 @@ del turno nocturno: 10.404.405.248 B.
 | T7 = Ola F (Spotlight/QuickLook/Launcher) | PARCIAL | (este commit) | Spotlight calc/apps/ajustes en vivo; Launcher cuadrícula buscable; QL con visor COM (PDF real); foco con AttachThreadInput | Categorías/anclados UWP del Launcher, buscador web, botón Abrir con; puertas numéricas; verificar fila de archivos Spotlight con scroll |
 | T8 = Ola G (Ajustes) | PARCIAL | (este commit) | 13 secciones enlazadas a Config; persistencia medida (Magnification=2.5, ReserveSpace 0→1); energía con confirmación (backend real) | Buscador de ajustes, radios con vista previa, Windows solo lectura, aplicación en caliente completa |
 | T9 = Ola I (instalador seco) | PARCIAL | (este commit) | `--install`/`--uninstall` en seco: guarda con --datos exit 1; planes exit 0 sin crear nada | Ejecutable real nunca en pruebas; AdminRestart sin portar |
-| T10 = Olas K–O (v4) | PENDIENTE | — | — | Live Glass → Music → Volumen → Widgets → Ajustes nuevos |
+| T10 = Olas K-O (Live/Music/Volumen/Widgets) | PARCIAL | (este commit) | Cristal ligero en el Lanzador; volumen por app verificado (OpenCode 100%, brave 46%); letras en Isla (sin verificar en vivo) | Cristal del Dock/Isla en vivo, GPU; verificar letras con una pista real |
 | T11 = Ola J/P (integración final) | PENDIENTE | — | — | 60 ciclos/ventana, banco ×3, cargo-bloat, perfil s/z/3 |
 
 Puertas vigentes: Dock reposo 0,320 % / lupa 0,868 % / vista 0,497 % /
 pila 0,865 % (todas OK, tol ±3). Isla compacta 0,0 % en cápsula.
-MenuBar 2,45 % (residuo AA). Centro clásico 3,082 % / Cápsulas 70,7 % (ver PUERTAS-PENDIENTES.md). Tests: 136. Exe: 1.235.968 B (C# 1.066.496 B).
+MenuBar 2,45 % (residuo AA). Centro clásico 3,082 % / Cápsulas 70,7 % (ver PUERTAS-PENDIENTES.md). Tests: 136. Exe: 1.262.592 B (C# 1.066.496 B).
 
 Memoria BASE (Dock+MenuBar+Isla compacta, 3×60 s): **10,23 MiB** con
 K0 (techo anti-regresión vigente: 11,15 MiB; ver RUST-MEMORIA.md).

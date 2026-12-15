@@ -129,6 +129,7 @@ struct CentroState {
     media_title: String,
     media_app: String,
     media_playing: bool,
+    open_volume: bool,
     media_art: Option<macdock_native::gdiplus::BitmapImage>,
     // pie
     has_battery: bool,
@@ -295,6 +296,7 @@ fn read_state(
         media_app,
         media_playing,
         media_art,
+        open_volume: false,
         has_battery,
         battery_pct,
         charging,
@@ -2322,6 +2324,17 @@ pub fn run_centro_window(
         let click = ui.borrow_mut().click.take();
         if let Some(part) = click {
             let theme_changed = apply_click(&shared, part, &ui, &window, cfg, width);
+            if shared.borrow().open_volume {
+                shared.borrow_mut().open_volume = false;
+                let anch_x = anchor.0 + width;
+                let light_v = shared.borrow().light;
+                crate::volume_popup::run_volume_popup(anch_x, light_v);
+                if ui.borrow().closed {
+                    break;
+                }
+                invalidate(window.hwnd());
+                continue;
+            }
             if theme_changed {
                 shared.borrow_mut().light = !shared.borrow().light;
                 shared.borrow_mut().theme_changed = true;
@@ -2474,6 +2487,9 @@ fn apply_click(
                 refresh_media(shared);
                 return theme_changed;
             }
+            10 if !st.capsules => {
+                st.open_volume = true;
+            }
             1 | 13 if !st.capsules => {
                 if st.wifi_state == -1 && st.is_ethernet {
                     close_after = true;
@@ -2623,6 +2639,9 @@ fn apply_click(
                             };
                             return theme_changed;
                         }
+                    }
+                    3 => {
+                        st.open_volume = true;
                     }
                     5 => {
                         theme_changed = true;
