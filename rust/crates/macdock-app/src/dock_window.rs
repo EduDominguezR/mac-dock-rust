@@ -178,6 +178,7 @@ struct DockState {
     stack: Option<StackWin>,
     menu: Option<MenuWin>,
     open_menu: Option<(Option<usize>, i32, i32)>,
+    island: Option<crate::island_window::IslandRuntime>,
     caps_scratch: Option<BitmapImage>,
     frame_scratch: Vec<u32>,
     last_icon_insert: Option<std::time::Instant>,
@@ -4121,6 +4122,14 @@ fn burst_loop(
                 state.borrow_mut().stack = None;
             }
         }
+        // Isla (Ola B): un paso por iteración; su propio trotleo de 16 ms
+        // y `wake_ms` gobiernan el dibujo y los despertares en reposo.
+        {
+            let mut st = state.borrow_mut();
+            if let Some(isl) = st.island.as_mut() {
+                isl.tick();
+            }
+        }
         if let Some(d) = duration_ms {
             if started.elapsed().as_millis() >= d as u128 {
                 break;
@@ -4135,11 +4144,21 @@ fn burst_loop(
                     || st.cfg.hot_corners
                     || st.cfg.lanzador_esquina != 0
             };
-            if if need_edge {
-                wait_for_message(Some(120))
-            } else {
-                wait_for_message(None)
-            } {
+            let wake = {
+                let st = state.borrow();
+                let mut w = if need_edge { Some(120) } else { None };
+                if let Some(isl) = &st.island {
+                    if let Some(iw) = isl.wake_ms() {
+                        w = Some(w.map_or(iw, |x| x.min(iw)));
+                    }
+                }
+                w
+            };
+            let waited = match wake {
+                Some(ms) => wait_for_message(Some(ms as u32)),
+                None => wait_for_message(None),
+            };
+            if waited {
                 pump_for(0, &mut || {});
             }
         } else {
@@ -4228,6 +4247,22 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
     } else {
         0.0
     };
+    // Isla del runtime real (Ola B): solo con Isla=1 en config; la puerta
+    // visual siembra Isla=0 y no se ve afectada.
+    let weather = macdock_media::weather::read_cache(&macdock_media::weather::cache_path(dir))
+        .map(|(_, temp, code, _)| (temp, code));
+    let island = if cfg.isla {
+        crate::island_window::create_runtime(
+            &cfg,
+            scale,
+            macdock_native::registry::system_uses_light_theme(),
+            (wl, wt, ww, wh),
+            peripherals.clone(),
+            weather,
+        )
+    } else {
+        None
+    };
     let rest: f32 = items
         .iter()
         .map(|it| {
@@ -4269,6 +4304,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         stack: None,
         menu: None,
         open_menu: None,
+        island,
         caps_scratch: None,
         frame_scratch: Vec::new(),
         last_icon_insert: None,
@@ -4368,6 +4404,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     stack: None,
                                     menu: None,
                                     open_menu: None,
+                                    island: None,
                                     caps_scratch: None,
                                     frame_scratch: Vec::new(),
                                     last_icon_insert: None,
@@ -4410,6 +4447,9 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                     st.caps_scratch = None;
                     st.frame_scratch = Vec::new();
                     st.last_icon_insert = None;
+                    if let Some(isl) = st.island.as_mut() {
+                        isl.trim();
+                    }
                     Some(0)
                 }
                 0x0205 => {
@@ -4840,6 +4880,9 @@ pub fn run_dock_window(data_dir: &str) -> i32 {
         None,
         data_dir,
     );
+    if let Some(mut isl) = state.borrow_mut().island.take() {
+        isl.destroy();
+    }
     window.destroy();
     0
 }

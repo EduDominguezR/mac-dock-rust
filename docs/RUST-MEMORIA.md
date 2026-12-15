@@ -91,6 +91,7 @@ volver al presupuesto de reposo (liberar superficies y cachés).
 | (c) + ventana en capa 1302×193 | 2,57 MiB | +0,35 |
 | (d) Dock real con 13 iconos (reposo limpio) | 10,00 MiB | +7,43 |
 | (d) Tras abrir/cerrar vista previa y menú y barrer | ≈14,2–14,5 MiB | retención de heap |
+| (e) Dock + Isla=1 tras expandir/contraer (3×60 s) | 13,08 MiB | retención de heap incl. superficie de la Isla |
 
 Irreducible: (a)+(b) ≈2,2 MiB de runtime+GDI+; la superficie del Dock
 es 0,96 MiB teóricos (en (c) solo se comprometen ~0,35 MiB de páginas
@@ -120,7 +121,8 @@ limpio (hoy cumplida: 10,00−1,47=8,53 sobre la base idle).
   hecho; la tabla superior mezcla medidas A/B con tamaños teóricos.
 - Efecto de `--trim` (vaciar cachés) sobre Private: se medirá con el
   runtime de la Ola 0.
-- Repo completo (Dock+MenuBar+Isla+servicios) en reposo: la Isla y la
-  MenuBar aún no están integradas; el ≤10 MiB agregado rige desde el
-  cierre de la Ola C.
+- Repo completo (Dock+MenuBar+Isla+servicios) en reposo: la Isla ya está
+  integrada (Ola B; (e) arriba incluye retención tras expandir, no es el
+  reposo limpio); la MenuBar sigue pendiente y el ≤10 MiB agregado rige
+  desde el cierre de la Ola C.
 - Windows 10, multimonitor y DPI mixto: NO VERIFICADO.

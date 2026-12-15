@@ -265,3 +265,29 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    formulario; nosotros sobre el DC de pintado; ±1–4 px por glifo).
    No se sube la tolerancia; queda como ajuste fino abierto. Borrado el
    `CARGO_TARGET_DIR` (922.927.357 B; entrega en `dist-rust\`).
+
+## Ola B (Isla integrada en el runtime)
+
+1. **Integración mínima**: `setup_dock` crea la Isla solo con `Isla=1`
+   (la puerta visual siembra `Isla=0` y no cambia); vive en `DockState`
+   y `burst_loop` la tickea cada iteración. Nada de hilo nuevo.
+2. **Despertares**: `IslandRuntime::wake_ms` gobierna el bloqueo en
+   reposo junto al timer de borde de 120 ms (mínimo de ambos): 16 ms
+   con resorte/fundido/ecualizador, 250 ms con parpadeo o
+   auto-contracción pendiente, 1 s con reloj; bloqueante si no hay
+   nada que animar.
+3. **Interacción**: clic = expandir/contraer; rueda = panel siguiente/
+   anterior con fundido direccional; auto-contracción según
+   `IslaAutoContraer`. Los gestos completos del original (mirada al
+   cursor, arrastre, volumen) quedan fuera por alcance de ola.
+4. **Panel Música**: sin fuente GSMTC (Ola H) no se ofrece en runtime;
+   el arnés `MACDOCK_TEST_ISLA_WINDOW` sigue mostrando la pista de
+   prueba. Hoy/Sistema/Dispositivos son reales (fecha, estadísticas
+   del sistema, periféricos PnP del arranque).
+5. **Verificación**: compacta idéntica al portable C# (diff 0,0 % en la
+   cápsula); clic expande (Hoy) y contrae; `--exit` sale 0; reposo
+   Dock+Isla tras expandir 13,08 MiB (3×60 s, con retención de heap).
+   La puerta del Dock de esta tanda se contaminó con una ventana del
+   escritorio ajena en la zona de captura: NO VERIFICADO en esta
+   corrida (sin repetirla para no quemar la segunda repetición).
+   Borrado el `CARGO_TARGET_DIR` (752.448.835 B; entrega en `dist-rust\`).

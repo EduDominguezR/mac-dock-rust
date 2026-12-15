@@ -15,6 +15,8 @@ use macdock_native::gdiplus::RectF;
 use macdock_native::window::{pump_for, LayeredWindow};
 use macdock_native::{capture, win32};
 use macdock_render::canvas::{Canvas, FontKind};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 const WEEKDAYS: [&str; 7] = [
     "Domingo",
@@ -210,7 +212,14 @@ fn draw_weather_glyph(canvas: &Canvas, cx: f32, cy: f32, r: f32, code: i32, pal:
     }
 }
 
-struct IslandRuntime {
+/// Entradas del usuario en la ventana de la Isla (las recoge el handler
+/// y las consume `tick`): clic para expandir/contraer, rueda para panel.
+pub struct IslandUi {
+    toggle: bool,
+    wheel: i32,
+}
+
+pub struct IslandRuntime {
     window: LayeredWindow,
     canvas: Canvas,
     style: IslandStyle,
@@ -244,6 +253,8 @@ struct IslandRuntime {
     weather: Option<(i32, i32)>,
     cpu_prev: Option<(u64, u64, u64)>,
     cpu_text: String,
+    ui: Rc<RefCell<IslandUi>>,
+    last_input_ms: i64,
 }
 
 impl IslandRuntime {
@@ -800,6 +811,130 @@ impl IslandRuntime {
         }
     }
 
+    /// ¿La forma animada ya está asentada en su destino?
+    pub fn settled(&self) -> bool {
+        let (tx, ty, tw, th, _) = self.target_rect();
+        (self.x - tx).abs() < 0.01
+            && (self.y - ty).abs() < 0.01
+            && (self.w - tw).abs() < 0.01
+            && (self.h - th).abs() < 0.01
+            && self.vx.abs() < 0.01
+    }
+
+    /// Ms máximos a bloquear esperando mensaje sin perder animación,
+    /// parpadeo, reloj o auto-contracción; None = bloquear sin plazo.
+    pub fn wake_ms(&self) -> Option<u64> {
+        if !self.settled() || self.nav.fading {
+            return Some(16);
+        }
+        if self.expanded_flag {
+            if self.nav.current == IslandPanel::Music {
+                return Some(16); // ecualizador
+            }
+            if self.style.auto_contract {
+                return Some(250);
+            }
+            return None;
+        }
+        if self.style.clock {
+            Some(1000)
+        } else if self.style.blink {
+            Some(250)
+        } else {
+            None
+        }
+    }
+
+    /// `--trim`: soltar la captura retenida del fundido.
+    pub fn trim(&mut self) {
+        self.fade_from = None;
+    }
+
+    pub fn destroy(&mut self) {
+        self.window.destroy();
+    }
+
+    /// Un paso del runtime: consume clic/rueda, resorte, parpadeo,
+    /// fundido y dibuja (máx. cada 16 ms). Lo llaman el bucle del Dock
+    /// (runtime real) y el arnés de prueba.
+    pub fn tick(&mut self) {
+        let now = now_ms();
+        let (toggle, wheel) = {
+            let mut u = self.ui.borrow_mut();
+            let v = (u.toggle, u.wheel);
+            u.toggle = false;
+            u.wheel = 0;
+            v
+        };
+        if toggle {
+            if self.expanded_flag {
+                self.expanded_flag = false;
+            } else if self
+                .nav
+                .count(false, !self.peripherals.is_empty(), &self.style)
+                > 0
+            {
+                self.expanded_flag = true;
+                if self.style.forget_panel {
+                    self.nav.current = IslandPanel::Music;
+                    if !self.nav.available(
+                        IslandPanel::Music,
+                        false,
+                        !self.peripherals.is_empty(),
+                        &self.style,
+                    ) {
+                        self.nav.current = self.nav.current_available(
+                            false,
+                            !self.peripherals.is_empty(),
+                            &self.style,
+                        );
+                    }
+                }
+            }
+            self.last_input_ms = now;
+        }
+        if wheel != 0 {
+            self.last_input_ms = now;
+            let dir = wheel.signum();
+            if self.expanded_flag {
+                if let Some((_from, to)) =
+                    self.nav
+                        .switch(dir, false, !self.peripherals.is_empty(), &self.style)
+                {
+                    self.begin_fade_to(to, dir);
+                }
+            }
+        }
+        if self.expanded_flag
+            && self.style.auto_contract
+            && self.style.auto_contract_seconds > 0
+            && now - self.last_input_ms > self.style.auto_contract_seconds as i64 * 1000
+        {
+            self.expanded_flag = false;
+        }
+        if !self.settled() {
+            self.advance_spring(now);
+        }
+        self.blink
+            .tick(now, true, self.style.blink, !self.expanded_flag, 0.3);
+        if self.nav.fading && progress(self.fade_start, now, 0.24) >= 1.0 {
+            let _ = self
+                .nav
+                .fade_done(self.nav.current == IslandPanel::Music, true, &self.style);
+            self.fade_from = None;
+            self.nav.fading = false;
+        }
+        if now - self.last_draw_ms >= 16 {
+            let started = std::time::Instant::now();
+            if self.expanded_flag && self.nav.current == IslandPanel::Music {
+                self.track_pos += 0.016;
+            }
+            self.draw(now);
+            self.stats.push(started.elapsed().as_secs_f64() * 1000.0);
+            self.last_draw_ms = now;
+        }
+    }
+
     fn begin_fade_to(&mut self, target: IslandPanel, dir: i32) {
         if let Some(surf) = self.window.surface.as_ref() {
             if let Some((w, h, pixels)) = capture::bitmap_to_argb(surf.dib_handle()) {
@@ -811,6 +946,96 @@ impl IslandRuntime {
         self.fade_dir = dir;
         self.fade_start = now_ms();
     }
+}
+
+/// Isla del runtime real (Ola B): cápsula compacta visible junto al Dock;
+/// clic = expandir/contraer, rueda = cambiar de panel, auto-contracción
+/// según `IslaAutoContraer`. Sin pista GSMTC todavía (Ola H): el panel
+/// Música no se ofrece en runtime y Hoy/Sistema/Dispositivos son reales.
+pub fn create_runtime(
+    cfg: &Config,
+    scale: f32,
+    light: bool,
+    work: (i32, i32, i32, i32),
+    peripherals: Vec<PeripheralEntry>,
+    weather: Option<(i32, i32)>,
+) -> Option<IslandRuntime> {
+    let style = IslandStyle::from_config(cfg, light, scale);
+    let rest = dimensions(&style, scale);
+    let (compact, expanded, motion) = place_bounds(&style, scale, work, false, 0, false, rest);
+    let ui = Rc::new(RefCell::new(IslandUi {
+        toggle: false,
+        wheel: 0,
+    }));
+    let ui_handler = ui.clone();
+    let window = LayeredWindow::create(
+        "MacDockIsland",
+        "Isla dinámica",
+        motion.0,
+        motion.1,
+        motion.2,
+        motion.3,
+        Box::new(move |_hwnd, msg, w, _l| match msg {
+            0x0202 => {
+                // WM_LBUTTONUP
+                ui_handler.borrow_mut().toggle = true;
+                Some(0)
+            }
+            0x020A => {
+                // WM_MOUSEWHEEL
+                let d = ((w >> 16) & 0xFFFF) as i16 as i32;
+                ui_handler.borrow_mut().wheel += d.signum();
+                Some(0)
+            }
+            _ => None,
+        }),
+    )?;
+    let dc = window.dc()?;
+    let canvas = Canvas::from_hdc(dc)?;
+    let mut nav = PanelNav::default();
+    nav.current = nav.current_available(false, !peripherals.is_empty(), &style);
+    let mut blink = BlinkMachine::default();
+    if style.blink && !style.clock {
+        blink.arm(now_ms(), 3000);
+    }
+    let mut rt = IslandRuntime {
+        window,
+        canvas,
+        style,
+        scale,
+        motion,
+        compact,
+        expanded,
+        x: compact.0 as f32,
+        y: compact.1 as f32,
+        w: compact.2 as f32,
+        h: compact.3 as f32,
+        radius: (compact.3 as f32 - 1.0) / 2.0,
+        vx: 0.0,
+        vy: 0.0,
+        vw: 0.0,
+        vh: 0.0,
+        vr: 0.0,
+        expanded_flag: false,
+        blink,
+        nav,
+        fade_from: None,
+        fade_start: 0,
+        fade_dir: 0,
+        last_frame_ms: now_ms(),
+        last_draw_ms: 0,
+        stats: macdock_render::FrameStats::default(),
+        track_pos: 42.0,
+        peripherals,
+        weather,
+        cpu_prev: None,
+        cpu_text: "—".into(),
+        ui,
+        last_input_ms: now_ms(),
+    };
+    rt.window.show_no_activate();
+    rt.draw(now_ms());
+    Some(rt)
 }
 
 fn synthetic_peripherals(now: i64) -> Vec<PeripheralEntry> {
@@ -903,6 +1128,11 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         weather,
         cpu_prev: None,
         cpu_text: "—".into(),
+        ui: Rc::new(RefCell::new(IslandUi {
+            toggle: false,
+            wheel: 0,
+        })),
+        last_input_ms: now_ms(),
     };
     rt.nav.current = IslandPanel::Music;
     rt.blink.arm(now_ms(), 250);
@@ -910,33 +1140,7 @@ pub fn run_island_test(data_dir: &str) -> i32 {
     let dir = std::path::Path::new(data_dir);
     let mut captures: Vec<String> = Vec::new();
     let tick_draw = |rt: &mut IslandRuntime| {
-        let now = now_ms();
-        // Resorte solo si no está asentado en el destino.
-        let (tx, ty, tw, th, _) = rt.target_rect();
-        let settled = (rt.x - tx).abs() < 0.01
-            && (rt.y - ty).abs() < 0.01
-            && (rt.w - tw).abs() < 0.01
-            && (rt.h - th).abs() < 0.01
-            && rt.vx.abs() < 0.01;
-        if !settled {
-            rt.advance_spring(now);
-        }
-        rt.blink
-            .tick(now, true, rt.style.blink, !rt.expanded_flag, 0.3);
-        if rt.nav.fading && progress(rt.fade_start, now, 0.24) >= 1.0 {
-            let _ = rt
-                .nav
-                .fade_done(rt.nav.current == IslandPanel::Music, true, &rt.style);
-            rt.fade_from = None;
-            rt.nav.fading = false;
-        }
-        if now - rt.last_draw_ms >= 16 {
-            let started = std::time::Instant::now();
-            rt.track_pos += 0.016;
-            rt.draw(now);
-            rt.stats.push(started.elapsed().as_secs_f64() * 1000.0);
-            rt.last_draw_ms = now;
-        }
+        rt.tick();
     };
 
     // 1) Compacta con parpadeo.

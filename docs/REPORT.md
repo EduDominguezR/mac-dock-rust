@@ -158,20 +158,35 @@ Estado tras Ola 1-7: tests **85 en verde** (ver desglose abajo),
   confirmado `z` por tamaño. Piso de memoria y veredicto ≤10 MiB en
   RUST-MEMORIA.md (**no alcanzable**: ≈11,0 MiB esperados con
   MenuBar+Isla; demostrado con números).
-- Entrega: `build-rust.ps1` — `dist-rust\MacDock.exe` (953.344 B) SHA-256
-  `A6D1117680921E67AE26DEAB282498F9EE75F70F1E0B782CC9923B8C96F954C4`;
+- **Ola B (Isla integrada)**: con `Isla=1`, el runtime real muestra la
+  cápsula compacta (ojos/reloj según config) y la tickea en `burst_loop`
+  con despertares acotados (`wake_ms`: 16 ms animando, 250 ms parpadeo/
+  auto-contracción, 1 s reloj; bloqueante si no hay nada que animar).
+  Clic = expandir/contraer, rueda = cambiar de panel con fundido,
+  auto-contracción según config. Verificado en vivo contra el portable
+  C#: compacta **idéntica** (diff 0,0 % en la cápsula, tol ±3), expandida
+  muestra el panel Hoy real y `--exit` sale 0. Panel Música real (GSMTC)
+  pendiente de la Ola H: en runtime no se ofrece. Reposo Dock+Isla tras
+  expandir/contraer: **13,08 MiB** (mediana 3×60 s, con retención).
+  La puerta visual del Dock de esta tanda quedó **contaminada** por una
+  ventana del escritorio en la zona de captura (el Dock coincide píxel a
+  píxel por inspección; NO VERIFICADO en esta corrida).
+- Entrega: `build-rust.ps1` — `dist-rust\MacDock.exe` (957.440 B) SHA-256
+  `4A95D3393606CD4486FA896E13ACA50178B76A47EBA59A8450B07165758EE1E9`;
   `Releases-rust\MacDock-Portable.zip` SHA-256
-  `C74C3F1A375357621B7B9EFE67D993923A0982AFE6368A1390FEC22FFE8A1CDE`.
+  `7C47E56B3885EB4E869C81D00106BEB65518A20FEC0A8071EF6A19EE124F7795`.
 
 ## NO VERIFICADO / límites conocidos
 
-- Paridad visual completa del resto de ventanas (Isla, Finder, Launcher,
+- Paridad visual completa del resto de ventanas (Finder, Launcher,
   Centro, Spotlight, QuickLook, Ajustes): del Dock tienen puerta superada
-  reposo/lupa/vista; la **pila está al 2,096 %** (contenido y posición
+  reposo/lupa/vista (la corrida de la Ola B quedó contaminada por
+  actividad del escritorio; ver arriba); la Isla compacta coincide con
+  el original (0,0 % en la cápsula); la **pila está al 2,096 %** (contenido y posición
   idénticos; difieren las métricas de texto ClearType ±1–4 px) y DPI 150 %
   no se ha podido medir sin cambiar el DPI del sistema (prohibido).
 - Reposo con Dock+MenuBar+Isla compacta y servicios (desde la Ola C rige
-  el ≤10 MiB agregado; hoy solo Dock real + mensajes) y bench continuo de
+  el ≤10 MiB agregado; hoy Dock+Isla integrados, MenuBar pendiente) y bench continuo de
   fotogramas en release (el arnés solo registró n=3 cambios:
   p50 10,26 ms / p95 29,96 ms): NO VERIFICADO.
 - Ola 3-5 completas: faltan las ventanas de Launcher/Finder/MenuBar/Centro/
