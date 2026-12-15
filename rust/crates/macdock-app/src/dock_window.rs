@@ -190,6 +190,7 @@ struct DockState {
     leave_since: Option<std::time::Instant>,
     corners: macdock_dock::corners::HotCorners,
     edge_last: Option<std::time::Instant>,
+    last_edge_cursor: (i32, i32),
     light: bool,
     window_w: i32,
     window_h: i32,
@@ -2376,6 +2377,10 @@ fn draw_stack(canvas: &Canvas, st: &StackState, pw: i32, ph: i32) {
         argb(255, 150, 150, 160)
     };
     canvas.graphics().set_interpolation_high_quality_bicubic();
+    // TextRenderingHint.ClearTypeGridFit = 5 (Stack.cs:580; el 4 es
+    // AntiAlias): la pila se pinta sobre el DC real de su ventana,
+    // donde ClearType sí rasteriza con franjas.
+    canvas.graphics().set_text_rendering_hint(5);
     canvas.clear(0, pw, ph);
     canvas.fill_rounded_rect(
         if light {
@@ -2413,7 +2418,7 @@ fn draw_stack(canvas: &Canvas, st: &StackState, pw: i32, ph: i32) {
         15.0 * s,
         RectF {
             x: tx,
-            y: 13.0 * s - 1.0,
+            y: 13.0 * s,
             width: 150.0 * s,
             height: 24.0 * s,
         },
@@ -2427,20 +2432,14 @@ fn draw_stack(canvas: &Canvas, st: &StackState, pw: i32, ph: i32) {
     } else {
         format!("Buscar: {}", st.filter)
     };
-    canvas.draw_text_named_default(
+    // DrawString(x, y) de .NET: formato por defecto, sin rect.
+    canvas.draw_text_named_point(
         &hint,
         "Inter",
         12.0 * s,
-        RectF {
-            x: st.pad() + (if st.history.is_empty() { 110.0 } else { 190.0 }) * s,
-            y: 16.0 * s,
-            width: 600.0,
-            height: 24.0 * s,
-        },
+        st.pad() + (if st.history.is_empty() { 110.0 } else { 190.0 }) * s,
+        16.0 * s,
         if st.filter.is_empty() { sub } else { fg },
-        false,
-        false,
-        false,
     );
     let ob = st.open_btn;
     canvas.fill_rounded_rect(
@@ -2457,20 +2456,13 @@ fn draw_stack(canvas: &Canvas, st: &StackState, pw: i32, ph: i32) {
         },
         6.0 * s,
     );
-    canvas.draw_text_named_default(
+    canvas.draw_text_named_point(
         "Abrir en el Explorador",
         "Inter",
         12.0 * s,
-        RectF {
-            x: ob.0 + 8.0 * s,
-            y: ob.1 + 5.0 * s,
-            width: (ob.2 - 16.0 * s).max(1.0),
-            height: ob.3,
-        },
+        ob.0 + 8.0 * s,
+        ob.1 + 5.0 * s,
         fg,
-        false,
-        false,
-        false,
     );
     if let Some(pen) = Pen::new(
         if light {
@@ -2503,6 +2495,8 @@ fn draw_stack(canvas: &Canvas, st: &StackState, pw: i32, ph: i32) {
     };
     let mut group: Option<String> = None;
     let visible = st.visible();
+    // nf.Height (fuente de nombres) x 2.1, como Stack.cs:644.
+    let name_h = canvas.measure_line_height("Inter", 11.5 * s) * 2.1;
     for idx in visible {
         let e = &st.entries[idx];
         if e.rect.2 <= 0.0 {
@@ -2512,20 +2506,13 @@ fn draw_stack(canvas: &Canvas, st: &StackState, pw: i32, ph: i32) {
         if group.as_deref() != Some(e.group.as_str()) {
             group = Some(e.group.clone());
             let count = st.group_counts.get(&e.group).copied().unwrap_or(0);
-            canvas.draw_text_named_default(
+            canvas.draw_text_named_point(
                 &format!("{}  ({count})", e.group),
                 "Inter SemiBold",
                 12.0 * s,
-                RectF {
-                    x: st.pad() + 4.0 * s,
-                    y: e.rect.1 - st.group_h() + 6.0 * s + dy,
-                    width: 400.0,
-                    height: st.group_h(),
-                },
+                st.pad() + 4.0 * s,
+                e.rect.1 - st.group_h() + 6.0 * s + dy,
                 sub,
-                false,
-                false,
-                false,
             );
         }
         if e.rect.1 + e.rect.3 < st.scroll || e.rect.1 > st.scroll + ph as f32 {
@@ -2585,7 +2572,7 @@ fn draw_stack(canvas: &Canvas, st: &StackState, pw: i32, ph: i32) {
                 x: e.rect.0 + 4.0 * s,
                 y: ir.1 + ir.3 + 5.0 * s + dy,
                 width: e.rect.2 - 8.0 * s,
-                height: 34.0 * s,
+                height: name_h,
             },
             fg,
             true,
@@ -2595,20 +2582,13 @@ fn draw_stack(canvas: &Canvas, st: &StackState, pw: i32, ph: i32) {
     }
     canvas.restore(saved);
     if !st.filter.is_empty() && st.group_counts.is_empty() {
-        canvas.draw_text_named_default(
+        canvas.draw_text_named_point(
             &format!("Nada coincide con \"{}\"", st.filter),
             "Inter",
             13.0 * s,
-            RectF {
-                x: st.pad(),
-                y: st.header_h() + 16.0 * s,
-                width: 600.0,
-                height: 30.0,
-            },
+            st.pad(),
+            st.header_h() + 16.0 * s,
             sub,
-            false,
-            false,
-            false,
         );
     }
     let view = ph as f32 - st.header_h();
@@ -3910,13 +3890,25 @@ fn burst_loop(
                     || st.cfg.hot_corners
                     || st.cfg.lanzador_esquina != 0
             };
-            let edge_due = state
-                .borrow()
-                .edge_last
-                .map(|t| t.elapsed().as_millis() >= 120)
-                .unwrap_or(true);
+            // Sin timer fijo: la revisión de borde corre cuando el
+            // cursor se movió desde la última, cuando vence la
+            // permanencia de una esquina (350 ms) o la primera vez.
+            // El plazo de la esquina gobierna el único despertar.
+            let corner_due = {
+                let st = state.borrow();
+                (st.cfg.hot_corners || st.cfg.lanzador_esquina != 0)
+                    && st
+                        .corners
+                        .next_deadline(std::time::Instant::now())
+                        .is_some_and(|ms| ms == 0)
+            };
+            let edge_due = {
+                let st = state.borrow();
+                corner_due || st.edge_last.is_none() || st.last_edge_cursor != cursor
+            };
             if edge_need && edge_due {
                 state.borrow_mut().edge_last = Some(std::time::Instant::now());
+                state.borrow_mut().last_edge_cursor = cursor;
                 let full_now = compute_full_app(&state.borrow(), window);
                 if full_now != state.borrow().full_app {
                     state.borrow_mut().full_app = full_now;
@@ -4138,18 +4130,18 @@ fn burst_loop(
         if scripted_mouse.is_none() && st_is_settled(state) {
             // Reposo: bloquear hasta el próximo mensaje; con borde activo
             // (auto-ocultar/esquinas) despertares de 120 ms como el timer.
-            let need_edge = {
-                let st = state.borrow();
-                (st.cfg.auto_hide && !st.cfg.reserve_space)
-                    || st.cfg.hot_corners
-                    || st.cfg.lanzador_esquina != 0
-            };
             let wake = {
                 let st = state.borrow();
-                let mut w = if need_edge { Some(120) } else { None };
+                let mut w: Option<u64> = None;
                 if let Some(isl) = &st.island {
                     if let Some(iw) = isl.wake_ms() {
                         w = Some(w.map_or(iw, |x| x.min(iw)));
+                    }
+                }
+                if st.cfg.hot_corners || st.cfg.lanzador_esquina != 0 {
+                    if let Some(cm) = st.corners.next_deadline(std::time::Instant::now()) {
+                        let cm = cm.max(1);
+                        w = Some(w.map_or(cm, |x| x.min(cm)));
                     }
                 }
                 w
@@ -4316,6 +4308,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         leave_since: None,
         corners: macdock_dock::corners::HotCorners::new(),
         edge_last: None,
+        last_edge_cursor: (i32::MIN, i32::MIN),
         light: macdock_native::registry::system_uses_light_theme(),
         window_w: width,
         window_h: height,
@@ -4416,6 +4409,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     leave_since: None,
                                     corners: macdock_dock::corners::HotCorners::new(),
                                     edge_last: None,
+                                    last_edge_cursor: (i32::MIN, i32::MIN),
                                     light: st.light,
                                     window_w: st.window_w,
                                     window_h: st.window_h,
@@ -5189,6 +5183,16 @@ mod tests {
         cache.clear();
         assert_eq!(cache.len(), 0);
         assert_eq!(cache.bytes(), 0);
+    }
+
+    #[test]
+    fn icon_cache_replace_same_key_keeps_accounting() {
+        let _token = macdock_native::gdiplus::Token::start().expect("gdi+");
+        let mut cache = IconCache::new();
+        cache.insert("k".to_string(), bmp(), 100);
+        cache.insert("k".to_string(), bmp(), 40);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.bytes(), 40);
     }
 
     #[test]

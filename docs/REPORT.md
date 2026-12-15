@@ -171,18 +171,35 @@ Estado tras Ola 1-7: tests **85 en verde** (ver desglose abajo),
   La puerta visual del Dock de esta tanda quedó **contaminada** por una
   ventana del escritorio en la zona de captura (el Dock coincide píxel a
   píxel por inspección; NO VERIFICADO en esta corrida).
-- Entrega: `build-rust.ps1` — `dist-rust\MacDock.exe` (957.440 B) SHA-256
-  `4A95D3393606CD4486FA896E13ACA50178B76A47EBA59A8450B07165758EE1E9`;
+- **Bloque correctivo pre-Ola C**: piso re-medido (Dock solo 12,75 MiB;
+  +Isla limpia 13,31, incremental +0,56; tras expandir/contraer 13,21
+  con buffer de fundido reutilizado y `HeapCompact` al contraer);
+  despertares por plazo único (sin timer fijo de 120 ms ni de 1 s;
+  reposo 60 s: 0,00 ms de CPU en Dock solo e Isla por defecto,
+  15,6–31,3 ms con parpadeo; contextos/s NO DISPONIBLE sin PDH);
+  **puerta visual completa en verde** (reposo 0,320 %, lupa 0,868 %,
+  vista 0,497 %, **pila 0,865 %**) tras replicar `ClearTypeGridFit=5`
+  y los formatos/medidas exactos de `Stack.cs`; Isla expandida
+  reescrita desde `PresentExpanded` (Hoy verificado en vivo; Sistema
+  en el portable NO VERIFICADO). La Isla consta **PARCIAL** con su
+  lista pendiente (GSMTC, carátulas, ecualizador, arrastre, mirada,
+  volumen, microinteracciones, movimiento reducido). Tests: **124**.
+  El estado BASE ≤10 MiB sigue incumplido (Dock solo 12,75): deuda
+  explícita de recorte, sin relajar el objetivo (ver RUST-MEMORIA.md).
+- Entrega: `build-rust.ps1` — `dist-rust\MacDock.exe` (962.560 B) SHA-256
+  `9EC0181BC9BD1CB272BDA4CD301EBA87263310D4A89C88E7D50D3802AC8EEA8A`;
   `Releases-rust\MacDock-Portable.zip` SHA-256
-  `7C47E56B3885EB4E869C81D00106BEB65518A20FEC0A8071EF6A19EE124F7795`.
+  `CA25639A351602B6C4CEFBD3CBB918BC56389379559A43464DDC4BFC1327740F`.
 
 ## NO VERIFICADO / límites conocidos
 
 - Paridad visual completa del resto de ventanas (Finder, Launcher,
   Centro, Spotlight, QuickLook, Ajustes): del Dock tienen puerta superada
-  reposo/lupa/vista (la corrida de la Ola B quedó contaminada por
-  actividad del escritorio; ver arriba); la Isla compacta coincide con
-  el original (0,0 % en la cápsula); la **pila está al 2,096 %** (contenido y posición
+  reposo/lupa/vista/**pila 0,865 %** (corrida completa verde tras el
+  bloque correctivo; la pila ya no está al 2,1 %); la Isla compacta
+  coincide con el original (0,0 % en la cápsula) y el panel Hoy expandido
+  coincide en disposición (diff numérico contaminado por fondo traslúcido
+  cambiante y segundos; contenido y posición
   idénticos; difieren las métricas de texto ClearType ±1–4 px) y DPI 150 %
   no se ha podido medir sin cambiar el DPI del sistema (prohibido).
 - Reposo con Dock+MenuBar+Isla compacta y servicios (desde la Ola C rige

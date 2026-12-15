@@ -291,3 +291,81 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    escritorio ajena en la zona de captura: NO VERIFICADO en esta
    corrida (sin repetirla para no quemar la segunda repetición).
    Borrado el `CARGO_TARGET_DIR` (752.448.835 B; entrega en `dist-rust\`).
+
+## Bloque correctivo previo a la Ola C (memoria, heap, despertares, pila)
+
+1. **Piso re-medido**: Dock solo (runtime real, Isla=0) 12,75 MiB;
+   +Isla compacta limpia 13,31 (incremental Isla +0,56 ✔ cuota ≤0,75);
+   tras expandir/contraer 13,21 (vuelve al reposo ±0,2 ✔). La cifra
+   histórica (d)=10,00 de la Ola A ya no se reproduce (arnés y runtime
+   coinciden en ~12,8–12,9): regresión ≈2,8 MiB sin atribuir, deuda
+   para la Ola P. El estado BASE ≤10 MiB queda **incumplido** y así se
+   declara (no se relaja el objetivo).
+2. **Heap de la Isla**: el fundido clonaba el frame y creaba un bitmap
+   GDI+ por fotograma. Ahora un único buffer reutilizado
+   (`bitmap_to_argb_into`, tamaño exacto de la superficie) + imagen
+   construida una vez por transición; al contraer y asentar se libera
+   (`shrink_to_fit`) y se llama `HeapCompact` sobre el heap del proceso.
+   Resultado medido: 13,31 → 13,21 MiB tras el ciclo.
+3. **Despertares sin timer fijo**: la Isla programa un único disparo
+   por plazo (parpadeo, siguiente minuto, auto-contracción; pasos de
+   16 ms solo animando). El borde del Dock ya no despierta cada 120 ms:
+   se revisa al moverse el cursor o al vencer la permanencia de
+   esquina (350 ms). Medido en 60 s: Dock solo e Isla por defecto
+   0,00 ms de CPU; con parpadeo 15,6–31,3 ms (quantum del sistema).
+   Cambios de contexto/s: sin conjunto PDH `\Process` en esta máquina;
+   queda `tools/contextos.ps1` (GetProcessTimes) como herramienta fija.
+4. **Pila exacta**: `TextRenderingHint.ClearTypeGridFit` vale **5**
+   (el 4 es AntiAlias; con 4 la puerta quedaba en 2,19 %). Con 5 +
+   `GenericDefault` en los DrawString por punto y en `MeasureString`,
+   `NoWrap+Ellipsis` en el título y alto `nf.Height×2.1` medido del
+   layout: **puerta pila 0,865 % OK** y puerta completa verde
+   (reposo 0,320 / lupa 0,868 / vista 0,497).
+5. **Isla expandida**: `draw_expanded` reescrita desde `PresentExpanded`
+   (cabecera con título centrado + reloj, flechas laterales con
+   `DrawPanelArrow`, `DrawStatusPanel` Hoy con segundos / Sistema con
+   columnas centradas, `DrawDevices` anillo+% y blanco si no hay
+   periféricos). Cambiar de panel es por flechas (la rueda del original
+   solo pagina dispositivos). Hoy verificado en vivo contra el portable
+   (disposición idéntica; el diff numérico queda contaminado por el
+   fondo traslúcido cambiante y los segundos entre capturas). Sistema
+   en el portable: NO VERIFICADO (la flecha no se alcanza por mensajes
+   sintéticos desde PowerShell por los espacios de coordenadas DPI).
+6. **Honestidad**: la Isla consta PARCIAL en RUST-PARITY.md con la lista
+   pendiente (GSMTC, carátulas, ecualizador, arrastre, mirada, volumen,
+   microinteracciones, movimiento reducido). La Ola B se describe como
+   integración compacta, no como cierre funcional completo.
+
+## Ampliación v4 (Live Liquid Glass, Music, volumen por app, widgets)
+
+1. **Orden (D1)**: la paridad C# sigue primero (Olas C–J del plan
+   vigente); la Ola K0 (experimento de medición del cristal) va justo
+   tras la C porque la Ola D (Centro Cápsulas) depende del pipeline de
+   material. En C–J el material es Static/Frosted (réplica del C#);
+   Live Glass entra después como perfil adicional.
+2. **Presupuesto en dos estados (D2)**: BASE (Dock+MenuBar+Isla compacta,
+   sin widgets/música/sesiones) ≤10 MiB — hoy incumplido (ver bloque
+   correctivo: Dock solo 12,75); COMPLETO (todo activo) con tope
+   medido en RUST-MEMORIA.md cuando existan las funciones K–O. Nada
+   residente si está desactivado: DLLs por `LoadLibrary` al activar y
+   liberación al desactivar; lista de módulos en reposo registrada
+   (49, sin d3d11/dxgi/mmdevapi/audioses). GPU siempre aparte.
+3. **Render (D3)**: GDI+ plano para toda la UI; el cristal es una capa
+   de fondo procesada dentro de las superficies en capa existentes;
+   Direct2D/DirectWrite/Composition fuera salvo que K0 lo demuestre.
+4. **Pruebas de audio/medios (D4)**: solo con banderas `MACDOCK_TEST_*`
+   del propio binario (tono WASAPI propio, sesión SMTC propia); nunca
+   lanzar/controlar reproductores del usuario ni tocar el volumen
+   maestro. Compatibilidad con reproductores reales: NO VERIFICADO
+   salvo observación pasiva.
+5. **Licencias**: no se ha consultado ni copiado código, iconos,
+   imágenes ni recursos de Lucent, FluentFlyout, Volumey,
+   FamiliarDesktop ni ningún otro repo de terceros (GPL-3.0 incluido).
+   La ampliación se implementará desde APIs documentadas de Windows
+   (WinHTTP/Core Audio/SMTC/DWM/Desktop Duplication) y del juez C#
+   propio (`src/*.cs`), con implementación independiente en Rust.
+6. **Tests**: 124 en total tras este bloque (+8: plazo de esquinas,
+   texto por punto GenericDefault, resorte/asentamiento, fundido con
+   buffer reutilizado, `wake_from_parts`, alineación al minuto,
+   auto-contracción, reemplazo en LRU). Borrado el `CARGO_TARGET_DIR`
+   en esta limpieza (ver commits).

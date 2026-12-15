@@ -104,8 +104,9 @@ fn header(width: i32, height: i32) -> BitmapInfo {
     }
 }
 
-/// HBITMAP (p.ej. el de IShellItemImageFactory.GetImage) a ARGB.
-pub fn bitmap_to_argb(hbitmap: isize) -> Option<(i32, i32, Vec<u32>)> {
+/// HBITMAP a ARGB reutilizando el buffer destino (mismo tamaño = misma
+/// asignación; cero asignaciones por fotograma en fundidos).
+pub fn bitmap_to_argb_into(hbitmap: isize, out: &mut Vec<u32>) -> Option<(i32, i32)> {
     let mut bm = Bitmap {
         bm_type: 0,
         bm_width: 0,
@@ -126,7 +127,8 @@ pub fn bitmap_to_argb(hbitmap: isize) -> Option<(i32, i32, Vec<u32>)> {
     if dc == 0 {
         return None;
     }
-    let mut pixels = vec![0u32; (w as usize) * (h as usize)];
+    out.resize((w as usize) * (h as usize), 0);
+    let pixels: &mut [u32] = out;
     let byte_rows = unsafe {
         GetDIBits(
             dc,
@@ -151,7 +153,13 @@ pub fn bitmap_to_argb(hbitmap: isize) -> Option<(i32, i32, Vec<u32>)> {
         let a = (bgr >> 24) & 0xFF;
         *px = (a << 24) | (r << 16) | (g << 8) | b;
     }
-    Some((w, h, pixels))
+    Some((w, h))
+}
+
+/// HBITMAP (p.ej. el de IShellItemImageFactory.GetImage) a ARGB.
+pub fn bitmap_to_argb(hbitmap: isize) -> Option<(i32, i32, Vec<u32>)> {
+    let mut v: Vec<u32> = Vec::new();
+    bitmap_to_argb_into(hbitmap, &mut v).map(|(w, h)| (w, h, v))
 }
 
 fn capture_with_dc<F: FnOnce(isize, isize) -> bool>(

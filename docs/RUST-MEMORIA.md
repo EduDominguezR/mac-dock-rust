@@ -89,9 +89,45 @@ volver al presupuesto de reposo (liberar superficies y cachés).
 | (a) Vacío: solo bucle de mensajes | 1,39 MiB | — |
 | (b) + GDI+ (token + lienzo 1×1 + fuente) | 2,22 MiB | +0,83 |
 | (c) + ventana en capa 1302×193 | 2,57 MiB | +0,35 |
-| (d) Dock real con 13 iconos (reposo limpio) | 10,00 MiB | +7,43 |
-| (d) Tras abrir/cerrar vista previa y menú y barrer | ≈14,2–14,5 MiB | retención de heap |
-| (e) Dock + Isla=1 tras expandir/contraer (3×60 s) | 13,08 MiB | retención de heap incl. superficie de la Isla |
+| (d) Dock runtime real, 13 iconos, Isla=0 (reposo limpio, 3×60 s) | 12,75 MiB | +10,18 |
+| (d') El mismo Dock por el arnés (`MACDOCK_TEST_DOCK_HOLD_MS`) | 12,94 MiB | ≈ (d) |
+| (e) Dock + Isla compacta LIMPIA sin expandir (3×60 s) | 13,31 MiB | Isla: **+0,56** (cuota ≤0,75 ✔) |
+| (f) Tras expandir y contraer (buffer reutilizado + `HeapCompact` al asentar) | 13,21 MiB | −0,10 vs (e): vuelve al reposo ±0,2 ✔ |
+| (d) histórico Ola A por el arnés (ya no se reproduce con el binario actual) | 10,00 MiB | regresión ≈+2,8 MiB sin atribuir; deuda Ola P |
+
+El Δ Isla compacta (+0,56) es casi todo su DIB de movimiento
+(488×189×4 ≈ 0,35 MiB) más fuentes: cerca de irreducible en compacta.
+Irreducible probado: (a)+(b) = 2,22 MiB (runtime + GDI+). El resto del
+Dock (d−c ≈ 10,2 MiB) es contenido + retención de heap de arranque:
+las etapas (a)–(c) no han cambiado desde la Ola A; la regresión de (d)
+apareció entre la Ola A y este bloque sin atribuir a una ruta concreta
+(el arnés y el runtime coinciden en ~12,8–12,9, así que no es la vía
+de arranque). Hasta recortarla, el estado BASE (Dock+MenuBar+Isla
+compacta) **supera los 10 MiB ya solo con el Dock**: veredicto abajo.
+
+## Trabajo en reposo (despertares, 60 s por medida)
+
+| Configuración | Δ CPU (kernel+usuario) | Mecanismo |
+|---|---:|---|
+| Dock solo (Isla=0) | 0,00 ms | bloqueado en `MsgWait…` sin plazo |
+| Dock+Isla (ojos, sin parpadeo ni reloj: defectos) | 0,00 ms | sin plazo pendiente: bloquea |
+| Dock+Isla con parpadeo (`IslaParpadeo=1`) | 15,63–31,25 ms (0,026–0,052 %) | un disparo por gesto (plazo 4–9 s + pasos de 16 ms durante 150 ms) |
+| Reloj (`IslaReposo=1`) | NO VERIFICADO en ventana de 60 s | un disparo alineado al siguiente minuto (`ms_to_next_minute`) |
+
+Cambios de contexto/s: **NO DISPONIBLE** en esta máquina (el conjunto
+PDH `\Process` no existe: `CounterApiError`); la herramienta
+`tools/contextos.ps1` reporta el Δ de CPU con `GetProcessTimes`
+(quantum de 15,625 ms: por debajo de eso se lee 0,00). Sin timers
+fijos: el borde (120 ms) ya no despierta — se revisa al moverse el
+cursor o al vencer la permanencia de esquina (350 ms, un disparo);
+la Isla solo programa plazos reales (parpadeo, minuto, auto-contraer).
+
+## Módulos cargados en reposo (Dock solo, EnumProcessModules vía PS)
+
+49 módulos. Sin `d3d11`/`dxgi`/`mmdevapi`/`audioses` (nada de audio ni
+D3D residente sin función activa, regla D2 de la ampliación v4). Con
+`gdiplus`, `dwmapi`, `combase/ole32`, `cfgmgr32` (PnP), `winhttp`,
+`windows.storage`, `thumbcache`, `DWrite` (vía shell/comctl).
 
 Irreducible: (a)+(b) ≈2,2 MiB de runtime+GDI+; la superficie del Dock
 es 0,96 MiB teóricos (en (c) solo se comprometen ~0,35 MiB de páginas
@@ -102,18 +138,21 @@ fondo/tapas, COM de iconos): tras interactuar el Private sube a
 ~14,3 MiB y ni la expiración de la caché de iconos a los 10 s lo baja
 (14,29→14,22 MiB medido: las páginas de heap/GDI+ no vuelven al SO).
 
-**Veredicto ≤10 MiB agregados: NO alcanzable** con funcionalidad
-completa a 125 % y 13 iconos: piso (c) 2,57 + contenido del Dock
-≈7,4 (reposo) ≈ 10,0 ya sin MenuBar ni Isla; sumando sus cuotas
-(~0,6 + ~0,5 MiB) el total esperado es **≈11,0–11,3 MiB** en reposo
-limpio (más la retención tras interactuar). Recortar hasta 10 MiB
-exigiría bajar el contenido del Dock ~1 MiB (p. ej. fuentes de iconos
-a 96 px, con riesgo visual en la lupa a 108 px) o eliminar heap de
-arranque; se deja como palanca futura, no como recorte ahora.
+**Veredicto ≤10 MiB (estado BASE de la ampliación v4: Dock + MenuBar +
+Isla compacta): NO alcanzado.** Con el Dock solo en 12,75 MiB (d), la
+trayectoria BASE ya supera el objetivo antes de sumar MenuBar (~0,6) e
+Isla (+0,56 medido): **≈13,9 MiB esperados**. El objetivo no se relaja:
+recortar los ~2,8 MiB de regresión de arranque del Dock + ~1 MiB de
+retención es trabajo explícito (Ola P o antes si se atribuye la causa).
 
-Cuotas revisadas (incremental sobre la base, a medir al integrar):
-MenuBar ≤0,6 MiB, Isla compacta ≤0,5 MiB, Dock ≤9,6 MiB en reposo
-limpio (hoy cumplida: 10,00−1,47=8,53 sobre la base idle).
+Cuotas por función (incremental medido o presupuesto):
+MenuBar ≤0,75 MiB (presupuesto, a medir en la Ola C),
+Isla compacta +0,56 MiB medido (cuota ≤0,75 ✔),
+Dock ≤9,6 MiB (hoy incumplido: 12,75 total; deuda Ola P).
+
+**Estado COMPLETO (v4):** solo existe con Live Glass/música/volumen/
+widgets (Olas K–O): tope y desglose se medirán ahí; GPU aparte (hoy
+0: no se carga D3D en reposo, ver módulos arriba).
 
 ## NO VERIFICADO / pendiente
 

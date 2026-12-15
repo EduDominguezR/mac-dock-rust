@@ -365,6 +365,49 @@ impl Canvas {
             },
         );
     }
+    /// Dibujo por punto (overload DrawString sin formato de .NET):
+    /// formato GenericDefault y rect enorme (sin wrap ni recorte).
+    #[allow(clippy::too_many_arguments)] // espejo de DrawString(x, y)
+    pub fn draw_text_named_point(
+        &self,
+        text: &str,
+        family_name: &str,
+        size_px: f32,
+        x: f32,
+        y: f32,
+        argb: u32,
+    ) {
+        let sz = size_px.max(0.1);
+        let key = (family_name.to_string(), sz.to_bits());
+        let _ = self.with_font(
+            key,
+            || {
+                let family = FontFamily::from_name(family_name)?;
+                let font = family.font(sz, 0)?;
+                Some((family, font))
+            },
+            |(_family, font)| {
+                let Some(format) = StringFormat::generic_default().or_else(StringFormat::new)
+                else {
+                    return;
+                };
+                if let Some(brush) = Brush::solid(argb) {
+                    self.graphics.draw_string(
+                        text,
+                        font,
+                        RectF {
+                            x,
+                            y,
+                            width: 4000.0,
+                            height: 200.0,
+                        },
+                        &format,
+                        &brush,
+                    );
+                }
+            },
+        );
+    }
     /// Medida con formato por defecto (como Graphics.MeasureString de .NET).
     pub fn measure_text_named(&self, text: &str, family_name: &str, size_px: f32) -> (f32, f32) {
         let sz = size_px.max(0.1);
@@ -377,7 +420,9 @@ impl Canvas {
                 Some((family, font))
             },
             |(_family, font)| {
-                let Some(format) = StringFormat::new() else {
+                // Como Graphics.MeasureString de .NET: formato por defecto.
+                let Some(format) = StringFormat::generic_default().or_else(StringFormat::new)
+                else {
                     return (0.0, 0.0);
                 };
                 self.graphics.measure_string(
@@ -395,6 +440,18 @@ impl Canvas {
         )
         .unwrap_or((0.0, 0.0))
     }
+    /// Altura de línea del layout (Font.GetHeight de .NET): se mide con
+    /// dos líneas y se divide; la medida de una línea da el alto de los
+    /// glifos, no el interlineado que usa DrawString al envolver.
+    pub fn measure_line_height(&self, family_name: &str, size_px: f32) -> f32 {
+        let (_w, h) = self.measure_text_named("Ag\nAg", family_name, size_px);
+        if h > 0.0 {
+            h / 2.0
+        } else {
+            size_px
+        }
+    }
+
     /// Texto con una fuente Inter o Segoe UI; devuelve el tamaño medido.
     pub fn draw_text(
         &self,
@@ -474,5 +531,29 @@ mod tests {
         // comprobamos que midió algo (el texto visible se prueba en Ola 2
         // con la ventana real). Si GDI+ no resolvió la fuente, 0.
         let _ = (mw, mh);
+    }
+
+    #[test]
+    fn point_text_and_default_measure_render() {
+        let surface = macdock_native::LayeredSurface::create(0, 300, 50).expect("DIBSection");
+        let canvas = Canvas::from_hdc(surface.dc()).expect("canvas GDI+");
+        let (w, _h) = canvas.measure_text_named("Abrir en el Explorador", "Inter", 15.0);
+        if w <= 0.0 {
+            return; // sin Inter resoluble en esta máquina: nada que afirmar
+        }
+        assert!(w > 80.0, "ancho del botón Abrir: {w}");
+        canvas.draw_text_named_point(
+            "Abrir en el Explorador",
+            "Inter",
+            15.0,
+            5.0,
+            5.0,
+            0xFFFFFFFF,
+        );
+        let (_, _, pixels) = macdock_native::capture::bitmap_to_argb(surface.dib_handle()).unwrap();
+        assert!(
+            pixels.iter().any(|&px| px != 0),
+            "el texto por punto debe pintar píxeles"
+        );
     }
 }

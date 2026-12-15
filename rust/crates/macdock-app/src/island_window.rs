@@ -217,6 +217,7 @@ fn draw_weather_glyph(canvas: &Canvas, cx: f32, cy: f32, r: f32, code: i32, pal:
 pub struct IslandUi {
     toggle: bool,
     wheel: i32,
+    arrow: i32,
 }
 
 pub struct IslandRuntime {
@@ -241,7 +242,14 @@ pub struct IslandRuntime {
     expanded_flag: bool,
     blink: BlinkMachine,
     nav: PanelNav,
-    fade_from: Option<(Vec<u32>, i32, i32)>,
+    // Buffer del fundido reutilizado (tamaño exacto de la superficie):
+    // se captura una vez por transición y su imagen GDI+ vive durante
+    // el fundido; al contraer se libera y se compacta el heap.
+    fade_buf: Vec<u32>,
+    fade_w: i32,
+    fade_h: i32,
+    fade_img: Option<macdock_native::gdiplus::BitmapImage>,
+    was_expanded: bool,
     fade_start: i64,
     fade_dir: i32,
     last_frame_ms: i64,
@@ -255,6 +263,7 @@ pub struct IslandRuntime {
     cpu_text: String,
     ui: Rc<RefCell<IslandUi>>,
     last_input_ms: i64,
+    clock12: bool,
 }
 
 impl IslandRuntime {
@@ -396,57 +405,61 @@ impl IslandRuntime {
         } else {
             self.draw_expanded(boxr, now);
         }
-        // Fundido direccional: la copia saliente se desliza encima.
-        if self.fade_from.is_some() {
+        // Fundido direccional: la copia saliente (capturada una vez al
+        // cambiar de panel) se desliza encima sin asignar por fotograma.
+        if let Some(img) = self.fade_img.as_ref() {
             let p = macdock_dock::animations::ease_in_out(progress(self.fade_start, now, 0.24));
             if p < 1.0 {
-                if let Some((pixels, fw, fh)) = self.fade_from.clone() {
-                    if let Some(img) =
-                        macdock_native::gdiplus::BitmapImage::from_argb_pixels(fw, fh, &pixels)
-                    {
-                        let dx = (-self.fade_dir as f32 * p * boxr.width * 0.35) as i32;
-                        self.canvas.graphics().draw_image_full(
-                            &img,
-                            (
-                                boxr.x as i32 + dx,
-                                boxr.y as i32,
-                                boxr.width as i32,
-                                boxr.height as i32,
-                            ),
-                        );
-                    }
-                }
+                let dx = (-self.fade_dir as f32 * p * boxr.width * 0.35) as i32;
+                self.canvas.graphics().draw_image_full(
+                    img,
+                    (
+                        boxr.x as i32 + dx,
+                        boxr.y as i32,
+                        boxr.width as i32,
+                        boxr.height as i32,
+                    ),
+                );
             }
         }
         self.window.present(self.motion.0, self.motion.1, 255);
     }
 
-    fn draw_expanded(&mut self, boxr: RectF, now: i64) {
-        let s = self.scale;
-        let pal = palette(&self.style);
-        let header_h = (26.0 * s).min(boxr.height);
-        let header = RectF {
-            height: header_h,
-            ..boxr
-        };
-        // Ecualizador si suena música; si no, ojos en la cabecera.
-        if self.nav.current == IslandPanel::Music {
-            let t = now as f64 / 1000.0;
-            for i in 0..5 {
-                let bh = header_h
-                    * (0.25 + 0.65 * (0.5 + 0.5 * (t * 6.0 + i as f64 * 1.3).sin())) as f32;
-                let bx = header.x + header_h * 0.65 + i as f32 * header_h * 0.22;
-                self.canvas.fill_rounded_rect(
-                    pal.text,
-                    RectF {
-                        x: bx,
-                        y: header.y + (header_h - bh) / 2.0,
-                        width: header_h * 0.10,
-                        height: bh,
-                    },
-                    header_h * 0.05,
-                );
-            }
+    fn fmt_hm(&self, hh: i32, mm: i32) -> String {
+        if self.clock12 {
+            let h12 = if hh % 12 == 0 { 12 } else { hh % 12 };
+            let suf = if hh < 12 { "a. m." } else { "p. m." };
+            format!("{h12}:{mm:02} {suf}")
+        } else {
+            format!("{hh:02}:{mm:02}")
+        }
+    }
+
+    fn fmt_hms(&self, hh: i32, mm: i32, ss: i32) -> String {
+        if self.clock12 {
+            let h12 = if hh % 12 == 0 { 12 } else { hh % 12 };
+            let suf = if hh < 12 { "a. m." } else { "p. m." };
+            format!("{h12}:{mm:02}:{ss:02} {suf}")
+        } else {
+            format!("{hh:02}:{mm:02}:{ss:02}")
+        }
+    }
+
+    /// Reloj u ojos en una cabecera pequeña (DrawClock/DrawEyes).
+    fn draw_header_clock(&self, header: RectF, pal: &Palette) {
+        if self.style.clock {
+            let (_, _, _, _, hh, mm, _) = win32::local_time();
+            let txt = self.fmt_hm(hh as i32, mm as i32);
+            self.canvas.draw_text_named_styled(
+                &txt,
+                "Inter SemiBold",
+                header.height * 0.37,
+                0,
+                header,
+                pal.text,
+                true,
+                true,
+            );
         } else {
             draw_eyes(
                 &self.canvas,
@@ -455,32 +468,156 @@ impl IslandRuntime {
                 &self.blink.eyes,
             );
         }
-        // Título del panel a la izquierda de la cabecera (tras los ojos se dibuja encima en Música).
+    }
+
+    /// Chevron de navegación (DrawPanelArrow, Island.cs:2124).
+    fn draw_panel_arrow(&self, area: RectF, dir: f32) {
+        let color = if self.style.light {
+            argb(140, 0, 0, 0)
+        } else {
+            argb(140, 255, 255, 255)
+        };
+        if let Some(pen) = macdock_native::gdiplus::Pen::new(color, 1.35 * self.scale) {
+            let px = area.x + area.width / 2.0;
+            let py = area.y + area.height / 2.0;
+            let dx = dir * 2.5 * self.scale;
+            let dy = 4.5 * self.scale;
+            self.canvas
+                .graphics()
+                .draw_line_f(&pen, px - dx, py - dy, px + dx, py);
+            self.canvas
+                .graphics()
+                .draw_line_f(&pen, px + dx, py, px - dx, py + dy);
+        }
+    }
+
+    fn draw_expanded(&mut self, boxr: RectF, now: i64) {
+        let s = self.scale;
+        let pal = palette(&self.style);
+        let header_h = (26.0 * s).round_ties_even().min(boxr.height);
+        let header = RectF {
+            x: boxr.x,
+            y: boxr.y,
+            width: boxr.width,
+            height: header_h,
+        };
+        if !self.settled() {
+            // En movimiento (Island.cs:1285): solo cabecera.
+            if self.nav.current == IslandPanel::Music {
+                let t = now as f64 / 1000.0;
+                for i in 0..5 {
+                    let bh = header_h
+                        * (0.25 + 0.65 * (0.5 + 0.5 * (t * 6.0 + i as f64 * 1.3).sin())) as f32;
+                    let bx = header.x + header_h * 0.65 + i as f32 * header_h * 0.22;
+                    self.canvas.fill_rounded_rect(
+                        pal.text,
+                        RectF {
+                            x: bx,
+                            y: header.y + (header_h - bh) / 2.0,
+                            width: header_h * 0.10,
+                            height: bh,
+                        },
+                        header_h * 0.05,
+                    );
+                }
+            } else {
+                draw_eyes(
+                    &self.canvas,
+                    (header.x, header.y, header.width, header.height),
+                    &self.style,
+                    &self.blink.eyes,
+                );
+            }
+            return;
+        }
+        let has_music = self.nav.current == IslandPanel::Music;
+        let has_dev = !self.peripherals.is_empty();
+        let panel_count = self.nav.count(has_music, has_dev, &self.style);
+        if boxr.height < 106.0 * s || panel_count == 0 {
+            self.draw_header_clock(header, &pal);
+            return;
+        }
+        let caption = self.compact.3 as f32 * 0.26;
+        let navigation = panel_count > 1;
+        let side_arrows = navigation && boxr.width >= 280.0 * s;
         let title = PANEL_TITLES[self.nav.current.index()];
-        self.canvas.draw_text(
-            title,
-            FontKind::SemiBold,
-            11.0 * s,
-            RectF {
-                x: header.x + 10.0 * s,
-                y: header.y,
-                width: 120.0 * s,
-                height: header.height,
-            },
-            pal.muted,
-            false,
-        );
-        let content = RectF {
+        if side_arrows {
+            self.canvas.draw_text_named_styled(
+                title,
+                "Inter SemiBold",
+                caption,
+                0,
+                header,
+                pal.text,
+                true,
+                true,
+            );
+            if self.nav.current != IslandPanel::Today {
+                let time_area = RectF {
+                    x: header.x + header.width * 3.0 / 4.0,
+                    y: header.y,
+                    width: header.width / 4.0,
+                    height: header.height,
+                };
+                self.draw_header_clock(time_area, &pal);
+            }
+        } else {
+            if self.nav.current != IslandPanel::Today {
+                self.draw_header_clock(header, &pal);
+            }
+            self.canvas.draw_text_named_styled(
+                title,
+                "Inter SemiBold",
+                caption,
+                0,
+                RectF {
+                    x: header.x + 32.0 * s,
+                    y: header.y + 7.0 * s,
+                    width: header.width / 3.0,
+                    height: 17.0 * s,
+                },
+                pal.muted,
+                false,
+                false,
+            );
+        }
+        let mut content = RectF {
             x: boxr.x,
             y: header.y + header.height,
             width: boxr.width,
             height: (boxr.y + boxr.height) - (header.y + header.height),
         };
+        let mut left_arrow: Option<RectF> = None;
+        let mut right_arrow: Option<RectF> = None;
+        if side_arrows {
+            let gutter = (26.0 * s).round_ties_even();
+            let ah = content.height.min((36.0 * s).round_ties_even());
+            let top = content.y + (content.height - ah) / 2.0;
+            left_arrow = Some(RectF {
+                x: boxr.x,
+                y: top,
+                width: gutter,
+                height: ah,
+            });
+            right_arrow = Some(RectF {
+                x: boxr.x + boxr.width - gutter,
+                y: top,
+                width: gutter,
+                height: ah,
+            });
+            content.x += gutter;
+            content.width -= 2.0 * gutter;
+        }
         match self.nav.current {
             IslandPanel::Music => self.draw_music(content),
             IslandPanel::Devices => self.draw_devices(content),
-            IslandPanel::Today => self.draw_today(content),
-            IslandPanel::System => self.draw_system(content),
+            _ => self.draw_status(content),
+        }
+        if let Some(a) = left_arrow {
+            self.draw_panel_arrow(a, -1.0);
+        }
+        if let Some(a) = right_arrow {
+            self.draw_panel_arrow(a, 1.0);
         }
     }
 
@@ -606,63 +743,75 @@ impl IslandRuntime {
         }
     }
 
-    fn draw_today(&self, content: RectF) {
+    /// Panel Hoy/Sistema (DrawStatusPanel): hora con segundos y fecha
+    /// centradas; o tres columnas CPU/Memoria/Batería.
+    fn draw_status(&mut self, content: RectF) {
         let s = self.scale;
         let pal = palette(&self.style);
-        let (year, month, day, dow, hh, mm, _) = win32::local_time();
-        let month_name = MONTHS
-            .get((month as usize).saturating_sub(1))
-            .copied()
-            .unwrap_or("");
-        let weekday = WEEKDAYS.get(dow as usize).copied().unwrap_or("");
-        self.canvas.draw_text(
-            &format!("{weekday}, {day} de {month_name} de {year}"),
-            FontKind::Regular,
-            12.0 * s,
-            RectF {
-                x: content.x + 14.0 * s,
-                y: content.y + 8.0 * s,
-                width: content.width - 28.0 * s,
-                height: 18.0 * s,
-            },
-            pal.muted,
-            false,
-        );
-        self.canvas.draw_text(
-            &format!("{hh:02}:{mm:02}"),
-            FontKind::SemiBold,
-            30.0 * s,
-            RectF {
-                x: content.x + 14.0 * s,
-                y: content.y + 28.0 * s,
-                width: content.width - 28.0 * s,
-                height: 38.0 * s,
-            },
-            pal.text,
-            false,
-        );
-        if let Some((temp, code)) = self.weather {
-            let cy = content.y + content.height - 22.0 * s;
-            draw_weather_glyph(&self.canvas, content.x + 24.0 * s, cy, 11.0 * s, code, &pal);
-            self.canvas.draw_text(
-                &format!("{temp}°  {}", weather_condition(code)),
-                FontKind::Regular,
-                13.0 * s,
+        let caption = self.compact.3 as f32 * 0.26;
+        if self.nav.current == IslandPanel::Today {
+            let (year, month, day, dow, hh, mm, ss) = win32::local_time();
+            let time = self.fmt_hms(hh as i32, mm as i32, ss as i32);
+            self.canvas.draw_text_named_styled(
+                &time,
+                "Inter SemiBold",
+                28.0 * s,
+                0,
                 RectF {
-                    x: content.x + 44.0 * s,
-                    y: cy - 10.0 * s,
-                    width: content.width - 60.0 * s,
-                    height: 20.0 * s,
+                    x: content.x,
+                    y: content.y + 6.0 * s,
+                    width: content.width,
+                    height: 41.0 * s,
+                },
+                pal.text,
+                true,
+                true,
+            );
+            let month_name = MONTHS
+                .get((month as usize).saturating_sub(1))
+                .copied()
+                .unwrap_or("");
+            let weekday = WEEKDAYS.get(dow as usize).copied().unwrap_or("");
+            let mut wd = weekday.to_string();
+            if let Some(first) = wd.get_mut(0..1) {
+                first.make_ascii_lowercase();
+            }
+            let date = format!("{wd}, {day} de {month_name} de {year}");
+            self.canvas.draw_text_named_styled(
+                &date,
+                "Inter SemiBold",
+                caption,
+                0,
+                RectF {
+                    x: content.x,
+                    y: content.y + 48.0 * s,
+                    width: content.width,
+                    height: 21.0 * s,
                 },
                 pal.muted,
-                false,
+                true,
+                true,
             );
+            if let Some((temp, code)) = self.weather {
+                let label = format!("{temp} °C · {}", weather_condition(code));
+                self.canvas.draw_text_named_styled(
+                    &label,
+                    "Inter SemiBold",
+                    caption,
+                    0,
+                    RectF {
+                        x: content.x,
+                        y: content.y + 71.0 * s,
+                        width: content.width,
+                        height: 21.0 * s,
+                    },
+                    pal.muted,
+                    true,
+                    true,
+                );
+            }
+            return;
         }
-    }
-
-    fn draw_system(&mut self, content: RectF) {
-        let s = self.scale;
-        let pal = palette(&self.style);
         // CPU por delta de GetSystemTimes, RAM por GlobalMemoryStatusEx.
         let cpu = if let Some((idle, kernel, user)) = win32::system_times() {
             let total = kernel + user;
@@ -695,7 +844,6 @@ impl IslandRuntime {
                 }
             })
             .unwrap_or_else(|| "—".into());
-        let _ = ram.clone();
         let batt = macdock_native::sys::system_battery()
             .and_then(|(pct, charging, present)| {
                 if present && pct >= 0 {
@@ -710,16 +858,17 @@ impl IslandRuntime {
             .unwrap_or_else(|| "—".into());
         let values = [
             ("CPU", self.cpu_text.clone()),
-            ("RAM", ram),
+            ("Memoria", ram),
             ("Batería", batt),
         ];
         let col_w = content.width / 3.0;
         for (i, (label, value)) in values.iter().enumerate() {
             let x = content.x + i as f32 * col_w;
-            self.canvas.draw_text(
+            self.canvas.draw_text_named_styled(
                 label,
-                FontKind::Regular,
-                11.0 * s,
+                "Inter SemiBold",
+                caption,
+                0,
                 RectF {
                     x,
                     y: content.y + 16.0 * s,
@@ -728,11 +877,13 @@ impl IslandRuntime {
                 },
                 pal.muted,
                 true,
+                true,
             );
-            self.canvas.draw_text(
+            self.canvas.draw_text_named_styled(
                 value,
-                FontKind::SemiBold,
-                17.0 * s,
+                "Inter SemiBold",
+                28.0 * s,
+                0,
                 RectF {
                     x,
                     y: content.y + 39.0 * s,
@@ -741,24 +892,30 @@ impl IslandRuntime {
                 },
                 pal.text,
                 true,
+                true,
             );
         }
     }
 
     fn draw_devices(&self, content: RectF) {
+        if self.peripherals.is_empty() {
+            return; // DrawDevices vacío pinta en blanco (Island.cs:2141)
+        }
         let s = self.scale;
         let pal = palette(&self.style);
+        let caption = self.compact.3 as f32 * 0.26;
         let now = now_ms();
         let margin = 14.0 * s;
-        let cols = 4;
-        let cell = (content.width - margin * 2.0) / cols as f32;
-        let ring = (cell - 4.0 * s).min(content.height - 30.0 * s).max(8.0);
+        let cell = (content.width - margin * 2.0) / 4.0;
+        let ring = ((cell - 4.0 * s).min(content.height - 22.0 * s)).max(18.0 * s);
+        let block = ring + 17.0 * s;
+        let top = content.y + ((content.height - block) / 2.0).max(0.0);
         for (i, entry) in self.peripherals.iter().take(4).enumerate() {
-            let cx = content.x + margin + i as f32 * cell;
+            let x = content.x + margin + i as f32 * cell;
             draw_ring(
                 &self.canvas,
-                cx + (cell - ring) / 2.0,
-                content.y + 6.0 * s,
+                x + (cell - ring) / 2.0,
+                top,
                 ring,
                 entry,
                 now,
@@ -767,45 +924,23 @@ impl IslandRuntime {
                 0,
                 false,
             );
-            let ty = content.y + 6.0 * s + ring + 2.0 * s;
-            self.canvas.draw_text(
-                &entry.name,
-                FontKind::SemiBold,
-                11.0 * s,
+            let level = entry
+                .percent
+                .map(|p| format!("{p} %"))
+                .unwrap_or_else(|| "—".into());
+            self.canvas.draw_text_named_styled(
+                &level,
+                "Inter SemiBold",
+                caption,
+                0,
                 RectF {
-                    x: cx,
-                    y: ty,
+                    x,
+                    y: top + ring + 1.0 * s,
                     width: cell,
-                    height: 15.0 * s,
+                    height: 16.0 * s,
                 },
                 pal.text,
                 true,
-            );
-            self.canvas.draw_text(
-                &entry.status_text(now, true),
-                FontKind::Regular,
-                10.0 * s,
-                RectF {
-                    x: cx,
-                    y: ty + 15.0 * s,
-                    width: cell,
-                    height: 14.0 * s,
-                },
-                pal.muted,
-                true,
-            );
-            let _ = pal.track;
-        }
-        if self.peripherals.is_empty() {
-            self.canvas.draw_text(
-                "Sin periféricos",
-                FontKind::Regular,
-                12.0 * s,
-                RectF {
-                    height: content.height,
-                    ..content
-                },
-                pal.muted,
                 true,
             );
         }
@@ -821,33 +956,49 @@ impl IslandRuntime {
             && self.vx.abs() < 0.01
     }
 
-    /// Ms máximos a bloquear esperando mensaje sin perder animación,
-    /// parpadeo, reloj o auto-contracción; None = bloquear sin plazo.
+    /// Ms máximos a bloquear esperando mensaje sin perder el siguiente
+    /// cambio visible: un disparo, sin timer fijo. Animando (resorte,
+    /// fundido, ecualizador) = pasos de 16 ms hasta asentar; en reposo,
+    /// el mínimo entre el plazo del parpadeo, el siguiente minuto del
+    /// reloj (si se muestra reloj o el panel Hoy) y la auto-contracción.
     pub fn wake_ms(&self) -> Option<u64> {
-        if !self.settled() || self.nav.fading {
-            return Some(16);
-        }
-        if self.expanded_flag {
-            if self.nav.current == IslandPanel::Music {
-                return Some(16); // ecualizador
+        self.wake_ms_at(now_ms())
+    }
+
+    pub fn wake_ms_at(&self, now: i64) -> Option<u64> {
+        let animating = !self.settled()
+            || self.nav.fading
+            || (self.expanded_flag && self.nav.current == IslandPanel::Music);
+        let mut blink_in: Option<u64> = None;
+        if self.style.blink && !self.style.clock {
+            if let Some(d) = self.blink.deadline_ms() {
+                blink_in = Some(((d - now).max(16)) as u64);
             }
-            if self.style.auto_contract {
-                return Some(250);
-            }
-            return None;
         }
-        if self.style.clock {
-            Some(1000)
-        } else if self.style.blink {
-            Some(250)
+        let clock_visible = (!self.expanded_flag && self.style.clock)
+            || (self.expanded_flag && self.nav.current == IslandPanel::Today);
+        let clock_in = if clock_visible {
+            let (sec, ms) = clock_parts();
+            Some(ms_to_next_minute(sec, ms))
         } else {
             None
-        }
+        };
+        let auto_in = if self.expanded_flag && self.style.auto_contract {
+            Some(
+                ((self.last_input_ms + self.style.auto_contract_seconds.max(0) as i64 * 1000 - now)
+                    .max(16)) as u64,
+            )
+        } else {
+            None
+        };
+        wake_from_parts(animating, blink_in, clock_in, auto_in)
     }
 
     /// `--trim`: soltar la captura retenida del fundido.
     pub fn trim(&mut self) {
-        self.fade_from = None;
+        self.fade_img = None;
+        self.fade_buf.clear();
+        self.fade_buf.shrink_to_fit();
     }
 
     pub fn destroy(&mut self) {
@@ -859,13 +1010,30 @@ impl IslandRuntime {
     /// (runtime real) y el arnés de prueba.
     pub fn tick(&mut self) {
         let now = now_ms();
-        let (toggle, wheel) = {
+        let (mut toggle, wheel, arrow) = {
             let mut u = self.ui.borrow_mut();
-            let v = (u.toggle, u.wheel);
+            let v = (u.toggle, u.wheel, u.arrow);
             u.toggle = false;
             u.wheel = 0;
+            u.arrow = 0;
             v
         };
+        if arrow != 0 {
+            self.last_input_ms = now;
+            if self.expanded_flag {
+                // ArrowAt exige la forma asentada (Island.cs:698).
+                if self.settled() {
+                    if let Some((_from, to)) =
+                        self.nav
+                            .switch(arrow, false, !self.peripherals.is_empty(), &self.style)
+                    {
+                        self.begin_fade_to(to, arrow);
+                    }
+                }
+            } else {
+                toggle = true;
+            }
+        }
         if toggle {
             if self.expanded_flag {
                 self.expanded_flag = false;
@@ -894,22 +1062,18 @@ impl IslandRuntime {
             self.last_input_ms = now;
         }
         if wheel != 0 {
-            self.last_input_ms = now;
-            let dir = wheel.signum();
-            if self.expanded_flag {
-                if let Some((_from, to)) =
-                    self.nav
-                        .switch(dir, false, !self.peripherals.is_empty(), &self.style)
-                {
-                    self.begin_fade_to(to, dir);
-                }
-            }
+            // OnMouseWheel (Island.cs:571): solo pagina Dispositivos;
+            // con ≤4 periféricos (1 página) no hace nada. El cambio de
+            // panel es por flechas, como el original.
+            let _ = wheel;
         }
-        if self.expanded_flag
-            && self.style.auto_contract
-            && self.style.auto_contract_seconds > 0
-            && now - self.last_input_ms > self.style.auto_contract_seconds as i64 * 1000
-        {
+        if auto_contract_due(
+            self.expanded_flag,
+            self.style.auto_contract,
+            self.style.auto_contract_seconds,
+            self.last_input_ms,
+            now,
+        ) {
             self.expanded_flag = false;
         }
         if !self.settled() {
@@ -921,8 +1085,19 @@ impl IslandRuntime {
             let _ = self
                 .nav
                 .fade_done(self.nav.current == IslandPanel::Music, true, &self.style);
-            self.fade_from = None;
+            self.fade_img = None;
             self.nav.fading = false;
+        }
+        if self.expanded_flag {
+            self.was_expanded = true;
+        } else if self.was_expanded && self.settled() {
+            // Contraída y asentada: soltar el buffer del fundido y
+            // devolver el heap para volver al reposo (±0,2 MiB).
+            self.was_expanded = false;
+            self.fade_img = None;
+            self.fade_buf.clear();
+            self.fade_buf.shrink_to_fit();
+            win32::heap_compact_process();
         }
         if now - self.last_draw_ms >= 16 {
             let started = std::time::Instant::now();
@@ -937,8 +1112,13 @@ impl IslandRuntime {
 
     fn begin_fade_to(&mut self, target: IslandPanel, dir: i32) {
         if let Some(surf) = self.window.surface.as_ref() {
-            if let Some((w, h, pixels)) = capture::bitmap_to_argb(surf.dib_handle()) {
-                self.fade_from = Some((pixels, w, h));
+            if let Some((w, h)) =
+                capture::bitmap_to_argb_into(surf.dib_handle(), &mut self.fade_buf)
+            {
+                self.fade_w = w;
+                self.fade_h = h;
+                self.fade_img =
+                    macdock_native::gdiplus::BitmapImage::from_argb_pixels(w, h, &self.fade_buf);
             }
         }
         self.nav.current = target;
@@ -966,8 +1146,10 @@ pub fn create_runtime(
     let ui = Rc::new(RefCell::new(IslandUi {
         toggle: false,
         wheel: 0,
+        arrow: 0,
     }));
     let ui_handler = ui.clone();
+    let (cap_motion, cap_expanded, cap_scale) = (motion, expanded, scale);
     let window = LayeredWindow::create(
         "MacDockIsland",
         "Isla dinámica",
@@ -975,10 +1157,30 @@ pub fn create_runtime(
         motion.1,
         motion.2,
         motion.3,
-        Box::new(move |_hwnd, msg, w, _l| match msg {
+        Box::new(move |_hwnd, msg, w, l| match msg {
             0x0202 => {
-                // WM_LBUTTONUP
-                ui_handler.borrow_mut().toggle = true;
+                // WM_LBUTTONUP: en las zonas de flecha manda la flecha
+                // (ArrowAt, Island.cs:698); fuera, expandir/contraer.
+                let px = (l & 0xFFFF) as i16 as i32;
+                let py = ((l >> 16) & 0xFFFF) as i16 as i32;
+                let sx = px + cap_motion.0;
+                let sy = py + cap_motion.1;
+                let gutter = (26.0 * cap_scale).round_ties_even() as i32;
+                let header_h = (26.0 * cap_scale).round_ties_even() as i32;
+                let content_h = cap_expanded.3 - header_h;
+                let ah = content_h.min((36.0 * cap_scale).round_ties_even() as i32);
+                let atop = cap_expanded.1 + header_h + (content_h - ah) / 2;
+                let mut ui = ui_handler.borrow_mut();
+                if sy >= atop && sy < atop + ah && sx < cap_expanded.0 + gutter {
+                    ui.arrow = -1;
+                } else if sy >= atop
+                    && sy < atop + ah
+                    && sx >= cap_expanded.0 + cap_expanded.2 - gutter
+                {
+                    ui.arrow = 1;
+                } else {
+                    ui.toggle = true;
+                }
                 Some(0)
             }
             0x020A => {
@@ -1019,7 +1221,11 @@ pub fn create_runtime(
         expanded_flag: false,
         blink,
         nav,
-        fade_from: None,
+        fade_buf: Vec::new(),
+        fade_w: 0,
+        fade_h: 0,
+        fade_img: None,
+        was_expanded: false,
         fade_start: 0,
         fade_dir: 0,
         last_frame_ms: now_ms(),
@@ -1032,6 +1238,7 @@ pub fn create_runtime(
         cpu_text: "—".into(),
         ui,
         last_input_ms: now_ms(),
+        clock12: cfg.clock12h,
     };
     rt.window.show_no_activate();
     rt.draw(now_ms());
@@ -1117,7 +1324,11 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         expanded_flag: false,
         blink: BlinkMachine::default(),
         nav: PanelNav::default(),
-        fade_from: None,
+        fade_buf: Vec::new(),
+        fade_w: 0,
+        fade_h: 0,
+        fade_img: None,
+        was_expanded: false,
         fade_start: 0,
         fade_dir: 0,
         last_frame_ms: now_ms(),
@@ -1131,8 +1342,10 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         ui: Rc::new(RefCell::new(IslandUi {
             toggle: false,
             wheel: 0,
+            arrow: 0,
         })),
         last_input_ms: now_ms(),
+        clock12: false,
     };
     rt.nav.current = IslandPanel::Music;
     rt.blink.arm(now_ms(), 250);
@@ -1173,7 +1386,7 @@ pub fn run_island_test(data_dir: &str) -> i32 {
             captures.push(capture_named(&rt, dir, "isla-panel-mid.bmp"));
             mid_done = true;
         }
-        if !rt.nav.fading && rt.fade_from.is_none() {
+        if !rt.nav.fading && rt.fade_img.is_none() {
             break;
         }
     }
@@ -1185,7 +1398,7 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         pump_for(2, &mut || tick_draw(&mut rt));
     }
     rt.nav.fading = false;
-    rt.fade_from = None;
+    rt.fade_img = None;
     rt.draw(now_ms());
     pump_for(60, &mut || {});
     captures.push(capture_named(&rt, dir, "isla-dispositivos.bmp"));
@@ -1237,4 +1450,114 @@ fn capture_named(rt: &IslandRuntime, dir: &std::path::Path, name: &str) -> Strin
         let _ = std::fs::write(&path, bmp);
     }
     path.to_string_lossy().into_owned()
+}
+
+/// (segundo, milisegundo) de la hora local ahora.
+fn clock_parts() -> (i32, u32) {
+    let (_, _, _, _, _, sec, _) = win32::local_time();
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_millis())
+        .unwrap_or(0);
+    (sec as i32, ms)
+}
+
+/// Ms hasta el siguiente minuto (con 30 ms de margen tras el límite).
+fn ms_to_next_minute(sec: i32, ms: u32) -> u64 {
+    let into = (sec.clamp(0, 59) as u64) * 1000 + ms as u64;
+    (60_000 - into % 60_000 + 30).max(16)
+}
+
+/// ¿Toca auto-contraer? (puro, para probar sin ventana).
+fn auto_contract_due(
+    expanded: bool,
+    enabled: bool,
+    secs: i32,
+    last_input_ms: i64,
+    now: i64,
+) -> bool {
+    expanded && enabled && secs > 0 && now - last_input_ms > secs as i64 * 1000
+}
+
+/// Despertar único: 16 ms animando; si no, el menor plazo pendiente.
+fn wake_from_parts(
+    animating: bool,
+    blink_in: Option<u64>,
+    clock_in: Option<u64>,
+    auto_in: Option<u64>,
+) -> Option<u64> {
+    if animating {
+        return Some(16);
+    }
+    [blink_in, clock_in, auto_in]
+        .into_iter()
+        .flatten()
+        .min()
+        .map(|ms| ms.max(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minute_alignment() {
+        assert_eq!(ms_to_next_minute(0, 0), 60_030);
+        assert_eq!(ms_to_next_minute(59, 500), 530);
+        assert_eq!(ms_to_next_minute(30, 0), 30_030);
+    }
+
+    #[test]
+    fn wake_prefers_nearest_deadline() {
+        assert_eq!(
+            wake_from_parts(true, Some(5000), Some(1000), None),
+            Some(16)
+        );
+        assert_eq!(
+            wake_from_parts(false, Some(5000), Some(1000), None),
+            Some(1000)
+        );
+        assert_eq!(wake_from_parts(false, None, None, Some(42)), Some(42));
+        assert_eq!(wake_from_parts(false, None, None, None), None);
+    }
+
+    #[test]
+    fn auto_contract_timing() {
+        assert!(!auto_contract_due(false, true, 5, 0, 100_000));
+        assert!(!auto_contract_due(true, false, 5, 0, 100_000));
+        assert!(!auto_contract_due(true, true, 0, 0, 100_000));
+        assert!(!auto_contract_due(true, true, 5, 1_000, 6_000));
+        assert!(auto_contract_due(true, true, 5, 1_000, 6_001));
+    }
+
+    #[test]
+    fn spring_settles_to_target() {
+        let (mut x, mut v) = (0.0f32, 0.0f32);
+        let mut done = false;
+        for _ in 0..400 {
+            done = spring(&mut x, &mut v, 100.0, 0.008, 31.0);
+            if done {
+                break;
+            }
+        }
+        assert!(done, "el resorte debe asentar");
+        assert!((x - 100.0).abs() < 0.5, "x={x}");
+    }
+
+    #[test]
+    fn fade_capture_reuses_buffer() {
+        let surface = macdock_native::LayeredSurface::create(0, 24, 12).expect("DIBSection");
+        let canvas = Canvas::from_hdc(surface.dc()).expect("canvas GDI+");
+        canvas.fill_rect(0xFF336699, 0, 0, 24, 12);
+        let mut buf: Vec<u32> = Vec::new();
+        let (w, h) = capture::bitmap_to_argb_into(surface.dib_handle(), &mut buf).unwrap();
+        assert_eq!((w, h), (24, 12));
+        let cap = buf.capacity();
+        let first = buf.clone();
+        canvas.fill_rect(0xFF000000, 0, 0, 24, 12);
+        capture::bitmap_to_argb_into(surface.dib_handle(), &mut buf).unwrap();
+        assert_eq!(buf.capacity(), cap, "misma superficie = mismo buffer");
+        assert_eq!(buf.len(), first.len());
+        assert_ne!(buf, first);
+    }
 }

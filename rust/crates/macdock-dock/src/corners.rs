@@ -47,6 +47,21 @@ impl HotCorners {
         }
     }
 
+    /// Ms que faltan para que la permanencia en curso dispare (0 si ya
+    /// toca); None si no hay esquina en curso o ya disparó. Gobierna el
+    /// único despertar por plazo de las esquinas (sin timer fijo).
+    pub fn next_deadline(&self, now: Instant) -> Option<u64> {
+        if self.fired || self.corner == 0 {
+            return None;
+        }
+        let entered = self.entered_at?;
+        Some(
+            (350u128)
+                .saturating_sub(now.duration_since(entered).as_millis())
+                .min(u64::MAX as u128) as u64,
+        )
+    }
+
     /// Avanza un tick; devuelve la acción (1/2/3) solo en el tick que dispara.
     #[allow(clippy::too_many_arguments)] // espejo de HotCorners.Tick
     pub fn tick(
@@ -191,6 +206,28 @@ mod tests {
             ),
             Some(3)
         );
+    }
+
+    #[test]
+    fn next_deadline_counts_down() {
+        let b = (0, 0, 1920, 1080);
+        let t0 = Instant::now();
+        let mut hc = HotCorners::new();
+        assert_eq!(hc.next_deadline(t0), None);
+        let _ = hc.tick((0, 1079), b, false, false, 3, false, t0);
+        assert_eq!(hc.next_deadline(t0), Some(350));
+        assert_eq!(hc.next_deadline(t0 + Duration::from_millis(100)), Some(250));
+        assert_eq!(hc.next_deadline(t0 + Duration::from_millis(400)), Some(0));
+        let _ = hc.tick(
+            (0, 1079),
+            b,
+            false,
+            false,
+            3,
+            false,
+            t0 + Duration::from_millis(400),
+        );
+        assert_eq!(hc.next_deadline(t0 + Duration::from_millis(401)), None);
     }
 
     #[test]

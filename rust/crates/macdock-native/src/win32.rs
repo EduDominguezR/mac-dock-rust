@@ -378,6 +378,19 @@ pub fn find_window_ex(parent: Hwnd, after: Hwnd, class: Option<&str>, title: Opt
     }
 }
 
+extern "system" {
+    fn GetProcessHeap() -> isize;
+    fn HeapCompact(heap: isize, flags: u32) -> usize;
+}
+
+/// Compacta el heap del proceso (devuelve páginas libres al SO cuando el
+/// gestor puede; se llama al contraer la Isla para no retener buffers).
+pub fn heap_compact_process() {
+    unsafe {
+        HeapCompact(GetProcessHeap(), 0);
+    }
+}
+
 /// SendMessage síncrono.
 pub fn send_message(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> isize {
     unsafe { SendMessageW(hwnd, msg, w, l) }

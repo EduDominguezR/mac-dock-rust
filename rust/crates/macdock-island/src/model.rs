@@ -264,6 +264,20 @@ impl BlinkMachine {
         self.started_ms = now_ms;
         self.armed_at_ms = None;
     }
+    /// Instante (ms) del próximo cambio visible del parpadeo: fin del
+    /// gesto en curso o la señal armada; None si no hay nada pendiente.
+    pub fn deadline_ms(&self) -> Option<i64> {
+        if self.active() {
+            let duration = match self.gesture {
+                Gesture::Look => 300,
+                Gesture::Surprise => 200,
+                _ => 150,
+            };
+            Some(self.started_ms + duration)
+        } else {
+            self.armed_at_ms
+        }
+    }
     pub fn dispose(&mut self) {
         self.started_ms = 0;
         self.armed_at_ms = None;

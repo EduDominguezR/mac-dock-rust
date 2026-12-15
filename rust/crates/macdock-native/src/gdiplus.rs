@@ -352,7 +352,7 @@ impl Graphics {
             );
         }
     }
-    /// TextRenderingHintAntiAliasGridFit = 3 (4 seria ClearType).
+    /// TextRenderingHintAntiAliasGridFit = 3 (5 = ClearTypeGridFit).
     pub fn set_text_rendering_antialias(&self) {
         self.set_text_rendering_hint(3);
     }
@@ -845,6 +845,20 @@ impl StringFormat {
     pub fn generic_typographic() -> Option<StringFormat> {
         type FnGetGeneric = unsafe extern "system" fn(*mut usize) -> i32;
         let proc = gdiplus_proc("GdipStringFormatGetGenericTypographic")?;
+        let f: FnGetGeneric = unsafe { std::mem::transmute(proc) };
+        unsafe {
+            let mut fmt: usize = 0;
+            if !ok(f(&mut fmt)) || fmt == 0 {
+                return None;
+            }
+            Some(StringFormat { handle: fmt })
+        }
+    }
+    /// `StringFormat.GenericDefault()` de .NET (el formato de los
+    /// overloads DrawString/MeasureString sin formato explícito).
+    pub fn generic_default() -> Option<StringFormat> {
+        type FnGetGeneric = unsafe extern "system" fn(*mut usize) -> i32;
+        let proc = gdiplus_proc("GdipStringFormatGetGenericDefault")?;
         let f: FnGetGeneric = unsafe { std::mem::transmute(proc) };
         unsafe {
             let mut fmt: usize = 0;
