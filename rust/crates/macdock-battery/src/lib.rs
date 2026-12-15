@@ -9,6 +9,7 @@
 
 pub mod gamma;
 pub mod pnp;
+pub mod popup;
 
 use std::collections::HashMap;
 
