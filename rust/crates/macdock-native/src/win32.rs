@@ -478,6 +478,69 @@ pub fn enable_token_privilege(name: &str) -> bool {
     }
 }
 
+#[repr(C)]
+struct ProcessEntry32 {
+    dw_size: u32,
+    cnt_usage: u32,
+    pid: u32,
+    _pad: u32,
+    heap_id: usize,
+    module_id: u32,
+    cnt_threads: u32,
+    parent_pid: u32,
+    pri_class_base: i32,
+    flags: u32,
+    _pad2: u32,
+    exe_file: [u16; 260],
+}
+
+extern "system" {
+    fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> isize;
+    fn Process32FirstW(snapshot: isize, entry: *mut ProcessEntry32) -> i32;
+    fn Process32NextW(snapshot: isize, entry: *mut ProcessEntry32) -> i32;
+}
+
+/// ¿Hay algún proceso con ese nombre de ejecutable en curso? (indicadores del Dock)
+pub fn process_running(exe_name: &str) -> bool {
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(0x0000_0002, 0);
+        if snapshot == -1 || snapshot == 0 {
+            return false;
+        }
+        let mut entry = ProcessEntry32 {
+            dw_size: std::mem::size_of::<ProcessEntry32>() as u32,
+            cnt_usage: 0,
+            pid: 0,
+            _pad: 0,
+            heap_id: 0,
+            module_id: 0,
+            cnt_threads: 0,
+            parent_pid: 0,
+            pri_class_base: 0,
+            flags: 0,
+            _pad2: 0,
+            exe_file: [0; 260],
+        };
+        let mut found = false;
+        if Process32FirstW(snapshot, &mut entry) != 0 {
+            loop {
+                let name = String::from_utf16_lossy(&entry.exe_file)
+                    .trim_end_matches('\0')
+                    .to_string();
+                if name.eq_ignore_ascii_case(exe_name) {
+                    found = true;
+                    break;
+                }
+                if Process32NextW(snapshot, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snapshot);
+        found
+    }
+}
+
 pub fn process_path(pid: u32) -> Option<String> {
     unsafe {
         let handle = OpenProcess(0x1000, 0, pid);

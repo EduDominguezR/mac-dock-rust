@@ -86,6 +86,32 @@ extern "system" {
     fn PostThreadMessageW(thread_id: u32, msg: u32, w: usize, l: isize) -> i32;
 }
 
+extern "system" {
+    fn MsgWaitForMultipleObjectsEx(
+        count: u32,
+        handles: *const isize,
+        timeout_ms: u32,
+        wake_mask: u32,
+        flags: u32,
+    ) -> u32;
+}
+
+/// Espera mensajes (QS_ALLINPUT) con timeout; None = infinito. 0 = hay mensajes.
+pub fn wait_for_message(timeout_ms: Option<u32>) -> bool {
+    // WAIT_OBJECT_0 = 0; WAIT_TIMEOUT = 0x102. Con timeout infinito si no hay
+    // objetos siempre devuelve 0 al llegar un mensaje.
+    let r = unsafe {
+        MsgWaitForMultipleObjectsEx(
+            0,
+            std::ptr::null(),
+            timeout_ms.unwrap_or(u32::MAX),
+            0x04FF, // QS_ALLINPUT
+            0x0004, // MWMO_INPUTAVAILABLE
+        )
+    };
+    r == 0
+}
+
 pub fn current_thread_id() -> u32 {
     unsafe { GetCurrentThreadId() }
 }

@@ -298,6 +298,24 @@ pub fn cursor_pos() -> Point {
     p
 }
 
+/// ShellExecuteW con parámetros (lanzamiento de apps del Dock).
+pub fn shell_execute_open_args(path: &Path, args: &str) -> bool {
+    let file = wide(&path.to_string_lossy());
+    let params = wide(args);
+    let verb = wide("open");
+    let result = unsafe {
+        ShellExecuteW(
+            HWND_NULL,
+            verb.as_ptr(),
+            file.as_ptr(),
+            params.as_ptr(),
+            std::ptr::null(),
+            1,
+        )
+    };
+    result > 32
+}
+
 pub fn shell_execute_open(path: &Path) -> bool {
     let file = wide(&path.to_string_lossy());
     let verb = wide("open");

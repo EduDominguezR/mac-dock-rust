@@ -95,6 +95,77 @@ pub fn smooth(current: f32, target: f32, dt_s: f32, tau_s: f32) -> f32 {
     current + (target - current) * (1.0 - (-dt_s / tau_s).exp())
 }
 
+/// Métricas del Dock (Dock.cs:2875-2888, 3772-3773).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DockMetrics {
+    pub ic: f32,
+    pub gap: f32,
+    pub sep_w: f32,
+    pub pad_x: f32,
+    pub pad_y: f32,
+    pub bar_h: f32,
+    pub bottom_m: f32,
+    pub peripheral_ring: f32,
+    pub peripheral_gap: f32,
+}
+
+pub fn dock_metrics(icon_size_cfg: f32, scale: f32) -> DockMetrics {
+    let unit = icon_size_cfg / 48.0;
+    let ic = icon_size_cfg * scale;
+    let pad_y = 5.0 * scale * unit;
+    DockMetrics {
+        ic,
+        gap: 7.0 * scale * unit,
+        sep_w: 17.0 * scale * unit,
+        pad_x: 5.0 * scale * unit,
+        pad_y,
+        bar_h: ic + pad_y * 2.0 + 3.0 * scale * unit,
+        bottom_m: 5.0 * scale,
+        peripheral_ring: ic * 0.66,
+        peripheral_gap: 4.0 * scale * unit,
+    }
+}
+
+/// Ancho/alto de la ventana del Dock (Dock.cs:3772-3773).
+pub fn dock_window_size(
+    rest_total: f32,
+    metrics: &DockMetrics,
+    scale: f32,
+    max_mag: f32,
+    screen_w: i32,
+) -> (i32, i32) {
+    let w = (rest_total + metrics.pad_x * 2.0 + metrics.ic * (max_mag - 1.0) * 3.0 + 240.0 * scale)
+        .min(screen_w as f32) as i32;
+    let h =
+        (metrics.bottom_m + metrics.bar_h + metrics.ic * (max_mag - 1.0).max(0.6) + 50.0 * scale)
+            as i32;
+    (w, h)
+}
+
+/// Slot en reposo por tipo (Dock.cs:2903 + PeripheralSlot).
+pub fn slot_width(
+    kind: DockItemKind,
+    metrics: &DockMetrics,
+    peripheral_count: usize,
+    peripheral_more: f32,
+) -> f32 {
+    match kind {
+        DockItemKind::Separator => metrics.sep_w,
+        DockItemKind::Peripheral => {
+            if peripheral_count == 0 {
+                0.0
+            } else {
+                let c = peripheral_count as f32;
+                c * metrics.peripheral_ring
+                    + (c - 1.0) * metrics.peripheral_gap
+                    + metrics.peripheral_gap * 2.0
+                    + peripheral_more
+            }
+        }
+        DockItemKind::Normal => metrics.ic + metrics.gap,
+    }
+}
+
 /// `Bounce`: tres saltos decrecientes tras lanzar una app.
 pub fn bounce_offset(elapsed_s: f64, duration_s: f64, icon_size: f32, downloads: bool) -> f32 {
     if elapsed_s <= 0.0 || elapsed_s > duration_s || duration_s <= 0.0 {
