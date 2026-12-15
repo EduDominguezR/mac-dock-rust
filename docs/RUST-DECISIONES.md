@@ -160,3 +160,38 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    Borrado el `CARGO_TARGET_DIR` `%TEMP%\opencode\macdock-rust-target`
    (893.237.833 B; entrega ya copiada a `dist\`/`Releases\` con SHA-256
    verificado por `build-rust.ps1`).
+
+## Paso 0 + Ola 0 — MacDock 2.0 (14/12/2026)
+
+1. **Salida Rust separada**: `build-rust.ps1` publica en `dist-rust\` y
+   `Releases-rust\` (con rollback a `Releases-rust\anteriores\`); ya no
+   sobrescribe `dist\`/`Releases\` del árbol.
+2. **Puerta lupa**: la espera tras mover el cursor baja de 1000 ms a
+   330 ms en `tools\visual-diff.ps1`. La lupa asienta en ~276 ms (snap
+   |target−mag|<0,01 con tau 0,060, Dock.cs:3735) y la vista previa del
+   original salta a los 400 ms de hover (Dock.cs:4393), que es otra
+   pieza con puerta propia en la Ola A; con una ventana del Explorador
+   abierta en el escritorio, aquella contaminaba la captura de lupa.
+   Resultado tras el refactor: reposo 0,364 %, lupa 0,912 %.
+3. **Smoke**: la comprobación de ventana usa `EnumWindows` por pid
+   porque `FindWindow` desde PowerShell (virtualizado a 96 DPI) no ve
+   ventanas de procesos PerMonitorV2. Defender se escanea antes de
+   ejecutar la copia temporal; si detecta algo, el script aborta.
+4. **Logs**: `error.log` (nombre y rotación del original, Dock.cs:117)
+   con hook de pánico ligero, más `arranque.log` de una línea al arrancar.
+   Sin dedup por cola (30 en 60 s) por simplicidad; queda anotado.
+5. **`--trim`**: vacía las cachés de iconos preescalados y la columna de
+   fondo (efecto medido −0,20 MiB en vacío). No usa
+   `SetProcessWorkingSetSize` ni trucos de working set.
+6. **Perfil release**: `opt-level="s"`, `lto="fat"`, `panic="abort"`
+   (1.330.176 B → 949.248 B). Se retiró el `unwrap()` del fallback de
+   iconos para que no haya pánico en ruta normal.
+7. **Dependencias**: instalados `cargo-bloat` (atribución pobre con LTO
+   fat) y `cargo-udeps` (exige nightly, no disponible: NO VERIFICADO).
+   Retiradas de `macdock-app` las dependencias sin uso
+   `macdock-spotlight` y `macdock-control-center` (se reañaden en Olas
+   F/D al integrarse). Hallazgo del Paso 0: no hay `unsafe` fuera de
+   `macdock-native` y los hashes citados en el encargo eran del Rust
+   anterior, no del C#. Borrado el `CARGO_TARGET_DIR`
+   `%TEMP%\opencode\macdock-rust-target` (1.032.686.830 B; entrega en
+   `dist-rust\`/`Releases-rust\` con SHA-256 verificado).

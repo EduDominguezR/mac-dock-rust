@@ -10,35 +10,69 @@ using System;
 using System.Runtime.InteropServices;
 public static class MedirGui {
     [DllImport("user32.dll")] public static extern int GetGuiResources(IntPtr process, int kind);
+    [DllImport("psapi.dll", SetLastError=true)] public static extern bool GetProcessMemoryInfo(IntPtr handle, out PROCESS_MEMORY_COUNTERS_EX counters, uint size);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PROCESS_MEMORY_COUNTERS_EX {
+        public uint Cb;
+        public uint PageFaultCount;
+        public UIntPtr PeakWorkingSetSize;
+        public UIntPtr WorkingSetSize;
+        public UIntPtr QuotaPeakPagedPoolUsage;
+        public UIntPtr QuotaPagedPoolUsage;
+        public UIntPtr QuotaPeakNonPagedPoolUsage;
+        public UIntPtr QuotaNonPagedPoolUsage;
+        public UIntPtr PagefileUsage;
+        public UIntPtr PeakPagefileUsage;
+        public UIntPtr PrivateWorkingSetSize;
+    }
+    public static ulong PrivateWorkingSet(IntPtr handle) {
+        PROCESS_MEMORY_COUNTERS_EX c;
+        if (!GetProcessMemoryInfo(handle, out c, (uint)Marshal.SizeOf(typeof(PROCESS_MEMORY_COUNTERS_EX)))) return 0;
+        return c.PrivateWorkingSetSize.ToUInt64();
+    }
 }
 '@
-$p = Get-Process -Name $Proceso -ErrorAction Stop | Select-Object -First 1
+$procs = @(Get-Process -Name $Proceso -ErrorAction Stop)
 $cores = [Environment]::ProcessorCount
 $filas = New-Object System.Collections.ArrayList
-$prevCpu = $p.TotalProcessorTime.TotalSeconds
+$prevCpu = 0.0
+foreach ($p in $procs) { $prevCpu += $p.TotalProcessorTime.TotalSeconds }
 $prevAt = Get-Date
 for ($i = 1; $i -le $Muestras; $i++) {
     Start-Sleep -Milliseconds ([int]($IntervaloSeg * 1000))
-    $p.Refresh()
+    $procs = @(Get-Process -Name $Proceso -ErrorAction Stop)
     $now = Get-Date
-    $cpuNow = $p.TotalProcessorTime.TotalSeconds
+    $cpuNow = 0.0; $priv = 0L; $ws = 0L; $pws = 0L; $handles = 0; $gdi = 0; $usr = 0; $hilos = 0
+    foreach ($p in $procs) {
+        $p.Refresh()
+        $cpuNow += $p.TotalProcessorTime.TotalSeconds
+        $priv += $p.PrivateMemorySize64
+        $ws += $p.WorkingSet64
+        $pws += [long][MedirGui]::PrivateWorkingSet($p.Handle)
+        $handles += $p.HandleCount
+        $gdi += [MedirGui]::GetGuiResources($p.Handle, 0)
+        $usr += [MedirGui]::GetGuiResources($p.Handle, 1)
+        $hilos += $p.Threads.Count
+    }
     $wall = ($now - $prevAt).TotalSeconds
     $cpu = if ($wall -gt 0) { ($cpuNow - $prevCpu) / $wall * 100 / $cores } else { 0 }
     $prevCpu = $cpuNow; $prevAt = $now
     $fila = [pscustomobject]@{
         N = $i
-        PrivateMiB = [math]::Round($p.PrivateMemorySize64 / 1MB, 2)
-        WorkingSetMiB = [math]::Round($p.WorkingSet64 / 1MB, 2)
-        Handles = $p.HandleCount
-        GDI = [MedirGui]::GetGuiResources($p.Handle, 0)
-        USER = [MedirGui]::GetGuiResources($p.Handle, 1)
-        Hilos = $p.Threads.Count
+        Procesos = $procs.Count
+        PrivateMiB = [math]::Round($priv / 1MB, 2)
+        WorkingSetMiB = [math]::Round($ws / 1MB, 2)
+        PrivateWorkingSetMiB = [math]::Round($pws / 1MB, 2)
+        Handles = $handles
+        GDI = $gdi
+        USER = $usr
+        Hilos = $hilos
         CPU = [math]::Round($cpu, 3)
     }
     [void]$filas.Add($fila)
     if ($Cada -le 1 -or ($i % $Cada) -eq 0 -or $i -eq $Muestras) {
-        Write-Output ("{0}: Private={1} MiB WS={2} MiB handles={3} GDI/USER={4}/{5} hilos={6} CPU={7}%" -f `
-            $fila.N, $fila.PrivateMiB, $fila.WorkingSetMiB, $fila.Handles, $fila.GDI, $fila.USER, $fila.Hilos, $fila.CPU)
+        Write-Output ("{0}: procesos={1} Private={2} MiB WS={3} MiB WSpriv={4} MiB handles={5} GDI/USER={6}/{7} hilos={8} CPU={9}%" -f `
+            $fila.N, $fila.Procesos, $fila.PrivateMiB, $fila.WorkingSetMiB, $fila.PrivateWorkingSetMiB, $fila.Handles, $fila.GDI, $fila.USER, $fila.Hilos, $fila.CPU)
     }
 }
 function Rango($nombre, $valores) {
@@ -47,9 +81,10 @@ function Rango($nombre, $valores) {
     $mediana = if ($n % 2 -eq 1) { $s[[int](($n - 1) / 2)] } else { [math]::Round(($s[$n / 2 - 1] + $s[$n / 2]) / 2, 2) }
     "{0}: mediana={1} rango={2}-{3}" -f $nombre, $mediana, $s[0], $s[$n - 1]
 }
-Write-Output ("Mediana de {0} muestras cada {1} s:" -f $Muestras, $IntervaloSeg)
+Write-Output ("Mediana de {0} muestras cada {1} s (agregado de todos los procesos {2}):" -f $Muestras, $IntervaloSeg, $Proceso)
 Rango 'Private MiB' $filas.PrivateMiB
 Rango 'WorkingSet MiB' $filas.WorkingSetMiB
+Rango 'WorkingSet privado MiB' $filas.PrivateWorkingSetMiB
 Rango 'handles' $filas.Handles
 Rango 'GDI' $filas.GDI
 Rango 'USER' $filas.USER

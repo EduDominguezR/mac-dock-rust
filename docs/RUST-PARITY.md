@@ -1,0 +1,67 @@
+# RUST-PARITY — Mapa de paridad C# → Rust
+
+Base: commit `f4c4760`. Juez: `src/*.cs` (39 ficheros, SHA-256 idénticos a
+`mac-os-main\src`, verificado 14/12/2026). Estados: **MIGRADO** (integrado y
+probado), **PARCIAL** (parte sin integrar o sin validar), **PENDIENTE**,
+**VALIDADO** = MIGRADO + prueba de paridad/visual en verde.
+Un modelo puro o una ventana de prueba NO cuentan como integrados.
+
+| Archivo C# | Comportamiento | Crate / módulo Rust | Estado | Prueba de paridad | Limitaciones |
+|---|---|---|---|---|---|
+| `Dock.cs` (`Program`, CLI) | `--datos`, `--exit`, `--trim`, `--finder`, `--spotlight`, singleton, DPI | `app/main.rs` | MIGRADO (Ola 0) | `--datos` rechaza real/relativo (exit 2); smoke: arranque vivo 10 s, `--exit` salida 0 | Instalador por bandera sigue en seco (Ola I) |
+| `Dock.cs` (`Config`) | `config.ini` clave=valor, Save con orden/redondeos, alias y migración | `core/config.rs` | VALIDADO | Tests contra valores del original | `LegacySettings` aparte |
+| `Dock.cs` (`DockForm`, layout) | `DoLayout` lupa, `Bounce`, suavizados | `dock/layout.rs` | MIGRADO | Tests `rest_layout`, `magnification_cos` | — |
+| `Dock.cs` (`DockForm`, ventana) | Fondo en capas, iconos, lupa, tooltip, arrastre, reloj, periféricos | `app/dock_window.rs` | PARCIAL | **Puerta visual OK**: reposo 0,364 %, lupa 0,912 % (tol ±3, tras refactor Ola 0) | Runtime real conectado (Ola 0); eventos completos (menús, auto-hide, esquinas, preview) pendientes (Ola A) |
+| `Dock.cs` (trim/log) | `TrimMemory` (cooldown+busy), `error.log` con dedup/rotación 256 KiB | `app/main.rs` (`append_log`, hook de pánico) | PARCIAL | `--trim` verificado en vivo (−0,20 MiB); `arranque.log`/`error.log` creados | Trim = vaciar cachés de iconos/columna (sin GC ni recorte de WS); dedup de 30/60 s no portada |
+| `Calc.cs` | Parser + unidades (Spotlight) | `core/calc.rs` | MIGRADO | Tests del crate | — |
+| `DisplayGeometry.cs` | Intersecciones de monitores | `core/geometry.rs` | MIGRADO | Tests | Multimonitor real NO VERIFICADO |
+| `Native.cs` | Win32/GDI+/COM/DWM/PnP/energía/audio/DPI/monitores | `native` (12 módulos) | PARCIAL | Tests por familia + sondas vivas (clima, letras, iconos) | Audio Saver, `IContextMenu3` extra, `SHCreateStreamOnFileEx` |
+| `RenderSurface.cs` | Superficie premultiplicada, TileColumn, Present | `render/canvas.rs` + `native/gdiplus.rs` | VALIDADO (Dock) | Test píxel-exacto en DC real; bytes Argb/PArgb contra .NET | Resto de superficies sin puerta visual |
+| `Ui.cs` | Tokens, `RoundPath`, menús Mac | `core/tokens.rs`, `render` | PARCIAL | Tests de tokens | Menús/sombras pendientes |
+| `BatteryHub.cs` + `PeripheralBattery.cs` | Scan/dedup/timeout, anillos/glifos/rayo, popup BH1 | `battery` (`lib`, `ring`, `popup`) + `app/battery_popup.rs` | PARCIAL | Tests + ventana popup con navegación por teclado | Lecturas reales según hardware; Ola C |
+| `PnpBatteryProvider.cs` | Enumeración PnP (cfgmgr32) | `battery/pnp.rs` + `native` | PARCIAL | `Kind()` y scan probados | Cobertura de dispositivos real limitada |
+| `MediaMonitor.cs` | GSMTC (misma pista pausada) | `media/lib.rs` | PARCIAL | `SamePausedTrack` portado | Fuente GSMTC completa pendiente (Ola B/H) |
+| `Lyrics.cs` | Parseo LRC + red/caché | `media/lyrics.rs` | MIGRADO | Sonda viva `--lyrics-probe` exit 0, `.lrc` 2605 B | Sin proxy del sistema (anotado) |
+| `IslandWeather.cs` | Caché `clima.txt` + red | `media/weather.rs` | MIGRADO | Sonda viva `--weather-probe Madrid` | — |
+| `Island.cs` | Modelo de paneles/resorte/blink + ventana | `island/model.rs`, `app/island_window.rs` | PARCIAL | Tests de modelo; ventana de prueba con capturas (compacta/música/sistema) | Sin integrar en runtime; animaciones/media reales pendientes (Ola B) |
+| `ControlCenterCapsules.cs` | Validación de piezas, paleta neutra, cristal | `control-center/lib.rs` | PARCIAL | Tests de validación | Ventana clásica y cápsulas pendientes (Ola D) |
+| `DeviceDrawer.cs` | Cajón de dispositivos, glifos | `battery`, `control-center` | PARCIAL | `DisplayName` portado | Ventana pendiente (Ola D) |
+| `Finder.cs` + `FileOps.cs` | Modelo (vistas, favoritos, filtro, búsqueda) y operaciones SHFileOperation | `finder/model.rs`, `finder/ops.rs`, `native/fileops.rs`, `app/finder_window.rs` | PARCIAL | Tests de modelo; `--finder` abre/cierra su ventana persistente en runtime (verificado) | Portapapeles OLE y drag&drop pendientes; foco de teclado limitado por ventana NOACTIVATE (Ola E) |
+| `Spotlight.cs` | Ventana + calc primero | `spotlight/lib.rs`, `app/main.rs` | PARCIAL | `--spotlight` abre/cierra su ventana en runtime (verificado); arnés Ola 2 | Búsqueda/resultados reales pendientes (Ola F) |
+| `QuickLook.cs` | Vista previa de texto/imagen | `quicklook/lib.rs`, `app/main.rs` (test) | PARCIAL | Ventana de prueba Ola 2 | Handlers COM pendientes (Ola F) |
+| `Launcher.cs` + `LauncherSurface.cs` | Catálogo, cuadrícula/lista, búsqueda | `launcher/lib.rs` | PARCIAL | `LayoutBounds` (L2) | Ventana pendiente (Ola F) |
+| `MenuBar.cs` (+ Centro) | Barra superior, reloj, bandeja | `menubar/lib.rs` | PENDIENTE | Tokens/tests | Sin ventana (Ola C) |
+| `DockPreview.cs` | Miniaturas DWM | `native/dwm.rs` | PARCIAL | Registro/actualización probados en arnés | Sin ventana en producción (Ola A) |
+| `Stack.cs` | Pilas del Dock | `app/dock_window.rs` (base) | PARCIAL | Captura de pila en arnés | Completo en Ola A |
+| `WindowAnimations.cs` | `AnimationShape`, motor apertura/Genie/cierre | `dock/animations.rs`, `dock/window_anims.rs`, `app/anim_engine.rs` | PARCIAL | Tests puros + demo en vivo (156 fotogramas) | Sin integrar en el flujo real de ventanas (Ola A/B) |
+| `Ajustes.cs` + `AjustesControls.cs` | Todas las categorías | — (`app` futuro) | PENDIENTE | — | Ola G |
+| `MenuBar`/`SysToggles.cs` | Wi-Fi, Bluetooth, DND | `native/sys.rs` | PARCIAL | Lecturas nativas probadas | UI pendiente (Olas C/H) |
+| `Saver.cs` | Gamma, brillo, AppNap, audio | `battery/gamma.rs`, `native/sys.rs` | PARCIAL | Gamma portada | Audio/AppNap/timers pendientes (Ola H) |
+| `PowerActions.cs` | Lock/Suspender/Apagar/Reiniciar con confirmación | `core/power.rs` + `native` | PARCIAL | Backend falso en tests (una llamada/cancelar/doble/fallo) | Acciones reales nunca en pruebas; UI pendiente |
+| `SystemActions.cs` | PressKeys/ShellExecute | `native` | PARCIAL | Nativos listos | Sin UI |
+| `WindowsPreferences.cs` | Tabla WindowsTuning + backup TSV | `installer/windows_tuning.rs` | MIGRADO (seco) | Tests de tabla/`Valid`/backup | Nunca escribe el registro real en pruebas |
+| `LegacySettings.cs` | Reglas de restauración | `installer/legacy_rules.rs` | PARCIAL | Tests de reglas | Restore real solo seco |
+| `InstallerBackups.cs` | Parseo `.reg` legacy | `installer/lib.rs` | PARCIAL | Parser mínimo | JSON de setup pendiente |
+| `Setup.cs` + `AdminRestart.cs` | Instalar/desinstalar, elevación, auto-inicio `.lnk` | `installer/setup_plan.rs` | PARCIAL (solo seco) | Planes como datos + guardas | Ejecutables reales pendientes (Ola I); nunca en pruebas |
+| `ShellIconRecovery.cs` | Recuperación de iconos elevada | — | PENDIENTE | — | Solo constaría el XML |
+| `ShellMenu.cs` | Menú contextual real del shell | `native/shell_menu.rs` | MIGRADO (núcleo) | Tests de lectura/limpieza | Invocar verbos extra pendiente |
+| `WinWatch.cs` | Hook de ventana 0x03–0x17 + 0x8000–0x8003 | `native/win32` | MIGRADO | Hilo propio con bucle bloqueante probado | — |
+| `app.config` / manifiesto / `dock.ico` / fuentes | PerMonitorV2 asInvoker, x64 | `build-rust.ps1` (windres) | PARCIAL | Recursos incrustados si hay windres | MSVC NO VERIFICADO (sin link.exe en esta máquina) |
+
+## Hallazgos del Paso 0 (14/12/2026)
+
+- `cargo fmt --check`, `clippy -D warnings`, `cargo test` (106), build de
+  workspace y release: **verdes**. Exe release: 1.330.176 B.
+- `src/*.cs`: 39/39 idénticos por SHA-256 a `mac-os-main\src`.
+- Discrepancia del encargo: los hashes `3BBE529A…`/`4622EC4F…` citados como
+  «históricos C#» son en realidad los del exe/ZIP **Rust** de la entrega
+  anterior (paquete C# vigente: exe `A7CE3E66…`, ver REPORT/CLAUDE.md).
+  No se alteran las referencias C#.
+- `unsafe` fuera de `macdock-native`: **ninguno** (verificado por búsqueda
+  en los 14 crates restantes; solo comentarios «Sin unsafe»). El hallazgo
+  (a) del encargo no se reproduce; queda el trabajo de documentar SAFETY
+  dentro de native por familias.
+- Crates sin uso en runtime: todos los de componentes (sus ventanas son
+  arneses `MACDOCK_TEST_*`); `main` sin bandera sale con código 3 (Ola 0).
+- Puerta visual: solo Dock (reposo/lupa) superada. El resto de superficies
+  usa capturas del arnés sin comparador todavía.

@@ -105,19 +105,42 @@ Estado tras Ola 1-7: tests **85 en verde** (ver desglose abajo),
   prueba; el bucle principal real aún no está conectado (`main` sin
   bandera sale con código 3), así que el reposo de la app completa sigue
   **NO VERIFICADO**.
-- Entrega: `build-rust.ps1` — `dist\MacDock.exe` SHA-256
-  `3BBE529A599BA88C673DE9B25A74BA93509B62E6C3D5CA245BD3C86F3212B6CB`;
-  `Releases\MacDock-Portable.zip` SHA-256
-  `4622EC4F4FA13E8B5988D057D070AD72AB6DC2D9B91B0C61DBC0359270B4D30E`.
+- **Paso 0 MacDock 2.0 (14/12/2026)**: fmt/clippy/test (106) y builds
+  workspace+release en verde; `src/*.cs` 39/39 idénticos a `mac-os-main`.
+  Discrepancias del encargo: (1) los hashes citados como históricos C#
+  (`3BBE529A…`/`4622EC4F…`) son del exe/ZIP **Rust** anterior, no del C#
+  (vigente `A7CE3E66…`); (2) no hay `unsafe` fuera de `macdock-native`
+  (búsqueda en los 14 crates restantes: cero bloques, solo comentarios).
+  Perfil release: opt-level 3/thin (1.330.176 B) → `s`/fat/abort
+  (**949.248 B**, bajo los 1.066.496 B del C#). `cargo-bloat` instalado
+  (con LTO fat domina «Unknown» 73 %: atribución limitada);
+  `cargo-udeps` instalado pero exige nightly (no disponible: análisis
+  NO VERIFICADO; se auditaron dependencias a mano y por clippy).
+- **Ola 0 runtime**: `main` sin banderas arranca el Dock real con bucle
+  bloqueante (antes salía con código 3), instancia única, `arranque.log`
+  y hook de pánico a `error.log` (rotación 256 KiB, Dock.cs:117).
+  `--exit` (WM_CLOSE), `--trim` (vacía cachés de iconos/columna, sin
+  tocar el working set), `--finder` y `--spotlight` (mensajes registrados;
+  abren sus ventanas persistentes y vuelven al Dock) verificados en vivo.
+  Reposo del runtime (datos de prueba vacíos, `tools\medir.ps1` agregado
+  3×60 s): **8,56 MiB Private mediana** (8,43–8,59), CPU 0,000 %; con los
+  13 iconos de la puerta, el arnés da 10,05 MiB (ver RUST-MEMORIA.md).
+  Tras `--trim`: 8,36 MiB (−0,20). Smoke test en `build-rust.ps1`
+  superado (Defender limpio, ventana `MacDockWindow` a los 10 s, salida 0).
+- Entrega: `build-rust.ps1` — `dist-rust\MacDock.exe` SHA-256
+  `0F4CC4EBF589CE8DC5D209A9A95CBFBBD5C6408F33EB3E78ACD75AD56A84A9C3`;
+  `Releases-rust\MacDock-Portable.zip` SHA-256
+  `AC67F84FA9F539EC837A38FC258935D3C8CAC2C21FD1A7FB4D42187F7148603B`.
 
 ## NO VERIFICADO / límites conocidos
 
 - Paridad visual completa del resto de ventanas (Isla, Finder, Launcher,
   Centro, Spotlight, QuickLook, Ajustes): solo el Dock (reposo/lupa) tiene
   puerta visual superada.
-- Reposo de la app completa con el bucle principal conectado (hoy `main`
-  sin bandera sale con código 3) y bench de fotogramas en release contra
-  el original: NO VERIFICADO (medido solo el arnés con la ventana del Dock).
+- Reposo con Dock+MenuBar+Isla compacta y servicios (desde la Ola C rige
+  el ≤10 MiB agregado; hoy solo Dock real + mensajes) y bench continuo de
+  fotogramas en release (el arnés solo registró n=3 cambios:
+  p50 10,26 ms / p95 29,96 ms): NO VERIFICADO.
 - Ola 3-5 completas: faltan las ventanas de Launcher/Finder/MenuBar/Centro/
   Ajustes y el motor de animaciones; la lógica pura y los nativos están.
 - `windows` crate en MSVC (aquí GNU), Windows 10, multimonitor real,

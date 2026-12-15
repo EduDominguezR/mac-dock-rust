@@ -105,8 +105,11 @@ try {
     # Reposo
     [void][GateInput]::SetCursorPos(10, 10); Start-Sleep -Milliseconds 900
     Capture-Rect $capX $capY $capW $capH "$outDir\reposo-original.bmp"
-    # Lupa (+indicador+tooltip) sobre Explorador (coords lógicas por virtualización)
-    [void][GateInput]::SetCursorPos($explorerCxL, [int]($iconY / $s)); Start-Sleep -Milliseconds 1000
+    # Lupa (+indicador+tooltip) sobre Explorador (coords lógicas por virtualización).
+    # 330 ms: la lupa ya asentó (snap a |target-mag|<0,01 en ~276 ms con tau
+    # 0,060, Dock.cs:3735) y la vista previa aún no salta (retardo 400 ms,
+    # Dock.cs:4393; es otra pieza, puerta propia en Ola A).
+    [void][GateInput]::SetCursorPos($explorerCxL, [int]($iconY / $s)); Start-Sleep -Milliseconds 330
     Capture-Rect $capX $capY $capW $capH "$outDir\lupa-original.bmp"
     # Vista previa (hover mantenido)
     Start-Sleep -Milliseconds 1600

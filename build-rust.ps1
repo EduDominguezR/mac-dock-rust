@@ -1,4 +1,5 @@
-# Compila MacDock (Rust) y deja el paquete en dist\ y Releases\ con SHA-256 verificado.
+# Compila MacDock (Rust) y deja el paquete en dist-rust\ y Releases-rust\ con SHA-256 verificado
+# (smoke test Ola 0 previo a publicar: escaneo Defender, arranque real con --datos, ventana y --exit).
 # Uso:  .\build-rust.ps1
 # Toolchain: usa MSVC si existe link.exe; si no, el GNU instalado
 # (+stable-x86_64-pc-windows-gnu), igual que el resto de este puerto.
@@ -12,8 +13,8 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $rust = Join-Path $root "rust"
-$dist = Join-Path $root "dist"
-$releases = Join-Path $root "Releases"
+$dist = Join-Path $root "dist-rust"
+$releases = Join-Path $root "Releases-rust"
 $srcDir = Join-Path $root "src"
 
 if (-not $env:CARGO_TARGET_DIR) {
@@ -64,7 +65,78 @@ $exe = Join-Path $env:CARGO_TARGET_DIR "release\MacDock.exe"
 if (-not (Test-Path $exe)) { throw "No se encontro el exe compilado: $exe" }
 $hashExe = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash
 
-# dist\
+# Rollback: conservar el paquete anterior en Releases-rust\anteriores antes de sobrescribir.
+$prevExe = Join-Path $dist "MacDock.exe"
+if (Test-Path $prevExe) {
+    $prevHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $prevExe).Hash.Substring(0, 8)
+    $anteriores = Join-Path $releases "anteriores"
+    New-Item -ItemType Directory -Force $anteriores | Out-Null
+    Copy-Item -LiteralPath $prevExe (Join-Path $anteriores ("MacDock-" + $prevHash + ".exe")) -Force
+    $prevZip = Join-Path $releases "MacDock-Portable.zip"
+    if (Test-Path $prevZip) { Copy-Item -LiteralPath $prevZip (Join-Path $anteriores ("MacDock-Portable-" + $prevHash + ".zip")) -Force }
+}
+
+# Smoke test Ola 0: Defender, copia temporal, arranque real, ventana y --exit.
+$smokeRoot = Join-Path $env:TEMP "opencode\ola0-smoke"
+if (Test-Path $smokeRoot) { Remove-Item $smokeRoot -Recurse -Force }
+New-Item -ItemType Directory -Force (Join-Path $smokeRoot "datos") | Out-Null
+$smokeExe = Join-Path $smokeRoot "MacDock.exe"
+Copy-Item -LiteralPath $exe $smokeExe -Force
+try {
+    Start-MpScan -ScanPath $smokeExe -ScanType CustomScan
+    Start-Sleep -Seconds 20
+    $det = Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { $_.InitialDetectionTime -gt (Get-Date).AddMinutes(-10) }
+    if ($det) { throw ("Defender detecto algo en el exe temporal: " + ($det | Out-String)) }
+    Write-Host "Smoke: Defender sin detecciones nuevas."
+} catch {
+    if ($_.Exception.Message -like "Defender detecto*") { throw }
+    Write-Warning ("Smoke: escaneo Defender no disponible (" + $_.Exception.Message + "); NO VERIFICADO.")
+}
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class SmokeGui {
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr lp);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr h, StringBuilder sb, int max);
+    public delegate bool EnumProc(IntPtr h, IntPtr lp);
+    public static bool HasTitle(uint wantPid, string wantTitle) {
+        bool found = false;
+        EnumWindows((h, lp) => {
+            uint pid; GetWindowThreadProcessId(h, out pid);
+            if (pid == wantPid) {
+                var t = new StringBuilder(256); GetWindowTextW(h, t, 256);
+                if (t.ToString() == wantTitle) found = true;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+}
+'@
+[SmokeGui]::SetCursorPos(10, 10) | Out-Null
+$smokeDatos = Join-Path $smokeRoot "datos"
+$smokeProc = Start-Process -FilePath $smokeExe -ArgumentList "--datos", $smokeDatos -PassThru
+Start-Sleep -Seconds 10
+if ($smokeProc.HasExited) { throw ("Smoke: el proceso salio antes de 10 s (codigo " + $smokeProc.ExitCode + ").") }
+# EnumWindows por pid: FindWindow desde PowerShell (virtualizado a 96 DPI)
+# no ve ventanas de procesos PerMonitorV2.
+if (-not [SmokeGui]::HasTitle([uint32]$smokeProc.Id, "MacDockWindow")) {
+    Stop-Process -Id $smokeProc.Id -Force -ErrorAction SilentlyContinue
+    throw "Smoke: no se encontro la ventana MacDockWindow."
+}
+Write-Host "Smoke: ventana MacDockWindow presente."
+$exitProc = Start-Process -FilePath $smokeExe -ArgumentList "--datos", $smokeDatos, "--exit" -PassThru
+if (-not $exitProc.WaitForExit(10000)) { throw "Smoke: --exit no termino en 10 s." }
+if (-not $smokeProc.WaitForExit(10000)) { throw "Smoke: el proceso principal no salio tras --exit." }
+if ($smokeProc.ExitCode -ne 0) { throw ("Smoke: codigo de salida " + $smokeProc.ExitCode + " (esperado 0).") }
+Write-Host "Smoke: --exit correcto (salida 0)."
+[SmokeGui]::SetCursorPos(10, 10) | Out-Null
+Remove-Item $smokeRoot -Recurse -Force
+
+# dist-rust\
 Copy-Item -LiteralPath $exe (Join-Path $dist "MacDock.exe") -Force
 Copy-Item -LiteralPath (Join-Path $srcDir "MacDock.manifest") $dist -Force
 Copy-Item -LiteralPath (Join-Path $srcDir "dock.ico") $dist -Force
@@ -76,7 +148,7 @@ Set-Content -Encoding UTF8 -LiteralPath (Join-Path $dist "LEEME.txt") -Value $le
 
 # Verificación SHA-256 archivo a archivo
 $hashDist = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $dist "MacDock.exe")).Hash
-if ($hashExe -ne $hashDist) { throw "SHA-256 de dist\MacDock.exe no coincide con el compilado." }
+if ($hashExe -ne $hashDist) { throw "SHA-256 de dist-rust\MacDock.exe no coincide con el compilado." }
 Write-Host "SHA-256 MacDock.exe = $hashExe"
 
 # Releases\MacDock-Portable.zip (con el hash anunciado en su LEEME, como build.ps1)

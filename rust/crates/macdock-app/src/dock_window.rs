@@ -11,7 +11,7 @@ use macdock_dock::layout::{
     do_layout, dock_metrics, dock_window_size, hit_index, slot_width, DockItemKind, PlacedItem,
 };
 use macdock_native::gdiplus::{BitmapImage, Brush, Pen, RectF};
-use macdock_native::window::{pump_for, wait_for_message, LayeredWindow};
+use macdock_native::window::{pump_for, wait_for_message, LayeredWindow, WM_CLOSE};
 use macdock_native::{capture, dwm, win32, Hwnd, Rect};
 use macdock_render::canvas::{Canvas, FontKind};
 use std::cell::RefCell;
@@ -84,6 +84,9 @@ struct DockState {
     peripherals: Vec<PeripheralEntry>,
     icon_bitmaps: HashMap<String, BitmapImage>,
     bg_column: Option<BgColumnCache>,
+    closed: bool,
+    open_finder: bool,
+    open_spotlight: bool,
     light: bool,
     window_w: i32,
     window_h: i32,
@@ -1017,9 +1020,9 @@ fn draw_dock(
                         canvas.set_interpolation_high_quality_bilinear();
                         canvas.set_pixel_offset_high_quality();
                         canvas.graphics().set_compositing_high_quality();
-                    } else {
+                    } else if let Some(src) = BitmapImage::from_pargb_pixels(iw, ih, &pixels) {
                         canvas.graphics().draw_image_full(
-                            &BitmapImage::from_pargb_pixels(iw, ih, &pixels).unwrap(),
+                            &src,
                             (ix as i32, iy as i32, size as i32, size as i32),
                         );
                     }
@@ -1287,31 +1290,163 @@ pub fn dock_geometry(data_dir: &str) -> (i32, i32, i32, i32, f32, i32, i32) {
     )
 }
 
-pub fn run_dock_test(data_dir: &str) -> i32 {
+/// Bucle del Dock: ticks solo cuando hay movimiento; bloqueante en reposo
+/// (cursor real). `duration` None = hasta WM_CLOSE (runtime).
+#[allow(clippy::too_many_arguments)]
+fn burst_loop(
+    state: &Rc<RefCell<DockState>>,
+    canvas: &Canvas,
+    window: &LayeredWindow,
+    stats: &mut macdock_render::FrameStats,
+    last_draw: &mut std::time::Instant,
+    last_mag: &mut f32,
+    last_mx: &mut f32,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    duration_ms: Option<u64>,
+    scripted_mouse: Option<f32>,
+    data_dir: &str,
+) {
+    let started = std::time::Instant::now();
+    loop {
+        let mut st = state.borrow_mut();
+        if st.closed {
+            break;
+        }
+        if st.open_finder {
+            st.open_finder = false;
+            drop(st);
+            crate::finder_window::run_finder_window(data_dir);
+            continue;
+        }
+        if st.open_spotlight {
+            st.open_spotlight = false;
+            drop(st);
+            crate::run_spotlight_window(data_dir);
+            continue;
+        }
+        let cursor = match scripted_mouse {
+            Some(mx) => (x + mx as i32, y + 10),
+            None => {
+                let c = macdock_native::cursor_pos();
+                (c.x, c.y)
+            }
+        };
+        let mx = (cursor.0 - x) as f32;
+        let inside =
+            mx >= -100.0 && mx <= width as f32 + 100.0 && cursor.1 >= y && cursor.1 <= y + height;
+        let now = std::time::Instant::now();
+        let dt = now
+            .duration_since(*last_draw)
+            .as_secs_f32()
+            .clamp(0.001, 0.05);
+        *last_draw = now;
+        let target = if inside { 1.0 } else { 0.0 };
+        if !st.cfg.anim_ventanas {
+            st.mag = target;
+        } else {
+            st.mag += (target - st.mag) * (1.0 - (-dt / 0.060).exp());
+            if (target - st.mag).abs() < 0.01 {
+                st.mag = target;
+            }
+        }
+        if inside {
+            if st.mag_x < 0.0 || !st.cfg.anim_ventanas {
+                st.mag_x = mx;
+            } else {
+                st.mag_x += (mx - st.mag_x) * (1.0 - (-dt / 0.022).exp());
+            }
+            st.mouse_x = st.mag_x;
+        } else {
+            st.mouse_x = -1000.0;
+        }
+        // Hover por posición (como FastTick: cursor real o guionizado).
+        {
+            let kinds: Vec<DockItemKind> =
+                st.items.iter().map(|it| layout_kind(&it.kind)).collect();
+            let hit = if inside {
+                hit_index(&st.placed, &kinds, st.mouse_x)
+            } else {
+                -1
+            };
+            st.hover = if hit >= 0 { Some(hit as usize) } else { None };
+            if st.dragging {
+                // El arrastre solo reordena en la capa de ratón real; en la
+                // prueba guionizada se fuerza con drag_mouse más abajo.
+            }
+        }
+        let changed = cursor != st.last_cursor
+            || (st.mag - *last_mag).abs() > 0.001
+            || (st.mag_x - *last_mx).abs() > 0.01
+            || st.dragging;
+        st.last_cursor = cursor;
+        let needs_draw = changed;
+        drop(st);
+        if needs_draw {
+            let mut st2 = state.borrow_mut();
+            draw_dock(canvas, window, &mut st2, stats);
+            *last_mag = st2.mag;
+            *last_mx = st2.mag_x;
+            window.present(x, y, 255);
+        }
+        if let Some(d) = duration_ms {
+            if started.elapsed().as_millis() >= d as u128 {
+                break;
+            }
+        }
+        if scripted_mouse.is_none() && st_is_settled(state) {
+            // Reposo: bloquear hasta el próximo mensaje (0 % CPU).
+            if wait_for_message(None) {
+                pump_for(0, &mut || {});
+            }
+        } else {
+            pump_for(2, &mut || {});
+        }
+    }
+}
+
+/// Artefactos de la ventana del Dock ya creada (setup compartido por el
+/// arnés de prueba y el runtime real).
+struct DockSetup {
+    state: Rc<RefCell<DockState>>,
+    canvas: Canvas,
+    window: LayeredWindow,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    scale: f32,
+}
+
+fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockSetup> {
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let _ = std::fs::create_dir_all(data_dir);
     let dir = Path::new(data_dir);
     // Sembrar .lnk de demostración solo dentro de la carpeta aislada.
-    let apps_dir = dir.join("Apps");
-    let _ = std::fs::create_dir_all(&apps_dir);
-    let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
-    let demos: [(&str, String); 3] = [
-        ("Explorador.lnk", format!("{windir}\\explorer.exe")),
-        (
-            "Bloc de notas.lnk",
-            format!("{windir}\\System32\\notepad.exe"),
-        ),
-        ("Calculadora.lnk", format!("{windir}\\System32\\calc.exe")),
-    ];
-    for (name, target) in &demos {
-        let lnk = apps_dir.join(name);
-        if !lnk.exists() {
-            macdock_native::shell_com::create_lnk(&lnk, Path::new(target), None);
+    if seed_demo {
+        let apps_dir = dir.join("Apps");
+        let _ = std::fs::create_dir_all(&apps_dir);
+        let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
+        let demos: [(&str, String); 3] = [
+            ("Explorador.lnk", format!("{windir}\\explorer.exe")),
+            (
+                "Bloc de notas.lnk",
+                format!("{windir}\\System32\\notepad.exe"),
+            ),
+            ("Calculadora.lnk", format!("{windir}\\System32\\calc.exe")),
+        ];
+        for (name, target) in &demos {
+            let lnk = apps_dir.join(name);
+            if !lnk.exists() {
+                macdock_native::shell_com::create_lnk(&lnk, Path::new(target), None);
+            }
         }
-    }
-    if !dir.join("order.txt").exists() {
-        let names: Vec<&str> = demos.iter().map(|(n, _)| *n).collect();
-        let _ = std::fs::write(dir.join("order.txt"), names.join("\r\n"));
+        if !dir.join("order.txt").exists() {
+            let names: Vec<&str> = demos.iter().map(|(n, _)| *n).collect();
+            let _ = std::fs::write(dir.join("order.txt"), names.join("\r\n"));
+        }
     }
     let cfg = crate::load_or_create_config(data_dir);
     let (wl, wt, ww, wh, scale) = crate::primary_work();
@@ -1321,7 +1456,7 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
     let pnp = macdock_battery::pnp::PnpBatteryProvider;
     let readings = macdock_battery::scan_hub(&[&pnp], &|| false, &|| 0, &mut perr);
     let mut pstate = macdock_battery::PeripheralState::default();
-    if readings.is_empty() {
+    if readings.is_empty() && seed_demo {
         let now = crate::anim_engine::now_ms();
         pstate.apply(
             &[macdock_battery::DeviceBattery::at(
@@ -1384,13 +1519,19 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
         peripherals,
         icon_bitmaps: HashMap::new(),
         bg_column: None,
+        closed: false,
+        open_finder: false,
+        open_spotlight: false,
         light: macdock_native::registry::system_uses_light_theme(),
         window_w: width,
         window_h: height,
     }));
     let handler_state = state.clone();
-    let Some(mut window) = LayeredWindow::create(
-        "MacDockDockTest",
+    let msg_finder = macdock_native::register_window_message("MacDockOpenFinder");
+    let msg_spot = macdock_native::register_window_message("MacDockOpenSpotlight");
+    let msg_trim = macdock_native::register_window_message("MacDockTrim");
+    let Some(window) = LayeredWindow::create(
+        class_name,
         "MacDockWindow",
         x,
         y,
@@ -1450,6 +1591,9 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                                     peripherals: st.peripherals.clone(),
                                     icon_bitmaps: HashMap::new(),
                                     bg_column: None,
+                                    closed: false,
+                                    open_finder: false,
+                                    open_spotlight: false,
                                     light: st.light,
                                     window_w: st.window_w,
                                     window_h: st.window_h,
@@ -1463,6 +1607,23 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                     st.pressed = None;
                     Some(0)
                 }
+                m if m == WM_CLOSE => {
+                    st.closed = true;
+                    Some(0)
+                }
+                m if m == msg_finder => {
+                    st.open_finder = true;
+                    Some(0)
+                }
+                m if m == msg_spot => {
+                    st.open_spotlight = true;
+                    Some(0)
+                }
+                m if m == msg_trim => {
+                    st.icon_bitmaps = HashMap::new();
+                    st.bg_column = None;
+                    Some(0)
+                }
                 _ => {
                     let _ = w;
                     None
@@ -1471,118 +1632,54 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
         }),
     ) else {
         crate::out("DOCK_FAIL crear ventana");
-        return 1;
+        return None;
     };
     let Some(dc) = window.dc() else {
         crate::out("DOCK_FAIL sin DC");
-        return 1;
+        return None;
     };
     let Some(canvas) = Canvas::from_hdc(dc) else {
         crate::out("DOCK_FAIL sin canvas");
-        return 1;
+        return None;
     };
     window.show_no_activate();
+    Some(DockSetup {
+        state,
+        canvas,
+        window,
+        x,
+        y,
+        width,
+        height,
+        scale,
+    })
+}
+
+pub fn run_dock_test(data_dir: &str) -> i32 {
+    let Some(setup) = setup_dock(data_dir, true, "MacDockDockTest") else {
+        return 1;
+    };
+    let DockSetup {
+        state,
+        canvas,
+        window,
+        x,
+        y,
+        width,
+        height,
+        scale,
+    } = setup;
+    let mut window = window;
+    let dir = Path::new(data_dir);
+    let cfg = state.borrow().cfg.clone();
     let mut stats = macdock_render::FrameStats::default();
     let mut last_draw = std::time::Instant::now();
     let mut last_mag = -1.0f32;
     let mut last_mx = f32::MAX;
 
-    // Bucle principal bloqueante con ticks solo cuando hay movimiento.
-    let run_burst = |state: &Rc<RefCell<DockState>>,
-                     canvas: &Canvas,
-                     window: &LayeredWindow,
-                     stats: &mut macdock_render::FrameStats,
-                     last_draw: &mut std::time::Instant,
-                     last_mag: &mut f32,
-                     last_mx: &mut f32,
-                     duration_ms: u64,
-                     scripted_mouse: Option<f32>| {
-        let started = std::time::Instant::now();
-        loop {
-            let mut st = state.borrow_mut();
-            let cursor = match scripted_mouse {
-                Some(mx) => (x + mx as i32, y + 10),
-                None => {
-                    let c = macdock_native::cursor_pos();
-                    (c.x, c.y)
-                }
-            };
-            let mx = (cursor.0 - x) as f32;
-            let inside = mx >= -100.0
-                && mx <= width as f32 + 100.0
-                && cursor.1 >= y
-                && cursor.1 <= y + height;
-            let now = std::time::Instant::now();
-            let dt = now
-                .duration_since(*last_draw)
-                .as_secs_f32()
-                .clamp(0.001, 0.05);
-            *last_draw = now;
-            let target = if inside { 1.0 } else { 0.0 };
-            if !st.cfg.anim_ventanas {
-                st.mag = target;
-            } else {
-                st.mag += (target - st.mag) * (1.0 - (-dt / 0.060).exp());
-                if (target - st.mag).abs() < 0.01 {
-                    st.mag = target;
-                }
-            }
-            if inside {
-                if st.mag_x < 0.0 || !st.cfg.anim_ventanas {
-                    st.mag_x = mx;
-                } else {
-                    st.mag_x += (mx - st.mag_x) * (1.0 - (-dt / 0.022).exp());
-                }
-                st.mouse_x = st.mag_x;
-            } else {
-                st.mouse_x = -1000.0;
-            }
-            // Hover por posición (como FastTick: cursor real o guionizado).
-            {
-                let kinds: Vec<DockItemKind> =
-                    st.items.iter().map(|it| layout_kind(&it.kind)).collect();
-                let hit = if inside {
-                    hit_index(&st.placed, &kinds, st.mouse_x)
-                } else {
-                    -1
-                };
-                st.hover = if hit >= 0 { Some(hit as usize) } else { None };
-                if st.dragging {
-                    // El arrastre solo reordena en la capa de ratón real; en la
-                    // prueba guionizada se fuerza con drag_mouse más abajo.
-                }
-            }
-            let changed = cursor != st.last_cursor
-                || (st.mag - *last_mag).abs() > 0.001
-                || (st.mag_x - *last_mx).abs() > 0.01
-                || st.dragging;
-            st.last_cursor = cursor;
-            let needs_draw = changed;
-            drop(st);
-            if needs_draw {
-                let mut st2 = state.borrow_mut();
-                draw_dock(canvas, window, &mut st2, stats);
-                *last_mag = st2.mag;
-                *last_mx = st2.mag_x;
-                window.present(x, y, 255);
-            }
-            if started.elapsed().as_millis() >= duration_ms as u128 {
-                break;
-            }
-            if scripted_mouse.is_none() && st_is_settled(state) {
-                // Reposo: bloquear hasta el próximo mensaje (0 % CPU).
-                if wait_for_message(None) {
-                    pump_for(0, &mut || {});
-                }
-            } else {
-                pump_for(2, &mut || {});
-            }
-        }
-    };
-
     // 1) Reposo (cursor real en la esquina, como en la captura del original).
     win32::set_cursor_pos(10, 10);
-    run_burst(
+    burst_loop(
         &state,
         &canvas,
         &window,
@@ -1590,8 +1687,13 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
         &mut last_draw,
         &mut last_mag,
         &mut last_mx,
-        400,
+        x,
+        y,
+        width,
+        height,
+        Some(400),
         Some(-1000.0),
+        data_dir,
     );
     pump_for(120, &mut || {});
     let mut captures = Vec::new();
@@ -1601,7 +1703,7 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
     if let Ok(ms) = std::env::var("MACDOCK_TEST_DOCK_HOLD_MS") {
         if let Ok(ms) = ms.parse::<u64>() {
             if ms > 0 {
-                run_burst(
+                burst_loop(
                     &state,
                     &canvas,
                     &window,
@@ -1609,8 +1711,13 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                     &mut last_draw,
                     &mut last_mag,
                     &mut last_mx,
-                    ms,
+                    x,
+                    y,
+                    width,
+                    height,
+                    Some(ms),
                     None,
+                    data_dir,
                 );
             }
         }
@@ -1621,7 +1728,7 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
         st.placed.get(2).map_or(width as f32 / 2.0, |p| p.cx)
     };
     win32::set_cursor_pos(x + mid_x as i32, y + height - 30);
-    run_burst(
+    burst_loop(
         &state,
         &canvas,
         &window,
@@ -1629,8 +1736,13 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
         &mut last_draw,
         &mut last_mag,
         &mut last_mx,
-        500,
+        x,
+        y,
+        width,
+        height,
+        Some(500),
         Some(mid_x),
+        data_dir,
     );
     pump_for(60, &mut || {});
     captures.push(save_screen_rect(window.hwnd(), dir, "dock-lupa.bmp"));
@@ -1652,7 +1764,7 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
         }
         save_order(&st, data_dir);
     }
-    run_burst(
+    burst_loop(
         &state,
         &canvas,
         &window,
@@ -1660,8 +1772,13 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
         &mut last_draw,
         &mut last_mag,
         &mut last_mx,
-        300,
+        x,
+        y,
+        width,
+        height,
+        Some(300),
         Some(-1000.0),
+        data_dir,
     );
     captures.push(save_screen_rect(window.hwnd(), dir, "dock-reordenado.bmp"));
     // 4) Vista previa DWM del escritorio (Progman) sobre ventana propia.
@@ -1690,6 +1807,47 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
         crate::out("DOCK_WINDOW_FAIL");
         1
     }
+}
+
+/// Runtime real (Ola 0): bucle bloqueante del Dock con cursor real hasta
+/// WM_CLOSE (`--exit`). Sin fases guionizadas ni capturas.
+pub fn run_dock_window(data_dir: &str) -> i32 {
+    let Some(setup) = setup_dock(data_dir, false, "MacDockDock") else {
+        return 1;
+    };
+    let DockSetup {
+        state,
+        canvas,
+        window,
+        x,
+        y,
+        width,
+        height,
+        ..
+    } = setup;
+    let mut window = window;
+    let mut stats = macdock_render::FrameStats::default();
+    let mut last_draw = std::time::Instant::now();
+    let mut last_mag = -1.0f32;
+    let mut last_mx = f32::MAX;
+    burst_loop(
+        &state,
+        &canvas,
+        &window,
+        &mut stats,
+        &mut last_draw,
+        &mut last_mag,
+        &mut last_mx,
+        x,
+        y,
+        width,
+        height,
+        None,
+        None,
+        data_dir,
+    );
+    window.destroy();
+    0
 }
 
 fn st_is_settled(state: &Rc<RefCell<DockState>>) -> bool {

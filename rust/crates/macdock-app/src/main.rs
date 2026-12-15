@@ -1,9 +1,8 @@
 //! `Program.Main` (`Dock.cs`): mismo orden de banderas —
 //! `--datos` primero (exit 2 si es inválido), sonda de batería,
 //! `--finder/--spotlight/--exit/--trim` por mensaje a la ventana,
-//! instalador/desinstalador por bandera o por nombre del .exe, y la
-//! instancia única. La GUI (DockForm) está PENDIENTE: sin ella el
-//! arranque normal avisa y sale con código 3 (ver docs/RUST-INVENTARIO.md).
+//! instalador/desinstalador por bandera o por nombre del .exe, la
+//! instancia única y, sin banderas, el bucle real del Dock (Ola 0).
 
 mod anim_engine;
 mod battery_popup;
@@ -41,7 +40,7 @@ Uso: MacDock [--datos <carpeta absoluta>] [opción]
   --uninstall         Desinstalar (pendiente: solo en seco, ver docs)
   --help, --version   Esta ayuda / versión
 
-Sin opción arranca el Dock (GUI todavía pendiente en el puerto Rust).
+Sin opción arranca el Dock y permanece activo hasta --exit.
 Se aceptan las variables MACDOCK_TEST_* conocidas (arnés de pruebas).
 ";
 
@@ -104,6 +103,46 @@ fn message_to_dock(message_name: Option<&str>, plain: Option<u32>) -> bool {
         _ => return false,
     };
     post_message(hwnd, msg, 0, 0)
+}
+
+/// Linea con marca de tiempo local (dia/mes/ano hora:min:seg), como Program.Log.
+fn log_timestamp() -> String {
+    let (y, mo, d, _dow, hh, mm, ss) = macdock_native::win32::local_time();
+    format!("{d:02}/{mo:02}/{y} {hh:02}:{mm:02}:{ss:02}")
+}
+
+/// Append a un registro en la carpeta de datos; rota error.log a
+/// error.log.old al pasar de 256 KiB (Dock.cs:117-136).
+fn append_log(data_dir: &str, file: &str, text: &str) {
+    use std::io::Write;
+    let dir = std::path::PathBuf::from(data_dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join(file);
+    if file == "error.log" {
+        if let Ok(meta) = std::fs::metadata(&path) {
+            if meta.len() > 256 * 1024 {
+                let old = dir.join("error.log.old");
+                let _ = std::fs::remove_file(&old);
+                let _ = std::fs::rename(&path, &old);
+            }
+        }
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = writeln!(f, "{}  {}\r", log_timestamp(), text);
+    }
+}
+
+/// Pánico del hilo principal a error.log (equivalente ligero del handler
+/// de excepciones de Program.Main, Dock.cs:243-246).
+fn install_crash_log(data_dir: &str) {
+    let dir = data_dir.to_string();
+    std::panic::set_hook(Box::new(move |info| {
+        append_log(&dir, "error.log", &format!("panic: {info}"));
+    }));
 }
 
 fn load_or_create_config(data_dir: &str) -> Config {
@@ -260,18 +299,9 @@ fn main() {
         Some(s) => s,
         None => return, // ya hay una instancia, como el Mutex de Program.Main
     };
-    let cfg = load_or_create_config(&data_dir);
-    let _ = cfg;
-    let _ = macdock_render::Surface::new(1, 1);
-    let _ = macdock_island::IslandPanel::Music;
-    let _ = macdock_control_center::glass_blur_factor(cfg.centro_vidrio_desenfoque);
-    let _ = macdock_spotlight::try_eval("1+1");
-    let _ = macdock_media::weather::now_ticks();
-    out(&format!(
-        "MacDock (Rust): la interfaz del Dock todavía no está portada; \
-         config leída de {data_dir}\\config.ini. PENDIENTE (ver docs/RUST-INVENTARIO.md)."
-    ));
-    exit(3);
+    install_crash_log(&data_dir);
+    append_log(&data_dir, "arranque.log", "arranque");
+    exit(dock_window::run_dock_window(&data_dir));
 }
 
 fn lyrics_probe(rest: &[String], data_dir: &str) -> i32 {
@@ -358,10 +388,168 @@ fn save_capture(hwnd: macdock_native::Hwnd, path: &std::path::Path) -> bool {
     }
 }
 
+fn draw_spotlight(
+    canvas: &macdock_render::canvas::Canvas,
+    width: i32,
+    height: i32,
+    s: f32,
+    query: &str,
+) {
+    use macdock_native::gdiplus::RectF;
+    canvas.clear(0, width, height);
+    canvas.fill_rounded_rect(
+        0xF228282C,
+        RectF {
+            x: 0.0,
+            y: 0.0,
+            width: width as f32,
+            height: height as f32,
+        },
+        18.0 * s,
+    );
+    let pad = (24.0 * s) as i32;
+    let cy = height / 2;
+    let r = (9.0 * s) as i32;
+    canvas.stroke_ellipse(0xFF9696A0, 2.0 * s, pad, cy - r, r * 2, r * 2);
+    canvas.draw_line(
+        0xFF9696A0,
+        2.0 * s,
+        pad + r + (r / 2),
+        cy + r - r / 3,
+        pad + r + r,
+        cy + r + (r / 2),
+    );
+    canvas.draw_text(
+        if query.is_empty() { "Buscar" } else { query },
+        macdock_render::canvas::FontKind::Regular,
+        20.0 * s,
+        RectF {
+            x: (pad + (34.0 * s) as i32) as f32,
+            y: (cy - (14.0 * s) as i32) as f32,
+            width: 300.0 * s,
+            height: 30.0 * s,
+        },
+        0xFFECECF0,
+        false,
+    );
+    canvas.draw_text(
+        "Alt + Espacio",
+        macdock_render::canvas::FontKind::Regular,
+        12.0 * s,
+        RectF {
+            x: (width as f32) - 150.0 * s,
+            y: (cy - (9.0 * s) as i32) as f32,
+            width: 126.0 * s,
+            height: 20.0 * s,
+        },
+        0xFF9696A0,
+        true,
+    );
+}
+
+/// Spotlight persistente del runtime (Ola 0/F): ventana de entrada con
+/// texto real; Esc o WM_CLOSE la cierra y destruye.
+pub fn run_spotlight_window(data_dir: &str) -> i32 {
+    use macdock_native::window::{pump_for, wait_for_message, LayeredWindow, WM_CLOSE};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    const WM_KEYDOWN: u32 = 0x0100;
+    const WM_CHAR: u32 = 0x0102;
+    macdock_native::set_process_dpi_awareness_per_monitor_v2();
+    let _ = std::fs::create_dir_all(data_dir);
+    let (wl, wt, ww, wh, scale) = primary_work();
+    let width = (640.0 * scale) as i32;
+    let height = (120.0 * scale) as i32;
+    let x = wl + (ww - width) / 2;
+    let y = wt + (wh * 22) / 100;
+    struct SpotState {
+        query: String,
+        closed: bool,
+        dirty: bool,
+    }
+    let state = Rc::new(RefCell::new(SpotState {
+        query: String::new(),
+        closed: false,
+        dirty: true,
+    }));
+    let handler_state = state.clone();
+    let Some(mut window) = LayeredWindow::create(
+        "MacDockSpotlight",
+        "Spotlight",
+        x,
+        y,
+        width,
+        height,
+        Box::new(move |_hwnd, msg, w, _l| {
+            let mut st = handler_state.borrow_mut();
+            match msg {
+                WM_CLOSE => {
+                    st.closed = true;
+                    Some(0)
+                }
+                WM_KEYDOWN => {
+                    st.dirty = true;
+                    match w {
+                        0x1B => st.closed = true, // VK_ESCAPE
+                        0x08 => {
+                            st.query.pop();
+                        } // VK_BACK
+                        _ => {}
+                    }
+                    Some(0)
+                }
+                WM_CHAR => {
+                    st.dirty = true;
+                    let c = char::from_u32(w as u32).unwrap_or('\0');
+                    if !c.is_control() {
+                        st.query.push(c);
+                    }
+                    Some(0)
+                }
+                _ => None,
+            }
+        }),
+    ) else {
+        return 1;
+    };
+    let Some(dc) = window.dc() else {
+        window.destroy();
+        return 1;
+    };
+    let Some(canvas) = macdock_render::canvas::Canvas::from_hdc(dc) else {
+        window.destroy();
+        return 1;
+    };
+    window.show_no_activate();
+    draw_spotlight(&canvas, width, height, scale, "");
+    state.borrow_mut().dirty = false;
+    window.present(x, y, 255);
+    loop {
+        {
+            let st = state.borrow();
+            if st.closed {
+                break;
+            }
+            if st.dirty {
+                let q = st.query.clone();
+                drop(st);
+                draw_spotlight(&canvas, width, height, scale, &q);
+                window.present(x, y, 255);
+                state.borrow_mut().dirty = false;
+                continue;
+            }
+        }
+        if wait_for_message(Some(250)) {
+            pump_for(0, &mut || {});
+        }
+    }
+    window.destroy();
+    0
+}
+
 /// Ola 2: ventana Spotlight en capa con GDI+, banco de 60 fotogramas y
 /// captura BMP en la carpeta de datos aislada para el diff visual.
 fn test_spotlight_window(data_dir: &str) -> i32 {
-    use macdock_native::gdiplus::RectF;
     use macdock_native::window::{pump_for, LayeredWindow};
     if let Ok(n) = std::env::var("MACDOCK_TEST_SPOTLIGHT_CYCLES") {
         if let Ok(cycles) = n.parse::<usize>() {
@@ -401,55 +589,7 @@ fn test_spotlight_window(data_dir: &str) -> i32 {
     let mut stats = macdock_render::FrameStats::new();
     for _ in 0..60 {
         let started = std::time::Instant::now();
-        canvas.clear(0, width, height);
-        canvas.fill_rounded_rect(
-            0xF228282C,
-            RectF {
-                x: 0.0,
-                y: 0.0,
-                width: width as f32,
-                height: height as f32,
-            },
-            18.0 * s,
-        );
-        let pad = (24.0 * s) as i32;
-        let cy = height / 2;
-        let r = (9.0 * s) as i32;
-        canvas.stroke_ellipse(0xFF9696A0, 2.0 * s, pad, cy - r, r * 2, r * 2);
-        canvas.draw_line(
-            0xFF9696A0,
-            2.0 * s,
-            pad + r + (r / 2),
-            cy + r - r / 3,
-            pad + r + r,
-            cy + r + (r / 2),
-        );
-        canvas.draw_text(
-            "Buscar",
-            macdock_render::canvas::FontKind::Regular,
-            20.0 * s,
-            RectF {
-                x: (pad + (34.0 * s) as i32) as f32,
-                y: (cy - (14.0 * s) as i32) as f32,
-                width: 300.0 * s,
-                height: 30.0 * s,
-            },
-            0xFFECECF0,
-            false,
-        );
-        canvas.draw_text(
-            "Alt + Espacio",
-            macdock_render::canvas::FontKind::Regular,
-            12.0 * s,
-            RectF {
-                x: (width as f32) - 150.0 * s,
-                y: (cy - (9.0 * s) as i32) as f32,
-                width: 126.0 * s,
-                height: 20.0 * s,
-            },
-            0xFF9696A0,
-            true,
-        );
+        draw_spotlight(&canvas, width, height, s, "");
         window.present(x, y, 255);
         stats.push(started.elapsed().as_secs_f64() * 1000.0);
         pump_for(2, &mut || {});

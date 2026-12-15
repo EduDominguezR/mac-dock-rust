@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
 
+const WM_CLOSE: u32 = 0x0010;
 const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONUP: u32 = 0x0202;
 const WM_LBUTTONDBLCLK: u32 = 0x0203;
@@ -38,6 +39,8 @@ struct FinderState {
     light: bool,
     icons: HashMap<String, (i32, i32, Vec<u32>)>,
     side_width: f32,
+    closed: bool,
+    dirty: bool,
 }
 
 fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
@@ -602,6 +605,8 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         light: false,
         icons: HashMap::new(),
         side_width: 190.0 * scale,
+        closed: false,
+        dirty: true,
     }));
     state.borrow_mut().reload();
     let state_handler = state.clone();
@@ -615,12 +620,21 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         Box::new(move |hwnd, msg, w, l| {
             let mut st = state_handler.borrow_mut();
             match msg {
+                WM_CLOSE => {
+                    st.closed = true;
+                    Some(0)
+                }
                 WM_KEYDOWN => {
+                    st.dirty = true;
                     match w {
                         VK_ESCAPE => {
-                            st.query.clear();
-                            st.search_mode = false;
-                            st.reload();
+                            if st.search_mode {
+                                st.query.clear();
+                                st.search_mode = false;
+                                st.reload();
+                            } else {
+                                st.closed = true;
+                            }
                         }
                         VK_BACK => {
                             st.query.pop();
@@ -643,6 +657,7 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
                     Some(0)
                 }
                 WM_CHAR => {
+                    st.dirty = true;
                     let c = char::from_u32(w as u32).unwrap_or('\0');
                     if !c.is_control() {
                         st.query.push(c);
@@ -654,6 +669,7 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
                 }
                 WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
                     let _ = l;
+                    st.dirty = true;
                     Some(0)
                 }
                 _ => None,
@@ -734,6 +750,170 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         crate::out("FINDER_WINDOW_FAIL");
         1
     }
+}
+
+/// Finder persistente del runtime (Ola 0/E): carpeta real del usuario,
+/// bucle hasta WM_CLOSE o Esc sin búsqueda. Se crea al abrir y se destruye
+/// al cerrar (sin recursos retenidos).
+pub fn run_finder_window(data_dir: &str) -> i32 {
+    macdock_native::set_process_dpi_awareness_per_monitor_v2();
+    let dir = Path::new(data_dir);
+    let _ = std::fs::create_dir_all(dir);
+    let cfg = crate::load_or_create_config(data_dir);
+    let icons_view = cfg.finder_default_view == 1;
+    let (wl, wt, ww, wh, scale) = crate::primary_work();
+    let width = (880.0 * scale) as i32;
+    let height = (560.0 * scale) as i32;
+    let x = wl + (ww - width) / 2;
+    let y = wt + (wh - height) / 2;
+    let start_dir = std::env::var("USERPROFILE")
+        .ok()
+        .filter(|s| Path::new(s).is_dir())
+        .unwrap_or_else(|| data_dir.to_string());
+    let state = Rc::new(RefCell::new(FinderState {
+        current: start_dir,
+        entries: Vec::new(),
+        visible: Vec::new(),
+        selected: 0,
+        query: String::new(),
+        search_mode: false,
+        sort: SortState::default(),
+        show_hidden: cfg.finder_hidden,
+        light: macdock_native::registry::system_uses_light_theme(),
+        icons: HashMap::new(),
+        side_width: 190.0 * scale,
+        closed: false,
+        dirty: true,
+    }));
+    state.borrow_mut().reload();
+    {
+        let mut st = state.borrow_mut();
+        let paths: Vec<String> = st.entries.iter().map(|e| e.path.clone()).collect();
+        for pth in &paths {
+            let _ = st.icon_pixels(pth);
+        }
+    }
+    let state_handler = state.clone();
+    let Some(mut window) = LayeredWindow::create(
+        "MacDockFinder",
+        "Finder",
+        x,
+        y,
+        width,
+        height,
+        Box::new(move |hwnd, msg, w, l| {
+            let mut st = state_handler.borrow_mut();
+            match msg {
+                WM_CLOSE => {
+                    st.closed = true;
+                    Some(0)
+                }
+                WM_KEYDOWN => {
+                    st.dirty = true;
+                    match w {
+                        VK_ESCAPE => {
+                            if st.search_mode {
+                                st.query.clear();
+                                st.search_mode = false;
+                                st.reload();
+                            } else {
+                                st.closed = true;
+                            }
+                        }
+                        VK_BACK => {
+                            st.query.pop();
+                            if !st.search_mode {
+                                st.apply_filter();
+                            }
+                        }
+                        VK_RETURN => {
+                            if !st.search_mode {
+                                st.start_search();
+                            }
+                        }
+                        VK_DOWN | VK_RIGHT if st.selected + 1 < st.visible.len() => {
+                            st.selected += 1
+                        }
+                        VK_UP | VK_LEFT if st.selected > 0 => st.selected -= 1,
+                        _ => {}
+                    }
+                    let _ = hwnd;
+                    Some(0)
+                }
+                WM_CHAR => {
+                    st.dirty = true;
+                    let c = char::from_u32(w as u32).unwrap_or('\0');
+                    if !c.is_control() {
+                        st.query.push(c);
+                        if !st.search_mode {
+                            st.apply_filter();
+                        }
+                    }
+                    Some(0)
+                }
+                WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
+                    let _ = l;
+                    st.dirty = true;
+                    Some(0)
+                }
+                _ => None,
+            }
+        }),
+    ) else {
+        return 1;
+    };
+    let Some(dc) = window.dc() else {
+        window.destroy();
+        return 1;
+    };
+    let Some(canvas) = Canvas::from_hdc(dc) else {
+        window.destroy();
+        return 1;
+    };
+    window.show_no_activate();
+    let mut bitmaps: HashMap<String, BitmapImage> = HashMap::new();
+    let mut stats = macdock_render::FrameStats::default();
+    draw_finder(
+        &canvas,
+        &state.borrow(),
+        width,
+        height,
+        scale,
+        icons_view,
+        &mut bitmaps,
+    );
+    state.borrow_mut().dirty = false;
+    window.present(x, y, 255);
+    loop {
+        {
+            let st = state.borrow();
+            if st.closed {
+                break;
+            }
+            if st.dirty {
+                drop(st);
+                let started = std::time::Instant::now();
+                draw_finder(
+                    &canvas,
+                    &state.borrow(),
+                    width,
+                    height,
+                    scale,
+                    icons_view,
+                    &mut bitmaps,
+                );
+                stats.push(started.elapsed().as_secs_f64() * 1000.0);
+                window.present(x, y, 255);
+                state.borrow_mut().dirty = false;
+                continue;
+            }
+        }
+        if macdock_native::window::wait_for_message(Some(250)) {
+            pump_for(0, &mut || {});
+        }
+    }
+    window.destroy();
+    0
 }
 
 fn save_named(window: &LayeredWindow, dir: &Path, name: &str) -> String {
