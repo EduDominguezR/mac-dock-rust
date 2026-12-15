@@ -5,6 +5,15 @@
 
 #![allow(clippy::missing_safety_doc)]
 
+pub mod capture;
+pub mod dwm;
+pub mod gdiplus;
+pub mod shell_com;
+pub mod sys;
+pub mod win32;
+pub mod window;
+pub mod winhttp;
+
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -462,6 +471,11 @@ pub struct LayeredSurface {
     height: i32,
 }
 
+/// `DeleteObject` expuesto para HBITMAP ajenos (p. ej. de COM de Shell).
+pub fn delete_object(handle: isize) -> bool {
+    unsafe { DeleteObject(handle) != 0 }
+}
+
 fn valid_handle(h: isize) -> bool {
     h != 0 && h != -1
 }
@@ -513,6 +527,14 @@ impl LayeredSurface {
         }
     }
 
+    /// DC de memoria con el DIBSection seleccionado (para GDI+/GDI).
+    pub fn dc(&self) -> isize {
+        self.dc
+    }
+    /// Handle del DIBSection (para leer píxeles con GetDIBits).
+    pub fn dib_handle(&self) -> isize {
+        self.dib
+    }
     pub fn width(&self) -> i32 {
         self.width
     }
@@ -561,6 +583,35 @@ impl LayeredSurface {
                 0,
                 &blend,
                 2, // ULW_ALPHA
+            ) != 0
+        }
+    }
+
+    /// Presenta el contenido ya dibujado en el DIBSection sin copiar.
+    pub fn present_existing(&self, x: i32, y: i32, alpha: u8) -> bool {
+        unsafe {
+            let size = Size {
+                cx: self.width,
+                cy: self.height,
+            };
+            let point_zero = Point { x: 0, y: 0 };
+            let dst = Point { x, y };
+            let blend = BlendFunction {
+                blend_op: 0,
+                blend_flags: 0,
+                source_constant_alpha: alpha,
+                alpha_format: 1,
+            };
+            UpdateLayeredWindow(
+                self.hwnd,
+                0,
+                &dst,
+                &size,
+                self.dc,
+                &point_zero,
+                0,
+                &blend,
+                2,
             ) != 0
         }
     }

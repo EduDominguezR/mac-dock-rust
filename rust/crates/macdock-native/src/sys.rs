@@ -1,0 +1,691 @@
+//! Familias de sistema propias: powrprof (planes de energía), dxva2
+//! (brillo DDC/CI), wlanapi (Wi-Fi), bthprops (Bluetooth emparejado),
+//! ntdll/WNF (No molestar) y DEVMODE (frecuencia de pantalla).
+//! Reemplazan los DllImport de `Saver.cs`, `SysToggles.cs`,
+//! `WindowsPreferences.cs` y `Native.Display` del original.
+//! OJO: `set_display_frequency` cambia el modo de vídeo; las pruebas
+//! nunca lo llaman (regla del proyecto).
+
+use crate::{wide, Guid};
+
+fn guid(s: &str) -> Option<Guid> {
+    Guid::parse(s)
+}
+
+// ---------- powrprof ----------
+
+extern "system" {
+    fn PowerGetActiveScheme(root: *const std::ffi::c_void, scheme: *mut *mut Guid) -> u32;
+    fn PowerSetActiveScheme(root: *const std::ffi::c_void, scheme: *const Guid) -> u32;
+    fn PowerReadACValueIndex(
+        root: *const std::ffi::c_void,
+        scheme: *const Guid,
+        group: *const Guid,
+        setting: *const Guid,
+        value: *mut u32,
+    ) -> u32;
+    fn PowerReadDCValueIndex(
+        root: *const std::ffi::c_void,
+        scheme: *const Guid,
+        group: *const Guid,
+        setting: *const Guid,
+        value: *mut u32,
+    ) -> u32;
+    fn PowerWriteACValueIndex(
+        root: *const std::ffi::c_void,
+        scheme: *const Guid,
+        group: *const Guid,
+        setting: *const Guid,
+        value: u32,
+    ) -> u32;
+    fn PowerWriteDCValueIndex(
+        root: *const std::ffi::c_void,
+        scheme: *const Guid,
+        group: *const Guid,
+        setting: *const Guid,
+        value: u32,
+    ) -> u32;
+    fn IsPwrSuspendAllowed() -> u8;
+    fn IsPwrHibernateAllowed() -> u8;
+    fn LocalFree(memory: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+}
+
+pub fn power_active_scheme() -> Option<String> {
+    unsafe {
+        let mut ptr: *mut Guid = std::ptr::null_mut();
+        if PowerGetActiveScheme(std::ptr::null(), &mut ptr) != 0 || ptr.is_null() {
+            return None;
+        }
+        let text = (*ptr).to_string_d();
+        LocalFree(ptr as *mut std::ffi::c_void);
+        Some(text)
+    }
+}
+
+pub fn power_set_active_scheme(scheme: &str) -> bool {
+    let Some(g) = guid(scheme) else { return false };
+    unsafe { PowerSetActiveScheme(std::ptr::null(), &g) == 0 }
+}
+
+pub fn power_read_index(scheme: &str, group: &str, setting: &str, battery: bool) -> Option<u32> {
+    let (s, g, st) = (guid(scheme)?, guid(group)?, guid(setting)?);
+    let mut value: u32 = 0;
+    let rc = unsafe {
+        if battery {
+            PowerReadDCValueIndex(std::ptr::null(), &s, &g, &st, &mut value)
+        } else {
+            PowerReadACValueIndex(std::ptr::null(), &s, &g, &st, &mut value)
+        }
+    };
+    if rc == 0 {
+        Some(value)
+    } else {
+        None
+    }
+}
+
+pub fn power_write_index(
+    scheme: &str,
+    group: &str,
+    setting: &str,
+    battery: bool,
+    value: u32,
+) -> bool {
+    let (Some(s), Some(g), Some(st)) = (guid(scheme), guid(group), guid(setting)) else {
+        return false;
+    };
+    let rc = unsafe {
+        if battery {
+            PowerWriteDCValueIndex(std::ptr::null(), &s, &g, &st, value)
+        } else {
+            PowerWriteACValueIndex(std::ptr::null(), &s, &g, &st, value)
+        }
+    };
+    rc == 0
+}
+
+pub fn power_suspend_allowed() -> bool {
+    unsafe { IsPwrSuspendAllowed() != 0 }
+}
+pub fn power_hibernate_allowed() -> bool {
+    unsafe { IsPwrHibernateAllowed() != 0 }
+}
+
+// ---------- dxva2 (brillo) ----------
+
+#[repr(C)]
+#[derive(Clone)]
+struct PhysicalMonitor {
+    handle: isize,
+    description: [u16; 128],
+}
+
+extern "system" {
+    fn GetNumberOfPhysicalMonitorsFromHMONITOR(monitor: isize, count: *mut u32) -> i32;
+    fn GetPhysicalMonitorsFromHMONITOR(
+        monitor: isize,
+        count: u32,
+        monitors: *mut PhysicalMonitor,
+    ) -> i32;
+    fn DestroyPhysicalMonitors(count: u32, monitors: *const PhysicalMonitor) -> i32;
+    fn GetMonitorBrightness(monitor: isize, min: *mut u32, current: *mut u32, max: *mut u32)
+        -> i32;
+    fn SetMonitorBrightness(monitor: isize, brightness: u32) -> i32;
+}
+
+/// (mínimo, actual, máximo) de brillo de cada monitor físico del HMONITOR.
+pub fn monitor_brightness(hmonitor: isize) -> Vec<(u32, u32, u32)> {
+    unsafe {
+        let mut count: u32 = 0;
+        if GetNumberOfPhysicalMonitorsFromHMONITOR(hmonitor, &mut count) == 0 || count == 0 {
+            return Vec::new();
+        }
+        let mut mons = vec![
+            PhysicalMonitor {
+                handle: 0,
+                description: [0; 128]
+            };
+            count as usize
+        ];
+        if GetPhysicalMonitorsFromHMONITOR(hmonitor, count, mons.as_mut_ptr()) == 0 {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for mon in &mons {
+            let (mut min, mut cur, mut max) = (0u32, 0u32, 0u32);
+            if GetMonitorBrightness(mon.handle, &mut min, &mut cur, &mut max) != 0 {
+                out.push((min, cur, max));
+            }
+        }
+        DestroyPhysicalMonitors(count, mons.as_ptr());
+        out
+    }
+}
+
+pub fn set_monitor_brightness(hmonitor: isize, brightness: u32) -> bool {
+    unsafe {
+        let mut count: u32 = 0;
+        if GetNumberOfPhysicalMonitorsFromHMONITOR(hmonitor, &mut count) == 0 || count == 0 {
+            return false;
+        }
+        let mut mons = vec![
+            PhysicalMonitor {
+                handle: 0,
+                description: [0; 128]
+            };
+            count as usize
+        ];
+        if GetPhysicalMonitorsFromHMONITOR(hmonitor, count, mons.as_mut_ptr()) == 0 {
+            return false;
+        }
+        let ok = SetMonitorBrightness(mons[0].handle, brightness) != 0;
+        DestroyPhysicalMonitors(count, mons.as_ptr());
+        ok
+    }
+}
+
+// ---------- DEVMODE / frecuencia ----------
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DevModeW {
+    dm_device_name: [u16; 32],
+    dm_spec_version: i16,
+    dm_driver_version: i16,
+    dm_size: i16,
+    dm_driver_extra: i16,
+    dm_fields: i32,
+    dm_position_x: i32,
+    dm_position_y: i32,
+    dm_display_orientation: i32,
+    dm_display_fixed_output: i32,
+    dm_color: i16,
+    dm_duplex: i16,
+    dm_y_resolution: i16,
+    dm_ttoption: i16,
+    dm_collate: i16,
+    dm_form_name: [u16; 32],
+    dm_log_pixels: i16,
+    dm_bits_per_pel: i32,
+    dm_pels_width: i32,
+    dm_pels_height: i32,
+    dm_display_flags: i32,
+    dm_display_frequency: i32,
+    dm_icm_method: i32,
+    dm_icm_intent: i32,
+    dm_media_type: i32,
+    dm_dither_type: i32,
+    dm_reserved1: i32,
+    dm_reserved2: i32,
+    dm_panning_width: i32,
+    dm_panning_height: i32,
+}
+
+extern "system" {
+    fn EnumDisplaySettingsW(device: *const u16, mode: i32, devmode: *mut DevModeW) -> i32;
+    fn ChangeDisplaySettingsExW(
+        device: *const u16,
+        devmode: *const DevModeW,
+        hwnd: isize,
+        flags: u32,
+        param: *mut std::ffi::c_void,
+    ) -> i32;
+}
+
+fn new_devmode() -> DevModeW {
+    // SAFETY: ceros son un DEVMODE válido; dm_size se fija tras crearla.
+    let mut d: DevModeW = unsafe { std::mem::zeroed() };
+    d.dm_size = std::mem::size_of::<DevModeW>() as i16;
+    d
+}
+
+pub fn display_frequency(device: Option<&str>) -> Option<i32> {
+    let w = device.map(wide);
+    let mut dm = new_devmode();
+    let ok = unsafe {
+        EnumDisplaySettingsW(
+            w.as_deref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            -1,
+            &mut dm,
+        ) != 0
+    };
+    if ok {
+        Some(dm.dm_display_frequency)
+    } else {
+        None
+    }
+}
+
+/// Frecuencias disponibles con la resolución actual (`Display.Rates`).
+pub fn display_rates(device: Option<&str>) -> Vec<i32> {
+    let w = device.map(wide);
+    let ptr = w.as_deref().map_or(std::ptr::null(), |s| s.as_ptr());
+    unsafe {
+        let mut cur = new_devmode();
+        if EnumDisplaySettingsW(ptr, -1, &mut cur) == 0 {
+            return Vec::new();
+        }
+        let mut rates: Vec<i32> = Vec::new();
+        let mut i = 0;
+        loop {
+            let mut dm = new_devmode();
+            if EnumDisplaySettingsW(ptr, i, &mut dm) == 0 {
+                break;
+            }
+            if dm.dm_pels_width == cur.dm_pels_width
+                && dm.dm_pels_height == cur.dm_pels_height
+                && dm.dm_bits_per_pel == cur.dm_bits_per_pel
+                && dm.dm_display_frequency > 1
+                && !rates.contains(&dm.dm_display_frequency)
+            {
+                rates.push(dm.dm_display_frequency);
+            }
+            i += 1;
+        }
+        rates.sort_unstable();
+        rates
+    }
+}
+
+/// Cambia la frecuencia (DMfld_DISPLAY_FREQUENCY). ⚠ Nunca en pruebas.
+pub fn set_display_frequency(device: Option<&str>, hz: i32) -> bool {
+    let w = device.map(wide);
+    let ptr = w.as_deref().map_or(std::ptr::null(), |s| s.as_ptr());
+    unsafe {
+        let mut dm = new_devmode();
+        if EnumDisplaySettingsW(ptr, -1, &mut dm) == 0 {
+            return false;
+        }
+        if dm.dm_display_frequency == hz {
+            return true;
+        }
+        dm.dm_display_frequency = hz;
+        dm.dm_fields = 0x0040_0000;
+        ChangeDisplaySettingsExW(ptr, &dm, 0, 0, std::ptr::null_mut()) == 0
+    }
+}
+
+// ---------- wlanapi ----------
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct WlanInterfaceInfo {
+    guid: Guid,
+    description: [u16; 256],
+    state: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct AvailableNetwork {
+    profile: [u16; 256],
+    ssid_length: u32,
+    ssid: [u8; 32],
+    bss_type: i32,
+    bssids: u32,
+    connectable: u32,
+    reason: u32,
+    phy_count: u32,
+    phy_types: [u32; 8],
+    more_phy: u32,
+    signal: u32,
+    security: u32,
+    auth: u32,
+    cipher: u32,
+    flags: u32,
+    reserved: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct WifiInterface {
+    pub guid: String,
+    pub description: String,
+    pub state: i32,
+}
+
+#[derive(Clone, Debug)]
+pub struct WifiNetwork {
+    pub profile: String,
+    pub ssid: String,
+    pub signal: u32,
+    pub security: u32,
+    pub connectable: bool,
+}
+
+extern "system" {
+    fn WlanOpenHandle(
+        version: u32,
+        reserved: *const std::ffi::c_void,
+        negotiated: *mut u32,
+        handle: *mut isize,
+    ) -> u32;
+    fn WlanCloseHandle(handle: isize, reserved: *const std::ffi::c_void) -> u32;
+    fn WlanEnumInterfaces(
+        handle: isize,
+        reserved: *const std::ffi::c_void,
+        list: *mut *mut std::ffi::c_void,
+    ) -> u32;
+    fn WlanFreeMemory(memory: *const std::ffi::c_void);
+    fn WlanScan(
+        handle: isize,
+        guid: *const Guid,
+        ssid: *const std::ffi::c_void,
+        data: *const std::ffi::c_void,
+        reserved: *mut std::ffi::c_void,
+    ) -> u32;
+    fn WlanGetAvailableNetworkList(
+        handle: isize,
+        guid: *const Guid,
+        flags: u32,
+        list: *mut *mut std::ffi::c_void,
+    ) -> u32;
+}
+
+pub struct WlanHandle {
+    handle: isize,
+}
+
+impl WlanHandle {
+    pub fn open() -> Option<WlanHandle> {
+        let mut negotiated: u32 = 0;
+        let mut handle: isize = 0;
+        let rc = unsafe { WlanOpenHandle(2, std::ptr::null(), &mut negotiated, &mut handle) };
+        if rc == 0 && handle != 0 {
+            Some(WlanHandle { handle })
+        } else {
+            None
+        }
+    }
+
+    pub fn interfaces(&self) -> Vec<WifiInterface> {
+        unsafe {
+            let mut list: *mut std::ffi::c_void = std::ptr::null_mut();
+            if WlanEnumInterfaces(self.handle, std::ptr::null(), &mut list) != 0 || list.is_null() {
+                return Vec::new();
+            }
+            let count = *(list as *const u32) as usize;
+            let base = (list as *const u8).add(8) as *const WlanInterfaceInfo;
+            let mut out = Vec::new();
+            for i in 0..count {
+                let info = &*base.add(i);
+                out.push(WifiInterface {
+                    guid: info.guid.to_string_d(),
+                    description: String::from_utf16_lossy(&info.description)
+                        .trim_end_matches('\0')
+                        .to_string(),
+                    state: info.state,
+                });
+            }
+            WlanFreeMemory(list);
+            out
+        }
+    }
+
+    pub fn scan(&self, interface_guid: &str) -> bool {
+        let Some(g) = guid(interface_guid) else {
+            return false;
+        };
+        unsafe {
+            WlanScan(
+                self.handle,
+                &g,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+            ) == 0
+        }
+    }
+
+    pub fn available_networks(&self, interface_guid: &str) -> Vec<WifiNetwork> {
+        let Some(g) = guid(interface_guid) else {
+            return Vec::new();
+        };
+        unsafe {
+            let mut list: *mut std::ffi::c_void = std::ptr::null_mut();
+            if WlanGetAvailableNetworkList(self.handle, &g, 0x04, &mut list) != 0 || list.is_null()
+            {
+                return Vec::new();
+            }
+            let count = *(list as *const u32) as usize;
+            let base = (list as *const u8).add(8) as *const AvailableNetwork;
+            let mut out = Vec::new();
+            for i in 0..count {
+                let n = &*base.add(i);
+                let ssid_len = (n.ssid_length as usize).min(32);
+                out.push(WifiNetwork {
+                    profile: String::from_utf16_lossy(&n.profile)
+                        .trim_end_matches('\0')
+                        .to_string(),
+                    ssid: String::from_utf8_lossy(&n.ssid[..ssid_len]).to_string(),
+                    signal: n.signal,
+                    security: n.security,
+                    connectable: n.connectable != 0,
+                });
+            }
+            WlanFreeMemory(list);
+            out
+        }
+    }
+}
+
+impl Drop for WlanHandle {
+    fn drop(&mut self) {
+        unsafe {
+            WlanCloseHandle(self.handle, std::ptr::null());
+        }
+    }
+}
+
+// ---------- bthprops (Bluetooth emparejado) ----------
+
+#[repr(C)]
+struct BluetoothSearch {
+    size: i32,
+    authenticated: i32,
+    remembered: i32,
+    unknown: i32,
+    connected: i32,
+    inquiry: i32,
+    timeout: u8,
+    _pad: [u8; 3],
+    radio: isize,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct BluetoothTime {
+    year: u16,
+    month: u16,
+    day_of_week: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+    second: u16,
+    milliseconds: u16,
+}
+#[repr(C)]
+struct BluetoothDevice {
+    size: i32,
+    _pad: u32,
+    address: u64,
+    class: u32,
+    connected: i32,
+    remembered: i32,
+    authenticated: i32,
+    last_seen: BluetoothTime,
+    last_used: BluetoothTime,
+    name: [u16; 248],
+}
+
+#[derive(Clone, Debug)]
+pub struct PairedBluetooth {
+    pub name: String,
+    pub address: u64,
+    pub connected: bool,
+    pub remembered: bool,
+    pub authenticated: bool,
+}
+
+extern "system" {
+    fn BluetoothFindFirstDevice(
+        search: *mut BluetoothSearch,
+        device: *mut BluetoothDevice,
+    ) -> isize;
+    fn BluetoothFindNextDevice(handle: isize, device: *mut BluetoothDevice) -> i32;
+    fn BluetoothFindDeviceClose(handle: isize) -> i32;
+}
+
+/// Dispositivos Bluetooth emparejados/recodados (`SysToggles`).
+pub fn paired_bluetooth_devices() -> Vec<PairedBluetooth> {
+    unsafe {
+        let mut search = BluetoothSearch {
+            size: std::mem::size_of::<BluetoothSearch>() as i32,
+            authenticated: 0,
+            remembered: 0,
+            unknown: 0,
+            connected: 0,
+            inquiry: 0,
+            timeout: 0,
+            _pad: [0; 3],
+            radio: 0,
+        };
+        let mut device = BluetoothDevice {
+            size: std::mem::size_of::<BluetoothDevice>() as i32,
+            _pad: 0,
+            address: 0,
+            class: 0,
+            connected: 0,
+            remembered: 0,
+            authenticated: 0,
+            last_seen: BluetoothTime {
+                year: 0,
+                month: 0,
+                day_of_week: 0,
+                day: 0,
+                hour: 0,
+                minute: 0,
+                second: 0,
+                milliseconds: 0,
+            },
+            last_used: BluetoothTime {
+                year: 0,
+                month: 0,
+                day_of_week: 0,
+                day: 0,
+                hour: 0,
+                minute: 0,
+                second: 0,
+                milliseconds: 0,
+            },
+            name: [0; 248],
+        };
+        let handle = BluetoothFindFirstDevice(&mut search, &mut device);
+        if handle == 0 || handle == -1 {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        loop {
+            out.push(PairedBluetooth {
+                name: String::from_utf16_lossy(&device.name)
+                    .trim_end_matches('\0')
+                    .trim()
+                    .to_string(),
+                address: device.address,
+                connected: device.connected != 0,
+                remembered: device.remembered != 0,
+                authenticated: device.authenticated != 0,
+            });
+            if BluetoothFindNextDevice(handle, &mut device) == 0 {
+                break;
+            }
+        }
+        BluetoothFindDeviceClose(handle);
+        out
+    }
+}
+
+// ---------- ntdll/WNF: No molestar ----------
+
+extern "system" {
+    fn NtQueryWnfStateData(
+        name: *mut u64,
+        type_id: *const std::ffi::c_void,
+        scope: *const std::ffi::c_void,
+        stamp: *mut u32,
+        buffer: *mut u8,
+        size: *mut u32,
+    ) -> i32;
+    fn NtUpdateWnfStateData(
+        name: *mut u64,
+        buffer: *const u8,
+        len: i32,
+        type_id: *const std::ffi::c_void,
+        scope: *const std::ffi::c_void,
+        matching_stamp: u32,
+        check_stamp: u32,
+    ) -> i32;
+}
+
+/// WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED (SysToggles).
+pub const QUIET_HOURS_WNF: u64 = 0x0D83_063E_A3BF_1C75;
+
+/// `SysToggles.GetDnd`: None si Windows no responde (reintenta a los 30 s en el original).
+pub fn get_dnd() -> Option<bool> {
+    let mut name = QUIET_HOURS_WNF;
+    let mut stamp: u32 = 0;
+    let mut buf = [0u8; 4];
+    let mut size: u32 = 4;
+    let rc = unsafe {
+        NtQueryWnfStateData(
+            &mut name,
+            std::ptr::null(),
+            std::ptr::null(),
+            &mut stamp,
+            buf.as_mut_ptr(),
+            &mut size,
+        )
+    };
+    if rc != 0 || size < 1 {
+        None
+    } else {
+        Some(buf[0] != 0)
+    }
+}
+
+/// `SysToggles.SetDnd` (sin verificar de vuelta aquí; el llamador compara).
+pub fn set_dnd(on: bool) -> bool {
+    let mut name = QUIET_HOURS_WNF;
+    let buf = [u8::from(on), 0, 0, 0];
+    let rc = unsafe {
+        NtUpdateWnfStateData(
+            &mut name,
+            buf.as_ptr(),
+            4,
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            0,
+        )
+    };
+    rc == 0 && get_dnd() == Some(on)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn struct_sizes() {
+        assert_eq!(std::mem::size_of::<BluetoothSearch>(), 40);
+        assert_eq!(std::mem::size_of::<DevModeW>(), 220);
+        assert_eq!(std::mem::size_of::<AvailableNetwork>(), 628);
+    }
+
+    #[test]
+    fn read_only_queries_do_not_crash() {
+        let _ = power_active_scheme();
+        let _ = power_suspend_allowed();
+        let _ = display_frequency(None);
+        // No molestar solo se lee en tests (nunca se escribe: ver set_dnd).
+        let _ = get_dnd();
+    }
+}

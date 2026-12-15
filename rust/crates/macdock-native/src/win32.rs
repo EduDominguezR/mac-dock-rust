@@ -1,0 +1,746 @@
+//! Familias user32/kernel32/advapi32 propias (triviales): hooks de
+//! teclado y de eventos de ventana (hilos con bucle de mensajes),
+//! SendInput, hotkeys, timers, SystemParametersInfo, cursor, consultas
+//! de ventanas/procesos, memoria del sistema y privilegios de token.
+//! Todo el `unsafe` queda en este crate.
+
+use crate::{wide, Hwnd, Point, Rect};
+use std::cell::RefCell;
+use std::sync::mpsc;
+
+const WH_KEYBOARD_LL: i32 = 13;
+pub const WM_KEYDOWN: u32 = 0x0100;
+pub const WM_KEYUP: u32 = 0x0101;
+pub const WM_SYSKEYDOWN: u32 = 0x0104;
+pub const WM_SYSKEYUP: u32 = 0x0105;
+pub const WM_QUIT: u32 = 0x0012;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Msg {
+    hwnd: Hwnd,
+    message: u32,
+    w_param: usize,
+    l_param: isize,
+    time: u32,
+    pt: Point,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct MouseInput {
+    dx: i32,
+    dy: i32,
+    mouse_data: u32,
+    dw_flags: u32,
+    time: u32,
+    _pad: u32,
+    dw_extra_info: usize,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct KeyboardInput {
+    w_vk: u16,
+    w_scan: u16,
+    dw_flags: u32,
+    time: u32,
+    _pad: u32,
+    dw_extra_info: usize,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct HardwareInput {
+    msg: u32,
+    param_l: u16,
+    param_h: u16,
+}
+#[repr(C)]
+union InputData {
+    mouse: MouseInput,
+    keyboard: KeyboardInput,
+    hardware: HardwareInput,
+}
+#[repr(C)]
+struct Input {
+    kind: u32,
+    _pad: u32,
+    data: InputData,
+}
+
+#[repr(C)]
+struct GuiThreadInfo {
+    cb_size: u32,
+    flags: u32,
+    hwnd_active: Hwnd,
+    hwnd_focus: Hwnd,
+    hwnd_capture: Hwnd,
+    hwnd_menu_owner: Hwnd,
+    hwnd_move_size: Hwnd,
+    hwnd_caret: Hwnd,
+    rc_caret: Rect,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct MemoryStatusEx {
+    dw_length: u32,
+    memory_load: u32,
+    total_phys: u64,
+    avail_phys: u64,
+    total_page_file: u64,
+    avail_page_file: u64,
+    total_virtual: u64,
+    avail_virtual: u64,
+    avail_extended_virtual: u64,
+}
+
+impl MemoryStatusEx {
+    pub fn total_phys(&self) -> u64 {
+        self.total_phys
+    }
+    pub fn memory_load(&self) -> u32 {
+        self.memory_load
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Luid {
+    low: u32,
+    high: i32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct LuidAndAttributes {
+    luid: Luid,
+    attributes: u32,
+}
+#[repr(C)]
+struct TokenPrivileges {
+    count: u32,
+    _pad: u32,
+    privs: [LuidAndAttributes; 1],
+}
+
+type HookProc = unsafe extern "system" fn(i32, usize, isize) -> isize;
+
+extern "system" {
+    fn SetWindowsHookExW(id: i32, proc: HookProc, module: isize, thread_id: u32) -> isize;
+    fn UnhookWindowsHookEx(hook: isize) -> i32;
+    fn CallNextHookEx(hook: isize, code: i32, w: usize, l: isize) -> isize;
+    fn SetWinEventHook(
+        min_event: u32,
+        max_event: u32,
+        module: isize,
+        proc: *const std::ffi::c_void,
+        process_id: u32,
+        thread_id: u32,
+        flags: u32,
+    ) -> isize;
+    fn UnhookWinEvent(hook: isize) -> i32;
+    fn GetMessageW(msg: *mut Msg, hwnd: Hwnd, min_filter: u32, max_filter: u32) -> i32;
+    fn DispatchMessageW(msg: *const Msg) -> isize;
+    fn TranslateMessage(msg: *const Msg) -> i32;
+    fn PostThreadMessageW(thread_id: u32, msg: u32, w: usize, l: isize) -> i32;
+    fn GetCurrentThreadId() -> u32;
+    fn GetModuleHandleW(name: *const u16) -> isize;
+    fn GetAsyncKeyState(vk: i32) -> i16;
+    fn SendInput(count: u32, inputs: *const Input, size: i32) -> u32;
+    fn RegisterHotKey(hwnd: Hwnd, id: i32, modifiers: u32, vk: u32) -> i32;
+    fn UnregisterHotKey(hwnd: Hwnd, id: i32) -> i32;
+    fn SetTimer(hwnd: Hwnd, id: usize, interval_ms: u32, callback: isize) -> usize;
+    fn KillTimer(hwnd: Hwnd, id: usize) -> i32;
+    fn SystemParametersInfoW(
+        action: u32,
+        ui_param: usize,
+        param: *mut std::ffi::c_void,
+        flags: u32,
+    ) -> i32;
+    fn SetCursorPos(x: i32, y: i32) -> i32;
+    #[link_name = "mouse_event"]
+    fn mouse_event_ffi(flags: u32, dx: i32, dy: i32, data: u32, extra: usize);
+    fn keybd_event(vk: u8, scan: u8, flags: u32, extra: usize);
+    fn EnumWindows(callback: Option<EnumWindowsProc>, state: isize) -> i32;
+    fn IsWindowVisible(hwnd: Hwnd) -> i32;
+    fn IsWindow(hwnd: Hwnd) -> i32;
+    fn IsIconic(hwnd: Hwnd) -> i32;
+    fn IsZoomed(hwnd: Hwnd) -> i32;
+    fn GetWindowRect(hwnd: Hwnd, rect: *mut Rect) -> i32;
+    fn GetWindowTextLengthW(hwnd: Hwnd) -> i32;
+    fn GetWindowTextW(hwnd: Hwnd, buffer: *mut u16, max: i32) -> i32;
+    fn GetClassNameW(hwnd: Hwnd, buffer: *mut u16, max: i32) -> i32;
+    fn GetWindowThreadProcessId(hwnd: Hwnd, pid: *mut u32) -> u32;
+    fn GetForegroundWindow() -> Hwnd;
+    fn SetForegroundWindow(hwnd: Hwnd) -> i32;
+    fn BringWindowToTop(hwnd: Hwnd) -> i32;
+    fn ShowWindow(hwnd: Hwnd, cmd: i32) -> i32;
+    fn SetWindowPos(hwnd: Hwnd, after: Hwnd, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    fn GetWindowLongPtrW(hwnd: Hwnd, index: i32) -> isize;
+    fn SetWindowLongPtrW(hwnd: Hwnd, index: i32, value: isize) -> isize;
+    fn GetAncestor(hwnd: Hwnd, flags: u32) -> Hwnd;
+    fn WindowFromPoint(point: Point) -> Hwnd;
+    fn MonitorFromWindow(hwnd: Hwnd, flags: u32) -> isize;
+    fn MonitorFromPoint(point: Point, flags: u32) -> isize;
+    fn GetGUIThreadInfo(thread_id: u32, info: *mut GuiThreadInfo) -> i32;
+    fn AttachConsole(process_id: u32) -> i32;
+    fn CreateFileW(
+        name: *const u16,
+        access: u32,
+        share: u32,
+        attrs: *const std::ffi::c_void,
+        creation: u32,
+        flags: u32,
+        template: isize,
+    ) -> isize;
+    fn WriteConsoleW(
+        handle: isize,
+        buffer: *const u16,
+        chars: u32,
+        written: *mut u32,
+        reserved: *mut std::ffi::c_void,
+    ) -> i32;
+    fn GetStdHandle(which: u32) -> isize;
+    fn CloseHandle(handle: isize) -> i32;
+    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
+    fn QueryFullProcessImageNameW(
+        process: isize,
+        flags: u32,
+        buffer: *mut u16,
+        size: *mut u32,
+    ) -> i32;
+    fn GetCurrentProcess() -> isize;
+    fn SetProcessWorkingSetSize(process: isize, min: isize, max: isize) -> i32;
+    fn GlobalMemoryStatusEx(status: *mut MemoryStatusEx) -> i32;
+    fn GetSystemTimes(idle: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
+    fn OpenProcessToken(process: isize, access: u32, token: *mut isize) -> i32;
+    fn LookupPrivilegeValueW(system: *const u16, name: *const u16, luid: *mut Luid) -> i32;
+    fn AdjustTokenPrivileges(
+        token: isize,
+        disable_all: i32,
+        new_state: *const TokenPrivileges,
+        buffer_len: u32,
+        prev: *mut TokenPrivileges,
+        return_len: *mut u32,
+    ) -> i32;
+}
+
+type EnumWindowsProc = unsafe extern "system" fn(Hwnd, isize) -> i32;
+
+/// EnumWindows con clausura (para el inventario de ventanas del Dock).
+pub fn enum_windows<F: FnMut(Hwnd) -> bool>(f: F) {
+    struct S<'a>(&'a mut (dyn FnMut(Hwnd) -> bool + 'a));
+    unsafe extern "system" fn tr(hwnd: Hwnd, state: isize) -> i32 {
+        let s = &mut *(state as *mut S);
+        let cb: &mut dyn FnMut(Hwnd) -> bool = s.0;
+        if cb(hwnd) {
+            1
+        } else {
+            0
+        }
+    }
+    let mut boxed: Box<dyn FnMut(Hwnd) -> bool> = Box::new(f);
+    let mut s = S(&mut boxed);
+    unsafe {
+        EnumWindows(Some(tr), &mut s as *mut S as isize);
+    }
+}
+
+pub fn is_window_visible(hwnd: Hwnd) -> bool {
+    unsafe { IsWindowVisible(hwnd) != 0 }
+}
+pub fn is_window(hwnd: Hwnd) -> bool {
+    unsafe { IsWindow(hwnd) != 0 }
+}
+pub fn is_iconic(hwnd: Hwnd) -> bool {
+    unsafe { IsIconic(hwnd) != 0 }
+}
+pub fn is_zoomed(hwnd: Hwnd) -> bool {
+    unsafe { IsZoomed(hwnd) != 0 }
+}
+pub fn get_window_rect(hwnd: Hwnd) -> Option<Rect> {
+    let mut r = Rect {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    if unsafe { GetWindowRect(hwnd, &mut r) } != 0 {
+        Some(r)
+    } else {
+        None
+    }
+}
+pub fn window_text(hwnd: Hwnd) -> String {
+    let len = unsafe { GetWindowTextLengthW(hwnd) };
+    if len <= 0 {
+        return String::new();
+    }
+    let mut buf = vec![0u16; (len + 1) as usize];
+    let written = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+    if written <= 0 {
+        return String::new();
+    }
+    buf.truncate(written as usize);
+    String::from_utf16_lossy(&buf)
+}
+pub fn class_name(hwnd: Hwnd) -> String {
+    let mut buf = vec![0u16; 256];
+    let written = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), 256) };
+    if written <= 0 {
+        return String::new();
+    }
+    buf.truncate(written as usize);
+    String::from_utf16_lossy(&buf)
+}
+pub fn window_process_id(hwnd: Hwnd) -> u32 {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+    pid
+}
+pub fn foreground_window() -> Hwnd {
+    unsafe { GetForegroundWindow() }
+}
+pub fn set_foreground_window(hwnd: Hwnd) -> bool {
+    unsafe { SetForegroundWindow(hwnd) != 0 }
+}
+pub fn bring_window_to_top(hwnd: Hwnd) -> bool {
+    unsafe { BringWindowToTop(hwnd) != 0 }
+}
+pub fn show_window(hwnd: Hwnd, cmd: i32) -> bool {
+    unsafe { ShowWindow(hwnd, cmd) != 0 }
+}
+pub fn set_window_pos(
+    hwnd: Hwnd,
+    after: Hwnd,
+    x: i32,
+    y: i32,
+    cx: i32,
+    cy: i32,
+    flags: u32,
+) -> bool {
+    unsafe { SetWindowPos(hwnd, after, x, y, cx, cy, flags) != 0 }
+}
+pub fn get_window_long_ptr(hwnd: Hwnd, index: i32) -> isize {
+    unsafe { GetWindowLongPtrW(hwnd, index) }
+}
+pub fn set_window_long_ptr(hwnd: Hwnd, index: i32, value: isize) -> isize {
+    unsafe { SetWindowLongPtrW(hwnd, index, value) }
+}
+pub fn get_ancestor(hwnd: Hwnd, flags: u32) -> Hwnd {
+    unsafe { GetAncestor(hwnd, flags) }
+}
+pub fn window_from_point(point: Point) -> Hwnd {
+    unsafe { WindowFromPoint(point) }
+}
+pub fn monitor_from_window(hwnd: Hwnd, flags: u32) -> isize {
+    unsafe { MonitorFromWindow(hwnd, flags) }
+}
+pub fn monitor_from_point(point: Point, flags: u32) -> isize {
+    unsafe { MonitorFromPoint(point, flags) }
+}
+/// Ventana con foco del hilo GUI dado (Dock lo usa para la lupa).
+pub fn gui_thread_focus_window(thread_id: u32) -> Option<Hwnd> {
+    let mut info = GuiThreadInfo {
+        cb_size: std::mem::size_of::<GuiThreadInfo>() as u32,
+        ..unsafe { std::mem::zeroed() }
+    };
+    if unsafe { GetGUIThreadInfo(thread_id, &mut info) } == 0 {
+        return None;
+    }
+    if info.hwnd_focus == 0 {
+        None
+    } else {
+        Some(info.hwnd_focus)
+    }
+}
+
+pub fn get_async_key_state(vk: i32) -> i16 {
+    unsafe { GetAsyncKeyState(vk) }
+}
+pub fn key_down(vk: i32) -> bool {
+    get_async_key_state(vk) & 0x8000u16 as i16 != 0
+}
+pub fn register_hot_key(hwnd: Hwnd, id: i32, modifiers: u32, vk: u32) -> bool {
+    unsafe { RegisterHotKey(hwnd, id, modifiers, vk) != 0 }
+}
+pub fn unregister_hot_key(hwnd: Hwnd, id: i32) -> bool {
+    unsafe { UnregisterHotKey(hwnd, id) != 0 }
+}
+pub fn set_timer(hwnd: Hwnd, id: usize, interval_ms: u32) -> usize {
+    unsafe { SetTimer(hwnd, id, interval_ms, 0) }
+}
+pub fn kill_timer(hwnd: Hwnd, id: usize) -> bool {
+    unsafe { KillTimer(hwnd, id) != 0 }
+}
+pub fn set_cursor_pos(x: i32, y: i32) -> bool {
+    unsafe { SetCursorPos(x, y) != 0 }
+}
+pub fn mouse_event(flags: u32, dx: i32, dy: i32, data: u32) {
+    unsafe { mouse_event_ffi(flags, dx, dy, data, 0) }
+}
+/// `N.PressKeys`: pulsa las teclas en orden y las suelta al revés.
+pub fn press_keys(vks: &[u8]) {
+    for &vk in vks {
+        unsafe { keybd_event(vk, 0, 0, 0) };
+    }
+    for &vk in vks.iter().rev() {
+        unsafe { keybd_event(vk, 0, 2, 0) };
+    }
+}
+
+/// Pulsación completa vía SendInput (KEYEVENTF_SCANCODE=8, KEYUP=2).
+pub fn send_key(vk: u16, scan: u16, key_up: bool) -> bool {
+    let input = Input {
+        kind: 1,
+        _pad: 0,
+        data: InputData {
+            keyboard: KeyboardInput {
+                w_vk: vk,
+                w_scan: scan,
+                dw_flags: (if key_up { 2 } else { 0 }) | 8,
+                time: 0,
+                _pad: 0,
+                dw_extra_info: 0,
+            },
+        },
+    };
+    unsafe { SendInput(1, &input, std::mem::size_of::<Input>() as i32) == 1 }
+}
+
+pub fn system_parameters_info_bool(action: u32) -> Option<bool> {
+    let mut value: i32 = 0;
+    let ok = unsafe { SystemParametersInfoW(action, 0, &mut value as *mut i32 as *mut _, 0) };
+    if ok != 0 {
+        Some(value != 0)
+    } else {
+        None
+    }
+}
+
+/// `Ui.ClientAreaAnimation`: si SPI falla se considera activada.
+pub fn client_area_animation() -> bool {
+    system_parameters_info_bool(0x1042).unwrap_or(true)
+}
+
+/// Habilita un privilegio del token del proceso (p. ej. SeShutdownPrivilege).
+pub fn enable_token_privilege(name: &str) -> bool {
+    unsafe {
+        let mut token: isize = 0;
+        if OpenProcessToken(GetCurrentProcess(), 0x0020 | 0x0008, &mut token) == 0 {
+            return false;
+        }
+        let name_w = wide(name);
+        let mut luid = Luid { low: 0, high: 0 };
+        let ok = LookupPrivilegeValueW(std::ptr::null(), name_w.as_ptr(), &mut luid) != 0 && {
+            let privs = TokenPrivileges {
+                count: 1,
+                _pad: 0,
+                privs: [LuidAndAttributes {
+                    luid,
+                    attributes: 0x2,
+                }],
+            };
+            AdjustTokenPrivileges(
+                token,
+                0,
+                &privs,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            ) != 0
+        };
+        CloseHandle(token);
+        ok
+    }
+}
+
+pub fn process_path(pid: u32) -> Option<String> {
+    unsafe {
+        let handle = OpenProcess(0x1000, 0, pid);
+        if handle == 0 {
+            return None;
+        }
+        let mut buf = vec![0u16; 1024];
+        let mut size = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut size);
+        CloseHandle(handle);
+        if ok == 0 {
+            return None;
+        }
+        buf.truncate(size as usize);
+        Some(String::from_utf16_lossy(&buf))
+    }
+}
+
+pub fn memory_status() -> Option<MemoryStatusEx> {
+    let mut status = MemoryStatusEx {
+        dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GlobalMemoryStatusEx(&mut status) } != 0 {
+        Some(status)
+    } else {
+        None
+    }
+}
+
+/// (idle, kernel, user) en unidades de 100 ns, para % CPU (Saver).
+pub fn system_times() -> Option<(u64, u64, u64)> {
+    let (mut idle, mut kernel, mut user) = (0u64, 0u64, 0u64);
+    if unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } != 0 {
+        Some((idle, kernel, user))
+    } else {
+        None
+    }
+}
+
+/// `N.SetProcessWorkingSetSize(-1,-1)`: recorta el working set (TrimMemory).
+pub fn trim_working_set() {
+    unsafe {
+        SetProcessWorkingSetSize(GetCurrentProcess(), -1, -1);
+    }
+}
+
+/// AttachConsole(ATTACH_PARENT_PROCESS) para el subsistema windows.
+pub fn attach_parent_console() -> bool {
+    unsafe { AttachConsole(u32::MAX) != 0 }
+}
+
+/// Escribe una línea en la consola del padre (CONOUT$ o stdout si hay).
+pub fn console_println(text: &str) {
+    unsafe {
+        let name = wide("CONOUT$");
+        let handle = CreateFileW(name.as_ptr(), 0x4000, 0x3, std::ptr::null(), 3, 0x80, 0);
+        let handle = if handle == -1 || handle == 0 {
+            GetStdHandle(u32::MAX.wrapping_sub(10)) // STD_OUTPUT_HANDLE (-11)
+        } else {
+            handle
+        };
+        if handle == -1 || handle == 0 {
+            return;
+        }
+        let line = format!("{text}\r\n");
+        let units: Vec<u16> = line.encode_utf16().collect();
+        let mut written: u32 = 0;
+        WriteConsoleW(
+            handle,
+            units.as_ptr(),
+            units.len() as u32,
+            &mut written,
+            std::ptr::null_mut(),
+        );
+        CloseHandle(handle);
+    }
+}
+
+// ---------- Hilos con bucle de mensajes (hooks) ----------
+
+type KeyHandler = Box<dyn FnMut(i32, u32, u32) -> bool>;
+type EventHandler = Box<dyn FnMut(u32, Hwnd)>;
+
+thread_local! {
+    static KEY_HANDLER: RefCell<Option<KeyHandler>> = const { RefCell::new(None) };
+    static EVENT_HANDLER: RefCell<Option<EventHandler>> = const { RefCell::new(None) };
+}
+
+unsafe extern "system" fn keyboard_hook_proc(code: i32, w: usize, l: isize) -> isize {
+    if code < 0 {
+        return CallNextHookEx(0, code, w, l);
+    }
+    // KBDLLHOOKSTRUCT: vkCode u32, scanCode u32, flags u32, time u32, extra.
+    let vk = unsafe { *(l as *const u32) } as i32;
+    let time = unsafe { *((l as *const u8).add(12) as *const u32) };
+    let handled = KEY_HANDLER.with(|h| {
+        let mut slot = h.borrow_mut();
+        match slot.as_mut() {
+            Some(f) => f(vk, w as u32, time),
+            None => false,
+        }
+    });
+    if handled {
+        1
+    } else {
+        CallNextHookEx(0, code, w, l)
+    }
+}
+
+unsafe extern "system" fn win_event_proc(
+    _hook: isize,
+    event: u32,
+    hwnd: Hwnd,
+    object_id: i32,
+    child_id: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if object_id == 0 && child_id == 0 && hwnd != 0 {
+        EVENT_HANDLER.with(|h| {
+            let mut slot = h.borrow_mut();
+            if let Some(f) = slot.as_mut() {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(event, hwnd)));
+            }
+        });
+    }
+}
+
+struct MessageThread {
+    quit: mpsc::Sender<()>,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+impl MessageThread {
+    fn spawn<F>(install: F) -> MessageThread
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        let (quit_tx, quit_rx) = mpsc::channel::<()>();
+        let (ready_tx, ready_rx) = mpsc::channel::<u32>();
+        let join = std::thread::spawn(move || {
+            let _ = ready_tx.send(unsafe { GetCurrentThreadId() });
+            install();
+        });
+        let thread_id = ready_rx.recv().unwrap_or(0);
+        // El watchdog posee el receptor: al recibir la señal de Drop
+        // despierta al hilo con WM_QUIT para que GetMessageW retorne.
+        std::thread::spawn(move || {
+            let _ = quit_rx.recv();
+            if thread_id != 0 {
+                unsafe { PostThreadMessageW(thread_id, WM_QUIT, 0, 0) };
+            }
+        });
+        MessageThread {
+            quit: quit_tx,
+            join: Some(join),
+        }
+    }
+}
+
+impl Drop for MessageThread {
+    fn drop(&mut self) {
+        let _ = self.quit.send(());
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+    }
+}
+
+fn pump_until_quit() {
+    let mut msg = Msg::default();
+    loop {
+        let r = unsafe { GetMessageW(&mut msg, 0, 0, 0) };
+        if r <= 0 {
+            break;
+        }
+        unsafe {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        if msg.message == WM_QUIT {
+            break;
+        }
+    }
+}
+
+/// `WH_KEYBOARD_LL` en su propio hilo (Dock instala el suyo con más lógica;
+/// este es el acceso genérico). El handler devuelve true para tragar la tecla.
+pub struct KeyboardHook {
+    _thread: MessageThread,
+}
+
+impl KeyboardHook {
+    pub fn install<F>(handler: F) -> Option<KeyboardHook>
+    where
+        F: FnMut(i32, u32, u32) -> bool + Send + 'static,
+    {
+        let (ready_tx, ready_rx) = mpsc::channel::<bool>();
+        let thread = MessageThread::spawn(move || {
+            KEY_HANDLER.with(|h| *h.borrow_mut() = Some(Box::new(handler)));
+            let module = unsafe { GetModuleHandleW(std::ptr::null()) };
+            let hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, keyboard_hook_proc, module, 0) };
+            let _ = ready_tx.send(hook != 0);
+            if hook != 0 {
+                pump_until_quit();
+                unsafe { UnhookWindowsHookEx(hook) };
+            }
+            KEY_HANDLER.with(|h| *h.borrow_mut() = None);
+        });
+        if ready_rx.recv().unwrap_or(false) {
+            Some(KeyboardHook { _thread: thread })
+        } else {
+            None
+        }
+    }
+}
+
+/// `WinWatch`: un hook de eventos (sistema 0x03-0x17 y objeto 0x8000-0x8003)
+/// en hilo propio; el handler solo recibe eventos con obj/child == 0.
+pub struct WinWatch {
+    _thread: MessageThread,
+}
+
+impl WinWatch {
+    pub fn start<F>(handler: F) -> Option<WinWatch>
+    where
+        F: FnMut(u32, Hwnd) + Send + 'static,
+    {
+        let (ready_tx, ready_rx) = mpsc::channel::<bool>();
+        let thread = MessageThread::spawn(move || {
+            EVENT_HANDLER.with(|h| *h.borrow_mut() = Some(Box::new(handler)));
+            let sys = unsafe {
+                SetWinEventHook(
+                    0x0003,
+                    0x0017,
+                    0,
+                    win_event_proc as *const std::ffi::c_void,
+                    0,
+                    0,
+                    0,
+                )
+            };
+            let obj = unsafe {
+                SetWinEventHook(
+                    0x8000,
+                    0x8003,
+                    0,
+                    win_event_proc as *const std::ffi::c_void,
+                    0,
+                    0,
+                    0,
+                )
+            };
+            let _ = ready_tx.send(sys != 0 || obj != 0);
+            pump_until_quit();
+            if sys != 0 {
+                unsafe { UnhookWinEvent(sys) };
+            }
+            if obj != 0 {
+                unsafe { UnhookWinEvent(obj) };
+            }
+            EVENT_HANDLER.with(|h| *h.borrow_mut() = None);
+        });
+        if ready_rx.recv().unwrap_or(false) {
+            Some(WinWatch { _thread: thread })
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_sizes() {
+        // sizeof(INPUT) en x64 debe ser 40 para SendInput.
+        assert_eq!(std::mem::size_of::<Input>(), 40);
+        assert_eq!(std::mem::size_of::<MemoryStatusEx>(), 64);
+    }
+
+    #[test]
+    fn foreground_query_works() {
+        let _ = foreground_window();
+        let _ = memory_status();
+        let _ = client_area_animation();
+    }
+}

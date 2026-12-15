@@ -1,0 +1,255 @@
+//! Captura GDI: rectángulos de pantalla y ventanas (PrintWindow) a
+//! píxeles ARGB (alfa directo, tal como salen de GetDIBits). Es la base
+//! del banco de paridad visual (comparar contra el original por píxel).
+
+use crate::{Hwnd, Rect};
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct BitmapInfoHeader {
+    bi_size: u32,
+    bi_width: i32,
+    bi_height: i32,
+    bi_planes: u16,
+    bi_bit_count: u16,
+    bi_compression: u32,
+    bi_size_image: u32,
+    bi_x_pels_per_meter: i32,
+    bi_y_pels_per_meter: i32,
+    bi_clr_used: u32,
+    bi_clr_important: u32,
+}
+#[repr(C)]
+struct BitmapInfo {
+    header: BitmapInfoHeader,
+    colors: [u32; 1],
+}
+#[repr(C)]
+struct Bitmap {
+    bm_type: i32,
+    bm_width: i32,
+    bm_height: i32,
+    bm_width_bytes: i32,
+    bm_planes: u16,
+    bm_bits_pixel: u16,
+    bm_bits: *mut u8,
+}
+
+const SRCCOPY: u32 = 0x00CC_0020;
+const PW_RENDERFULLCONTENT: u32 = 2;
+
+extern "system" {
+    fn GetDC(hwnd: Hwnd) -> isize;
+    fn ReleaseDC(hwnd: Hwnd, dc: isize) -> i32;
+    fn CreateCompatibleDC(dc: isize) -> isize;
+    fn CreateCompatibleBitmap(dc: isize, w: i32, h: i32) -> isize;
+    fn SelectObject(dc: isize, obj: isize) -> isize;
+    fn DeleteDC(dc: isize) -> i32;
+    fn DeleteObject(obj: isize) -> i32;
+    fn BitBlt(
+        dst: isize,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        src: isize,
+        sx: i32,
+        sy: i32,
+        rop: u32,
+    ) -> i32;
+    fn PrintWindow(hwnd: Hwnd, dc: isize, flags: u32) -> i32;
+    fn GetDIBits(
+        dc: isize,
+        bitmap: isize,
+        start: u32,
+        lines: u32,
+        bits: *mut u8,
+        info: *mut BitmapInfo,
+        usage: u32,
+    ) -> i32;
+    fn GetObjectW(obj: isize, size: i32, out: *mut Bitmap) -> i32;
+}
+
+fn header(width: i32, height: i32) -> BitmapInfo {
+    BitmapInfo {
+        header: BitmapInfoHeader {
+            bi_size: 40,
+            bi_width: width,
+            bi_height: -height,
+            bi_planes: 1,
+            bi_bit_count: 32,
+            bi_compression: 0,
+            bi_size_image: 0,
+            bi_x_pels_per_meter: 0,
+            bi_y_pels_per_meter: 0,
+            bi_clr_used: 0,
+            bi_clr_important: 0,
+        },
+        colors: [0],
+    }
+}
+
+/// HBITMAP (p.ej. el de IShellItemImageFactory.GetImage) a ARGB.
+pub fn bitmap_to_argb(hbitmap: isize) -> Option<(i32, i32, Vec<u32>)> {
+    let mut bm = Bitmap {
+        bm_type: 0,
+        bm_width: 0,
+        bm_height: 0,
+        bm_width_bytes: 0,
+        bm_planes: 0,
+        bm_bits_pixel: 0,
+        bm_bits: std::ptr::null_mut(),
+    };
+    let got = unsafe { GetObjectW(hbitmap, std::mem::size_of::<Bitmap>() as i32, &mut bm) };
+    if got == 0 || bm.bm_width <= 0 || bm.bm_height == 0 {
+        return None;
+    }
+    let w = bm.bm_width;
+    let h = bm.bm_height.abs();
+    let mut info = header(w, h);
+    let dc = unsafe { GetDC(0) };
+    if dc == 0 {
+        return None;
+    }
+    let mut pixels = vec![0u32; (w as usize) * (h as usize)];
+    let byte_rows = unsafe {
+        GetDIBits(
+            dc,
+            hbitmap,
+            0,
+            h as u32,
+            pixels.as_mut_ptr() as *mut u8,
+            &mut info,
+            0,
+        )
+    };
+    unsafe { ReleaseDC(0, dc) };
+    if byte_rows == 0 {
+        return None;
+    }
+    // Los bytes de GetDIBits 32bpp son B,G,R,A por píxel.
+    for px in pixels.iter_mut() {
+        let bgr = *px;
+        let b = bgr & 0xFF;
+        let g = (bgr >> 8) & 0xFF;
+        let r = (bgr >> 16) & 0xFF;
+        let a = (bgr >> 24) & 0xFF;
+        *px = (a << 24) | (r << 16) | (g << 8) | b;
+    }
+    Some((w, h, pixels))
+}
+
+fn capture_with_dc<F: FnOnce(isize, isize) -> bool>(
+    width: i32,
+    height: i32,
+    draw: F,
+) -> Option<(i32, i32, Vec<u32>)> {
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    unsafe {
+        let screen = GetDC(0);
+        if screen == 0 {
+            return None;
+        }
+        let mem = CreateCompatibleDC(screen);
+        if mem == 0 {
+            ReleaseDC(0, screen);
+            return None;
+        }
+        let bitmap = CreateCompatibleBitmap(screen, width, height);
+        if bitmap == 0 {
+            DeleteDC(mem);
+            ReleaseDC(0, screen);
+            return None;
+        }
+        let old = SelectObject(mem, bitmap);
+        let drawn = draw(mem, screen);
+        let result = if drawn { bitmap_to_argb(bitmap) } else { None };
+        if old != 0 && old != -1 {
+            SelectObject(mem, old);
+        }
+        DeleteObject(bitmap);
+        DeleteDC(mem);
+        ReleaseDC(0, screen);
+        result
+    }
+}
+
+/// Rectángulo de la pantalla (coordenadas virtuales) a ARGB.
+pub fn capture_rect(rect: Rect) -> Option<(i32, i32, Vec<u32>)> {
+    capture_with_dc(
+        rect.right - rect.left,
+        rect.bottom - rect.top,
+        |mem, screen| unsafe {
+            BitBlt(
+                mem,
+                0,
+                0,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                screen,
+                rect.left,
+                rect.top,
+                SRCCOPY,
+            ) != 0
+        },
+    )
+}
+
+/// Ventana con PrintWindow (PW_RENDERFULLCONTENT, como el banco visual).
+pub fn capture_window(hwnd: Hwnd) -> Option<(i32, i32, Vec<u32>)> {
+    let rect = crate::win32::get_window_rect(hwnd)?;
+    let w = rect.right - rect.left;
+    let h = rect.bottom - rect.top;
+    capture_with_dc(w, h, |mem, _screen| unsafe {
+        PrintWindow(hwnd, mem, PW_RENDERFULLCONTENT) != 0
+    })
+}
+
+/// Codifica ARGB (alfa directo) como BMP 32bpp top-down (para volcados).
+pub fn encode_bmp_argb(width: i32, height: i32, pixels: &[u32]) -> Vec<u8> {
+    let row_bytes = (width.max(0) as usize) * 4;
+    let img_size = row_bytes * (height.max(0) as usize);
+    let mut out = Vec::with_capacity(54 + img_size);
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&((54 + img_size) as u32).to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&54u32.to_le_bytes());
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&width.to_le_bytes());
+    out.extend_from_slice(&(-height).to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&32u16.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&(img_size as u32).to_le_bytes());
+    out.extend_from_slice(&0i32.to_le_bytes());
+    out.extend_from_slice(&0i32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    for &px in pixels {
+        // ARGB -> B,G,R,A
+        out.push((px & 0xFF) as u8);
+        out.push(((px >> 8) & 0xFF) as u8);
+        out.push(((px >> 16) & 0xFF) as u8);
+        out.push((px >> 24) as u8);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bmp_header_and_bytes() {
+        let bmp = encode_bmp_argb(2, 1, &[0xFF112233, 0x80445566]);
+        assert_eq!(&bmp[..2], b"BM");
+        assert_eq!(
+            u32::from_le_bytes(bmp[2..6].try_into().unwrap()),
+            bmp.len() as u32
+        );
+        assert_eq!(&bmp[54..58], &[0x33, 0x22, 0x11, 0xFF]);
+        assert_eq!(&bmp[58..62], &[0x66, 0x55, 0x44, 0x80]);
+    }
+}

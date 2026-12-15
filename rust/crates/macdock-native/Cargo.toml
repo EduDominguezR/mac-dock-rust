@@ -6,3 +6,18 @@ license.workspace = true
 description.workspace = true
 
 [dependencies]
+# COM/Shell/DWM/Consola vía el crate oficial (features mínimas, ver
+# docs/RUST-DECISIONES.md). El resto de familias usa bindings propios.
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Variant",
+    "Win32_System_Com_StructuredStorage",
+] }

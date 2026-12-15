@@ -1,0 +1,239 @@
+//! COM de Shell vía el crate `windows` (feature `Win32_UI_Shell`):
+//! iconos (`IShellItemImageFactory`), accesos directos (`IShellLinkW` +
+//! `IPersistFile`) y AUMID (`IPropertyStore`), equivalentes a la clase
+//! `Shell` y a `N.WindowAumid/PathAumid` de `Native.cs`.
+
+use crate::capture::bitmap_to_argb;
+use crate::Hwnd;
+use std::path::Path;
+use windows::core::{Interface, HSTRING, PCWSTR};
+use windows::Win32::Foundation::{HWND, PROPERTYKEY};
+use windows::Win32::System::Com::IPersistFile;
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, IBindCtx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+    STGM_READ,
+};
+use windows::Win32::System::Variant::VT_LPWSTR;
+use windows::Win32::UI::Shell::PropertiesSystem::{
+    IPropertyStore, SHGetPropertyStoreForWindow, SHGetPropertyStoreFromParsingName, GPS_DEFAULT,
+};
+use windows::Win32::UI::Shell::{
+    IShellItemImageFactory, IShellLinkW, SHCreateItemFromParsingName, ShellLink, SIIGBF,
+};
+
+/// PKEY_AppUserModel_ID (9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3, pid 5),
+/// el mismo GUID que lee/storea `Native.StoreAumid` en el original.
+fn pkey_appusermodel_id() -> PROPERTYKEY {
+    PROPERTYKEY {
+        fmtid: windows::core::GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3),
+        pid: 5,
+    }
+}
+
+extern "system" {
+    fn PropVariantClear(pvar: *mut std::ffi::c_void) -> i32;
+}
+
+fn to_hwnd(v: Hwnd) -> HWND {
+    HWND(v as *mut std::ffi::c_void)
+}
+
+/// Inicializa COM STA en este hilo si hace falta (idempotente a efectos
+/// prácticos: RPC_E_CHANGED_MODE se ignora como haría el original con su
+/// hilo STA). Devuelve true si COM quedó disponible.
+pub fn ensure_com() -> bool {
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok() }
+}
+
+/// Expansión de `%VAR%` equivalente a `ExpandEnvironmentVariables`.
+pub fn expand_env(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let Some(start) = rest.find('%') else {
+            out.push_str(rest);
+            break;
+        };
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('%') else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..start]);
+        let name = &after[..end];
+        match std::env::var_os(name) {
+            Some(value) => out.push_str(&value.to_string_lossy()),
+            None => {
+                out.push('%');
+                out.push_str(name);
+                out.push('%');
+            }
+        }
+        rest = &after[end + 1..];
+    }
+    out
+}
+
+/// `Shell.GetIcon`: píxeles ARGB del icono del elemento (32bpp).
+pub fn shell_icon(path: &str, px: i32, flags: u32) -> Option<(i32, i32, Vec<u32>)> {
+    if !ensure_com() {
+        return None;
+    }
+    unsafe {
+        let path_w: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        let factory: IShellItemImageFactory = SHCreateItemFromParsingName::<
+            PCWSTR,
+            Option<&IBindCtx>,
+            IShellItemImageFactory,
+        >(PCWSTR(path_w.as_ptr()), None)
+        .ok()?;
+        let size = windows::Win32::Foundation::SIZE { cx: px, cy: px };
+        let hbitmap = factory.GetImage(size, SIIGBF(flags as i32)).ok()?;
+        let result = bitmap_to_argb(hbitmap.0 as isize);
+        let _ = crate::delete_object(hbitmap.0 as isize);
+        result
+    }
+}
+
+/// `Shell.TryReadLnk`: (destino, argumentos, directorio de trabajo).
+pub fn read_lnk(lnk: &Path) -> Option<(String, String, String)> {
+    if !ensure_com() {
+        return None;
+    }
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance::<Option<&windows::core::IUnknown>, IShellLinkW>(
+            &ShellLink,
+            None,
+            CLSCTX_INPROC_SERVER,
+        )
+        .ok()?;
+        let persist: IPersistFile = link.cast().ok()?;
+        let path_w: Vec<u16> = lnk
+            .to_string_lossy()
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        persist.Load(PCWSTR(path_w.as_ptr()), STGM_READ).ok()?;
+        let mut target_buf = vec![0u16; 1024];
+        link.GetPath(&mut target_buf, std::ptr::null_mut(), 0)
+            .ok()?;
+        let target_text = String::from_utf16_lossy(&target_buf)
+            .trim_end_matches('\0')
+            .to_string();
+        let target = expand_env(&target_text);
+        let mut args_buf = vec![0u16; 1024];
+        link.GetArguments(&mut args_buf).ok()?;
+        let args = String::from_utf16_lossy(&args_buf)
+            .trim_end_matches('\0')
+            .to_string();
+        let mut work_buf = vec![0u16; 1024];
+        link.GetWorkingDirectory(&mut work_buf).ok()?;
+        let work_text = String::from_utf16_lossy(&work_buf)
+            .trim_end_matches('\0')
+            .to_string();
+        let working = expand_env(&work_text);
+        Some((target, args, working))
+    }
+}
+
+/// `Shell.CreateLnk` / `CreateLnkArgs`.
+pub fn create_lnk(lnk: &Path, target: &Path, args: Option<&str>) -> bool {
+    if !ensure_com() {
+        return false;
+    }
+    unsafe {
+        let Ok(link) = CoCreateInstance::<Option<&windows::core::IUnknown>, IShellLinkW>(
+            &ShellLink,
+            None,
+            CLSCTX_INPROC_SERVER,
+        ) else {
+            return false;
+        };
+        let target_s = target.to_string_lossy();
+        if link
+            .SetPath(PCWSTR(
+                windows::core::HSTRING::from(target_s.as_ref()).as_ptr(),
+            ))
+            .is_err()
+        {
+            return false;
+        }
+        if let Some(args) = args {
+            let _ = link.SetArguments(PCWSTR(HSTRING::from(args).as_ptr()));
+            let _ = link.SetIconLocation(PCWSTR(HSTRING::from(target_s.as_ref()).as_ptr()), 0);
+        }
+        if let Some(dir) = target.parent() {
+            let _ = link.SetWorkingDirectory(PCWSTR(
+                HSTRING::from(dir.to_string_lossy().as_ref()).as_ptr(),
+            ));
+        }
+        let Ok(persist) = link.cast::<IPersistFile>() else {
+            return false;
+        };
+        let path_h = HSTRING::from(lnk.to_string_lossy().as_ref());
+        persist.Save(PCWSTR(path_h.as_ptr()), true).is_ok()
+    }
+}
+
+fn store_aumid(store: &IPropertyStore) -> Option<String> {
+    unsafe {
+        let mut value = store.GetValue(&pkey_appusermodel_id()).ok()?;
+        let ptr = &mut value as *mut _ as *mut std::ffi::c_void;
+        if value.Anonymous.Anonymous.vt != VT_LPWSTR {
+            let _ = PropVariantClear(ptr);
+            return None;
+        }
+        let pwsz = value.Anonymous.Anonymous.Anonymous.pwszVal;
+        let text = if pwsz.0.is_null() {
+            None
+        } else {
+            pwsz.to_string().ok().filter(|s| !s.is_empty())
+        };
+        let _ = PropVariantClear(ptr);
+        text
+    }
+}
+
+/// `N.WindowAumid`.
+pub fn window_aumid(hwnd: Hwnd) -> Option<String> {
+    if hwnd == 0 || !ensure_com() {
+        return None;
+    }
+    unsafe {
+        let store: IPropertyStore = SHGetPropertyStoreForWindow(to_hwnd(hwnd)).ok()?;
+        store_aumid(&store)
+    }
+}
+
+/// `N.PathAumid`.
+pub fn path_aumid(path: &Path) -> Option<String> {
+    if !path.exists() || !ensure_com() {
+        return None;
+    }
+    unsafe {
+        let path_h = HSTRING::from(path.to_string_lossy().as_ref());
+        let store: IPropertyStore = SHGetPropertyStoreFromParsingName::<
+            PCWSTR,
+            Option<&IBindCtx>,
+            IPropertyStore,
+        >(PCWSTR(path_h.as_ptr()), None, GPS_DEFAULT)
+        .ok()?;
+        store_aumid(&store)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expand_env_rules() {
+        std::env::set_var("MACDOCK_TEST_VAR_X", "valor");
+        assert_eq!(expand_env(r"%MACDOCK_TEST_VAR_X%\fin"), r"valor\fin");
+        assert_eq!(
+            expand_env(r"%NO_EXISTE_MACDOCK%\fin"),
+            r"%NO_EXISTE_MACDOCK%\fin"
+        );
+        assert_eq!(expand_env("sin variables"), "sin variables");
+    }
+}
