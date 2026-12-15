@@ -57,6 +57,21 @@ extern "system" {
         sy: i32,
         rop: u32,
     ) -> i32;
+    fn StretchBlt(
+        dst: isize,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        src: isize,
+        sx: i32,
+        sy: i32,
+        sw: i32,
+        sh: i32,
+        rop: u32,
+    ) -> i32;
+    fn SetStretchBltMode(dc: isize, mode: i32) -> i32;
+    fn GdiFlush() -> i32;
     fn PrintWindow(hwnd: Hwnd, dc: isize, flags: u32) -> i32;
     fn GetDIBits(
         dc: isize,
@@ -205,6 +220,57 @@ pub fn capture_window(hwnd: Hwnd) -> Option<(i32, i32, Vec<u32>)> {
     capture_with_dc(w, h, |mem, _screen| unsafe {
         PrintWindow(hwnd, mem, PW_RENDERFULLCONTENT) != 0
     })
+}
+
+/// `CaptureScreen` del original: BitBlt 1:1 o StretchBlt HALFTONE si se escala.
+pub fn capture_rect_scaled(rect: Rect, width: i32, height: i32) -> Option<(i32, i32, Vec<u32>)> {
+    let src_w = rect.right - rect.left;
+    let src_h = rect.bottom - rect.top;
+    capture_with_dc(width, height, |mem, screen| unsafe {
+        if width == src_w && height == src_h {
+            BitBlt(
+                mem, 0, 0, width, height, screen, rect.left, rect.top, SRCCOPY,
+            ) != 0
+                && GdiFlush() != 0
+        } else {
+            SetStretchBltMode(mem, 4); // HALFTONE
+            StretchBlt(
+                mem, 0, 0, width, height, screen, rect.left, rect.top, src_w, src_h, SRCCOPY,
+            ) != 0
+                && GdiFlush() != 0
+        }
+    })
+}
+
+/// StretchBlt HALFTONE entre DCs (segmentos Genie del motor de animación).
+pub fn stretch_blt(
+    dst_dc: isize,
+    dst: (i32, i32, i32, i32),
+    src_dc: isize,
+    src: (i32, i32, i32, i32),
+) -> bool {
+    if dst.2 <= 0 || dst.3 <= 0 || src.2 <= 0 || src.3 <= 0 {
+        return false;
+    }
+    unsafe {
+        SetStretchBltMode(dst_dc, 4); // HALFTONE
+        StretchBlt(
+            dst_dc, dst.0, dst.1, dst.2, dst.3, src_dc, src.0, src.1, src.2, src.3, SRCCOPY,
+        ) != 0
+            && GdiFlush() != 0
+    }
+}
+
+/// Superficie DIB con píxeles ya copiados (fuente para StretchBlt);
+/// el hwnd nulo hace que la presentación falle sin efecto: solo importan los bits.
+pub fn surface_from_argb(
+    width: i32,
+    height: i32,
+    pixels_argb: &[u32],
+) -> Option<crate::LayeredSurface> {
+    let surface = crate::LayeredSurface::create(0, width, height)?;
+    let _ = surface.present_argb(pixels_argb, 0, 0, 255);
+    Some(surface)
 }
 
 /// Codifica ARGB (alfa directo) como BMP 32bpp top-down (para volcados).

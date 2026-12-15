@@ -304,6 +304,20 @@ pub fn window_process_id(hwnd: Hwnd) -> u32 {
     unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
     pid
 }
+extern "system" {
+    fn GetWindow(hwnd: Hwnd, cmd: u32) -> Hwnd;
+}
+
+/// `GetWindow(hwnd, GW_OWNER=4)` para la elegibilidad de animación.
+pub fn window_owner(hwnd: Hwnd) -> Option<Hwnd> {
+    let owner = unsafe { GetWindow(hwnd, 4) };
+    if owner == 0 {
+        None
+    } else {
+        Some(owner)
+    }
+}
+
 pub fn foreground_window() -> Hwnd {
     unsafe { GetForegroundWindow() }
 }

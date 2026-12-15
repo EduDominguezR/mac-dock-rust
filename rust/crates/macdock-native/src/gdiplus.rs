@@ -1,8 +1,8 @@
 //! GDI+ API plana (`gdiplus.dll`): subconjunto usado por el pintado del
-//! original (brochas, plumas, rutas, degradados, fuentes con colección
-//! privada y texto). Handles opacos con `Drop`; todo el `unsafe` aquí.
+//! original (brochas, plumas, rutas, degradados, fuentes con colecciÃƒÂ³n
+//! privada y texto). Handles opacos con `Drop`; todo el `unsafe` aquÃƒÂ­.
 //! Igualar `System.Drawing` exige los mismos valores por defecto:
-//! smoothing/interpolación se fijan explícitos donde el original los fija.
+//! smoothing/interpolaciÃƒÂ³n se fijan explÃƒÂ­citos donde el original los fija.
 
 #[repr(C)]
 struct StartupInput {
@@ -34,6 +34,24 @@ extern "system" {
     ) -> i32;
     fn GdiplusShutdown(token: usize);
     fn GdipCreateFromHDC(hdc: isize, graphics: *mut usize) -> i32;
+    fn GdipCreateBitmapFromScan0(
+        width: i32,
+        height: i32,
+        stride: i32,
+        format: i32,
+        scan0: *const u8,
+        bitmap: *mut usize,
+    ) -> i32;
+    fn GdipDisposeImage(image: usize) -> i32;
+    fn GdipDrawImageRectI(
+        graphics: usize,
+        image: usize,
+        dx: i32,
+        dy: i32,
+        dw: i32,
+        dh: i32,
+        unit: i32,
+    ) -> i32;
     fn GdipDeleteGraphics(graphics: usize) -> i32;
     fn GdipSetSmoothingMode(graphics: usize, mode: i32) -> i32;
     fn GdipSetInterpolationMode(graphics: usize, mode: i32) -> i32;
@@ -103,7 +121,7 @@ fn ok(status: i32) -> bool {
 }
 
 /// Token de arranque de GDI+ (GdiplusStartup). Debe vivir mientras se
-/// usen objetos creados con él.
+/// usen objetos creados con ÃƒÂ©l.
 pub struct Token {
     value: usize,
 }
@@ -180,6 +198,21 @@ impl Graphics {
     pub fn draw_path(&self, pen: &Pen, path: &Path) {
         unsafe { GdipDrawPath(self.handle, pen.handle, path.handle) };
     }
+    /// `DrawImage` escalando la imagen completa al destino.
+    pub fn draw_image_full(&self, image: &BitmapImage, dst: (i32, i32, i32, i32)) {
+        unsafe {
+            GdipDrawImageRectI(
+                self.handle,
+                image.handle,
+                dst.0,
+                dst.1,
+                dst.2.max(1),
+                dst.3.max(1),
+                2,
+            );
+        }
+    }
+
     pub fn draw_string(
         &self,
         text: &str,
@@ -252,6 +285,52 @@ macro_rules! owned_handle {
             }
         }
     };
+}
+
+/// PixelFormat32bppARGB (0x26200A): bytes B,G,R,A en memoria; un
+/// `u32` 0xAARRGGBB en little-endian ya estÃƒÂ¡ en ese orden.
+pub const FORMAT_32BPP_ARGB: i32 = 0x26200A;
+
+pub struct BitmapImage {
+    handle: usize,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl BitmapImage {
+    pub fn from_argb_pixels(width: i32, height: i32, pixels_argb: &[u32]) -> Option<BitmapImage> {
+        if width <= 0 || height <= 0 || pixels_argb.len() < (width as usize) * (height as usize) {
+            return None;
+        }
+        unsafe {
+            let mut bmp: usize = 0;
+            let rc = GdipCreateBitmapFromScan0(
+                width,
+                height,
+                width * 4,
+                FORMAT_32BPP_ARGB,
+                pixels_argb.as_ptr() as *const u8,
+                &mut bmp,
+            );
+            if !ok(rc) {
+                return None;
+            }
+            Some(BitmapImage {
+                handle: bmp,
+                width,
+                height,
+            })
+        }
+    }
+    pub fn handle(&self) -> usize {
+        self.handle
+    }
+}
+
+impl Drop for BitmapImage {
+    fn drop(&mut self) {
+        unsafe { GdipDisposeImage(self.handle) };
+    }
 }
 
 owned_handle!(Brush, handle, GdipDeleteBrush);
@@ -365,7 +444,7 @@ impl PrivateFontCollection {
 }
 
 impl FontFamily {
-    /// Familia instalada por nombre (sin colección): GdipCreateFontFamilyFromName con NULL.
+    /// Familia instalada por nombre (sin colecciÃƒÂ³n): GdipCreateFontFamilyFromName con NULL.
     pub fn from_name(name: &str) -> Option<FontFamily> {
         let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
         unsafe {
@@ -413,12 +492,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bitmap_from_scan0_roundtrip() {
+        let Some(_token) = Token::start() else { return };
+        let surface = crate::LayeredSurface::create(0, 4, 4).expect("DIBSection");
+        let pixels = vec![0xFF112233u32; 16];
+        let image = BitmapImage::from_argb_pixels(4, 4, &pixels).expect("bitmap scan0");
+        let graphics = Graphics::from_hdc(surface.dc()).expect("Graphics");
+        graphics.draw_image_full(&image, (0, 0, 4, 4));
+        let (_, _, read) = crate::capture::bitmap_to_argb(surface.dib_handle()).unwrap();
+        assert_eq!(
+            read[5], 0xFF112233,
+            "color 0x112233 ida y vuelta: {:08X}",
+            read[5]
+        );
+    }
+
+    #[test]
     fn gdiplus_roundtrip_pixels() {
         let Some(_token) = Token::start() else {
-            // Sin GDI+ disponible el módulo no es usable; se registra y pasa.
+            // Sin GDI+ disponible el mÃƒÂ³dulo no es usable; se registra y pasa.
             return;
         };
-        // DIBSection propio vía LayeredSurface con hwnd nulo (solo DC).
+        // DIBSection propio vÃƒÂ­a LayeredSurface con hwnd nulo (solo DC).
         let surface = crate::LayeredSurface::create(0, 8, 8).expect("DIBSection");
         let dc = surface.dc();
         let graphics = Graphics::from_hdc(dc).expect("Graphics");
@@ -428,7 +523,10 @@ mod tests {
         let (w, h, pixels) = crate::capture::bitmap_to_argb(surface.dib_handle()).expect("lectura");
         assert_eq!((w, h), (8, 8));
         let center = pixels[3 * 8 + 3];
-        assert_eq!(center, 0xFFFF0000, "píxel central rojo opaco: {center:08X}");
+        assert_eq!(
+            center, 0xFFFF0000,
+            "pÃƒÂ­xel central rojo opaco: {center:08X}"
+        );
         let corner = pixels[0];
         assert_eq!(corner, 0, "esquina transparente: {corner:08X}");
     }

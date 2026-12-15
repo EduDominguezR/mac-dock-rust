@@ -148,6 +148,22 @@ impl LayeredWindow {
         height: i32,
         handler: WindowHandler,
     ) -> Option<LayeredWindow> {
+        Self::create_with_ex(base_class, title, x, y, width, height, 0, handler)
+    }
+
+    /// Como `create` con estilos extendidos extra (p. ej. WS_EX_TRANSPARENT
+    /// 0x20 para overlays click-through de animaciones).
+    #[allow(clippy::too_many_arguments)] // espejo de CreateWindowExW
+    pub fn create_with_ex(
+        base_class: &str,
+        title: &str,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        ex_extra: u32,
+        handler: WindowHandler,
+    ) -> Option<LayeredWindow> {
         unsafe {
             let instance = GetModuleHandleW(std::ptr::null());
             let class_name = wide(&format!(
@@ -171,7 +187,7 @@ impl LayeredWindow {
             }
             let title_w = wide(title);
             let hwnd = CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | ex_extra,
                 class_name.as_ptr(),
                 title_w.as_ptr(),
                 WS_POPUP,
