@@ -4,6 +4,8 @@
 //! de `TileColumn` y el anillo de estadísticas de fotogramas de
 //! `Diagnostico=1` (512 muestras, p50/p95/max).
 
+pub mod canvas;
+
 /// Premultiplica un canal: `round(c*a/255)` como GDI+ al pasar a PArgb.
 pub fn premultiply_channel(c: u8, a: u8) -> u8 {
     ((c as u32 * a as u32 + 127) / 255) as u8
