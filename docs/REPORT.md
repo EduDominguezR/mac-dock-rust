@@ -5,7 +5,7 @@ Método: tests Rust que codifican valores leídos de `src/*.cs` y casos de
 prueba aisladas (`--datos` en %TEMP%) con captura BMP. El lane
 `record/diff/gate` de rust-anything sigue **NO VERIFICADO** (`analyze`:
 0 unidades bridgeables; no se compila el original por riesgo Defender).
-Estado tras Ola 1-7: tests **83 en verde** (ver desglose abajo),
+Estado tras Ola 1-7: tests **85 en verde** (ver desglose abajo),
 `clippy -D warnings` limpio, `cargo build --release` OK en GNU
 (MSVC **NO VERIFICADO**: sin `link.exe` aquí). Defender no marcó nada.
 
@@ -55,9 +55,16 @@ Estado tras Ola 1-7: tests **83 en verde** (ver desglose abajo),
 
 ## Números medidos (esta tanda)
 
-- Tests por crate: core 20, battery 12, media 10, native 10, installer 14,
+- Tests por crate: core 20, battery 12, media 10, native 12, installer 14,
   render 4, dock 6, finder 3, launcher 1, island 1, control-center 1,
-  spotlight 1 = **83 en total**.
+  spotlight 1 = **85 en total**.
+- **Auditoría Paso 0 (esta tanda)**: discrepancias encontradas y corregidas:
+  (1) `fileops::struct_sizes` afirmaba 104 para `SHELLEXECUTEINFOW`; el
+  tamaño real x64 es 112 (aserción corregida, struct sin cambios).
+  (2) El desglose anterior sumaba 83 pero `native` ya tenía 12 tests
+  (shell_menu y window): total real 85. Resto verificado: git limpio,
+  39 `.cs` idénticos al original por SHA-256, hashes de dist/Releases
+  coincidentes con lo registrado, clippy limpio, release OK.
 - Red real: `--weather-probe Madrid` → 0° código 45 (escribió
   `clima.txt`); `--lyrics-probe "Bohemian Rhapsody|Queen"` → exit 0 y
   fichero `.lrc` de 2605 B en la caché aislada.

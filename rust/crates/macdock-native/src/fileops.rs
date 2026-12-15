@@ -170,7 +170,7 @@ mod tests {
     #[test]
     fn struct_sizes() {
         assert_eq!(std::mem::size_of::<ShFileOpStruct>(), 56);
-        assert_eq!(std::mem::size_of::<ShellExecuteInfo>(), 104);
+        assert_eq!(std::mem::size_of::<ShellExecuteInfo>(), 112);
         assert_eq!(std::mem::size_of::<OpenAsInfo>(), 24);
     }
 }
