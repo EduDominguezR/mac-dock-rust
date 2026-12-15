@@ -306,6 +306,13 @@ fn save_capture(hwnd: macdock_native::Hwnd, path: &std::path::Path) -> bool {
 fn test_spotlight_window(data_dir: &str) -> i32 {
     use macdock_native::gdiplus::RectF;
     use macdock_native::window::{pump_for, LayeredWindow};
+    if let Ok(n) = std::env::var("MACDOCK_TEST_SPOTLIGHT_CYCLES") {
+        if let Ok(cycles) = n.parse::<usize>() {
+            if cycles > 1 {
+                return test_window_cycles(cycles, data_dir);
+            }
+        }
+    }
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let (wl, wt, ww, wh, scale) = primary_work();
     let width = (640.0 * scale) as i32;
@@ -527,10 +534,97 @@ fn test_quicklook_window(data_dir: &str) -> i32 {
     }
 }
 
+/// 60 ciclos crear/dibujar/destruir (fugas: handles y Private planos).
+fn test_window_cycles(cycles: usize, data_dir: &str) -> i32 {
+    let log_path = std::path::Path::new(data_dir).join("cycles.log");
+    let _ = std::fs::create_dir_all(data_dir);
+    let log = |line: &str| {
+        out(line);
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+        {
+            let _ = writeln!(f, "{line}");
+        }
+    };
+    use macdock_native::gdiplus::RectF;
+    use macdock_native::window::{pump_for, LayeredWindow};
+    macdock_native::set_process_dpi_awareness_per_monitor_v2();
+    let (wl, wt, _, _, scale) = primary_work();
+    let width = (320.0 * scale) as i32;
+    let height = (80.0 * scale) as i32;
+    let h0 = macdock_native::win32::process_handle_count();
+    let p0 = macdock_native::win32::process_private_bytes();
+    log(&format!(
+        "CICLOS inicio handles={h0} private={}",
+        p0 as f64 / 1048576.0
+    ));
+    for i in 0..cycles {
+        let Some(mut window) = LayeredWindow::create(
+            "MacDockCycleTest",
+            "Ciclo",
+            wl + 10,
+            wt + 10,
+            width,
+            height,
+            Box::new(|_, _, _, _| None),
+        ) else {
+            log("CICLOS_FAIL crear ventana");
+            return 1;
+        };
+        if let Some(dc) = window.dc() {
+            if let Some(canvas) = macdock_render::canvas::Canvas::from_hdc(dc) {
+                canvas.fill_rounded_rect(
+                    0xFF28282C,
+                    RectF {
+                        x: 0.0,
+                        y: 0.0,
+                        width: width as f32,
+                        height: height as f32,
+                    },
+                    12.0 * scale,
+                );
+                canvas.draw_text(
+                    "ciclo",
+                    macdock_render::canvas::FontKind::Regular,
+                    16.0 * scale,
+                    RectF {
+                        x: 16.0 * scale,
+                        y: 16.0 * scale,
+                        width: 200.0 * scale,
+                        height: 24.0 * scale,
+                    },
+                    0xFFECECF0,
+                    false,
+                );
+            }
+        }
+        window.show_no_activate();
+        window.present(wl + 10, wt + 10, 255);
+        pump_for(2, &mut || {});
+        window.destroy();
+        drop(window);
+        if (i + 1) % 10 == 0 || i + 1 == cycles {
+            let h = macdock_native::win32::process_handle_count();
+            let p = macdock_native::win32::process_private_bytes();
+            log(&format!(
+                "CICLOS {} handles={} private={:.2}",
+                i + 1,
+                h,
+                p as f64 / 1048576.0
+            ));
+        }
+    }
+    let _ = p0;
+    0
+}
+
 /// Proceso inactivo con ventana oculta para medir el coste base con
 /// tools/medir.ps1 (no es el reposo del Dock: NO VERIFICADO como tal).
 fn test_idle_window() -> i32 {
-    use macdock_native::window::{pump_for, LayeredWindow};
+    use macdock_native::window::LayeredWindow;
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let ms: u64 = std::env::var("MACDOCK_TEST_IDLE_MS")
         .ok()
@@ -549,7 +643,13 @@ fn test_idle_window() -> i32 {
         return 1;
     };
     out("IDLE_RUNNING");
-    pump_for(ms as u32, &mut || {});
+    // Despierta el bucle bloqueante al cabo de `ms` (como un WM_CLOSE retardado).
+    let tid = macdock_native::window::current_thread_id();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        macdock_native::window::post_quit_to_thread(tid);
+    });
+    macdock_native::window::run_blocking();
     window.destroy();
     out("IDLE_OK");
     0
