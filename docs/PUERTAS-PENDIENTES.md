@@ -18,7 +18,7 @@ powershell -ExecutionPolicy Bypass -File tools\visual-diff.ps1
 
 | Puerta | Comando | Motivo de la última corrida inválida |
 |---|---|---|
-| ~~Dock (reposo/lupa/vista/pila) tras T0~~ | `cargo build` + `toolsisual-diff.ps1` | **Repetida en T11 con el código final: OK** (reposo 0,338 % / lupa 0,886 % / vista 0,529 % / pila 0,850 %). |
+| ~~Dock (reposo/lupa/vista/pila) tras T0~~ | `cargo build` + `toolsisual-diff.ps1` | **OK con el código final** (reposo 0,320 % / lupa 0,868 % / vista 0,448 % / pila 0,838 %). Una corrida intermedia falló por fondo cambiante entre capturas (chat en movimiento) y se repitió quieta. |
 | Isla expandida — panel Hoy | Captura física sobre la Isla expandida contra el portable (`MACDOCK_TEST_CAPTURE_RECT` del binario Rust para ambos lados, clics reales) | Contenido y disposición idénticos; diff numérico (56 % en caja, 37 % sin la banda de la hora) contaminado por segundos, desplazamiento de ~2 px de la caja y fondo traslúcido cambiante. Sin ≤1 % limpio. |
 | Isla expandida — panel Sistema | Igual que Hoy, flecha derecha alcanzada en AMBOS lados con ratón real | Contenido idéntico (CPU/Memoria, formatos «N%»); diff numérico por valores instantáneos (7 % vs 6 %), desplazamiento ~2 px y fondo. Sin ≤1 % limpio. |
 | Isla expandida — panel Dispositivos | Igual que Hoy con ≥1 periférico Bluetooth real | Sin hardware en esta máquina; el arnés con sintéticos sí lo muestra (Isla PARCIAL). |

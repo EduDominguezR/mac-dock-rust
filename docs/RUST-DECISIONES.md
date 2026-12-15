@@ -824,3 +824,23 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    categorías/anclados del Lanzador, AppNap aplicado, ventana
    de Ajustes con buscador y radios, y el trabajo de memoria
    hacia ≤10 MiB. MSVC sigue NO VERIFICADO (GNU).
+
+## Memoria: HeapCompact tras la precarga (objetivo ≤10 MiB alcanzado)
+
+1. **Cambio**: `win32::heap_compact_process()` una sola vez en
+   `run_dock_window`, tras `setup_dock` (precarga de iconos,
+   MenuBar e Isla ya creados) y antes del bucle. Los compact
+   previos de T0 actuaban en la expiración de iconos y al
+   soltar el frame, con la arena ya entrelazada; tras la
+   precarga, el churn de extracción COM queda como bloques
+   libres al final de los segmentos y sí se puede soltar.
+2. **Medido** (mismo protocolo 3×60 s, `tools/medir.ps1`):
+   BASE 12,23 → **9,48 MiB** (corridas 9,90/9,48/9,41;
+   handles ~365 planos, CPU 0 %). Dos arranques sueltos
+   previos: 9,39 y 10,42. El objetivo **≤10 MiB queda
+   alcanzado** y el techo anti-regresión vigente pasa a ser
+   9,58 MiB (9,48 + 0,10) para tareas futuras.
+3. Puerta visual del Dock tras el cambio: OK (reposo 0,320 %,
+   lupa 0,868 %, vista 0,448 %, pila 0,838 %; una primera
+   corrida falló por fondo de escritorio cambiante entre
+   capturas y se repitió quieta, sin tocar tolerancia).

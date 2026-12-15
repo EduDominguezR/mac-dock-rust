@@ -238,6 +238,19 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
 - Tamaño: 1.262.592 B (+18 % frente al C# 1.066.496 B),
   perfil `z` ya activo. MSVC NO VERIFICADO.
 
+## Memoria: HeapCompact tras la precarga — BASE 9,48 MiB (este commit)
+
+- Una llamada a `heap_compact_process()` tras `setup_dock`
+  (precarga de iconos terminada) baja el BASE de 12,23 a
+  **9,48 MiB** (3×60 s: 9,90/9,48/9,41), handles planos,
+  CPU 0 %. **Objetivo ≤10 MiB alcanzado**; nuevo techo
+  anti-regresión: 9,58 MiB.
+- Puerta del Dock tras el cambio: OK (0,320/0,868/0,448/0,838).
+  Una corrida intermedia falló por fondo cambiante entre
+  capturas (33 % en reposo/lupa, vista/pila OK) y se repitió
+  quieta; sin tocar tolerancia.
+- Exe: 1.262.592 B (421C3437…F4E); zip 125DFD00…4C3A.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,
@@ -246,4 +259,5 @@ visores COM, Launcher, Ajustes, instalador en seco). Pendiente
 honesto: puertas numéricas de Centro/Cápsulas/MenuBar/Isla
 expandida, cristal Live del Dock, letras verificadas en vivo,
 menús contextuales del Finder, categorías del Lanzador y el
-trabajo de memoria hacia ≤10 MiB. Siguiente acción: memoria.
+trabajo de memoria cerrado (9,48 MiB ≤10). Siguiente acción:
+cristal Live del Dock y puertas numéricas pendientes.

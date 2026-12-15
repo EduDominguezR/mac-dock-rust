@@ -25,12 +25,12 @@ del turno nocturno: 10.404.405.248 B.
 | T8 = Ola G (Ajustes) | PARCIAL | (este commit) | 13 secciones enlazadas a Config; persistencia medida (Magnification=2.5, ReserveSpace 0→1); energía con confirmación (backend real) | Buscador de ajustes, radios con vista previa, Windows solo lectura, aplicación en caliente completa |
 | T9 = Ola I (instalador seco) | PARCIAL | (este commit) | `--install`/`--uninstall` en seco: guarda con --datos exit 1; planes exit 0 sin crear nada | Ejecutable real nunca en pruebas; AdminRestart sin portar |
 | T10 = Olas K-O (Live/Music/Volumen/Widgets) | PARCIAL | (este commit) | Cristal ligero en el Lanzador; volumen por app verificado (OpenCode 100%, brave 46%); letras en Isla (sin verificar en vivo) | Cristal del Dock/Isla en vivo, GPU; verificar letras con una pista real |
-| T11 = Ola J/P (integración final) | PARCIAL | (este commit docs) | Puerta Dock OK (0,338/0,886/0,529/0,850); 60 ciclos sin fuga; BASE final 12,23 MiB (3×60 s) | Memoria hacia ≤10 MiB; cristal Live del Dock; puertas numéricas pendientes (Centro/Cápsulas/MenuBar/Isla) |
+| T11 = Ola J/P (integración final) | PARCIAL | (este commit docs) | Puerta Dock OK (0,320/0,868/0,448/0,838); 60 ciclos sin fuga; BASE 9,48 MiB tras HeapCompact post-precarga | Cristal Live del Dock; puertas numéricas pendientes (Centro/Cápsulas/MenuBar/Isla); letras en vivo |
 
-Puertas vigentes: Dock reposo 0,338 % / lupa 0,886 % / vista 0,529 % /
-pila 0,850 % (todas OK, tol ±3; corrida T11). Isla compacta 0,0 % en cápsula.
+Puertas vigentes: Dock reposo 0,320 % / lupa 0,868 % / vista 0,448 % /
+pila 0,838 % (todas OK, tol ±3; corrida final). Isla compacta 0,0 % en cápsula.
 MenuBar 2,45 % (residuo AA). Centro clásico 3,082 % / Cápsulas 70,7 % (ver PUERTAS-PENDIENTES.md). Tests: 136. Exe: 1.262.592 B (C# 1.066.496 B).
 
 Memoria BASE (Dock+MenuBar+Isla compacta, 3×60 s): **10,23 MiB** con
 K0 (techo anti-regresión vigente: 11,15 MiB; ver RUST-MEMORIA.md).
-GPU en reposo: 0 (sin dispositivo D3D creado). BASE final (T11, 3×60 s): 12,23 MiB — el objetivo ≤10 MiB sigue incumplido y por encima del techo anti-regresión operativo (11,15 MiB) en esta medición (banda en frío 11,42–12,46 en la sesión).
+GPU en reposo: 0 (sin dispositivo D3D creado). BASE final: **9,48 MiB** (3×60 s, HeapCompact tras la precarga) — objetivo ≤10 MiB alcanzado; techo anti-regresión vigente 9,58 MiB.

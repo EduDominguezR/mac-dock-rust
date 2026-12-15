@@ -5127,6 +5127,9 @@ pub fn run_dock_window(data_dir: &str) -> i32 {
     let mut last_draw = std::time::Instant::now();
     let mut last_mag = -1.0f32;
     let mut last_mx = f32::MAX;
+    // Tras la precarga de iconos (extracción COM con churn): soltar
+    // los bloques libres finales de la arena antes del reposo.
+    win32::heap_compact_process();
     burst_loop(
         &state,
         &canvas,
