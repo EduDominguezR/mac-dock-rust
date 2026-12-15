@@ -85,6 +85,8 @@ struct FinderState {
     pending: Vec<FinderAction>,
     drag_src: Option<(i32, i32)>,
     search_focus: bool,
+    icons_view: bool,
+    pending_ctx: Option<(Option<usize>, i32, i32)>,
     dir_stamp: Option<std::time::SystemTime>,
     query: String,
     search_mode: bool,
@@ -1295,6 +1297,8 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         pending: Vec::new(),
         drag_src: None,
         search_focus: false,
+        icons_view: cfg.finder_default_view == 1,
+        pending_ctx: None,
         dir_stamp: None,
         query: String::new(),
         search_mode: false,
@@ -1454,12 +1458,140 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
 /// Finder persistente del runtime (Ola 0/E): carpeta real del usuario,
 /// bucle hasta WM_CLOSE o Esc sin búsqueda. Se crea al abrir y se destruye
 /// al cerrar (sin recursos retenidos).
+/// Acción elegida en el menú contextual del Finder.
+enum CtxAct {
+    None,
+    Do(FinderAction),
+    OpenWith(String),
+    PropertiesPath(String),
+    ShowInExplorer(String),
+    CopyText(String),
+    CopyFiles(Vec<String>, bool),
+    RenameSel,
+    NewFolder,
+    AddFavorite(String),
+    SortCol(usize, bool),
+    SortDir(bool),
+    ToggleView,
+    Reload,
+    OpenExplorerDir(String),
+    OpenCmd(String),
+}
+
+/// Items del menú contextual (ShowContext del juez: sobre ítem o
+/// sobre el fondo). Sin submenú de etiquetas en esta pasada.
+fn build_ctx_items(
+    st: &FinderState,
+    hit_vi: Option<usize>,
+    has_clip: bool,
+) -> (Vec<crate::context_menu::CtxItem>, Vec<CtxAct>) {
+    use crate::context_menu::CtxItem as CI;
+    let mut items: Vec<CI> = Vec::new();
+    let mut acts: Vec<CtxAct> = Vec::new();
+    macro_rules! push {
+        ($it:expr, $a:expr) => {{
+            items.push($it);
+            acts.push($a);
+        }};
+    }
+    if let Some(vi) = hit_vi {
+        let Some(&ei) = st.visible.get(vi) else {
+            return (items, acts);
+        };
+        let entry = &st.entries[ei];
+        let sel = st.selection_paths();
+        let first = entry.path.clone();
+        push!(
+            CI::new("Abrir"),
+            CtxAct::Do(FinderAction::Open(first.clone()))
+        );
+        if !entry.is_dir {
+            push!(CI::new("Abrir con..."), CtxAct::OpenWith(first.clone()));
+        }
+        push!(
+            CI::new("Vista rápida (Espacio)"),
+            CtxAct::Do(FinderAction::QuickLook(first.clone()))
+        );
+        push!(CI::sep(), CtxAct::None);
+        push!(CI::new("Copiar"), CtxAct::CopyFiles(sel.clone(), false));
+        push!(CI::new("Cortar"), CtxAct::CopyFiles(sel.clone(), true));
+        push!(CI::new("Copiar ruta"), CtxAct::CopyText(sel.join("\r\n")));
+        push!(CI::new("Renombrar"), CtxAct::RenameSel);
+        push!(CI::sep(), CtxAct::None);
+        push!(
+            CI::new("Mover a la papelera"),
+            CtxAct::Do(FinderAction::Recycle(sel.clone()))
+        );
+        push!(CI::sep(), CtxAct::None);
+        push!(
+            CI::new("Mostrar en el Explorador"),
+            CtxAct::ShowInExplorer(first.clone())
+        );
+        push!(CI::new("Propiedades"), CtxAct::PropertiesPath(first));
+    } else {
+        push!(CI::new("Nueva carpeta"), CtxAct::NewFolder);
+        let b = st.current.as_bytes();
+        let local = b.len() >= 3 && b[1] == b':' && b[2] == b'\\';
+        let already = st
+            .sidebar
+            .iter()
+            .any(|i| i.favorite && i.path.eq_ignore_ascii_case(&st.current));
+        if local && !already {
+            push!(
+                CI::new("Añadir esta carpeta a Favoritos"),
+                CtxAct::AddFavorite(st.current.clone())
+            );
+        }
+        push!(CI::sep(), CtxAct::None);
+        for (col, name) in SORT_NAMES.iter().enumerate() {
+            push!(
+                CI::check(name, st.sort.col == col),
+                CtxAct::SortCol(col, col == 1 || col == 3)
+            );
+        }
+        push!(
+            CI::check("Ascendente", !st.sort.desc),
+            CtxAct::SortDir(false)
+        );
+        push!(
+            CI::check("Descendente", st.sort.desc),
+            CtxAct::SortDir(true)
+        );
+        push!(CI::sep(), CtxAct::None);
+        if has_clip {
+            push!(CI::new("Pegar"), CtxAct::Do(FinderAction::Paste));
+        }
+        push!(CI::sep(), CtxAct::None);
+        push!(
+            CI::new(if st.icons_view {
+                "Ver como lista"
+            } else {
+                "Ver como iconos"
+            }),
+            CtxAct::ToggleView
+        );
+        push!(CI::new("Actualizar"), CtxAct::Reload);
+        push!(
+            CI::new("Abrir esta carpeta en el Explorador"),
+            CtxAct::OpenExplorerDir(st.current.clone())
+        );
+        push!(
+            CI::new("Abrir símbolo del sistema aquí"),
+            CtxAct::OpenCmd(st.current.clone())
+        );
+        push!(
+            CI::new("Propiedades de la carpeta"),
+            CtxAct::PropertiesPath(st.current.clone())
+        );
+    }
+    (items, acts)
+}
+
 pub fn run_finder_window(data_dir: &str) -> i32 {
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let dir = Path::new(data_dir);
     let _ = std::fs::create_dir_all(dir);
     let cfg = crate::load_or_create_config(data_dir);
-    let icons_view = cfg.finder_default_view == 1;
     let (wl, wt, ww, wh, scale) = crate::primary_work();
     let width = (880.0 * scale) as i32;
     let height = (560.0 * scale) as i32;
@@ -1482,6 +1614,8 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
         pending: Vec::new(),
         drag_src: None,
         search_focus: false,
+        icons_view: cfg.finder_default_view == 1,
+        pending_ctx: None,
         dir_stamp: None,
         query: String::new(),
         search_mode: false,
@@ -1520,7 +1654,7 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                     py,
                     width,
                     scale,
-                    icons_view,
+                    st.icons_view,
                     st.side_width,
                     st.sidebar.len(),
                     st.visible.len(),
@@ -1529,6 +1663,17 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
             match msg {
                 WM_CLOSE => {
                     st.closed = true;
+                    Some(0)
+                }
+                0x0205 => {
+                    // WM_RBUTTONUP: menú contextual (ShowContext).
+                    st.dirty = true;
+                    activate_window(hwnd);
+                    let hit_idx = match hit(&st) {
+                        Hit::Item(vi) => Some(vi),
+                        _ => None,
+                    };
+                    st.pending_ctx = Some((hit_idx, x + px as i32, y + py as i32));
                     Some(0)
                 }
                 WM_LBUTTONDOWN => {
@@ -1648,7 +1793,7 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                             / (92.0 * scale))
                             .floor()
                             .max(1.0)) as usize;
-                        let page_step = if icons_view { cols * 2 } else { 10 };
+                        let page_step = if st.icons_view { cols * 2 } else { 10 };
                         match w {
                             VK_ESCAPE => {
                                 if st.search_mode || !st.query.is_empty() {
@@ -1735,14 +1880,14 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                                 }
                             }
                             VK_DOWN => {
-                                let step = if icons_view { cols } else { 1 };
+                                let step = if st.icons_view { cols } else { 1 };
                                 if !st.visible.is_empty() {
                                     st.selected = (st.selected + step).min(st.visible.len() - 1);
                                 }
                                 st.search_focus = false;
                             }
                             VK_UP => {
-                                let step = if icons_view { cols } else { 1 };
+                                let step = if st.icons_view { cols } else { 1 };
                                 st.selected = st.selected.saturating_sub(step);
                                 st.search_focus = false;
                             }
@@ -1822,12 +1967,125 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
         width,
         height,
         scale,
-        icons_view,
+        state.borrow().icons_view,
         &mut bitmaps,
     );
     state.borrow_mut().dirty = false;
     window.present(x, y, 255);
     loop {
+        // Menú contextual (ShowContext): se construye y ejecuta
+        // aquí, con la guarda suelta.
+        let pending_ctx = state.borrow_mut().pending_ctx.take();
+        if let Some((hit_vi, sx, sy)) = pending_ctx {
+            if let Some(vi) = hit_vi {
+                let mut st = state.borrow_mut();
+                if let Some(&ei) = st.visible.get(vi) {
+                    let in_sel = st.selected == vi || st.multi.get(ei).copied().unwrap_or(false);
+                    if !in_sel {
+                        st.multi.iter_mut().for_each(|m| *m = false);
+                        if ei < st.multi.len() {
+                            st.multi[ei] = true;
+                        }
+                        st.selected = vi;
+                    }
+                }
+            }
+            let has_clip = macdock_native::ole::clipboard_get_files().is_some();
+            let (items, acts) = {
+                let st = state.borrow();
+                build_ctx_items(&st, hit_vi, has_clip)
+            };
+            let light_m = state.borrow().light;
+            if let Some(sel) = crate::context_menu::run_context_menu(sx, sy, &items, light_m) {
+                if let Some(act) = acts.get(sel) {
+                    match act {
+                        CtxAct::None => {}
+                        CtxAct::Do(fa) => {
+                            let mapped = match fa {
+                                FinderAction::Open(p) => Some(FinderAction::Open(p.clone())),
+                                FinderAction::QuickLook(p) => {
+                                    Some(FinderAction::QuickLook(p.clone()))
+                                }
+                                FinderAction::Recycle(ps) => {
+                                    Some(FinderAction::Recycle(ps.clone()))
+                                }
+                                FinderAction::Paste => Some(FinderAction::Paste),
+                                _ => None,
+                            };
+                            if let Some(m) = mapped {
+                                state.borrow_mut().pending.push(m);
+                            }
+                        }
+                        CtxAct::OpenWith(p) => macdock_native::fileops::open_with_dialog(p),
+                        CtxAct::PropertiesPath(p) => {
+                            macdock_native::fileops::show_properties(p);
+                        }
+                        CtxAct::ShowInExplorer(p) => {
+                            macdock_native::fileops::show_in_explorer(p);
+                        }
+                        CtxAct::CopyText(txt) => {
+                            macdock_native::ole::clipboard_set_text(txt);
+                        }
+                        CtxAct::CopyFiles(paths, cut) => {
+                            macdock_native::ole::clipboard_set_files(paths, *cut);
+                        }
+                        CtxAct::RenameSel => {
+                            let mut st = state.borrow_mut();
+                            if let Some(e) = st.selected_entry() {
+                                st.rename_buf = Some(e.name.clone());
+                                st.dirty = true;
+                            }
+                        }
+                        CtxAct::NewFolder => state.borrow_mut().new_folder(),
+                        CtxAct::AddFavorite(path) => {
+                            let file = Path::new(data_dir).join("favoritos.txt");
+                            let mut lines: Vec<String> = std::fs::read_to_string(&file)
+                                .map(|x| x.lines().map(|l| l.to_string()).collect())
+                                .unwrap_or_default();
+                            if !lines.iter().any(|l| l.eq_ignore_ascii_case(path)) {
+                                lines.push(path.clone());
+                                let _ = std::fs::write(&file, lines.join("\n"));
+                            }
+                            state.borrow_mut().sidebar = build_sidebar(data_dir);
+                            state.borrow_mut().dirty = true;
+                        }
+                        CtxAct::SortCol(col, desc) => {
+                            let mut st = state.borrow_mut();
+                            st.sort.set(*col, *desc);
+                            st.reload();
+                        }
+                        CtxAct::SortDir(desc) => {
+                            let mut st = state.borrow_mut();
+                            let c = st.sort.col;
+                            st.sort.set(c, *desc);
+                            st.reload();
+                        }
+                        CtxAct::ToggleView => {
+                            let mut st = state.borrow_mut();
+                            st.icons_view = !st.icons_view;
+                            st.dirty = true;
+                        }
+                        CtxAct::Reload => state.borrow_mut().reload(),
+                        CtxAct::OpenExplorerDir(p) => {
+                            macdock_native::shell_execute_open_args(
+                                Path::new("explorer.exe"),
+                                &format!("\"{p}\""),
+                            );
+                        }
+                        CtxAct::OpenCmd(p) => {
+                            let cmd = std::env::var("SystemRoot")
+                                .unwrap_or_else(|_| "C:\\Windows".into())
+                                + r"\System32\cmd.exe";
+                            let _ = std::process::Command::new(cmd)
+                                .arg("/d")
+                                .current_dir(p)
+                                .spawn();
+                        }
+                    }
+                }
+            }
+            continue;
+        }
         // Acciones externas fuera del handler (OLE/operaciones de
         // archivo bombean mensajes reentrantes: sin guarda prestada).
         let actions: Vec<FinderAction> = {
@@ -1952,7 +2210,7 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                     width,
                     height,
                     scale,
-                    icons_view,
+                    state.borrow().icons_view,
                     &mut bitmaps,
                 );
                 stats.push(started.elapsed().as_secs_f64() * 1000.0);

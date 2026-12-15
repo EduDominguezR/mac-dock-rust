@@ -895,3 +895,26 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    sondeo por ticks ocultaba la barra recién arrancada si el
    chat estaba en busy/D3D (QUNS): divergencia conductual
    corregida de paso. BASE: 9,29 MiB (1×60 s), sin regresión.
+
+## Menú contextual del Finder
+
+1. **Módulo genérico** `context_menu.rs`: popup en capa con
+   filas, hover, marcas y separadores; devuelve el índice o
+   None (Esc/clic fuera). Sin cierre por `WM_KILLFOCUS` (la
+   activación con AttachThreadInput lo disparaba, como en el
+   popup de volumen).
+2. **Finder** (`WM_RBUTTONUP`, acción `pending_ctx` ejecutada
+   en el bucle con la guarda suelta): sobre ítem — Abrir,
+   Abrir con…, Vista rápida, Copiar/Cortar/Copiar ruta,
+   Renombrar, Mover a la papelera, Mostrar en el Explorador,
+   Propiedades; sobre el fondo — Nueva carpeta, Añadir a
+   Favoritos (escribe `favoritos.txt` y reconstruye la barra),
+   Ordenar por (sin submenú: filas con marca), Pegar si el
+   portapapeles tiene archivos, Ver como lista/iconos (la
+   vista pasa a estado interno), Actualizar, abrir en
+   Explorador/cmd y Propiedades de la carpeta. Verificado en
+   vivo con clic derecho real en ambos contextos. Bug cazado
+   en el camino: doble `borrow_mut` por la vida del temporal
+   en el `if let` del bucle (pánico registrado y corregido).
+3. **Fuera**: submenú de Etiquetas del juez (almacenamiento y
+   pintado de puntos de color), que queda para otra pasada.

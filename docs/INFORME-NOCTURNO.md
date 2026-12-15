@@ -276,6 +276,19 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
 - BASE 9,29 MiB (1×60 s): sin regresión. Exe 1.264.128 B
   (4F42F90D…7BC3F); zip AAA6F1CC…1E9.
 
+## Menú contextual del Finder (este commit)
+
+- Módulo `context_menu` genérico y cableado en el Finder
+  (`WM_RBUTTONUP` → acción en el bucle): Abrir/Abrir con/Vista
+  rápida/Copiar/Cortar/Copiar ruta/Renombrar/Papelera/
+  Explorador/Propiedades sobre ítem; Nueva carpeta/Favoritos/
+  Ordenar/Pegar/Vista/Actualizar/Explorador/cmd sobre el fondo.
+- Verificado en vivo con clic derecho real en ambos contextos
+  (capturas revisadas). Cazado un pánico por doble
+  `borrow_mut` en el bucle (temporal del `if let`): corregido.
+- Sin submenú de Etiquetas en esta pasada. Exe 1.323.520 B
+  (ABEC01BF…B7E); zip 5CEFCB0D…285B. Tests: 136.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,
