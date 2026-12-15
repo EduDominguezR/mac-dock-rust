@@ -7,6 +7,7 @@
 //! poder probar la lógica sin reloj real; los umbrales son los mismos:
 //! lectura fresca 5 min, caducada 30 min, retención 24 h.
 
+pub mod gamma;
 pub mod pnp;
 
 use std::collections::HashMap;
