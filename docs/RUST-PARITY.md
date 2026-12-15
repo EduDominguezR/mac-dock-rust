@@ -11,7 +11,9 @@ Un modelo puro o una ventana de prueba NO cuentan como integrados.
 | `Dock.cs` (`Program`, CLI) | `--datos`, `--exit`, `--trim`, `--finder`, `--spotlight`, singleton, DPI | `app/main.rs` | MIGRADO (Ola 0) | `--datos` rechaza real/relativo (exit 2); smoke: arranque vivo 10 s, `--exit` salida 0 | Instalador por bandera sigue en seco (Ola I) |
 | `Dock.cs` (`Config`) | `config.ini` clave=valor, Save con orden/redondeos, alias y migración | `core/config.rs` | VALIDADO | Tests contra valores del original | `LegacySettings` aparte |
 | `Dock.cs` (`DockForm`, layout) | `DoLayout` lupa, `Bounce`, suavizados | `dock/layout.rs` | MIGRADO | Tests `rest_layout`, `magnification_cos` | — |
-| `Dock.cs` (`DockForm`, ventana) | Fondo en capas, iconos, lupa, tooltip, arrastre, reloj, periféricos | `app/dock_window.rs` | PARCIAL | **Puerta visual OK**: reposo 0,364 %, lupa 0,912 % (tol ±3, tras refactor Ola 0) | Runtime real conectado (Ola 0); eventos completos (menús, auto-hide, esquinas, preview) pendientes (Ola A) |
+| `Dock.cs` (`DockForm`, ventana) | Fondo en capas, iconos, lupa, tooltip, arrastre, reloj, periféricos | `app/dock_window.rs` | PARCIAL | **Puertas OK**: reposo 0,331 %, lupa 0,879 %, vista previa 0,487 % (tol ±3) | Runtime real conectado; menús contextuales, auto-hide, esquinas calientes y orientaciones pendientes (resto Ola A) |
+| `DockPreview.cs` | Miniaturas DWM sobre el icono (hover 400 ms, opacidad 0,97) | `app/dock_window.rs` (preview en `burst_loop`) | VALIDADO (puerta vista) | Puerta visual vista 0,487 % | Multi-ventana (hasta 4) y clic-enfocar implementados; contador +N sin ejercitar en la puerta |
+| `Stack.cs` | Pila (agrupada por fecha/tipo, filtro, teclado) | `app/dock_window.rs` (pila integrada) | PARCIAL | Puerta visual pila **2,096 % FAIL** (solo métricas de texto) | Layout y contenido idénticos; arrastre OLE fuera, menú contextual y foco de teclado pendientes |
 | `Dock.cs` (trim/log) | `TrimMemory` (cooldown+busy), `error.log` con dedup/rotación 256 KiB | `app/main.rs` (`append_log`, hook de pánico) | PARCIAL | `--trim` verificado en vivo (−0,20 MiB); `arranque.log`/`error.log` creados | Trim = vaciar cachés de iconos/columna (sin GC ni recorte de WS); dedup de 30/60 s no portada |
 | `Calc.cs` | Parser + unidades (Spotlight) | `core/calc.rs` | MIGRADO | Tests del crate | — |
 | `DisplayGeometry.cs` | Intersecciones de monitores | `core/geometry.rs` | MIGRADO | Tests | Multimonitor real NO VERIFICADO |
@@ -31,8 +33,7 @@ Un modelo puro o una ventana de prueba NO cuentan como integrados.
 | `QuickLook.cs` | Vista previa de texto/imagen | `quicklook/lib.rs`, `app/main.rs` (test) | PARCIAL | Ventana de prueba Ola 2 | Handlers COM pendientes (Ola F) |
 | `Launcher.cs` + `LauncherSurface.cs` | Catálogo, cuadrícula/lista, búsqueda | `launcher/lib.rs` | PARCIAL | `LayoutBounds` (L2) | Ventana pendiente (Ola F) |
 | `MenuBar.cs` (+ Centro) | Barra superior, reloj, bandeja | `menubar/lib.rs` | PENDIENTE | Tokens/tests | Sin ventana (Ola C) |
-| `DockPreview.cs` | Miniaturas DWM | `native/dwm.rs` | PARCIAL | Registro/actualización probados en arnés | Sin ventana en producción (Ola A) |
-| `Stack.cs` | Pilas del Dock | `app/dock_window.rs` (base) | PARCIAL | Captura de pila en arnés | Completo en Ola A |
+| `DockPreview.cs` (DWM) | Registro/actualización de miniaturas | `native/dwm.rs` | MIGRADO | Usado por la vista previa del Dock (puerta vista OK) | — |
 | `WindowAnimations.cs` | `AnimationShape`, motor apertura/Genie/cierre | `dock/animations.rs`, `dock/window_anims.rs`, `app/anim_engine.rs` | PARCIAL | Tests puros + demo en vivo (156 fotogramas) | Sin integrar en el flujo real de ventanas (Ola A/B) |
 | `Ajustes.cs` + `AjustesControls.cs` | Todas las categorías | — (`app` futuro) | PENDIENTE | — | Ola G |
 | `MenuBar`/`SysToggles.cs` | Wi-Fi, Bluetooth, DND | `native/sys.rs` | PARCIAL | Lecturas nativas probadas | UI pendiente (Olas C/H) |

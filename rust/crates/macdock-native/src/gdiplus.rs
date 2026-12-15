@@ -256,6 +256,14 @@ impl Graphics {
     pub fn set_compositing_default(&self) {
         self.set_compositing_quality(0);
     }
+    /// CompositingMode: SourceOver=0, SourceCopy=1 (borrado transparente).
+    pub fn set_compositing_mode(&self, mode: i32) {
+        type FnSetMode = unsafe extern "system" fn(usize, i32) -> i32;
+        if let Some(proc) = gdiplus_proc("GdipSetCompositingMode") {
+            let f: FnSetMode = unsafe { std::mem::transmute(proc) };
+            unsafe { f(self.handle, mode) };
+        }
+    }
     pub fn set_compositing_quality(&self, mode: i32) {
         type FnSetCompositing = unsafe extern "system" fn(usize, i32) -> i32;
         if let Some(proc) = gdiplus_proc("GdipSetCompositingQuality") {
@@ -346,7 +354,10 @@ impl Graphics {
     }
     /// TextRenderingHintAntiAliasGridFit = 3 (4 seria ClearType).
     pub fn set_text_rendering_antialias(&self) {
-        unsafe { GdipSetTextRenderingHint(self.handle, 3) };
+        self.set_text_rendering_hint(3);
+    }
+    pub fn set_text_rendering_hint(&self, mode: i32) {
+        unsafe { GdipSetTextRenderingHint(self.handle, mode) };
     }
     pub fn fill_rectangle(&self, brush: &Brush, x: i32, y: i32, w: i32, h: i32) {
         unsafe { GdipFillRectangleI(self.handle, brush.handle, x, y, w, h) };
@@ -868,6 +879,23 @@ impl StringFormat {
     /// StringLineAlignment: Near=0, Center=1, Far=2.
     pub fn set_line_align(&self, align: i32) {
         unsafe { GdipSetStringFormatLineAlign(self.handle, align) };
+    }
+    /// StringFormatHotkeyPrefix: None=0, ShowAll=1, Hide=2 (dinámico).
+    pub fn set_hotkey_prefix(&self, value: i32) {
+        type FnHotkey = unsafe extern "system" fn(usize, i32) -> i32;
+        if let Some(proc) = gdiplus_proc("GdipSetStringFormatHotkeyPrefix") {
+            let f: FnHotkey = unsafe { std::mem::transmute(proc) };
+            unsafe { f(self.handle, value) };
+        }
+    }
+    /// StringTrimming: None=0, Character=1, Word=2, EllipsisCharacter=3,
+    /// EllipsisWord=4. Resolución dinámica (no está en el import-lib).
+    pub fn set_trimming(&self, value: i32) {
+        type FnTrim = unsafe extern "system" fn(usize, i32) -> i32;
+        if let Some(proc) = gdiplus_proc("GdipSetStringFormatTrimming") {
+            let f: FnTrim = unsafe { std::mem::transmute(proc) };
+            unsafe { f(self.handle, value) };
+        }
     }
 }
 

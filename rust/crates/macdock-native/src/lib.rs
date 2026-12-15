@@ -509,6 +509,17 @@ pub struct LayeredSurface {
     height: i32,
 }
 
+/// DC de la ventana (GetDC) para dibujar texto ClearType sobre pantalla.
+pub fn get_dc(hwnd: Hwnd) -> isize {
+    unsafe { GetDC(hwnd) }
+}
+
+pub fn release_dc(hwnd: Hwnd, dc: isize) {
+    unsafe {
+        ReleaseDC(hwnd, dc);
+    }
+}
+
 /// `DeleteObject` expuesto para HBITMAP ajenos (p. ej. de COM de Shell).
 pub fn delete_object(handle: isize) -> bool {
     unsafe { DeleteObject(handle) != 0 }

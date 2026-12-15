@@ -88,9 +88,14 @@ Estado tras Ola 1-7: tests **85 en verde** (ver desglose abajo),
   | reposo | 0,320 % | 0,069 | OK |
   | lupa | 0,868 % | 0,242 | OK |
 
-  Progreso desde la primera corrida: reposo 27,423 % → 0,320 %; lupa
-  37,802 % → 0,868 %. Capturas, mapa de calor y lado a lado en
-  `docs\img\rust-vs-original\`. Causas corregidas (ver DECISIONES): bitmaps
+  Progreso desde la primera corrida: reposo 27,423 % → 0,331 %; lupa
+  37,802 % → 0,879 %. Puertas añadidas en Ola A: **vista previa 0,487 % OK**
+  (DWM, hover 400 ms, opacidad 0,97) y **pila 2,096 % FAIL** (layout,
+  posición y contenido idénticos; quedan diferencias de métricas de texto
+  ±1–4 px: el ClearType de la pila va sobre el DC de pintado porque en el
+  DIB GDI+ rasteriza en gris, verificado con sondas). Capturas, mapa de
+  calor y lado a lado en `docs\img\rust-vs-original\`. Causas corregidas
+  (ver DECISIONES): bitmaps
   asignados Argb/PArgb en vez de Scan0 externo, exports reales
   `GdipGetImageGraphicsContext`/`GdipBitmapUnlockBits`, columna TileColumn
   cacheada copiada por bytes, tapas en PArgb copiadas por bytes, arcos y
@@ -112,7 +117,8 @@ Estado tras Ola 1-7: tests **85 en verde** (ver desglose abajo),
   (vigente `A7CE3E66…`); (2) no hay `unsafe` fuera de `macdock-native`
   (búsqueda en los 14 crates restantes: cero bloques, solo comentarios).
   Perfil release: opt-level 3/thin (1.330.176 B) → `s`/fat/abort
-  (**949.248 B**, bajo los 1.066.496 B del C#). `cargo-bloat` instalado
+  (949.248 B) y, tras el banco de la Ola A, **`z`/fat/abort (921.600 B
+  en entrega)**, bajo los 1.066.496 B del C#. `cargo-bloat` instalado
   (con LTO fat domina «Unknown» 73 %: atribución limitada);
   `cargo-udeps` instalado pero exige nightly (no disponible: análisis
   NO VERIFICADO; se auditaron dependencias a mano y por clippy).
@@ -127,16 +133,28 @@ Estado tras Ola 1-7: tests **85 en verde** (ver desglose abajo),
   13 iconos de la puerta, el arnés da 10,05 MiB (ver RUST-MEMORIA.md).
   Tras `--trim`: 8,36 MiB (−0,20). Smoke test en `build-rust.ps1`
   superado (Defender limpio, ventana `MacDockWindow` a los 10 s, salida 0).
-- Entrega: `build-rust.ps1` — `dist-rust\MacDock.exe` SHA-256
-  `0F4CC4EBF589CE8DC5D209A9A95CBFBBD5C6408F33EB3E78ACD75AD56A84A9C3`;
+  **Línea base real** (datos de la puerta: config IconSize=48/Magnification=1.8
+  y 13 elementos, ver RUST-MEMORIA.md): runtime **11,07 MiB** antes de la
+  LRU → **10,00 MiB** tras acotar la caché de iconos a 1 MiB (40 entradas /
+  1.023.424 B tras barrer la lupa; 11,29 MiB medidos justo tras el barrido).
+  **Banco continuo** (`MACDOCK_TEST_DOCK_BENCH_MS`, barrido triangular
+  12 s, n=512): opt `s` p50 7,37/p95 10,73/máx 13,40 ms (949.248 B);
+  opt `z` p50 7,12/**p95 8,66**/máx 14,19 (867.328 B en build sin windres;
+  921.600 B en entrega); opt `3` p50 6,76/p95 11,10/máx 14,43
+  (1.030.656 B). Adoptado `z` (menor binario y mejor p95 en esta muestra;
+  objetivo p95 ≤16,7 ms cumplido en los tres).
+- Entrega: `build-rust.ps1` — `dist-rust\MacDock.exe` (921.600 B) SHA-256
+  `250F5DCE28EF60CF7275C501516A08CBD2CAD8225D6C642721CAE30478A42AB1`;
   `Releases-rust\MacDock-Portable.zip` SHA-256
-  `AC67F84FA9F539EC837A38FC258935D3C8CAC2C21FD1A7FB4D42187F7148603B`.
+  `5061F8777F4D27300364D0FB46D0526F0A491DD1CD189F87DC63F4225D422200`.
 
 ## NO VERIFICADO / límites conocidos
 
 - Paridad visual completa del resto de ventanas (Isla, Finder, Launcher,
-  Centro, Spotlight, QuickLook, Ajustes): solo el Dock (reposo/lupa) tiene
-  puerta visual superada.
+  Centro, Spotlight, QuickLook, Ajustes): del Dock tienen puerta superada
+  reposo/lupa/vista; la **pila está al 2,096 %** (contenido y posición
+  idénticos; difieren las métricas de texto ClearType ±1–4 px) y DPI 150 %
+  no se ha podido medir sin cambiar el DPI del sistema (prohibido).
 - Reposo con Dock+MenuBar+Isla compacta y servicios (desde la Ola C rige
   el ≤10 MiB agregado; hoy solo Dock real + mensajes) y bench continuo de
   fotogramas en release (el arnés solo registró n=3 cambios:

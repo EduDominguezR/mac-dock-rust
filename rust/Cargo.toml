@@ -25,7 +25,7 @@ license = "MIT"
 description = "MacDock en Rust — puerto de MacDock (C# WinForms/GDI+)"
 
 [profile.release]
-opt-level = "s"
+opt-level = "z"
 lto = "fat"
 codegen-units = 1
 strip = true

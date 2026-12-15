@@ -35,6 +35,21 @@ del Dock/Isla/Finder/popup; el resto está en crates modelo) → `app`
   puros con contexto; sin `unwrap()` en rutas normales de `app` (hay
   `expect` solo en pruebas y en invariantes de ventana ya validados).
 
+## Notas de la Ola A
+
+- Caché de iconos del Dock: **LRU acotada a 1 MiB** (`IconCache` en
+  `dock_window.rs`); una sola fuente premultiplicada por icono (128 px),
+  escalado bicúbico bajo demanda por paso de 4 px. Tras barrer la lupa:
+  40 entradas / 1.023.424 B (verificado en el banco).
+- Ventanas opacas sin `WS_EX_LAYERED` (`LayeredWindow::create_opaque` en
+  `native/window.rs`) para la pila: su `WM_PAINT` dibuja directo sobre el
+  DC de la ventana porque el ClearType de GDI+ **no** produce franjas
+  subpíxel sobre DIB (verificado con sondas en DIBSection, bitmap GDI+ y
+  DDB: gris en todos; retiradas tras medir). La pila original es un
+  formulario opaco con `DoubleBuffered`.
+- Banco continuo de fotogramas: `MACDOCK_TEST_DOCK_BENCH_MS` (barrido
+  triangular guionizado). Comparativa opt s/z/3 en REPORT.md.
+
 ## Lagunas conocidas (Paso 0 + Ola 0)
 
 - Runtime real conectado solo para el Dock (`run_dock_window` con bucle

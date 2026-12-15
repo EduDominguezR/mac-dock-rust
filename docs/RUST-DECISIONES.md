@@ -195,3 +195,40 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    anterior, no del C#. Borrado el `CARGO_TARGET_DIR`
    `%TEMP%\opencode\macdock-rust-target` (1.032.686.830 B; entrega en
    `dist-rust\`/`Releases-rust\` con SHA-256 verificado).
+
+## Ola A — Dock completo (esta tanda)
+
+1. **Línea base de memoria oficial**: runtime con los datos de la puerta
+   (13 iconos, config en RUST-MEMORIA.md), no con datos vacíos. Antes de
+   la LRU: 11,07 MiB; después: 10,00 MiB en reposo y 11,29 MiB tras barrer.
+   El caso vacío (8,56 MiB) se sigue reportando como referencia.
+2. **Caché de iconos LRU de 1 MiB**: una sola fuente premultiplicada por
+   icono, escalado bajo demanda por pasos de 4 px y expulsión LRU por
+   bytes. Tras el barrido del banco: 40 entradas / 1.023.424 B (antes
+   retenía todos los pasos visitados). `--trim` vacía la caché.
+3. **Banco continuo** `MACDOCK_TEST_DOCK_BENCH_MS` (barrido triangular,
+   ≥300 fotogramas): opt `s` p95 10,73 ms, `z` 8,66 ms, `3` 11,10 ms
+   (n=512 c/u). Adoptado `z` (921.600 B en entrega).
+4. **Vista previa DWM integrada** en el bucle del Dock (hover 400 ms,
+   opacidad 0,97 de constante alfa, destino DWM en `f64` como el C#;
+   puerta vista 0,487 % OK). Los flags `RECTSOURCE`/`CLIENTAREAONLY`
+   de `Thumbnail::update` solo se fijan si se piden: fijarlos siempre
+   desplazaba la miniatura.
+5. **Pila como ventana opaca con `WM_PAINT` directo**: el ClearType de
+   GDI+ no rasteriza con franjas sobre DIB/DDB/memoria (verificado con
+   sondas retiradas tras medir: gris en los tres soportes), así que los
+   textos de la pila se dibujan sobre el DC de la ventana en `WM_PAINT`
+   y las formas/iconos en el mismo pase. Puerta pila: **2,096 % FAIL**
+   por métricas de texto ±1–4 px (layout y contenido idénticos);
+   queda como trabajo de ajuste fino, sin degradar el resto de puertas
+   (reposo 0,331 % / lupa 0,879 % / vista 0,487 %).
+6. **Clear con SourceCopy** en `Canvas::clear`: con SourceOver, borrar
+   con alfa 0 era un no-op y dejaban fantasmas de iconos al encoger la
+   barra magnificada. Se restaura SourceOver tras borrar.
+7. **Puertas nuevas** en `tools\visual-diff.ps1`: vista y pila (pares
+   del diff). La de pila se captura con la lupa asentada y clic
+   guionizado (el ancla usa el layout magnificado, Dock.cs:4802) y
+   antes de la fase de reordenación del arnés. DPI 150 % NO VERIFICADO
+   (no se cambia el DPI del sistema); tooltip, indicador y papelera ya
+   quedan cubiertos dentro de lupa/reposo. Borrado el `CARGO_TARGET_DIR`
+   (889.336.117 B; entrega copiada a `dist-rust\`/`Releases-rust\`).

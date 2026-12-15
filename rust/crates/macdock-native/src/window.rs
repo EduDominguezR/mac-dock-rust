@@ -162,6 +162,7 @@ pub struct LayeredWindow {
     instance: isize,
     pub surface: Option<LayeredSurface>,
     destroyed: bool,
+    opaque: bool,
 }
 
 impl LayeredWindow {
@@ -177,6 +178,21 @@ impl LayeredWindow {
         Self::create_with_ex(base_class, title, x, y, width, height, 0, handler)
     }
 
+    /// Ventana opaca normal (sin WS_EX_LAYERED ni superficie): se pinta en
+    /// WM_PAINT directamente sobre el DC de la ventana (ClearType real).
+    #[allow(clippy::too_many_arguments)] // espejo de CreateWindowExW
+    pub fn create_opaque(
+        base_class: &str,
+        title: &str,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        handler: WindowHandler,
+    ) -> Option<LayeredWindow> {
+        Self::create_impl(base_class, title, x, y, width, height, 0, false, handler)
+    }
+
     /// Como `create` con estilos extendidos extra (p. ej. WS_EX_TRANSPARENT
     /// 0x20 para overlays click-through de animaciones).
     #[allow(clippy::too_many_arguments)] // espejo de CreateWindowExW
@@ -188,6 +204,23 @@ impl LayeredWindow {
         width: i32,
         height: i32,
         ex_extra: u32,
+        handler: WindowHandler,
+    ) -> Option<LayeredWindow> {
+        Self::create_impl(
+            base_class, title, x, y, width, height, ex_extra, true, handler,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn create_impl(
+        base_class: &str,
+        title: &str,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        ex_extra: u32,
+        layered: bool,
         handler: WindowHandler,
     ) -> Option<LayeredWindow> {
         unsafe {
@@ -213,7 +246,11 @@ impl LayeredWindow {
             }
             let title_w = wide(title);
             let hwnd = CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | ex_extra,
+                (if layered { WS_EX_LAYERED } else { 0 })
+                    | WS_EX_TOPMOST
+                    | WS_EX_TOOLWINDOW
+                    | WS_EX_NOACTIVATE
+                    | ex_extra,
                 class_name.as_ptr(),
                 title_w.as_ptr(),
                 WS_POPUP,
@@ -233,13 +270,18 @@ impl LayeredWindow {
             let boxed = Box::new(handler);
             let ptr = Box::leak(boxed) as *mut WindowHandler;
             crate::win32::set_window_long_ptr(hwnd, GWLP_USERDATA, ptr as isize);
-            let surface = LayeredSurface::create(hwnd, width, height);
+            let surface = if layered {
+                LayeredSurface::create(hwnd, width, height)
+            } else {
+                None
+            };
             Some(LayeredWindow {
                 hwnd,
                 class_name,
                 instance,
                 surface,
                 destroyed: false,
+                opaque: !layered,
             })
         }
     }
@@ -254,6 +296,9 @@ impl LayeredWindow {
         unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
     }
     pub fn present(&self, x: i32, y: i32, alpha: u8) -> bool {
+        if self.opaque {
+            return false; // opaca: se pinta en WM_PAINT, sin UpdateLayeredWindow
+        }
         match &self.surface {
             Some(s) => s.present_existing(x, y, alpha),
             None => false,
@@ -280,6 +325,43 @@ impl Drop for LayeredWindow {
         unsafe {
             UnregisterClassW(self.class_name.as_ptr(), self.instance);
         }
+    }
+}
+
+#[repr(C)]
+pub struct PaintStruct {
+    pub hdc: isize,
+    pub f_erase: i32,
+    _pad: i32,
+    pub rc_paint: crate::Rect,
+    pub f_restore: i32,
+    pub f_inc_update: i32,
+    pub rgb_reserved: [u8; 32],
+}
+
+extern "system" {
+    fn BeginPaint(hwnd: Hwnd, paint: *mut PaintStruct) -> isize;
+    fn EndPaint(hwnd: Hwnd, paint: *const PaintStruct) -> i32;
+    fn InvalidateRect(hwnd: Hwnd, rect: *const crate::Rect, erase: i32) -> i32;
+}
+
+/// DC de pintado de WM_PAINT (BeginPaint) y su estructura.
+pub fn begin_paint(hwnd: Hwnd) -> (isize, PaintStruct) {
+    let mut ps: PaintStruct = unsafe { std::mem::zeroed() };
+    let dc = unsafe { BeginPaint(hwnd, &mut ps) };
+    (dc, ps)
+}
+
+pub fn end_paint(hwnd: Hwnd, paint: &PaintStruct) {
+    unsafe {
+        EndPaint(hwnd, paint);
+    }
+}
+
+/// Invalida toda la ventana (dispara WM_PAINT en el siguiente bombeo).
+pub fn invalidate(hwnd: Hwnd) {
+    unsafe {
+        InvalidateRect(hwnd, std::ptr::null(), 1);
     }
 }
 

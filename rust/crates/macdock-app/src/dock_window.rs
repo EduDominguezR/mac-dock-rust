@@ -53,6 +53,7 @@ struct DockEntry {
     kind: ItemKind,
     icon: Option<(i32, i32, Vec<u32>)>,
     running: bool,
+    windows: Vec<isize>,
     badge: usize,
     launch_at_ms: i64,
     aumid: String,
@@ -65,6 +66,87 @@ struct BgColumnCache {
     light: bool,
     scale: u32,
     column: Vec<u32>,
+}
+
+/// Caché de iconos preescalados con LRU acotada por bytes (1 MiB).
+/// Sin tope, cada paso de lupa visitado retenía un bitmap por icono.
+struct IconCache {
+    entries: HashMap<String, IconCacheEntry>,
+    total_bytes: usize,
+    tick: u64,
+}
+
+struct IconCacheEntry {
+    bmp: BitmapImage,
+    bytes: usize,
+    last_use: u64,
+}
+
+const ICON_CACHE_CAP_BYTES: usize = 1024 * 1024;
+
+impl IconCache {
+    fn new() -> Self {
+        IconCache {
+            entries: HashMap::new(),
+            total_bytes: 0,
+            tick: 0,
+        }
+    }
+    fn contains(&self, key: &str) -> bool {
+        self.entries.contains_key(key)
+    }
+    fn get(&mut self, key: &str) -> Option<&BitmapImage> {
+        self.tick += 1;
+        let tick = self.tick;
+        match self.entries.get_mut(key) {
+            Some(e) => {
+                e.last_use = tick;
+                Some(&e.bmp)
+            }
+            None => None,
+        }
+    }
+    fn insert(&mut self, key: String, bmp: BitmapImage, bytes: usize) {
+        if let Some(old) = self.entries.remove(&key) {
+            self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
+        }
+        self.tick += 1;
+        let tick = self.tick;
+        self.entries.insert(
+            key,
+            IconCacheEntry {
+                bmp,
+                bytes,
+                last_use: tick,
+            },
+        );
+        self.total_bytes += bytes;
+        while self.total_bytes > ICON_CACHE_CAP_BYTES && self.entries.len() > 1 {
+            let oldest = self
+                .entries
+                .iter()
+                .min_by_key(|(_, e)| e.last_use)
+                .map(|(k, _)| k.clone());
+            match oldest {
+                Some(k) => {
+                    if let Some(ev) = self.entries.remove(&k) {
+                        self.total_bytes = self.total_bytes.saturating_sub(ev.bytes);
+                    }
+                }
+                None => break,
+            }
+        }
+    }
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.total_bytes = 0;
+    }
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+    fn bytes(&self) -> usize {
+        self.total_bytes
+    }
 }
 
 struct DockState {
@@ -82,11 +164,15 @@ struct DockState {
     dragging: bool,
     last_cursor: (i32, i32),
     peripherals: Vec<PeripheralEntry>,
-    icon_bitmaps: HashMap<String, BitmapImage>,
+    icon_bitmaps: IconCache,
     bg_column: Option<BgColumnCache>,
     closed: bool,
     open_finder: bool,
     open_spotlight: bool,
+    preview: Option<PreviewWin>,
+    hover_since: Option<(usize, std::time::Instant)>,
+    open_stack: Option<usize>,
+    stack: Option<StackWin>,
     light: bool,
     window_w: i32,
     window_h: i32,
@@ -116,6 +202,7 @@ fn load_items(
             kind: ItemKind::Start,
             icon: None,
             running: false,
+            windows: Vec::new(),
             badge: 0,
             launch_at_ms: 0,
             aumid: String::new(),
@@ -130,6 +217,7 @@ fn load_items(
             kind: ItemKind::Launcher,
             icon: None,
             running: false,
+            windows: Vec::new(),
             badge: 0,
             launch_at_ms: 0,
             aumid: String::new(),
@@ -195,6 +283,7 @@ fn load_items(
             kind: ItemKind::App,
             icon,
             running,
+            windows: Vec::new(),
             badge: 0,
             launch_at_ms: 0,
             aumid: String::new(),
@@ -211,6 +300,7 @@ fn load_items(
         kind: ItemKind::Separator,
         icon: None,
         running: false,
+        windows: Vec::new(),
         badge: 0,
         launch_at_ms: 0,
         aumid: String::new(),
@@ -224,6 +314,7 @@ fn load_items(
         kind: ItemKind::Clock,
         icon: None,
         running: false,
+        windows: Vec::new(),
         badge: 0,
         launch_at_ms: 0,
         aumid: String::new(),
@@ -242,6 +333,7 @@ fn load_items(
         lnk_name: None,
         kind: ItemKind::Stack,
         running: false,
+        windows: Vec::new(),
         badge: 0,
         launch_at_ms: 0,
         aumid: String::new(),
@@ -254,6 +346,7 @@ fn load_items(
         lnk_name: None,
         kind: ItemKind::Downloads,
         running: false,
+        windows: Vec::new(),
         badge: 0,
         launch_at_ms: 0,
         aumid: String::new(),
@@ -270,6 +363,7 @@ fn load_items(
         lnk_name: None,
         kind: ItemKind::Trash,
         running: false,
+        windows: Vec::new(),
         badge: 0,
         launch_at_ms: 0,
         aumid: String::new(),
@@ -283,6 +377,7 @@ fn load_items(
             kind: ItemKind::Peripheral,
             icon: None,
             running: false,
+            windows: Vec::new(),
             badge: 0,
             launch_at_ms: 0,
             aumid: String::new(),
@@ -992,7 +1087,7 @@ fn draw_dock(
                 if let Some((iw, ih, pixels)) = icon_data {
                     let step = (((size / 4.0).round_ties_even()) as i32 * 4).max(4);
                     let key = format!("{}|{step}", state.items[i].target);
-                    if !state.icon_bitmaps.contains_key(&key) {
+                    if !state.icon_bitmaps.contains(&key) {
                         // `pixels` son bytes premultiplicados del DIB (Native.cs:462).
                         if let Some(src) = BitmapImage::from_pargb_pixels(iw, ih, &pixels) {
                             // Como DrawIcon: bitmap Argb asignado, bicúbico de alta calidad.
@@ -1006,7 +1101,11 @@ fn draw_dock(
                                     gi.set_compositing_high_quality();
                                     gi.draw_image_full(&src, (0, 0, step, step));
                                     drop(gi);
-                                    state.icon_bitmaps.insert(key.clone(), dest);
+                                    state.icon_bitmaps.insert(
+                                        key.clone(),
+                                        dest,
+                                        (step as usize) * (step as usize) * 4,
+                                    );
                                 }
                             }
                         }
@@ -1217,8 +1316,32 @@ fn activate(state: &DockState, index: usize) {
     };
     match item.kind {
         ItemKind::App => {
-            if !item.target.is_empty() {
-                macdock_native::shell_execute_open_args(Path::new(&item.target), &item.args);
+            let hwnds = if item.windows.is_empty() {
+                find_item_windows(item)
+            } else {
+                item.windows.clone()
+            };
+            if hwnds.is_empty() {
+                if !item.target.is_empty() {
+                    macdock_native::shell_execute_open_args(Path::new(&item.target), &item.args);
+                }
+            } else if hwnds.contains(&(win32::foreground_window() as isize)) {
+                for h in &hwnds {
+                    if !win32::is_iconic(*h) {
+                        win32::show_window(*h, 6);
+                    }
+                }
+            } else {
+                let target_h = hwnds
+                    .iter()
+                    .find(|h| !win32::is_iconic(**h))
+                    .copied()
+                    .unwrap_or(hwnds[0]);
+                if win32::is_iconic(target_h) {
+                    win32::show_window(target_h, 9);
+                }
+                win32::bring_window_to_top(target_h);
+                win32::set_foreground_window(target_h);
             }
         }
         ItemKind::Downloads | ItemKind::Stack => {
@@ -1290,6 +1413,1419 @@ pub fn dock_geometry(data_dir: &str) -> (i32, i32, i32, i32, f32, i32, i32) {
     )
 }
 
+// ---------- Vista previa DWM (DockPreview.cs) ----------
+
+struct PreviewEntry {
+    hwnd: isize,
+    title: String,
+    tile: (i32, i32, i32, i32),
+    minimized: bool,
+    has_thumb: bool,
+}
+
+struct PreviewUi {
+    closed: bool,
+    hovered: i32,
+    dirty: bool,
+    activate: Option<isize>,
+}
+
+struct PreviewWin {
+    window: LayeredWindow,
+    canvas: Canvas,
+    item_idx: usize,
+    rect: (i32, i32, i32, i32),
+    ui: Rc<RefCell<PreviewUi>>,
+    thumbs: Vec<Option<dwm::Thumbnail>>,
+    entries: Vec<PreviewEntry>,
+    sources: usize,
+    pad: i32,
+    title_h: i32,
+    image_h: i32,
+    tile_w: i32,
+    counter_w: i32,
+    pw: i32,
+    ph: i32,
+}
+
+/// Rect en pantalla del icono (PreviewIcon, Dock.cs:4369, con Rectangle.Round).
+fn preview_icon_rect(state: &DockState, idx: usize, x: i32, y: i32) -> Option<(i32, i32, i32)> {
+    let metrics = dock_metrics(state.cfg.icon_size as f32, state.scale);
+    let placed = state.placed.get(idx)?;
+    let size = metrics.ic * placed.scale;
+    let top = state.window_h as f32 - metrics.bottom_m - metrics.bar_h;
+    let ix = placed.x + (placed.w - size) / 2.0;
+    let iy = top + metrics.pad_y + metrics.ic - size;
+    Some((
+        (x as f32 + ix).round_ties_even() as i32,
+        (y as f32 + iy).round_ties_even() as i32,
+        size.round_ties_even() as i32,
+    ))
+}
+
+/// ¿Puede abrirse la vista previa para este item? (PreviewHit/PreviewBlocked
+/// en su subconjunto con cursor real o guionizado.)
+fn preview_target(
+    state: &DockState,
+    idx: usize,
+    x: i32,
+    y: i32,
+    mx: f32,
+    cursor_y: i32,
+    real_cursor: bool,
+) -> bool {
+    if !state.cfg.vista_previa || state.dragging || state.pressed.is_some() || state.stack.is_some()
+    {
+        return false;
+    }
+    let Some(item) = state.items.get(idx) else {
+        return false;
+    };
+    if item.kind != ItemKind::App {
+        return false;
+    }
+    let Some((rx, ry, rs)) = preview_icon_rect(state, idx, x, y) else {
+        return false;
+    };
+    let py = if real_cursor {
+        cursor_y - y
+    } else {
+        ry - y + rs / 2
+    };
+    let px = mx;
+    px >= (rx - x) as f32 && px < (rx - x + rs) as f32 && py >= ry - y && py < ry - y + rs
+}
+
+/// Ventanas actuales del item (re-enumeración al abrir la vista previa:
+/// el snapshot de arranque puede perder ventanas cloaked en ese instante).
+fn find_item_windows(item: &DockEntry) -> Vec<isize> {
+    let mut out = Vec::new();
+    let my_pid = std::process::id();
+    let is_explorer = item.target.to_lowercase().ends_with("\\explorer.exe");
+    win32::enum_windows(|h| {
+        if !win32::is_window_visible(h) {
+            return true;
+        }
+        let pid = win32::window_process_id(h);
+        if pid == 0 || pid == my_pid {
+            return true;
+        }
+        if win32::window_owner(h).is_some() {
+            return true;
+        }
+        if win32::get_window_long_ptr(h, -20) as i32 & 0x80 != 0 {
+            return true;
+        }
+        if win32::window_text(h).is_empty() {
+            return true;
+        }
+        if dwm::dwm_get_window_attribute_i32(h, 14).unwrap_or(0) != 0 {
+            return true;
+        }
+        let path = win32::process_path(pid).unwrap_or_default();
+        let lp = path.to_lowercase();
+        let matched = if is_explorer {
+            lp.ends_with("\\explorer.exe") && win32::class_name(h) == "CabinetWClass"
+        } else {
+            !item.target.is_empty() && norm_path(&path) == norm_path(&item.target)
+        };
+        if matched {
+            out.push(h);
+        }
+        true
+    });
+    out
+}
+
+fn open_preview(state: &DockState, idx: usize, x: i32, y: i32) -> Option<PreviewWin> {
+    let item = state.items.get(idx)?;
+    let s = state.scale;
+    let app_name = if item.name.is_empty() {
+        Path::new(&item.target)
+            .file_stem()
+            .map(|v| v.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    } else {
+        item.name.clone()
+    };
+    let hwnds = if item.windows.is_empty() {
+        find_item_windows(item)
+    } else {
+        item.windows.clone()
+    };
+    let mut seen: Vec<isize> = Vec::new();
+    for h in &hwnds {
+        if !seen.contains(h)
+            && win32::is_window_visible(*h)
+            && dwm::dwm_get_window_attribute_i32(*h, 14).unwrap_or(0) == 0
+        {
+            seen.push(*h);
+        }
+    }
+    if seen.is_empty() {
+        return None;
+    }
+    let sources = seen.len();
+    let (wl, wt, ww, _wh, _scale) = crate::primary_work();
+    let pad = (10.0 * s).round_ties_even() as i32;
+    let gap = (8.0 * s).round_ties_even() as i32;
+    let title_h = (27.0 * s).round_ties_even() as i32;
+    let image_h = (88.0 * s).round_ties_even() as i32;
+    let counter_w = if sources > sources.min(4) {
+        (42.0 * s).round_ties_even() as i32
+    } else {
+        0
+    };
+    let n = sources.min(4) as i32;
+    let spacing = 2 * pad + gap * (n - 1) + counter_w;
+    let tile_w = ((152.0 * s).round_ties_even() as i32).min(((ww - spacing) / n).max(1));
+    let pw = spacing + tile_w * n;
+    let ph = 2 * pad + title_h + image_h;
+    let (ix, iy, isize_) = preview_icon_rect(state, idx, x, y)?;
+    let px = wl.max((wl + ww - pw).min(ix + (isize_ - pw) / 2));
+    let py = wt.max(iy + 2 - ph);
+    let tiles: Vec<(i32, i32, i32, i32)> = (0..n)
+        .map(|i| (pad + i * (tile_w + gap), pad, tile_w, title_h + image_h))
+        .collect();
+    let entries: Vec<PreviewEntry> = seen
+        .iter()
+        .take(4)
+        .zip(tiles.iter())
+        .map(|(h, tile)| {
+            let title = win32::window_text(*h as Hwnd);
+            PreviewEntry {
+                hwnd: *h,
+                title: if title.is_empty() {
+                    app_name.clone()
+                } else {
+                    title
+                },
+                tile: *tile,
+                minimized: win32::is_iconic(*h),
+                has_thumb: false,
+            }
+        })
+        .collect();
+    if entries.is_empty() {
+        return None;
+    }
+    let ui = Rc::new(RefCell::new(PreviewUi {
+        closed: false,
+        hovered: -1,
+        dirty: false,
+        activate: None,
+    }));
+    let ui_handler = ui.clone();
+    let tiles_handler = tiles.clone();
+    let entries_handler: Vec<isize> = entries.iter().map(|e| e.hwnd).collect();
+    let window = LayeredWindow::create(
+        "MacDockPreview",
+        &format!("Vista previa de {app_name}"),
+        px,
+        py,
+        pw,
+        ph,
+        Box::new(move |_hwnd, msg, w, l| {
+            let mut ui = ui_handler.borrow_mut();
+            let px = (l & 0xFFFF) as i16 as i32;
+            let py = ((l >> 16) & 0xFFFF) as i16 as i32;
+            match msg {
+                WM_CLOSE => {
+                    ui.closed = true;
+                    Some(0)
+                }
+                WM_MOUSEMOVE => {
+                    let hit = tiles_handler
+                        .iter()
+                        .position(|(tx, ty, tw, th)| {
+                            px >= *tx && px < tx + tw && py >= *ty && py < ty + th
+                        })
+                        .map(|i| i as i32)
+                        .unwrap_or(-1);
+                    if hit != ui.hovered {
+                        ui.hovered = hit;
+                        ui.dirty = true;
+                    }
+                    Some(0)
+                }
+                WM_LBUTTONUP => {
+                    if let Some(i) = tiles_handler.iter().position(|(tx, ty, tw, th)| {
+                        px >= *tx && px < tx + tw && py >= *ty && py < ty + th
+                    }) {
+                        ui.activate = Some(entries_handler[i]);
+                    }
+                    let _ = w;
+                    Some(0)
+                }
+                _ => None,
+            }
+        }),
+    )?;
+    let dc = window.dc()?;
+    let canvas = Canvas::from_hdc(dc)?;
+    window.show_no_activate();
+    let mut pw_win = PreviewWin {
+        window,
+        canvas,
+        item_idx: idx,
+        rect: (px, py, pw, ph),
+        ui,
+        thumbs: entries.iter().map(|_| None).collect(),
+        entries,
+        sources,
+        pad,
+        title_h,
+        image_h,
+        tile_w,
+        counter_w,
+        pw,
+        ph,
+    };
+    draw_preview(&pw_win, state);
+    // Opacity 0,97 del formulario (DockPreview.cs:67): alfa constante 247.
+    pw_win.window.present(px, py, 247);
+    // Miniaturas DWM (RegisterThumbnail, DockPreview.cs:133).
+    for i in 0..pw_win.entries.len() {
+        if pw_win.entries[i].minimized {
+            continue;
+        }
+        let src = pw_win.entries[i].hwnd;
+        let Some(thumb) = dwm::Thumbnail::register(pw_win.window.hwnd(), src) else {
+            continue;
+        };
+        let Some((sw, sh)) = thumb.source_size() else {
+            continue;
+        };
+        if sw < 2 || sh < 2 {
+            continue;
+        }
+        let factor = (((pw_win.tile_w - 8) as f64) / sw as f64)
+            .min(((pw_win.image_h - 8) as f64) / sh as f64);
+        let w = ((factor * sw as f64) as i32).max(1);
+        let h = ((factor * sh as f64) as i32).max(1);
+        let (tx, ty, tw, _th) = pw_win.entries[i].tile;
+        let dx = tx + (tw - w) / 2;
+        let dy = ty + (pw_win.image_h - h) / 2;
+        thumb.update(&dwm::ThumbnailProps {
+            dest: Rect {
+                left: dx,
+                top: dy,
+                right: dx + w,
+                bottom: dy + h,
+            },
+            source: Rect {
+                left: 0,
+                top: 0,
+                right: sw,
+                bottom: sh,
+            },
+            opacity: 255,
+            visible: true,
+            source_client_area_only: false,
+        });
+        pw_win.entries[i].has_thumb = true;
+        pw_win.thumbs[i] = Some(thumb);
+    }
+    Some(pw_win)
+}
+
+fn draw_preview(p: &PreviewWin, state: &DockState) {
+    let canvas = &p.canvas;
+    let s = state.scale;
+    canvas.clear(0, p.pw, p.ph);
+    let radius = ((12.0 * s).round_ties_even() as i32).max(2) as f32;
+    canvas.fill_rounded_rect(
+        argb(255, 32, 32, 36),
+        RectF {
+            x: 0.0,
+            y: 0.0,
+            width: p.pw as f32,
+            height: p.ph as f32,
+        },
+        radius,
+    );
+    let title_icon = ((14.0 * s).round_ties_even() as i32).max(12);
+    let title_pad = ((6.0 * s).round_ties_even() as i32).max(4);
+    let src_bmp = state.items[p.item_idx]
+        .icon
+        .as_ref()
+        .and_then(|(iw, ih, px)| BitmapImage::from_pargb_pixels(*iw, *ih, px));
+    let hovered = p.ui.borrow().hovered;
+    canvas.set_interpolation_bilinear();
+    for (i, entry) in p.entries.iter().enumerate() {
+        let (tx, ty, tw, th) = entry.tile;
+        canvas.fill_rect(argb(255, 18, 18, 21), tx + 1, ty + 1, tw - 2, p.image_h - 1);
+        if hovered == i as i32 {
+            canvas.stroke_rounded_rect(
+                argb(255, 168, 168, 178),
+                1.0,
+                RectF {
+                    x: tx as f32,
+                    y: ty as f32,
+                    width: tw as f32,
+                    height: th as f32,
+                },
+                0.0,
+            );
+        }
+        if !entry.has_thumb {
+            if let Some(src) = &src_bmp {
+                let size = title_icon * 2;
+                let y = ty + (p.image_h - size - if entry.minimized { p.title_h } else { 0 }) / 2;
+                canvas.draw_image_rect_f(
+                    src,
+                    RectF {
+                        x: (tx + (tw - size) / 2) as f32,
+                        y: y as f32,
+                        width: size as f32,
+                        height: size as f32,
+                    },
+                );
+                if entry.minimized {
+                    canvas.draw_text_named(
+                        "Minimizada",
+                        "Segoe UI",
+                        12.0 * s,
+                        RectF {
+                            x: tx as f32,
+                            y: (y + size) as f32,
+                            width: tw as f32,
+                            height: p.title_h as f32,
+                        },
+                        argb(255, 220, 220, 220),
+                        true,
+                        true,
+                    );
+                }
+            }
+        }
+        let mut title_x = tx + title_pad;
+        if let Some(src) = &src_bmp {
+            canvas.draw_image_rect_f(
+                src,
+                RectF {
+                    x: title_x as f32,
+                    y: (ty + p.image_h + (p.title_h - title_icon) / 2) as f32,
+                    width: title_icon as f32,
+                    height: title_icon as f32,
+                },
+            );
+        }
+        title_x += title_icon + title_pad;
+        canvas.draw_text_named(
+            &entry.title,
+            "Segoe UI",
+            12.0 * s,
+            RectF {
+                x: title_x as f32,
+                y: (ty + p.image_h) as f32,
+                width: ((tx + tw) - title_x - title_pad).max(1) as f32,
+                height: p.title_h as f32,
+            },
+            argb(255, 255, 255, 255),
+            false,
+            true,
+        );
+    }
+    if p.counter_w != 0 {
+        canvas.draw_text_named(
+            &format!("+{}", p.sources - p.entries.len()),
+            "Segoe UI",
+            12.0 * s,
+            RectF {
+                x: (p.pw - p.pad - p.counter_w) as f32,
+                y: p.pad as f32,
+                width: p.counter_w as f32,
+                height: p.image_h as f32,
+            },
+            argb(255, 255, 255, 255),
+            true,
+            true,
+        );
+    }
+    canvas.set_interpolation_high_quality_bilinear();
+}
+
+// ---------- Pila (Stack.cs) ----------
+
+struct StackEntry {
+    path: String,
+    name: String,
+    dir: bool,
+    group: String,
+    rect: (f32, f32, f32, f32),
+    time_secs: i64,
+}
+
+struct StackLevel {
+    folders: Vec<String>,
+    by_date: bool,
+    title: String,
+}
+
+struct StackWin {
+    window: LayeredWindow,
+    item_idx: usize,
+    ui: Rc<RefCell<StackState>>,
+}
+
+struct StackState {
+    entries: Vec<StackEntry>,
+    icons: HashMap<String, BitmapImage>,
+    content_h: f32,
+    scroll: f32,
+    hover: i32,
+    filter: String,
+    title: String,
+    folders: Vec<String>,
+    by_date: bool,
+    history: Vec<StackLevel>,
+    closed: bool,
+    dirty: bool,
+    alt_down: bool,
+    dragging_bar: bool,
+    bar_start_y: f32,
+    bar_start_scroll: f32,
+    down_idx: i32,
+    s: f32,
+    light: bool,
+    width: i32,
+    height: i32,
+    group_counts: HashMap<String, usize>,
+    open_btn: (f32, f32, f32, f32),
+    back_btn: (f32, f32, f32, f32),
+}
+
+const STACK_DATE_GROUPS: [&str; 5] = ["Hoy", "Ayer", "Esta semana", "Este mes", "Antes"];
+const STACK_GROUPS: &[(&str, &[&str])] = &[
+    ("Carpetas", &[]),
+    ("Accesos directos", &[".lnk", ".url"]),
+    (
+        "Documentos",
+        &[
+            ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".csv", ".tsv",
+            ".md", ".odt", ".rtf",
+        ],
+    ),
+    (
+        "Imagenes",
+        &[
+            ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".heic", ".ico", ".psd",
+            ".ai",
+        ],
+    ),
+    (
+        "Videos y audio",
+        &[
+            ".mp4", ".mov", ".mkv", ".avi", ".webm", ".mp3", ".wav", ".ogg", ".m4a", ".flac",
+        ],
+    ),
+    (
+        "Comprimidos e instaladores",
+        &[".zip", ".rar", ".7z", ".exe", ".msi", ".apk", ".iso"],
+    ),
+    (
+        "Codigo y scripts",
+        &[
+            ".ps1",
+            ".cmd",
+            ".bat",
+            ".py",
+            ".js",
+            ".ts",
+            ".sql",
+            ".yml",
+            ".yaml",
+            ".json",
+            ".code-workspace",
+            ".html",
+            ".css",
+            ".sh",
+            ".env",
+            ".xml",
+        ],
+    ),
+    ("Otros", &[]),
+];
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn stack_utc_offset_secs() -> i64 {
+    let (y, mo, d, _, hh, mm, ss) = win32::local_time();
+    let (uy, umo, ud, _, uh, umi, us) = win32::system_time_utc();
+    let local = days_from_civil(y as i64, mo as i64, d as i64) * 86400
+        + hh as i64 * 3600
+        + mm as i64 * 60
+        + ss as i64;
+    let utc = days_from_civil(uy as i64, umo as i64, ud as i64) * 86400
+        + uh as i64 * 3600
+        + umi as i64 * 60
+        + us as i64;
+    local - utc
+}
+
+fn stack_date_group(t_secs: i64, today_days: i64, offset: i64) -> String {
+    let d = (t_secs + offset).div_euclid(86400);
+    if d >= today_days {
+        "Hoy".into()
+    } else if d >= today_days - 1 {
+        "Ayer".into()
+    } else if d >= today_days - 7 {
+        "Esta semana".into()
+    } else if d >= today_days - 30 {
+        "Este mes".into()
+    } else {
+        "Antes".into()
+    }
+}
+
+fn stack_group_of(path: &str, dir: bool) -> String {
+    if dir {
+        return "Carpetas".into();
+    }
+    let ext = Path::new(path)
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))
+        .unwrap_or_default();
+    for (name, exts) in STACK_GROUPS {
+        if exts.contains(&ext.as_str()) {
+            return (*name).into();
+        }
+    }
+    "Otros".into()
+}
+
+fn stack_load_entries(folders: &[String], by_date: bool) -> Vec<StackEntry> {
+    use std::collections::HashSet;
+    use std::os::windows::fs::MetadataExt;
+    let mut entries: Vec<StackEntry> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let offset = stack_utc_offset_secs();
+    let (ty, tmo, td, _, _, _, _) = win32::local_time();
+    let today_days = days_from_civil(ty as i64, tmo as i64, td as i64);
+    for d in folders {
+        if d.is_empty() || !Path::new(d).is_dir() {
+            continue;
+        }
+        let Ok(rd) = std::fs::read_dir(d) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            let attrs = meta.file_attributes();
+            if attrs & (0x2 | 0x4) != 0 {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.eq_ignore_ascii_case("desktop.ini") {
+                continue;
+            }
+            let dir = meta.is_dir();
+            let lower = name.to_lowercase();
+            if lower.ends_with(".crdownload") || lower.ends_with(".part") || lower.ends_with(".tmp")
+            {
+                continue;
+            }
+            let ext = Path::new(&name)
+                .extension()
+                .map(|e| e.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            let shown = if dir {
+                name.clone()
+            } else if ext == "lnk" || ext == "url" {
+                Path::new(&name)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| name.clone())
+            } else {
+                name.clone()
+            };
+            if !seen.insert(format!("{shown}|{dir}")) {
+                continue;
+            }
+            let to_secs = |t: std::io::Result<std::time::SystemTime>| -> i64 {
+                t.ok()
+                    .and_then(|v| v.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_secs() as i64)
+            };
+            let t_secs = if by_date {
+                let c = to_secs(meta.created());
+                let w = to_secs(meta.modified());
+                c.max(w)
+            } else {
+                0
+            };
+            let group = if by_date {
+                stack_date_group(t_secs, today_days, offset)
+            } else {
+                stack_group_of(&entry.path().to_string_lossy(), dir)
+            };
+            entries.push(StackEntry {
+                path: entry.path().to_string_lossy().into_owned(),
+                name: shown,
+                dir,
+                group,
+                rect: (0.0, 0.0, 0.0, 0.0),
+                time_secs: t_secs,
+            });
+        }
+    }
+    if by_date {
+        entries.sort_by_key(|e| std::cmp::Reverse(e.time_secs));
+        entries.truncate(300);
+        entries.sort_by(|a, b| {
+            let ga = STACK_DATE_GROUPS
+                .iter()
+                .position(|g| *g == a.group)
+                .unwrap_or(5);
+            let gb = STACK_DATE_GROUPS
+                .iter()
+                .position(|g| *g == b.group)
+                .unwrap_or(5);
+            ga.cmp(&gb).then(b.time_secs.cmp(&a.time_secs))
+        });
+    } else {
+        entries.sort_by(|a, b| {
+            let ga = STACK_GROUPS
+                .iter()
+                .position(|(n, _)| *n == a.group)
+                .unwrap_or(usize::MAX);
+            let gb = STACK_GROUPS
+                .iter()
+                .position(|(n, _)| *n == b.group)
+                .unwrap_or(usize::MAX);
+            ga.cmp(&gb)
+                .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+    }
+    entries
+}
+
+fn stack_load_icons(entries: &[StackEntry]) -> HashMap<String, BitmapImage> {
+    let mut map: HashMap<String, BitmapImage> = HashMap::new();
+    for e in entries {
+        if map.contains_key(&e.path) {
+            continue;
+        }
+        let ext = Path::new(&e.path)
+            .extension()
+            .map(|v| format!(".{}", v.to_string_lossy().to_lowercase()))
+            .unwrap_or_default();
+        let thumb = matches!(
+            ext.as_str(),
+            ".png" | ".jpg" | ".jpeg" | ".webp" | ".gif" | ".bmp" | ".mp4" | ".mov"
+        );
+        if let Some((iw, ih, px)) =
+            macdock_native::shell_com::shell_icon(&e.path, 64, if thumb { 0 } else { 4 })
+        {
+            if let Some(bmp) = BitmapImage::from_pargb_pixels(iw, ih, &px) {
+                map.insert(e.path.clone(), bmp);
+            }
+        }
+    }
+    map
+}
+
+impl StackState {
+    fn pad(&self) -> f32 {
+        14.0 * self.s
+    }
+    fn cell_w(&self) -> f32 {
+        96.0 * self.s
+    }
+    fn cell_h(&self) -> f32 {
+        100.0 * self.s
+    }
+    fn icon_sz(&self) -> f32 {
+        50.0 * self.s
+    }
+    fn header_h(&self) -> f32 {
+        50.0 * self.s
+    }
+    fn group_h(&self) -> f32 {
+        28.0 * self.s
+    }
+    fn view_h(&self) -> f32 {
+        self.height as f32 - self.header_h()
+    }
+    fn visible(&self) -> Vec<usize> {
+        if self.filter.is_empty() {
+            (0..self.entries.len()).collect()
+        } else {
+            let f = self.filter.to_lowercase();
+            self.entries
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| e.name.to_lowercase().contains(&f))
+                .map(|(i, _)| i)
+                .collect()
+        }
+    }
+    fn arrange(&mut self) {
+        let cols = (((self.width as f32 - self.pad() * 2.0) / self.cell_w()) as i32).max(1);
+        let mut y = 0.0f32;
+        let mut group: Option<String> = None;
+        let mut col = 0i32;
+        self.group_counts.clear();
+        for e in self.entries.iter_mut() {
+            e.rect = (0.0, 0.0, 0.0, 0.0);
+        }
+        for idx in self.visible() {
+            let gname = self.entries[idx].group.clone();
+            if group.as_deref() != Some(gname.as_str()) {
+                if group.is_some() {
+                    y += self.cell_h();
+                }
+                group = Some(gname.clone());
+                col = 0;
+                y += self.group_h();
+            } else if col == cols {
+                col = 0;
+                y += self.cell_h();
+            }
+            *self.group_counts.entry(gname).or_insert(0) += 1;
+            let x = self.pad() + col as f32 * self.cell_w();
+            self.entries[idx].rect = (x, y, self.cell_w(), self.cell_h());
+            col += 1;
+        }
+        self.content_h = if group.is_none() {
+            40.0 * self.s
+        } else {
+            y + self.cell_h()
+        };
+    }
+    fn load_level(&mut self, folders: Vec<String>, by_date: bool, title: String) {
+        self.folders = folders;
+        self.by_date = by_date;
+        self.title = title;
+        self.filter.clear();
+        self.scroll = 0.0;
+        self.hover = -1;
+        self.entries = stack_load_entries(&self.folders, by_date);
+        self.icons = stack_load_icons(&self.entries);
+        self.arrange();
+        self.dirty = true;
+    }
+    fn enter_folder(&mut self, folder: String) {
+        let level = StackLevel {
+            folders: self.folders.clone(),
+            by_date: self.by_date,
+            title: self.title.clone(),
+        };
+        self.history.push(level);
+        let title = Path::new(folder.trim_end_matches('\\'))
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.load_level(vec![folder], false, title);
+    }
+    fn go_back(&mut self) {
+        if let Some(l) = self.history.pop() {
+            self.load_level(l.folders, l.by_date, l.title);
+        }
+    }
+    fn hit(&self, px: f32, py: f32) -> i32 {
+        if py < self.header_h() {
+            return -1;
+        }
+        let cy = py - self.header_h() + self.scroll;
+        for (i, e) in self.entries.iter().enumerate() {
+            if e.rect.2 > 0.0
+                && px >= e.rect.0
+                && px < e.rect.0 + e.rect.2
+                && cy >= e.rect.1
+                && cy < e.rect.1 + e.rect.3
+            {
+                return i as i32;
+            }
+        }
+        -1
+    }
+    fn thumb_rect(&self) -> (f32, f32, f32, f32) {
+        let view = self.view_h();
+        if self.content_h <= view {
+            return (0.0, 0.0, 0.0, 0.0);
+        }
+        let bar_h = (30.0 * self.s).max(view * view / self.content_h);
+        let bar_y = self.header_h() + (view - bar_h) * (self.scroll / (self.content_h - view));
+        (
+            self.width as f32 - 12.0 * self.s,
+            bar_y,
+            12.0 * self.s,
+            bar_h,
+        )
+    }
+}
+
+fn draw_stack(canvas: &Canvas, st: &StackState, pw: i32, ph: i32) {
+    let s = st.s;
+    let light = st.light;
+    let fg = if light {
+        argb(255, 28, 28, 30)
+    } else {
+        argb(255, 236, 236, 240)
+    };
+    let sub = if light {
+        argb(255, 110, 110, 118)
+    } else {
+        argb(255, 150, 150, 160)
+    };
+    canvas.graphics().set_interpolation_high_quality_bicubic();
+    canvas.clear(0, pw, ph);
+    canvas.fill_rounded_rect(
+        if light {
+            argb(255, 246, 246, 248)
+        } else {
+            argb(255, 32, 32, 36)
+        },
+        RectF {
+            x: 0.0,
+            y: 0.0,
+            width: pw as f32,
+            height: ph as f32,
+        },
+        (8.0 * s).max(2.0),
+    );
+    if !st.history.is_empty() {
+        let bb = (st.pad() - 4.0 * s, 10.0 * s, 26.0 * s, 28.0 * s);
+        if let Some(pen) = Pen::new(fg, 2.0 * s) {
+            let cx = bb.0 + 12.0 * s;
+            let cy = bb.1 + 14.0 * s;
+            let d = 5.0 * s;
+            canvas
+                .graphics()
+                .draw_line_f(&pen, cx + d / 2.0, cy - d, cx - d / 2.0, cy);
+            canvas
+                .graphics()
+                .draw_line_f(&pen, cx - d / 2.0, cy, cx + d / 2.0, cy + d);
+        }
+    }
+
+    let tx = st.pad() + if st.history.is_empty() { 0.0 } else { 24.0 * s };
+    canvas.draw_text_named_default(
+        &st.title,
+        "Inter SemiBold",
+        15.0 * s,
+        RectF {
+            x: tx,
+            y: 13.0 * s - 1.0,
+            width: 150.0 * s,
+            height: 24.0 * s,
+        },
+        fg,
+        false,
+        false,
+        true,
+    );
+    let hint = if st.filter.is_empty() {
+        "Escribe para buscar".to_string()
+    } else {
+        format!("Buscar: {}", st.filter)
+    };
+    canvas.draw_text_named_default(
+        &hint,
+        "Inter",
+        12.0 * s,
+        RectF {
+            x: st.pad() + (if st.history.is_empty() { 110.0 } else { 190.0 }) * s,
+            y: 16.0 * s,
+            width: 600.0,
+            height: 24.0 * s,
+        },
+        if st.filter.is_empty() { sub } else { fg },
+        false,
+        false,
+        false,
+    );
+    let ob = st.open_btn;
+    canvas.fill_rounded_rect(
+        if light {
+            argb(255, 225, 225, 230)
+        } else {
+            argb(255, 55, 55, 62)
+        },
+        RectF {
+            x: ob.0,
+            y: ob.1,
+            width: ob.2,
+            height: ob.3,
+        },
+        6.0 * s,
+    );
+    canvas.draw_text_named_default(
+        "Abrir en el Explorador",
+        "Inter",
+        12.0 * s,
+        RectF {
+            x: ob.0 + 8.0 * s,
+            y: ob.1 + 5.0 * s,
+            width: (ob.2 - 16.0 * s).max(1.0),
+            height: ob.3,
+        },
+        fg,
+        false,
+        false,
+        false,
+    );
+    if let Some(pen) = Pen::new(
+        if light {
+            argb(30, 0, 0, 0)
+        } else {
+            argb(40, 255, 255, 255)
+        },
+        1.0,
+    ) {
+        canvas.graphics().draw_line_f(
+            &pen,
+            st.pad(),
+            st.header_h() - 2.0,
+            pw as f32 - st.pad(),
+            st.header_h() - 2.0,
+        );
+    }
+    let saved = canvas.save();
+    canvas.graphics().set_clip_rect(
+        0,
+        st.header_h() as i32,
+        pw,
+        ph - st.header_h() as i32,
+        false,
+    );
+    let hov = if light {
+        argb(28, 0, 0, 0)
+    } else {
+        argb(36, 255, 255, 255)
+    };
+    let mut group: Option<String> = None;
+    let visible = st.visible();
+    for idx in visible {
+        let e = &st.entries[idx];
+        if e.rect.2 <= 0.0 {
+            continue;
+        }
+        let dy = st.header_h() - st.scroll;
+        if group.as_deref() != Some(e.group.as_str()) {
+            group = Some(e.group.clone());
+            let count = st.group_counts.get(&e.group).copied().unwrap_or(0);
+            canvas.draw_text_named_default(
+                &format!("{}  ({count})", e.group),
+                "Inter SemiBold",
+                12.0 * s,
+                RectF {
+                    x: st.pad() + 4.0 * s,
+                    y: e.rect.1 - st.group_h() + 6.0 * s + dy,
+                    width: 400.0,
+                    height: st.group_h(),
+                },
+                sub,
+                false,
+                false,
+                false,
+            );
+        }
+        if e.rect.1 + e.rect.3 < st.scroll || e.rect.1 > st.scroll + ph as f32 {
+            continue;
+        }
+        if st.hover == idx as i32 {
+            canvas.fill_rounded_rect(
+                hov,
+                RectF {
+                    x: e.rect.0 + 3.0 * s,
+                    y: e.rect.1 + 3.0 * s + dy,
+                    width: e.rect.2 - 6.0 * s,
+                    height: e.rect.3 - 6.0 * s,
+                },
+                8.0 * s,
+            );
+        }
+        let ir = (
+            e.rect.0 + (e.rect.2 - st.icon_sz()) / 2.0,
+            e.rect.1 + 8.0 * s,
+            st.icon_sz(),
+            st.icon_sz(),
+        );
+        match st.icons.get(&e.path) {
+            Some(ic) => {
+                let k = (st.icon_sz() / ic.width as f32).min(st.icon_sz() / ic.height as f32);
+                let w = ic.width as f32 * k;
+                let h = ic.height as f32 * k;
+                canvas.draw_image_rect_f(
+                    ic,
+                    RectF {
+                        x: ir.0 + (st.icon_sz() - w) / 2.0,
+                        y: ir.1 + (st.icon_sz() - h) + dy,
+                        width: w,
+                        height: h,
+                    },
+                );
+            }
+            None => {
+                canvas.fill_rounded_rect(
+                    hov,
+                    RectF {
+                        x: ir.0 + 6.0 * s,
+                        y: ir.1 + 6.0 * s + dy,
+                        width: ir.2 - 12.0 * s,
+                        height: ir.3 - 12.0 * s,
+                    },
+                    6.0 * s,
+                );
+            }
+        }
+        canvas.draw_text_named_default(
+            &e.name,
+            "Inter",
+            11.5 * s,
+            RectF {
+                x: e.rect.0 + 4.0 * s,
+                y: ir.1 + ir.3 + 5.0 * s + dy,
+                width: e.rect.2 - 8.0 * s,
+                height: 34.0 * s,
+            },
+            fg,
+            true,
+            false,
+            false,
+        );
+    }
+    canvas.restore(saved);
+    if !st.filter.is_empty() && st.group_counts.is_empty() {
+        canvas.draw_text_named_default(
+            &format!("Nada coincide con \"{}\"", st.filter),
+            "Inter",
+            13.0 * s,
+            RectF {
+                x: st.pad(),
+                y: st.header_h() + 16.0 * s,
+                width: 600.0,
+                height: 30.0,
+            },
+            sub,
+            false,
+            false,
+            false,
+        );
+    }
+    let view = ph as f32 - st.header_h();
+    if st.content_h > view {
+        let (bx, by, bw, bh) = st.thumb_rect();
+        canvas.fill_rounded_rect(
+            if light {
+                argb(70, 0, 0, 0)
+            } else {
+                argb(80, 255, 255, 255)
+            },
+            RectF {
+                x: bx,
+                y: by + 3.0 * s,
+                width: bw,
+                height: (bh - 6.0 * s).max(1.0),
+            },
+            3.0 * s,
+        );
+    }
+}
+
+fn open_stack_window(state: &DockState, idx: usize, x: i32, y: i32) -> Option<StackWin> {
+    let item = state.items.get(idx)?;
+    let s = state.scale;
+    let light = state.light;
+    let (folders, title): (Vec<String>, String) = if item.kind == ItemKind::Downloads {
+        (vec![item.target.clone()], "Descargas".into())
+    } else {
+        let common = std::env::var("PUBLIC")
+            .map(|v| format!("{v}\\Desktop"))
+            .unwrap_or_default();
+        (vec![item.target.clone(), common], item.name.clone())
+    };
+    let (wl, wt, ww, wh, _sc) = crate::primary_work();
+    let pad = 14.0 * s;
+    let cell_w = 96.0 * s;
+    let pw = (pad * 2.0 + cell_w * 6.0) as i32;
+    let mut st0 = StackState {
+        entries: Vec::new(),
+        icons: HashMap::new(),
+        content_h: 0.0,
+        scroll: 0.0,
+        hover: -1,
+        filter: String::new(),
+        title: String::new(),
+        folders: Vec::new(),
+        by_date: true,
+        history: Vec::new(),
+        closed: false,
+        dirty: true,
+        alt_down: false,
+        dragging_bar: false,
+        bar_start_y: 0.0,
+        bar_start_scroll: 0.0,
+        down_idx: -1,
+        s,
+        light,
+        width: pw,
+        height: 0,
+        group_counts: HashMap::new(),
+        open_btn: (0.0, 0.0, 0.0, 0.0),
+        back_btn: (0.0, 0.0, 0.0, 0.0),
+    };
+    st0.load_level(folders, true, title.clone());
+    let header_h = st0.header_h();
+    let ph = ((160.0 * s) as i32)
+        .max(((wh as f32 * 0.72).min(header_h + st0.content_h + st0.pad())) as i32);
+    st0.height = ph;
+    let metrics = dock_metrics(state.cfg.icon_size as f32, s);
+    let placed = state.placed.get(idx)?;
+    let top = state.window_h as f32 - metrics.bottom_m - metrics.bar_h;
+    let ax = x + (placed.x + placed.w / 2.0) as i32;
+    let ay = y + (top - 8.0 * s) as i32;
+    let px = (wl + 8).max((wl + ww - pw - 8).min(ax - pw / 2));
+    let py = (wt + 8).max(ay - ph);
+    let ui = Rc::new(RefCell::new(st0));
+    let ui_handler = ui.clone();
+    let (pw_cap, ph_cap) = (pw, ph);
+    let window = LayeredWindow::create_opaque(
+        "MacDockStack",
+        &title,
+        px,
+        py,
+        pw,
+        ph,
+        Box::new(move |hwnd, msg, w, l| {
+            if msg == 0x000F {
+                // WM_PAINT: dibujo directo sobre el DC de la ventana (el
+                // ClearType de GDI+ solo rasteriza con franjas ahí).
+                // BeginPaint re-entra con WM_ERASEBKGND: no pedir el
+                // préstamo antes de este punto.
+                let (dc, ps) = macdock_native::window::begin_paint(hwnd);
+                if dc != 0 {
+                    if let Some(c) = Canvas::from_hdc(dc) {
+                        c.graphics().set_text_rendering_hint(4);
+                        let st = ui_handler.borrow();
+                        draw_stack(&c, &st, pw_cap, ph_cap);
+                    }
+                    macdock_native::window::end_paint(hwnd, &ps);
+                }
+                return Some(0);
+            }
+            if msg == 0x0014 {
+                // WM_ERASEBKGND: el fondo ya lo pinta draw_stack.
+                return Some(0);
+            }
+            let Ok(mut st) = ui_handler.try_borrow_mut() else {
+                return Some(0);
+            };
+            let px = (l & 0xFFFF) as i16 as i32 as f32;
+            let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
+            match msg {
+                WM_CLOSE => {
+                    st.closed = true;
+                    Some(0)
+                }
+                0x0104 => {
+                    // WM_SYSKEYDOWN
+                    if w == 0x12 {
+                        st.alt_down = true;
+                    }
+                    if w == 0x25 && st.alt_down {
+                        st.go_back();
+                        st.dirty = true;
+                    }
+                    Some(0)
+                }
+                0x0105 => {
+                    if w == 0x12 {
+                        st.alt_down = false;
+                    }
+                    Some(0)
+                }
+                0x0100 => {
+                    // WM_KEYDOWN
+                    st.dirty = true;
+                    match w {
+                        0x1B => {
+                            // VK_ESCAPE
+                            if !st.filter.is_empty() {
+                                st.filter.clear();
+                                st.scroll = 0.0;
+                                st.hover = -1;
+                                st.arrange();
+                            } else {
+                                st.closed = true;
+                            }
+                        }
+                        0x08 => {
+                            // VK_BACK
+                            if !st.filter.is_empty() {
+                                st.filter.pop();
+                                st.scroll = 0.0;
+                                st.hover = -1;
+                                st.arrange();
+                            } else {
+                                st.go_back();
+                            }
+                        }
+                        0x0D => {
+                            // VK_RETURN: abrir la primera visible
+                            let first = st.visible().first().copied();
+                            if let Some(i) = first {
+                                let e = &st.entries[i];
+                                if e.dir {
+                                    let p = e.path.clone();
+                                    st.enter_folder(p);
+                                } else {
+                                    let p = e.path.clone();
+                                    macdock_native::shell_execute_open(Path::new(&p));
+                                    st.closed = true;
+                                }
+                            }
+                        }
+                        0x25 if st.alt_down => st.go_back(), // VK_LEFT con Alt
+                        _ => {}
+                    }
+                    Some(0)
+                }
+                0x0102 => {
+                    // WM_CHAR
+                    let c = char::from_u32(w as u32).unwrap_or('\0');
+                    if !c.is_control() && !(c == ' ' && st.filter.is_empty()) {
+                        st.filter.push(c);
+                        st.scroll = 0.0;
+                        st.hover = -1;
+                        st.arrange();
+                        st.dirty = true;
+                    }
+                    Some(0)
+                }
+                0x020A => {
+                    // WM_MOUSEWHEEL
+                    let delta = ((w >> 16) as i16) as f32;
+                    let max_scroll = (st.content_h
+                        - (st.height as f32 - st.header_h() - st.pad() / 2.0))
+                        .max(0.0);
+                    st.scroll = (st.scroll - delta * 0.6 * st.s).clamp(0.0, max_scroll);
+                    st.dirty = true;
+                    Some(0)
+                }
+                WM_LBUTTONDOWN => {
+                    if st.content_h > st.view_h()
+                        && px >= st.width as f32 - 16.0 * st.s
+                        && py > st.header_h()
+                    {
+                        let t = st.thumb_rect();
+                        if !(px >= t.0 && px < t.0 + t.2 && py >= t.1 && py < t.1 + t.3) {
+                            let view = st.view_h();
+                            let frac =
+                                ((py - st.header_h() - t.3 / 2.0) / (view - t.3)).clamp(0.0, 1.0);
+                            st.scroll = frac * (st.content_h - view);
+                        }
+                        st.dragging_bar = true;
+                        st.bar_start_y = py;
+                        st.bar_start_scroll = st.scroll;
+                        st.down_idx = -1;
+                        st.dirty = true;
+                        return Some(0);
+                    }
+                    st.down_idx = st.hit(px, py);
+                    Some(0)
+                }
+                WM_MOUSEMOVE => {
+                    if st.dragging_bar {
+                        let t = st.thumb_rect();
+                        let track = st.view_h() - t.3;
+                        if track > 0.0 {
+                            st.scroll = (st.bar_start_scroll
+                                + (py - st.bar_start_y) * (st.content_h - st.view_h()) / track)
+                                .clamp(0.0, (st.content_h - st.view_h()).max(0.0));
+                            st.dirty = true;
+                        }
+                        return Some(0);
+                    }
+                    let h = st.hit(px, py);
+                    if h != st.hover {
+                        st.hover = h;
+                        st.dirty = true;
+                    }
+                    Some(0)
+                }
+                WM_LBUTTONUP => {
+                    if st.dragging_bar {
+                        st.dragging_bar = false;
+                        return Some(0);
+                    }
+                    st.down_idx = -1;
+                    let bb = st.back_btn;
+                    if !st.history.is_empty()
+                        && px >= bb.0
+                        && px < bb.0 + bb.2
+                        && py >= bb.1
+                        && py < bb.1 + bb.3
+                    {
+                        st.go_back();
+                        st.dirty = true;
+                        return Some(0);
+                    }
+                    let ob = st.open_btn;
+                    if px >= ob.0 && px < ob.0 + ob.2 && py >= ob.1 && py < ob.1 + ob.3 {
+                        if !st.folders.is_empty() {
+                            macdock_native::shell_execute_open(Path::new(&st.folders[0]));
+                        }
+                        st.closed = true;
+                        return Some(0);
+                    }
+                    let i = st.hit(px, py);
+                    if i >= 0 {
+                        let e = &st.entries[i as usize];
+                        if e.dir {
+                            let p = e.path.clone();
+                            st.enter_folder(p);
+                        } else {
+                            let p = e.path.clone();
+                            macdock_native::shell_execute_open(Path::new(&p));
+                            st.closed = true;
+                        }
+                        st.dirty = true;
+                    }
+                    Some(0)
+                }
+                _ => None,
+            }
+        }),
+    )?;
+    window.show_no_activate();
+    {
+        let measure = macdock_native::LayeredSurface::create(0, 8, 8)
+            .and_then(|surf| Canvas::from_hdc(surf.dc()).map(|c| (c, surf)));
+        if let Some((mc, _surf)) = measure {
+            let sz = mc.measure_text_named("Abrir en el Explorador", "Inter", 12.0 * s);
+            let mut st = ui.borrow_mut();
+            st.open_btn = (
+                pw as f32 - st.pad() - sz.0 - 16.0 * s,
+                11.0 * s,
+                sz.0 + 16.0 * s,
+                26.0 * s,
+            );
+            st.back_btn = (st.pad() - 4.0 * s, 10.0 * s, 26.0 * s, 28.0 * s);
+        }
+    }
+    macdock_native::window::invalidate(window.hwnd());
+    let win = StackWin {
+        window,
+        item_idx: idx,
+        ui,
+    };
+    Some(win)
+}
+
 /// Bucle del Dock: ticks solo cuando hay movimiento; bloqueante en reposo
 /// (cursor real). `duration` None = hasta WM_CLOSE (runtime).
 #[allow(clippy::too_many_arguments)]
@@ -1306,7 +2842,7 @@ fn burst_loop(
     width: i32,
     height: i32,
     duration_ms: Option<u64>,
-    scripted_mouse: Option<f32>,
+    mut scripted_mouse: Option<&mut dyn FnMut(f32) -> f32>,
     data_dir: &str,
 ) {
     let started = std::time::Instant::now();
@@ -1327,8 +2863,11 @@ fn burst_loop(
             crate::run_spotlight_window(data_dir);
             continue;
         }
-        let cursor = match scripted_mouse {
-            Some(mx) => (x + mx as i32, y + 10),
+        let cursor = match &mut scripted_mouse {
+            Some(f) => {
+                let mx = f(started.elapsed().as_secs_f32());
+                (x + mx as i32, y + 10)
+            }
             None => {
                 let c = macdock_native::cursor_pos();
                 (c.x, c.y)
@@ -1390,6 +2929,97 @@ fn burst_loop(
             *last_mag = st2.mag;
             *last_mx = st2.mag_x;
             window.present(x, y, 255);
+        }
+        // Vista previa DWM: abrir tras 400 ms de hover (Dock.cs:4393) y
+        // cerrar al salir del icono/area; clic enfoca la ventana destino.
+        // La ventana vive en DockState para sobrevivir entre ráfagas del
+        // arnés (la captura de la puerta ocurre tras terminar la ráfaga).
+        {
+            let hover_now = state.borrow().hover;
+            let mut pw_opt = state.borrow_mut().preview.take();
+            if pw_opt.is_some() {
+                let (over, closed_ui, activate, dirty) = {
+                    let pw = pw_opt.as_ref().unwrap();
+                    let in_rect = cursor.0 >= pw.rect.0
+                        && cursor.0 < pw.rect.0 + pw.rect.2
+                        && cursor.1 >= pw.rect.1
+                        && cursor.1 < pw.rect.1 + pw.rect.3;
+                    let ui = pw.ui.borrow();
+                    (in_rect, ui.closed, ui.activate, ui.dirty)
+                };
+                if let Some(h) = activate {
+                    win32::bring_window_to_top(h);
+                    win32::set_foreground_window(h);
+                }
+                let item_idx = pw_opt.as_ref().unwrap().item_idx;
+                if closed_ui || activate.is_some() || (hover_now != Some(item_idx) && !over) {
+                    pw_opt = None;
+                    state.borrow_mut().hover_since = None;
+                } else if dirty {
+                    let pw = pw_opt.as_ref().unwrap();
+                    draw_preview(pw, &state.borrow());
+                    pw.window.present(pw.rect.0, pw.rect.1, 247);
+                    pw.ui.borrow_mut().dirty = false;
+                }
+            }
+            if pw_opt.is_none() {
+                match hover_now {
+                    Some(idx) => {
+                        let eligible = {
+                            let st = state.borrow();
+                            preview_target(&st, idx, x, y, mx, cursor.1, scripted_mouse.is_none())
+                        };
+                        if eligible {
+                            let since_opt = state.borrow().hover_since;
+                            match since_opt {
+                                Some((i, since)) if i == idx => {
+                                    if since.elapsed().as_millis() >= 400 {
+                                        pw_opt = open_preview(&state.borrow(), idx, x, y);
+                                        state.borrow_mut().hover_since = None;
+                                    }
+                                }
+                                _ => {
+                                    state.borrow_mut().hover_since =
+                                        Some((idx, std::time::Instant::now()))
+                                }
+                            }
+                        } else {
+                            state.borrow_mut().hover_since = None;
+                        }
+                    }
+                    None => state.borrow_mut().hover_since = None,
+                }
+            }
+            state.borrow_mut().preview = pw_opt;
+        }
+        // Pila abierta: toggle por bandera (`activate` en Descargas/
+        // Escritorio) y cierre/dibujo por dirty de su ventana.
+        {
+            let flag = state.borrow_mut().open_stack.take();
+            if let Some(idx) = flag {
+                let same = state.borrow().stack.as_ref().map(|sw| sw.item_idx) == Some(idx);
+                state.borrow_mut().stack = None;
+                if !same {
+                    let opened = open_stack_window(&state.borrow(), idx, x, y);
+                    state.borrow_mut().stack = opened;
+                }
+            }
+            let mut close_stack = false;
+            if let Some(sw) = state.borrow().stack.as_ref() {
+                let (closed, dirty) = {
+                    let ui = sw.ui.borrow();
+                    (ui.closed, ui.dirty)
+                };
+                if closed {
+                    close_stack = true;
+                } else if dirty {
+                    macdock_native::window::invalidate(sw.window.hwnd());
+                    sw.ui.borrow_mut().dirty = false;
+                }
+            }
+            if close_stack {
+                state.borrow_mut().stack = None;
+            }
         }
         if let Some(d) = duration_ms {
             if started.elapsed().as_millis() >= d as u128 {
@@ -1517,11 +3147,15 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         dragging: false,
         last_cursor: (i32::MIN, i32::MIN),
         peripherals,
-        icon_bitmaps: HashMap::new(),
+        icon_bitmaps: IconCache::new(),
         bg_column: None,
         closed: false,
         open_finder: false,
         open_spotlight: false,
+        preview: None,
+        hover_since: None,
+        open_stack: None,
+        stack: None,
         light: macdock_native::registry::system_uses_light_theme(),
         window_w: width,
         window_h: height,
@@ -1574,6 +3208,15 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                 st.items.iter().map(|it| layout_kind(&it.kind)).collect();
                             let hit = hit_index(&st.placed, &kinds, px);
                             if hit == idx as i32 {
+                                let kind = st.items[idx].kind.clone();
+                                if kind == ItemKind::Downloads || kind == ItemKind::Stack {
+                                    if kind == ItemKind::Downloads {
+                                        st.items[idx].badge = 0;
+                                    }
+                                    st.open_stack = Some(idx);
+                                    st.pressed = None;
+                                    return Some(0);
+                                }
                                 let snapshot = DockState {
                                     cfg: st.cfg.clone(),
                                     scale: st.scale,
@@ -1589,11 +3232,15 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     dragging: false,
                                     last_cursor: st.last_cursor,
                                     peripherals: st.peripherals.clone(),
-                                    icon_bitmaps: HashMap::new(),
+                                    icon_bitmaps: IconCache::new(),
                                     bg_column: None,
                                     closed: false,
                                     open_finder: false,
                                     open_spotlight: false,
+                                    preview: None,
+                                    hover_since: None,
+                                    open_stack: None,
+                                    stack: None,
                                     light: st.light,
                                     window_w: st.window_w,
                                     window_h: st.window_h,
@@ -1620,7 +3267,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                     Some(0)
                 }
                 m if m == msg_trim => {
-                    st.icon_bitmaps = HashMap::new();
+                    st.icon_bitmaps.clear();
                     st.bg_column = None;
                     Some(0)
                 }
@@ -1671,11 +3318,66 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
     } = setup;
     let mut window = window;
     let dir = Path::new(data_dir);
-    let cfg = state.borrow().cfg.clone();
     let mut stats = macdock_render::FrameStats::default();
     let mut last_draw = std::time::Instant::now();
     let mut last_mag = -1.0f32;
     let mut last_mx = f32::MAX;
+
+    // Banco continuo de lupa (Diagnostico): barrido triangular del cursor
+    // guionizado sobre los iconos durante MACDOCK_TEST_DOCK_BENCH_MS.
+    if let Ok(ms) = std::env::var("MACDOCK_TEST_DOCK_BENCH_MS") {
+        if let Ok(ms) = ms.parse::<u64>() {
+            if ms > 0 {
+                relayout(&mut state.borrow_mut());
+                let (lo, hi) = {
+                    let st = state.borrow();
+                    (
+                        st.placed.first().map(|p| p.cx).unwrap_or(0.0),
+                        st.placed.last().map(|p| p.cx).unwrap_or(width as f32),
+                    )
+                };
+                let mut sweep = |t: f32| {
+                    let period = 4.0f32;
+                    let phase = (t % period) / period;
+                    if phase < 0.5 {
+                        lo + (hi - lo) * (phase * 2.0)
+                    } else {
+                        hi - (hi - lo) * ((phase - 0.5) * 2.0)
+                    }
+                };
+                burst_loop(
+                    &state,
+                    &canvas,
+                    &window,
+                    &mut stats,
+                    &mut last_draw,
+                    &mut last_mag,
+                    &mut last_mx,
+                    x,
+                    y,
+                    width,
+                    height,
+                    Some(ms),
+                    Some(&mut sweep),
+                    data_dir,
+                );
+                let dpi = (scale * 96.0).round() as u32;
+                let summary = stats.summary_line(scale as f64, dpi);
+                crate::out(&format!("Fotogramas (prueba): {summary}"));
+                let _ = std::fs::write(
+                    dir.join("dock-frames.txt"),
+                    format!(
+                        "{summary}\nframes={}\nicon_cache_entries={}\nicon_cache_bytes={}\n",
+                        stats.len(),
+                        state.borrow().icon_bitmaps.len(),
+                        state.borrow().icon_bitmaps.bytes()
+                    ),
+                );
+                window.destroy();
+                return if stats.len() >= 300 { 0 } else { 1 };
+            }
+        }
+    }
 
     // 1) Reposo (cursor real en la esquina, como en la captura del original).
     win32::set_cursor_pos(10, 10);
@@ -1692,7 +3394,7 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
         width,
         height,
         Some(400),
-        Some(-1000.0),
+        Some(&mut |_| -1000.0),
         data_dir,
     );
     pump_for(120, &mut || {});
@@ -1740,13 +3442,151 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
         y,
         width,
         height,
-        Some(500),
-        Some(mid_x),
+        Some(330),
+        Some(&mut |_| mid_x),
         data_dir,
     );
     pump_for(60, &mut || {});
     captures.push(save_screen_rect(window.hwnd(), dir, "dock-lupa.bmp"));
+    // 2b) Vista previa: hover mantenido 1200 ms (salta a los 400 ms) y
+    // captura del rect de la puerta de vista.
+    burst_loop(
+        &state,
+        &canvas,
+        &window,
+        &mut stats,
+        &mut last_draw,
+        &mut last_mag,
+        &mut last_mx,
+        x,
+        y,
+        width,
+        height,
+        Some(1200),
+        Some(&mut |_| mid_x),
+        data_dir,
+    );
+    {
+        let rect = Rect {
+            left: x - 12,
+            top: y - 240,
+            right: x + width + 12,
+            bottom: y + height + 12,
+        };
+        if let Some((w, h, pixels)) = capture::capture_rect(rect) {
+            let _ = std::fs::write(
+                dir.join("dock-vista.bmp"),
+                capture::encode_bmp_argb(w, h, &pixels),
+            );
+        }
+    }
+    burst_loop(
+        &state,
+        &canvas,
+        &window,
+        &mut stats,
+        &mut last_draw,
+        &mut last_mag,
+        &mut last_mx,
+        x,
+        y,
+        width,
+        height,
+        Some(250),
+        Some(&mut |_| -1000.0),
+        data_dir,
+    );
+    pump_for(60, &mut || {});
     win32::set_cursor_pos(10, 10);
+    // 5) Pila de Descargas.
+    let stack_ok = {
+        let downloads_idx = state
+            .borrow()
+            .items
+            .iter()
+            .position(|it| it.kind == ItemKind::Downloads);
+        if let Some(idx) = downloads_idx {
+            // Como el clic de la puerta: primero asentar la lupa sobre
+            // Descargas (el ancla usa el layout magnificado, Dock.cs:4802).
+            let dl_cx = state
+                .borrow()
+                .placed
+                .get(idx)
+                .map(|p| p.cx)
+                .unwrap_or(width as f32 / 2.0);
+            win32::set_cursor_pos(x + dl_cx as i32, y + height - 30);
+            burst_loop(
+                &state,
+                &canvas,
+                &window,
+                &mut stats,
+                &mut last_draw,
+                &mut last_mag,
+                &mut last_mx,
+                x,
+                y,
+                width,
+                height,
+                Some(600),
+                Some(&mut |_| dl_cx),
+                data_dir,
+            );
+            state.borrow_mut().open_stack = Some(idx);
+            burst_loop(
+                &state,
+                &canvas,
+                &window,
+                &mut stats,
+                &mut last_draw,
+                &mut last_mag,
+                &mut last_mx,
+                x,
+                y,
+                width,
+                height,
+                Some(900),
+                Some(&mut |_| dl_cx),
+                data_dir,
+            );
+            let rect = Rect {
+                left: x - 12,
+                top: y - 330,
+                right: x + width + 12,
+                bottom: y + height + 12,
+            };
+            let ok = if let Some((w, h, pixels)) = capture::capture_rect(rect) {
+                std::fs::write(
+                    dir.join("dock-pila.bmp"),
+                    capture::encode_bmp_argb(w, h, &pixels),
+                )
+                .is_ok()
+            } else {
+                false
+            };
+            if let Some(sw) = state.borrow().stack.as_ref() {
+                sw.window.post(WM_CLOSE, 0, 0);
+            }
+            burst_loop(
+                &state,
+                &canvas,
+                &window,
+                &mut stats,
+                &mut last_draw,
+                &mut last_mag,
+                &mut last_mx,
+                x,
+                y,
+                width,
+                height,
+                Some(250),
+                Some(&mut |_| -1000.0),
+                data_dir,
+            );
+            ok
+        } else {
+            false
+        }
+    };
     // 3) Reordenación guionizada: primer app al tercer lugar (persiste).
     {
         let mut st = state.borrow_mut();
@@ -1777,25 +3617,25 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
         width,
         height,
         Some(300),
-        Some(-1000.0),
+        Some(&mut |_| -1000.0),
         data_dir,
     );
     captures.push(save_screen_rect(window.hwnd(), dir, "dock-reordenado.bmp"));
     // 4) Vista previa DWM del escritorio (Progman) sobre ventana propia.
     let preview_ok = run_preview_capture(&window, dir, x, y);
-    // 5) Pila de Descargas.
-    let stack_ok = run_stack_capture(&cfg, dir, scale);
     let dpi = (scale * 96.0).round() as u32;
     let summary = stats.summary_line(scale as f64, dpi);
     crate::out(&format!("Fotogramas (prueba): {summary}"));
     let _ = std::fs::write(
         dir.join("dock-frames.txt"),
         format!(
-            "{summary}\nframes={}\npreview={}\npila={}\nitems={}\n",
+            "{summary}\nframes={}\npreview={}\npila={}\nitems={}\nicon_cache_entries={}\nicon_cache_bytes={}\n",
             stats.len(),
             preview_ok,
             stack_ok,
-            state.borrow().items.len()
+            state.borrow().items.len(),
+            state.borrow().icon_bitmaps.len(),
+            state.borrow().icon_bitmaps.bytes()
         ),
     );
     window.destroy();
@@ -1901,141 +3741,10 @@ fn run_preview_capture(_dock: &LayeredWindow, dir: &Path, x: i32, y: i32) -> boo
         source_client_area_only: false,
     });
     pump_for(350, &mut || {});
-    let ok = crate::save_capture(preview.hwnd(), &dir.join("dock-vista.bmp"));
+    let ok = crate::save_capture(preview.hwnd(), &dir.join("dock-vista-progman.bmp"));
     drop(thumb);
     preview.destroy();
     ok
-}
-
-fn run_stack_capture(cfg: &Config, dir: &Path, scale: f32) -> bool {
-    let _ = cfg;
-    let Some(downloads) = macdock_native::downloads_folder() else {
-        return false;
-    };
-    let entries = macdock_finder::model::ordered(
-        &load_stack_entries(&downloads),
-        macdock_finder::model::SortState::default(),
-    );
-    let (wl, wt, ww, wh, _) = crate::primary_work();
-    let width = (340.0 * scale) as i32;
-    let height = (300.0 * scale) as i32;
-    let x = wl + ww - width - (12.0 * scale) as i32;
-    let y = wt + ((wh - height) / 2).max(0);
-    let Some(mut window) = LayeredWindow::create(
-        "MacDockStackTest",
-        "Descargas",
-        x,
-        y,
-        width,
-        height,
-        Box::new(|_, _, _, _| None),
-    ) else {
-        return false;
-    };
-    let Some(dc) = window.dc() else { return false };
-    let Some(canvas) = Canvas::from_hdc(dc) else {
-        return false;
-    };
-    window.show_no_activate();
-    canvas.clear(0, width, height);
-    let light = cfg.isla_tema == 1;
-    canvas.fill_rounded_rect(
-        if light {
-            argb(245, 250, 250, 252)
-        } else {
-            argb(245, 44, 44, 48)
-        },
-        RectF {
-            x: 0.0,
-            y: 0.0,
-            width: width as f32,
-            height: height as f32,
-        },
-        12.0 * scale,
-    );
-    canvas.draw_text(
-        "Descargas",
-        FontKind::SemiBold,
-        14.0 * scale,
-        RectF {
-            x: 14.0 * scale,
-            y: 10.0 * scale,
-            width: 200.0 * scale,
-            height: 22.0 * scale,
-        },
-        if light {
-            argb(255, 28, 28, 30)
-        } else {
-            argb(255, 255, 255, 255)
-        },
-        false,
-    );
-    for (i, e) in entries.iter().take(14).enumerate() {
-        let ry = (44.0 + i as f32 * 26.0) * scale;
-        canvas.fill_rounded_rect(
-            if e.is_dir {
-                argb(255, 120, 180, 255)
-            } else {
-                argb(255, 170, 170, 178)
-            },
-            RectF {
-                x: 14.0 * scale,
-                y: ry,
-                width: 16.0 * scale,
-                height: 16.0 * scale,
-            },
-            3.0 * scale,
-        );
-        canvas.draw_text(
-            &e.name,
-            FontKind::Regular,
-            12.0 * scale,
-            RectF {
-                x: 38.0 * scale,
-                y: ry,
-                width: width as f32 - 52.0 * scale,
-                height: 18.0 * scale,
-            },
-            if light {
-                argb(255, 28, 28, 30)
-            } else {
-                argb(255, 236, 236, 240)
-            },
-            false,
-        );
-    }
-    window.present(x, y, 255);
-    pump_for(250, &mut || {});
-    let ok = crate::save_capture(window.hwnd(), &dir.join("dock-pila.bmp"));
-    window.destroy();
-    ok
-}
-
-fn load_stack_entries(folder: &std::path::Path) -> Vec<macdock_finder::model::EntryInfo> {
-    let mut out = Vec::new();
-    let Ok(rd) = std::fs::read_dir(folder) else {
-        return out;
-    };
-    for entry in rd.flatten() {
-        let Ok(meta) = entry.metadata() else { continue };
-        out.push(macdock_finder::model::EntryInfo {
-            name: entry.file_name().to_string_lossy().into_owned(),
-            path: entry.path().to_string_lossy().into_owned(),
-            is_dir: meta.is_dir(),
-            modified_ms: meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_millis() as i64),
-            size: if meta.is_dir() { -1 } else { meta.len() as i64 },
-            type_name: if meta.is_dir() {
-                "Carpeta".into()
-            } else {
-                "Archivo".into()
-            },
-        });
-    }
-    out
 }
 
 fn norm_path(p: &str) -> String {
@@ -2072,6 +3781,7 @@ fn name_from_aumid(aumid: &str) -> String {
 /// por AUMID/ruta/exe; las no ancladas se vuelven transitorias.
 fn collect_transients(items: &mut [DockEntry]) -> Vec<DockEntry> {
     struct Win {
+        hwnd: isize,
         path: String,
         cls: String,
         aumid: String,
@@ -2109,7 +3819,12 @@ fn collect_transients(items: &mut [DockEntry]) -> Vec<DockEntry> {
         if path.to_lowercase().ends_with("\\explorer.exe") && cls != "CabinetWClass" {
             return true;
         }
-        wins.push(Win { path, cls, aumid });
+        wins.push(Win {
+            hwnd: h,
+            path,
+            cls,
+            aumid,
+        });
         true
     });
 
@@ -2124,6 +3839,7 @@ fn collect_transients(items: &mut [DockEntry]) -> Vec<DockEntry> {
         if explorer_win {
             if let Some(it) = items.iter_mut().find(|it| is_explorer(it)) {
                 it.running = true;
+                it.windows.push(w.hwnd);
             }
             continue;
         }
@@ -2148,14 +3864,21 @@ fn collect_transients(items: &mut [DockEntry]) -> Vec<DockEntry> {
                     && exe_file_name(&it.target).eq_ignore_ascii_case(&exe)
             })
             .collect();
-        if by_exe.len() == 1 {
+        let by_exe_single = by_exe.len() == 1;
+        if by_exe_single {
             matched = true;
         }
         if matched {
-            // Marca en ejecución la ancla coincidente.
+            // Marca en ejecución la ancla coincidente (ruta o exe unico).
             for it in items.iter_mut() {
-                if it.kind == ItemKind::App && norm_path(&it.target) == np {
+                if it.kind == ItemKind::App
+                    && (norm_path(&it.target) == np
+                        || (by_exe_single
+                            && !is_explorer(it)
+                            && exe_file_name(&it.target).eq_ignore_ascii_case(&exe)))
+                {
                     it.running = true;
+                    it.windows.push(w.hwnd);
                 }
             }
             continue;
@@ -2173,6 +3896,12 @@ fn collect_transients(items: &mut [DockEntry]) -> Vec<DockEntry> {
                 || norm_path(&t.target) == np
         });
         if already {
+            if let Some(t) = transients.iter_mut().find(|t| {
+                (!w.aumid.is_empty() && t.aumid.eq_ignore_ascii_case(&w.aumid))
+                    || norm_path(&t.target) == np
+            }) {
+                t.windows.push(w.hwnd);
+            }
             continue;
         }
         let packed = !w.aumid.is_empty() && (w.aumid.contains('!') || frame);
@@ -2197,6 +3926,7 @@ fn collect_transients(items: &mut [DockEntry]) -> Vec<DockEntry> {
             kind: ItemKind::App,
             icon,
             running: true,
+            windows: vec![w.hwnd],
             badge: 0,
             launch_at_ms: 0,
             aumid: w.aumid.clone(),

@@ -25,6 +25,31 @@ de la puerta el arnés B da 10,05 MiB: la diferencia son los píxeles
 fuente de iconos retenidos (~0,8 MiB) y la caché caliente posterior al
 primer pintado. El objetivo ≤10 MiB agregado rige desde la Ola C.
 
+## Línea base realista (Oficial) y cuotas
+
+Configuración de referencia (la de `tools\visual-diff.ps1`): `IconSize=48`,
+`Magnification=1.8`, `Magnify=1`, `AutoHide=0`, `HideTaskbar=0`, `MenuBar=0`,
+`Isla=0`, `AutoTheme=0`, `LanzadorEnDock=1`, `InicioEnDock=1`,
+`PerifericosDock=0`, `BarraMinima=0`; 13 elementos (Inicio, Lanzador,
+Explorador, Bloc de notas, Calculadora, Edge, Brave, terminal, separador,
+reloj, Escritorio, Descargas, Papelera y transitorias en curso).
+
+| Medición (runtime, datos de puerta) | Private mediana |
+|---|---:|
+| Antes de la LRU (reposo) | 11,07 MiB |
+| Tras LRU 1 MiB (reposo) | **10,00 MiB** |
+| Tras barrer la lupa (caché llena: 40 entradas / 1.023.424 B) | 11,29 MiB (muestra única) |
+
+Cuotas por componente (incremental medido sobre la base idle de 1,47 MiB;
+si una ola excede su cuota se optimiza antes de cerrar):
+
+| Componente | Cuota incremental | Medido |
+|---|---:|---:|
+| Dock (ventana + iconos + cachés) | ≤9,6 MiB en reposo; caché acotada a 1 MiB | 8,53 MiB en reposo (10,00−1,47); 9,82 tras barrido (11,29−1,47) |
+| MenuBar | ≤0,75 MiB (Ola C) | pendiente de integrar |
+| Isla compacta | ≤0,75 MiB (Ola B) | pendiente de integrar |
+| Resto de servicios al arrancar | ≤1,5 MiB | incluido en la base/Dock hoy |
+
 ## Desglose estimado del Δ Dock (≈8,58 MiB) — ESTIMADO, no medido por componente
 
 | Pieza | Tamaño | Base |

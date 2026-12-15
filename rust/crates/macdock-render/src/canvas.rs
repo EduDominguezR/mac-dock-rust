@@ -127,9 +127,12 @@ impl Canvas {
         self.graphics.draw_image_rect_f(image, dst);
     }
     pub fn clear(&self, argb: u32, width: i32, height: i32) {
+        // SourceCopy: con SourceOver, un pincel alfa 0 no borra (fantasmas).
+        self.graphics.set_compositing_mode(1);
         if let Some(brush) = Brush::solid(argb) {
             self.graphics.fill_rectangle(&brush, 0, 0, width, height);
         }
+        self.graphics.set_compositing_mode(0);
     }
     pub fn fill_rect(&self, argb: u32, x: i32, y: i32, w: i32, h: i32) {
         if let Some(brush) = Brush::solid(argb) {
@@ -231,6 +234,100 @@ impl Canvas {
             self.graphics.draw_path(&pen, &path);
         }
     }
+    /// Texto con familia concreta del sistema y formato GenericTypographic
+    /// (equivalente al DrawText de GDI de la vista previa: sin padding,
+    /// con ellipsis si no cabe). Tamaño en cubetas de 1/4 como `F()`.
+    #[allow(clippy::too_many_arguments)] // espejo de DrawText con formato
+    pub fn draw_text_named(
+        &self,
+        text: &str,
+        family_name: &str,
+        size_px: f32,
+        rect: RectF,
+        argb: u32,
+        halign_center: bool,
+        line_center: bool,
+    ) {
+        let Some(family) = FontFamily::from_name(family_name) else {
+            return;
+        };
+        let Some(font) = family.font(size_px, 0) else {
+            return;
+        };
+        let Some(format) = StringFormat::generic_typographic() else {
+            return;
+        };
+        if halign_center {
+            format.set_align(1);
+        }
+        if line_center {
+            format.set_line_align(1);
+        }
+        format.set_trimming(3); // EllipsisCharacter
+        if let Some(brush) = Brush::solid(argb) {
+            self.graphics
+                .draw_string(text, &font, rect, &format, &brush);
+        }
+    }
+    /// Texto con formato por defecto (flags 0) y trimming: como los
+    /// DrawString con StringFormat propio de Stack.cs.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_text_named_default(
+        &self,
+        text: &str,
+        family_name: &str,
+        size_px: f32,
+        rect: RectF,
+        argb: u32,
+        halign_center: bool,
+        line_center: bool,
+        no_wrap: bool,
+    ) {
+        let Some(family) = FontFamily::from_name(family_name) else {
+            return;
+        };
+        let Some(font) = family.font(size_px.max(0.1), 0) else {
+            return;
+        };
+        let Some(format) = StringFormat::with_flags(if no_wrap { 0x1000 } else { 0 }) else {
+            return;
+        };
+        if halign_center {
+            format.set_align(1);
+        }
+        if line_center {
+            format.set_line_align(1);
+        }
+        format.set_trimming(3); // EllipsisCharacter
+        format.set_hotkey_prefix(1); // ShowAll: el '_' se dibuja
+        if let Some(brush) = Brush::solid(argb) {
+            self.graphics
+                .draw_string(text, &font, rect, &format, &brush);
+        }
+    }
+    /// Medida con formato por defecto (como Graphics.MeasureString de .NET).
+    pub fn measure_text_named(&self, text: &str, family_name: &str, size_px: f32) -> (f32, f32) {
+        let Some(family) = FontFamily::from_name(family_name) else {
+            return (0.0, 0.0);
+        };
+        let Some(font) = family.font(size_px.max(0.1), 0) else {
+            return (0.0, 0.0);
+        };
+        let Some(format) = StringFormat::new() else {
+            return (0.0, 0.0);
+        };
+        self.graphics.measure_string(
+            text,
+            &font,
+            RectF {
+                x: 0.0,
+                y: 0.0,
+                width: 2000.0,
+                height: 100.0,
+            },
+            &format,
+        )
+    }
     /// Texto con una fuente Inter o Segoe UI; devuelve el tamaño medido.
     pub fn draw_text(
         &self,
@@ -247,6 +344,7 @@ impl Canvas {
         let Some(format) = StringFormat::new() else {
             return (0.0, 0.0);
         };
+        format.set_hotkey_prefix(1); // ShowAll, como el StringFormat de .NET
         if align_center {
             format.set_align(1);
             format.set_line_align(1);

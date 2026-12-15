@@ -67,6 +67,10 @@ BarraMinima=0
 # La siembra (Apps/order) la hace la propia prueba del Dock, que lee esta
 # misma config (load_or_create_config solo escribe si falta el archivo).
 Set-Content -Encoding ASCII -LiteralPath (Join-Path $datos "config.ini") -Value $gateConfig
+# Orden inicial también antes de la corrida: la fase 3 del arnés reordena
+# y persiste order.txt; sin restaurar aquí, una corrida manual previa
+# (hold/medición) contamina el orden de esta puerta.
+Set-Content -Encoding ASCII -LiteralPath (Join-Path $datos "order.txt") -Value @("Explorador.lnk", "Bloc de notas.lnk", "Calculadora.lnk")
 $env:MACDOCK_TEST_DOCK_WINDOW = "1"
 $p = Start-Process -FilePath $rustExe -ArgumentList "--datos", $datos -Wait -PassThru -NoNewWindow
 Remove-Item Env:MACDOCK_TEST_DOCK_WINDOW -ErrorAction SilentlyContinue
@@ -135,4 +139,6 @@ if (Test-Path (Join-Path $datos "dock-vista.bmp")) { Copy-Item (Join-Path $datos
 Write-Host "Dock rect: x=$winX y=$winY ${W}x${H} (escala $s)"
 python (Join-Path $root "tools\visual_diff.py") --out $outDir --tol 3 `
     --pair "reposo|$outDir\reposo-original.bmp|$outDir\reposo-rust.bmp" `
-    --pair "lupa|$outDir\lupa-original.bmp|$outDir\lupa-rust.bmp"
+    --pair "lupa|$outDir\lupa-original.bmp|$outDir\lupa-rust.bmp" `
+    --pair "vista|$outDir\vista-original.bmp|$outDir\vista-rust.bmp" `
+    --pair "pila|$outDir\pila-original.bmp|$outDir\pila-rust.bmp"

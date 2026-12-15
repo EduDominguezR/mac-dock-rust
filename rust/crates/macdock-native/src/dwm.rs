@@ -101,12 +101,14 @@ impl Thumbnail {
         Some((size.cx, size.cy))
     }
     pub fn update(&self, props: &ThumbnailProps) {
+        // Como DockPreview.cs:145: sin RECTSOURCE ni CLIENTAREAONLY salvo
+        // petición expresa; fijarlos siempre desplaza la miniatura.
+        let mut flags = DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY | DWM_TNP_VISIBLE;
+        if props.source_client_area_only {
+            flags |= DWM_TNP_RECTSOURCE | DWM_TNP_SOURCECLIENTAREAONLY;
+        }
         let dwm_props = DWM_THUMBNAIL_PROPERTIES {
-            dwFlags: DWM_TNP_RECTDESTINATION
-                | DWM_TNP_RECTSOURCE
-                | DWM_TNP_OPACITY
-                | DWM_TNP_VISIBLE
-                | DWM_TNP_SOURCECLIENTAREAONLY,
+            dwFlags: flags,
             rcDestination: rect(props.dest),
             rcSource: rect(props.source),
             opacity: props.opacity,
