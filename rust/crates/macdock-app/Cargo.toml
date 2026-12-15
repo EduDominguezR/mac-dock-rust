@@ -1,0 +1,20 @@
+[package]
+name = "macdock-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description.workspace = true
+
+[[bin]]
+name = "MacDock"
+path = "src/main.rs"
+
+[dependencies]
+macdock-core = { path = "../macdock-core" }
+macdock-native = { path = "../macdock-native" }
+macdock-battery = { path = "../macdock-battery" }
+macdock-media = { path = "../macdock-media" }
+macdock-render = { path = "../macdock-render" }
+macdock-control-center = { path = "../macdock-control-center" }
+macdock-island = { path = "../macdock-island" }
+macdock-spotlight = { path = "../macdock-spotlight" }
