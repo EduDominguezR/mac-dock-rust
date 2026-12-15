@@ -289,6 +289,19 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
 - Sin submenú de Etiquetas en esta pasada. Exe 1.323.520 B
   (ABEC01BF…B7E); zip 5CEFCB0D…285B. Tests: 136.
 
+## Etiquetas del Finder completas (este commit)
+
+- `tags.txt` con el formato del juez (máscara\truta,
+  normalización, poda de rutas muertas, reescritura atómica),
+  toggle desde el menú contextual con puntos de color,
+  columna Etiquetas en lista (color del primer bit por tema)
+  y filtro «Etiqueta X · Finder» con vuelta por Esc.
+- Verificado en vivo: toggle persistido (máscara 2 en disco),
+  filtro mostrando solo `nota.txt` con «Naranja» en PeachPuff
+  y restauración de la lista con Esc.
+- Exe 1.332.736 B (6670B08C…F1E3); zip 727CD846…EAC.
+  Tests: 136.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

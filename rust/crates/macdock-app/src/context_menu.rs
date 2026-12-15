@@ -21,6 +21,8 @@ pub struct CtxItem {
     pub enabled: bool,
     pub checked: bool,
     pub separator: bool,
+    /// Punto de color (etiquetas del Finder) a la izquierda.
+    pub dot: Option<u32>,
 }
 
 impl CtxItem {
@@ -30,6 +32,7 @@ impl CtxItem {
             enabled: true,
             checked: false,
             separator: false,
+            dot: None,
         }
     }
     pub fn check(label: &str, checked: bool) -> Self {
@@ -38,6 +41,7 @@ impl CtxItem {
             enabled: true,
             checked,
             separator: false,
+            dot: None,
         }
     }
     pub fn sep() -> Self {
@@ -46,7 +50,12 @@ impl CtxItem {
             enabled: false,
             checked: false,
             separator: true,
+            dot: None,
         }
+    }
+    pub fn with_dot(mut self, color: u32) -> Self {
+        self.dot = Some(color);
+        self
     }
 }
 
@@ -62,7 +71,6 @@ fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
 
 const ROW_H: f32 = 26.0;
 
-/// Muestra el menú en (x, y) de pantalla y devuelve la elección.
 fn ctx_row_at(px: f32, py: f32, width: i32, s: f32, items: &[CtxItem]) -> i32 {
     if px < 6.0 * s || px >= width as f32 - 6.0 * s {
         return -1;
@@ -79,6 +87,7 @@ fn ctx_row_at(px: f32, py: f32, width: i32, s: f32, items: &[CtxItem]) -> i32 {
     }
 }
 
+/// Muestra el menú en (x, y) de pantalla y devuelve la elección.
 pub fn run_context_menu(x: i32, y: i32, items: &[CtxItem], light: bool) -> Option<usize> {
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let (wl, wt, ww, wh, s) = crate::primary_work();
@@ -241,6 +250,16 @@ pub fn run_context_menu(x: i32, y: i32, items: &[CtxItem], light: bool) -> Optio
                     },
                     fg,
                     true,
+                );
+            }
+            if let Some(dot) = it.dot {
+                let r = 4.5 * s;
+                canvas.fill_ellipse(
+                    dot,
+                    (16.0 * s) as i32,
+                    (ry + ROW_H * s / 2.0 - r) as i32,
+                    (r * 2.0) as i32,
+                    (r * 2.0) as i32,
                 );
             }
             canvas.draw_text_named_default(

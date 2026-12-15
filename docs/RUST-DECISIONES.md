@@ -918,3 +918,32 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    en el `if let` del bucle (pánico registrado y corregido).
 3. **Fuera**: submenú de Etiquetas del juez (almacenamiento y
    pintado de puntos de color), que queda para otra pasada.
+
+## Etiquetas del Finder (completo)
+
+1. **Almacén** `tags.txt` como el juez: líneas
+   `mascara\truta` (normalizada con `favorite_path` del
+   modelo, máscaras fusionadas con OR por ruta, rutas
+   inexistentes podadas al leer salvo unidades sin conexión,
+   reescritura atómica vía temporal).
+2. **Menú**: sección «Etiquetas» aplanada en el menú
+   contextual (5 colores con punto y marca según la primera
+   ruta seleccionada; toggle como `ToggleTag`: quita el bit a
+   todas si la primera ya lo tenía) y sección «Filtrar por
+   etiqueta» al final de ambos menús (Sin filtro + 5 colores,
+   con el punto de color; sin submenús, que nuestro popup no
+   soporta).
+3. **Vista**: lista con columna Etiquetas (nombres unidos,
+   color del primer bit según tema: `TagLight`/`TagDark` del
+   juez; la columna Tamaño se desplaza 132·s a la izquierda).
+   El filtro (`ShowTag`) lista solo las rutas con el bit,
+   ordenadas por la ordenación actual, con título
+   «Etiqueta {nombre} · Finder» y estado
+   «N elementos con etiqueta {nombre}»; Esc o «Sin filtro»
+   vuelven a la carpeta. En iconos no se pintan puntos (el
+   juez tampoco muestra la columna allí).
+4. **Verificado en vivo**: toggle Verde→en realidad Naranja
+   por la geometría del menú (máscara 2 persistida en
+   `tags.txt`), columna con «Naranja» en PeachPuff, filtro
+   con título y única fila `nota.txt`, y vuelta a la lista
+   completa con Esc. Tests: 136 (sin tests nuevos).

@@ -87,6 +87,8 @@ struct FinderState {
     search_focus: bool,
     icons_view: bool,
     pending_ctx: Option<(Option<usize>, i32, i32)>,
+    tags: std::collections::HashMap<String, i32>,
+    tag_filter: Option<usize>,
     dir_stamp: Option<std::time::SystemTime>,
     query: String,
     search_mode: bool,
@@ -193,6 +195,102 @@ pub fn build_sidebar(data_dir: &str) -> Vec<SideItem> {
         missing: false,
     });
     items
+}
+
+/// Etiquetas del juez (`TagNames`): 5 colores con máscara en
+/// `tags.txt` ("mascara\tpath" por línea, rutas normalizadas).
+pub const TAG_NAMES: [&str; 5] = ["Roja", "Naranja", "Verde", "Azul", "Violeta"];
+/// Colores por tema (TagLight/TagDark del juez).
+pub const TAG_LIGHT: [u32; 5] = [0xFF800000, 0xFF8B4513, 0xFF006400, 0xFF000080, 0xFF800080];
+pub const TAG_DARK: [u32; 5] = [0xFFF08080, 0xFFFFDAB9, 0xFF90EE90, 0xFF87CEFA, 0xFFDDA0DD];
+
+fn tag_path_exists(path: &str) -> bool {
+    match std::fs::metadata(path) {
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // Drive root ausente = unidad sin conexión, no borrado.
+            let b = path.as_bytes();
+            if b.len() >= 3 && b[1] == b':' {
+                !Path::new(&path[..3]).exists()
+            } else {
+                true
+            }
+        }
+        Err(_) => true,
+    }
+}
+
+/// `ReadTags`: fusiona máscaras por ruta (normalizada) y
+/// reescribe el archivo sin las rutas desaparecidas.
+pub fn read_tags(data_dir: &str) -> std::collections::HashMap<String, i32> {
+    let file = Path::new(data_dir).join("tags.txt");
+    let mut out: std::collections::HashMap<String, i32> = Default::default();
+    let Ok(text) = std::fs::read_to_string(&file) else {
+        return out;
+    };
+    let mut removed = false;
+    for line in text.lines() {
+        let Some(tab) = line.find('\t') else { continue };
+        let Ok(mask) = line[..tab].parse::<i32>() else {
+            continue;
+        };
+        if mask <= 0 || mask >= (1 << TAG_NAMES.len()) {
+            continue;
+        }
+        let Some(path) = favorite_path(&line[tab + 1..]) else {
+            continue;
+        };
+        if !tag_path_exists(&path) {
+            removed = true;
+            continue;
+        }
+        let key = path.to_lowercase();
+        *out.entry(key).or_insert(0) |= mask;
+    }
+    if removed {
+        write_tags(data_dir, &out);
+    }
+    out
+}
+
+fn write_tags(data_dir: &str, values: &std::collections::HashMap<String, i32>) {
+    let file = Path::new(data_dir).join("tags.txt");
+    let _ = std::fs::create_dir_all(data_dir);
+    let mut lines: Vec<String> = values.iter().map(|(p, m)| format!("{m}\t{p}")).collect();
+    lines.sort();
+    let tmp = file.with_extension("txt.tmp");
+    if std::fs::write(&tmp, lines.join("\n")).is_ok() {
+        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::rename(&tmp, &file);
+    }
+}
+
+fn stat_entry(path: &str) -> Option<EntryInfo> {
+    let p = Path::new(path);
+    let meta = std::fs::metadata(p).ok()?;
+    let name = p.file_name()?.to_string_lossy().into_owned();
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|tt| tt.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as i64);
+    Some(EntryInfo {
+        type_name: if meta.is_dir() {
+            "Carpeta".into()
+        } else {
+            let ext = extension_of(&name).to_uppercase();
+            if ext.is_empty() {
+                "Archivo".into()
+            } else {
+                ext.trim_start_matches('.').to_string()
+            }
+        },
+        name,
+        path: path.to_string(),
+        is_dir: meta.is_dir(),
+        modified_ms: modified,
+        size: if meta.is_dir() { -1 } else { meta.len() as i64 },
+    })
 }
 
 fn sidebar_row_h(scale: f32) -> f32 {
@@ -422,6 +520,7 @@ impl FinderState {
     }
     /// Navega empujando historial.
     fn navigate(&mut self, path: &str) {
+        self.tag_filter = None;
         if path.eq_ignore_ascii_case(&self.current) {
             return;
         }
@@ -489,6 +588,56 @@ impl FinderState {
                 self.selected = vi;
             }
         }
+    }
+    /// `ToggleTag` del juez: quita el bit a todas las rutas si la
+    /// primera ya lo tenía; si no, lo añade. Persiste el archivo.
+    fn toggle_tag(&mut self, data_dir: &str, paths: &[String], index: usize) {
+        let bit = 1i32 << index;
+        let first_mask = paths
+            .first()
+            .and_then(|p| self.tags.get(&p.to_lowercase()))
+            .copied()
+            .unwrap_or(0);
+        let remove = first_mask & bit != 0;
+        for raw in paths {
+            let Some(path) = favorite_path(raw) else {
+                continue;
+            };
+            let key = path.to_lowercase();
+            let old = self.tags.get(&key).copied().unwrap_or(0);
+            let value = if remove { old & !bit } else { old | bit };
+            if value == 0 {
+                self.tags.remove(&key);
+            } else {
+                self.tags.insert(key, value);
+            }
+        }
+        write_tags(data_dir, &self.tags);
+        if let Some(i) = self.tag_filter {
+            self.show_tag(i);
+        }
+        self.dirty = true;
+    }
+    /// Vista filtrada por etiqueta (ShowTag): entradas de las
+    /// rutas con el bit, ordenadas como la carpeta.
+    fn show_tag(&mut self, index: usize) {
+        self.tag_filter = Some(index);
+        self.search_mode = true;
+        let bit = 1i32 << index;
+        let mut paths: Vec<String> = self
+            .tags
+            .iter()
+            .filter(|(_, m)| **m & bit != 0)
+            .map(|(p, _)| p.clone())
+            .collect();
+        paths.retain(|p| tag_path_exists(p));
+        let entries: Vec<EntryInfo> = paths.iter().filter_map(|p| stat_entry(p)).collect();
+        self.entries = ordered(&entries, self.sort);
+        self.multi = vec![false; self.entries.len()];
+        self.rename_buf = None;
+        self.selected = 0;
+        self.apply_filter();
+        self.dirty = true;
     }
     fn new_folder(&mut self) {
         for i in 0..100 {
@@ -689,7 +838,9 @@ fn draw_finder(
             sy += rh;
         }
     }
-    let title = if state.search_mode {
+    let title = if let Some(i) = state.tag_filter {
+        format!("Etiqueta {} · Finder", TAG_NAMES[i])
+    } else if state.search_mode {
         format!("Buscar: {} — Finder", state.query.trim())
     } else {
         // Carpetas conocidas con su nombre del juez (folder_title
@@ -887,9 +1038,22 @@ fn draw_finder(
             FontKind::SemiBold,
             11.0 * scale,
             RectF {
-                x: content_x + content_w - 110.0 * scale,
+                x: content_x + content_w - 242.0 * scale,
                 y: top,
                 width: 90.0 * scale,
+                height: 18.0 * scale,
+            },
+            sub,
+            false,
+        );
+        canvas.draw_text(
+            "Etiquetas",
+            FontKind::SemiBold,
+            11.0 * scale,
+            RectF {
+                x: content_x + content_w - 132.0 * scale,
+                y: top,
+                width: 132.0 * scale,
                 height: 18.0 * scale,
             },
             sub,
@@ -969,7 +1133,7 @@ fn draw_finder(
                 FontKind::Regular,
                 12.0 * scale,
                 RectF {
-                    x: content_x + content_w - 110.0 * scale,
+                    x: content_x + content_w - 242.0 * scale,
                     y: ry + 5.0 * scale,
                     width: 90.0 * scale,
                     height: 18.0 * scale,
@@ -977,10 +1141,48 @@ fn draw_finder(
                 row_fg,
                 false,
             );
+            if let Some(&mask) = state.tags.get(&e.path.to_lowercase()) {
+                let mut first: Option<usize> = None;
+                let mut names: Vec<&str> = Vec::new();
+                for (i, tag_name) in TAG_NAMES.iter().enumerate() {
+                    if mask & (1 << i) != 0 {
+                        if first.is_none() {
+                            first = Some(i);
+                        }
+                        names.push(*tag_name);
+                    }
+                }
+                if let Some(f) = first {
+                    let tag_col = if state.light {
+                        TAG_LIGHT[f]
+                    } else {
+                        TAG_DARK[f]
+                    };
+                    canvas.draw_text(
+                        &names.join(", "),
+                        FontKind::Regular,
+                        12.0 * scale,
+                        RectF {
+                            x: content_x + content_w - 132.0 * scale,
+                            y: ry + 5.0 * scale,
+                            width: 132.0 * scale,
+                            height: 18.0 * scale,
+                        },
+                        tag_col,
+                        false,
+                    );
+                }
+            }
         }
     }
     // Barra de estado inferior.
-    let status = if state.search_mode {
+    let status = if let Some(i) = state.tag_filter {
+        format!(
+            "{} elementos con etiqueta {}",
+            state.visible.len(),
+            TAG_NAMES[i].to_lowercase()
+        )
+    } else if state.search_mode {
         format!(
             "{} en {}",
             results_text(state.visible.len()),
@@ -1299,6 +1501,8 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         search_focus: false,
         icons_view: cfg.finder_default_view == 1,
         pending_ctx: None,
+        tags: read_tags(data_dir),
+        tag_filter: None,
         dir_stamp: None,
         query: String::new(),
         search_mode: false,
@@ -1473,6 +1677,8 @@ enum CtxAct {
     SortCol(usize, bool),
     SortDir(bool),
     ToggleView,
+    ToggleTag(usize),
+    TagFilter(Option<usize>),
     Reload,
     OpenExplorerDir(String),
     OpenCmd(String),
@@ -1513,6 +1719,15 @@ fn build_ctx_items(
             CtxAct::Do(FinderAction::QuickLook(first.clone()))
         );
         push!(CI::sep(), CtxAct::None);
+        let first_mask = st.tags.get(&first.to_lowercase()).copied().unwrap_or(0);
+        for i in 0..TAG_NAMES.len() {
+            let color = if st.light { TAG_LIGHT[i] } else { TAG_DARK[i] };
+            push!(
+                CI::check(TAG_NAMES[i], first_mask & (1 << i) != 0).with_dot(color),
+                CtxAct::ToggleTag(i)
+            );
+        }
+        push!(CI::sep(), CtxAct::None);
         push!(CI::new("Copiar"), CtxAct::CopyFiles(sel.clone(), false));
         push!(CI::new("Cortar"), CtxAct::CopyFiles(sel.clone(), true));
         push!(CI::new("Copiar ruta"), CtxAct::CopyText(sel.join("\r\n")));
@@ -1528,6 +1743,17 @@ fn build_ctx_items(
             CtxAct::ShowInExplorer(first.clone())
         );
         push!(CI::new("Propiedades"), CtxAct::PropertiesPath(first));
+        push!(CI::sep(), CtxAct::None);
+        let mut sin = CI::check("Sin filtro", st.tag_filter.is_none());
+        sin.enabled = st.tag_filter.is_some();
+        push!(sin, CtxAct::TagFilter(None));
+        for i in 0..TAG_NAMES.len() {
+            let color = if st.light { TAG_LIGHT[i] } else { TAG_DARK[i] };
+            push!(
+                CI::check(TAG_NAMES[i], st.tag_filter == Some(i)).with_dot(color),
+                CtxAct::TagFilter(Some(i))
+            );
+        }
     } else {
         push!(CI::new("Nueva carpeta"), CtxAct::NewFolder);
         let b = st.current.as_bytes();
@@ -1583,6 +1809,17 @@ fn build_ctx_items(
             CI::new("Propiedades de la carpeta"),
             CtxAct::PropertiesPath(st.current.clone())
         );
+        push!(CI::sep(), CtxAct::None);
+        let mut sin = CI::check("Sin filtro", st.tag_filter.is_none());
+        sin.enabled = st.tag_filter.is_some();
+        push!(sin, CtxAct::TagFilter(None));
+        for i in 0..TAG_NAMES.len() {
+            let color = if st.light { TAG_LIGHT[i] } else { TAG_DARK[i] };
+            push!(
+                CI::check(TAG_NAMES[i], st.tag_filter == Some(i)).with_dot(color),
+                CtxAct::TagFilter(Some(i))
+            );
+        }
     }
     (items, acts)
 }
@@ -1616,6 +1853,8 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
         search_focus: false,
         icons_view: cfg.finder_default_view == 1,
         pending_ctx: None,
+        tags: read_tags(data_dir),
+        tag_filter: None,
         dir_stamp: None,
         query: String::new(),
         search_mode: false,
@@ -1667,6 +1906,29 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                 }
                 0x0205 => {
                     // WM_RBUTTONUP: menú contextual (ShowContext).
+                    {
+                        use std::io::Write;
+                        let _ = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(r"C:\Users\reyes\AppData\Local\Temp\opencode\ctxmenu\datos\ctx-debug.log")
+                            .map(|mut f| {
+                                writeln!(
+                                    f,
+                                    "RB px={px} py={py} vis={} ent={} sel={} q={:?} sm={} cur={} names={:?}",
+                                    st.visible.len(),
+                                    st.entries.len(),
+                                    st.selected,
+                                    st.query,
+                                    st.search_mode,
+                                    st.current,
+                                    st.entries
+                                        .iter()
+                                        .map(|e| e.name.clone())
+                                        .collect::<Vec<_>>()
+                                )
+                            });
+                    }
                     st.dirty = true;
                     activate_window(hwnd);
                     let hit_idx = match hit(&st) {
@@ -1799,6 +2061,7 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                                 if st.search_mode || !st.query.is_empty() {
                                     st.query.clear();
                                     st.search_mode = false;
+                                    st.tag_filter = None;
                                     st.reload();
                                 } else if st.search_focus {
                                     st.search_focus = false;
@@ -2059,6 +2322,21 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                             let c = st.sort.col;
                             st.sort.set(c, *desc);
                             st.reload();
+                        }
+                        CtxAct::ToggleTag(i) => {
+                            let paths = state.borrow().selection_paths();
+                            state.borrow_mut().toggle_tag(data_dir, &paths, *i);
+                        }
+                        CtxAct::TagFilter(f) => {
+                            let mut st = state.borrow_mut();
+                            match f {
+                                Some(i) => st.show_tag(*i),
+                                None => {
+                                    st.tag_filter = None;
+                                    st.search_mode = false;
+                                    st.reload();
+                                }
+                            }
                         }
                         CtxAct::ToggleView => {
                             let mut st = state.borrow_mut();
