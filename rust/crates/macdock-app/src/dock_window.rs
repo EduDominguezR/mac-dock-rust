@@ -172,6 +172,7 @@ struct DockState {
     closed: bool,
     open_finder: bool,
     open_spotlight: bool,
+    open_battery: bool,
     preview: Option<PreviewWin>,
     hover_since: Option<(usize, std::time::Instant)>,
     open_stack: Option<usize>,
@@ -3591,10 +3592,10 @@ fn execute_menu_action(
         return;
     };
     match &item.action {
-        MenuAction::None
-        | MenuAction::OpenSettings
-        | MenuAction::OpenLauncher
-        | MenuAction::TogglePeripherals => {}
+        MenuAction::None | MenuAction::OpenSettings | MenuAction::OpenLauncher => {}
+        MenuAction::TogglePeripherals => {
+            state.borrow_mut().open_battery = true;
+        }
         MenuAction::Launch(i) | MenuAction::ActivateItem(i) => {
             activate(&state.borrow(), *i);
         }
@@ -3728,6 +3729,28 @@ fn burst_loop(
             st.open_spotlight = false;
             drop(st);
             crate::run_spotlight_window(data_dir);
+            continue;
+        }
+        if st.open_battery {
+            st.open_battery = false;
+            let (entries, scale_b, light_b) = {
+                let st2 = state.borrow();
+                (st2.peripherals.clone(), st2.scale, st2.light)
+            };
+            let anchor = {
+                let st2 = state.borrow();
+                let idx = st2
+                    .items
+                    .iter()
+                    .position(|it| it.kind == ItemKind::Peripheral);
+                let cx = idx
+                    .and_then(|i| st2.placed.get(i))
+                    .map(|p| x + p.cx as i32)
+                    .unwrap_or(x + width / 2);
+                (cx, y)
+            };
+            drop(st);
+            crate::battery_popup::run_battery_popup_window(&entries, scale_b, light_b, anchor);
             continue;
         }
         let cursor = match &mut scripted_mouse {
@@ -4313,6 +4336,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         closed: false,
         open_finder: false,
         open_spotlight: false,
+        open_battery: false,
         preview: None,
         hover_since: None,
         open_stack: None,
@@ -4387,6 +4411,11 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                             let hit = hit_index(&st.placed, &kinds, px);
                             if hit == idx as i32 {
                                 let kind = st.items[idx].kind.clone();
+                                if kind == ItemKind::Peripheral {
+                                    st.open_battery = true;
+                                    st.pressed = None;
+                                    return Some(0);
+                                }
                                 if kind == ItemKind::Downloads || kind == ItemKind::Stack {
                                     if kind == ItemKind::Downloads {
                                         st.items[idx].badge = 0;
@@ -4415,6 +4444,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     closed: false,
                                     open_finder: false,
                                     open_spotlight: false,
+                                    open_battery: false,
                                     preview: None,
                                     hover_since: None,
                                     open_stack: None,

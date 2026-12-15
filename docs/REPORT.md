@@ -196,10 +196,17 @@ Estado tras Ola 1-7: tests **85 en verde** (ver desglose abajo),
   13,61 MiB** (Dock+MenuBar+Isla compacta, 3×60 s; MenuBar +0,30).
   Clics reales: reloj (Win+N) y logo (Inicio); el resto espera a sus
   olas (D/F/G). Tests: **126**.
-- Entrega: `build-rust.ps1` — `dist-rust\MacDock.exe` (979.456 B) SHA-256
-  `AD8F737B6C4284AF7E77F1AE3A5F6E6DED3BF57FC1CA43A37E58A45AA0F70DE6`;
+- **Cierre T2 (BatteryHub en runtime)**: el popup BH1 pasa de arnés a
+  ventana del runtime (clic en «Periféricos» o menú «Ver periféricos»:
+  filas con anillo/glifo/estado, selección por clic, rueda y teclado,
+  Esc/clic fuera cierran; verificado en vivo con salida 0). La Isla y
+  la MenuBar constan PARCIAL con sus listas pendientes (ver
+  RUST-PARITY.md). Estado de olas y siguiente acción (T3/K0) en
+  `docs/RUST-PROGRESO.md`; resumen nocturno en `docs/INFORME-NOCTURNO.md`.
+- Entrega: `build-rust.ps1` — `dist-rust\MacDock.exe` (986.624 B) SHA-256
+  `ECD9D8C3107CA22E81A4F5FCF5F2B0BB288E980350CAE8272254EF57B1435C7D`;
   `Releases-rust\MacDock-Portable.zip` SHA-256
-  `0BA35C0DF1B7678087BE10A9C1DE786BBF5FCBD082925731CBA0D27477238E77`.
+  `3808D193406A20EB154688839696E8D5954C804E96E606EC1E8AA9DDADE74B32`.
 
 ## NO VERIFICADO / límites conocidos
 

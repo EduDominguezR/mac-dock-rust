@@ -404,3 +404,24 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    llega con Ajustes/energía). Launcher (Ola F), bandeja ^, Wi-Fi/
    volumen/batería y CC (Ola D) quedan sin acción, documentados en
    RUST-PARITY.md. BASE medido: 13,61 MiB (MenuBar +0,30 sobre la Isla).
+
+## Turno nocturno: persistencia y cierre de T2 (BatteryHub)
+
+1. **Persistencia (sección 1 del encargo)**: `docs/RUST-PROGRESO.md`
+   (olas con estado/commit/medición/siguiente acción) +
+   `docs/INFORME-NOCTURNO.md` (resumen acumulado con números y
+   NO VERIFICADO). Se actualizan tras cada commit. El estado de partida
+   del prompt nocturno (Ola B, commit `0f2f413`, pila 2,096 %) quedó
+   desactualizado al llegar: T1 y la Ola C ya estaban commiteados
+   (`365670b`, `1463985`) — registrado aquí para no duplicar trabajo.
+2. **T2/BatteryHub**: el popup BH1 deja de ser solo arnés y pasa al
+   runtime (`run_battery_popup_window`): clic en el anillo del Dock o
+   menú «Ver periféricos» lo abren anclado; selección por clic/rueda/
+   teclado (BH1-C), Esc/clic fuera cierran; foco intentado con
+   `SetForegroundWindow` (si Windows lo niega, queda el ratón).
+   Verificado en vivo con el arnés existente (entradas sintéticas;
+   sin hardware Bluetooth en esta máquina). La lectura sigue siendo el
+   snapshot PnP del arranque (sin refresco periódico aún); el cajón de
+   dispositivos es de la Ola D.
+3. **Siguiente acción**: T3 / Ola K0 (experimento del cristal), según
+   el orden D1 (tras la C, antes de las demás olas nuevas).
