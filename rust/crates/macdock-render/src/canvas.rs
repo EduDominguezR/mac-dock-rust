@@ -104,6 +104,11 @@ impl Canvas {
             self.graphics.fill_ellipse(&brush, x, y, w, h);
         }
     }
+    pub fn stroke_ellipse(&self, argb: u32, width: f32, x: i32, y: i32, w: i32, h: i32) {
+        if let Some(pen) = Pen::new(argb, width) {
+            self.graphics.draw_ellipse(&pen, x, y, w, h);
+        }
+    }
     pub fn draw_line(&self, argb: u32, width: f32, x1: i32, y1: i32, x2: i32, y2: i32) {
         if let Some(pen) = Pen::new(argb, width) {
             self.graphics.draw_line(&pen, x1, y1, x2, y2);
