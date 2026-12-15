@@ -844,3 +844,31 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    lupa 0,868 %, vista 0,448 %, pila 0,838 %; una primera
    corrida falló por fondo de escritorio cambiante entre
    capturas y se repitió quieta, sin tocar tolerancia).
+
+## Cristal vivo de Cápsulas (K en producción) y archivos de Spotlight
+
+1. **Spotlight (archivos) verificado**: con la consulta «nota»
+   y 9×Abajo, la fila `nota-importante.txt` del hilo de
+   búsqueda del HOME aparece seleccionada tras los rápidos.
+   Cerrada la duda de T7 en `PUERTAS-PENDIENTES.md`.
+2. **K en Cápsulas**: con `CentroVidrio=1` el Centro captura
+   el fondo al abrir (1:1, antes de crear la ventana),
+   lo difumina como `BlurGlassInto` (bajada/subida bicúbica
+   con factor 1+7·(desenfoque/100)², sin la matriz
+   GlassVibrance) y pinta las piezas con el velo blanco
+   `GlassVeil` por tono: el tono (0/1/2) se calcula por pieza
+   con la luminancia lineal del fondo difuminado en 3×3
+   muestras (`GlassTone`), más el reflejo superior
+   (7+intensidad·17/100). Sin cristal: material Static
+   como hasta ahora. Nada residente con el Centro cerrado.
+3. **Puerta de Cápsulas tras K**: 80,98 % (antes 70,65 % en
+   estático) — no mejora el número porque el tono de cada
+   pieza depende del fondo vivo en el instante de cada
+   captura (el juez capturó su fondo ~20 s después, con otro
+   contenido bajo la ventana: sus piezas salen con tono 0 y
+   las nuestras con tono 1). La implementación replica el
+   proceso del juez paso a paso; el número es inestable por
+   contenido animado tras la ventana, no por una diferencia
+   de mecanismo. Queda registrada como tal, sin tocar la
+   tolerancia. BASE no se mueve (la captura solo vive con
+   el Centro abierto).

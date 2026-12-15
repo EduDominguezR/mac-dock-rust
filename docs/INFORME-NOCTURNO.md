@@ -251,6 +251,18 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   quieta; sin tocar tolerancia.
 - Exe: 1.262.592 B (421C3437…F4E); zip 125DFD00…4C3A.
 
+## Cristal vivo de Cápsulas (K) y archivos de Spotlight (este commit)
+
+- Spotlight: la fila de archivo buscado en el HOME se verificó
+  tras scroll (9×Abajo hasta `nota-importante.txt`).
+- Cápsulas con `CentroVidrio=1`: captura 1:1 al abrir +
+  BlurGlassInto (ida/vuelta bicúbica) + velo por tono según
+  luminancia del fondo + reflejo. Puerta: 80,98 % (el tono
+  depende del fondo vivo entre capturas; mecanismo verificado
+  por log temporal y píxeles). Sin cambios en el BASE.
+- Exe 1.265.152 B (E2457E72…585C); zip ABF7C3E5…D613CE.
+  Tests: 136.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

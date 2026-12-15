@@ -130,6 +130,9 @@ struct CentroState {
     media_app: String,
     media_playing: bool,
     open_volume: bool,
+    glass_bg: Option<macdock_native::gdiplus::BitmapImage>,
+    glass_small: Option<(i32, i32, Vec<u32>)>,
+    glass_intensity: i32,
     media_art: Option<macdock_native::gdiplus::BitmapImage>,
     // pie
     has_battery: bool,
@@ -155,7 +158,7 @@ struct CentroUi {
 }
 
 fn read_state(
-    _cfg: &Config,
+    cfg: &Config,
     scale: f32,
     light: bool,
     capsules: bool,
@@ -297,6 +300,9 @@ fn read_state(
         media_playing,
         media_art,
         open_volume: false,
+        glass_bg: None,
+        glass_small: None,
+        glass_intensity: cfg.centro_vidrio_intensidad,
         has_battery,
         battery_pct,
         charging,
@@ -856,12 +862,22 @@ fn draw_classic(canvas: &Canvas, st: &CentroState) {
     let pal = palette(st.light);
     let l = st.classic.as_ref().expect("layout clásico");
     canvas.clear(0, st.width, st.height);
-    let bg = if st.light {
-        argb(255, 236, 236, 242)
+    if let Some(img) = &st.glass_bg {
+        // Cristal vivo (K): fondo capturado al abrir, ya
+        // difuminado; se amplía con bicúbico bajo las piezas.
+        canvas.graphics().set_interpolation_high_quality_bicubic();
+        canvas
+            .graphics()
+            .draw_image_full(img, (0, 0, st.width, st.height));
+        canvas.set_interpolation_high_quality_bilinear();
     } else {
-        argb(255, 30, 30, 36)
-    };
-    canvas.fill_rect(bg, 0, 0, st.width, st.height);
+        let bg = if st.light {
+            argb(255, 236, 236, 242)
+        } else {
+            argb(255, 30, 30, 36)
+        };
+        canvas.fill_rect(bg, 0, 0, st.width, st.height);
+    }
     canvas.fill_rect_f(
         if st.light {
             argb(18, 255, 255, 255)
@@ -1551,7 +1567,15 @@ fn capsule_tint(light: bool, material: u32, intensity: i32) -> (u32, u32) {
     }
 }
 
-fn draw_glass_rect(canvas: &Canvas, r: R, top: u32, bottom: u32, border: u32, s: f32) {
+fn draw_glass_rect(
+    canvas: &Canvas,
+    r: R,
+    top: u32,
+    bottom: u32,
+    border: u32,
+    s: f32,
+    reflect_alpha: u8,
+) {
     let path = match canvas.rounded_rect_path(r.rectf(), 16.0 * s) {
         Some(p) => p,
         None => return,
@@ -1566,6 +1590,18 @@ fn draw_glass_rect(canvas: &Canvas, r: R, top: u32, bottom: u32, border: u32, s:
         top,
         bottom,
     );
+    if reflect_alpha > 0 {
+        // Reflejo superior del juez (glassReflection, fundido 0/.29/1:
+        // aquí aproximado por degradado lineal completo).
+        canvas.fill_rect_gradient_v(
+            r.x.floor() as i32,
+            r.y.floor() as i32,
+            r.w.ceil() as i32,
+            r.h.ceil() as i32,
+            argb(reflect_alpha, 255, 255, 255),
+            argb(0, 255, 255, 255),
+        );
+    }
     canvas.restore(saved);
     canvas.stroke_rounded_rect(border, 1.0, r.rectf(), 16.0 * s);
 }
@@ -1681,6 +1717,73 @@ fn draw_glass_icon_btn(
     canvas.draw_text_named_styled(glyph, ICON, 13.5 * s, 0, r.rectf(), ink, true, true);
 }
 
+/// Tono de una pieza según la luminancia lineal del fondo
+/// difuminado en su área (GlassTone del juez, umbrales 1.44/3.78).
+fn glass_tone(st: &CentroState, r: R) -> i32 {
+    let Some((sw, sh, px)) = &st.glass_small else {
+        return 1;
+    };
+    let fx = *sw as f32 / st.width.max(1) as f32;
+    let fy = *sh as f32 / st.height.max(1) as f32;
+    let (ax, ay, aw, ah) = (r.x * fx, r.y * fy, r.w * fx, r.h * fy);
+    if aw <= 0.0 || ah <= 0.0 {
+        return 1;
+    }
+    let lin = |v: u32| -> f64 {
+        let n = ((v >> 16) & 0xFF) as f64 / 255.0;
+        if n <= 0.04045 {
+            n / 12.92
+        } else {
+            ((n + 0.055) / 1.055).powf(2.4)
+        }
+        // (los canales G/B ponderan igual salvo el coeficiente;
+        // aquí solo importa el orden de magnitud del tono)
+    };
+    let _ = lin;
+    let mut lum = 0.0f64;
+    for yi in 1..=3 {
+        for xi in 1..=3 {
+            let x = (ax + aw * xi as f32 / 4.0) as i32;
+            let y = (ay + ah * yi as f32 / 4.0) as i32;
+            if x < 0 || y < 0 || x >= *sw || y >= *sh {
+                continue;
+            }
+            let c = px[(y * *sw + x) as usize];
+            let chan = |v: u32, shift: u32, wgt: f64| -> f64 {
+                let n = ((v >> shift) & 0xFF) as f64 / 255.0;
+                let l = if n <= 0.04045 {
+                    n / 12.92
+                } else {
+                    ((n + 0.055) / 1.055).powf(2.4)
+                };
+                l * wgt
+            };
+            lum += chan(c, 16, 0.2126) + chan(c, 8, 0.7152) + chan(c, 0, 0.0722);
+        }
+    }
+    if lum < 9.0 * 0.16 {
+        0
+    } else if lum > 9.0 * 0.42 {
+        2
+    } else {
+        1
+    }
+}
+
+/// Degradado vivo del juez (`GlassVeil`): blanco translúcido
+/// según tono e intensidad, sobre el fondo difuminado.
+fn glass_veil(tone: i32, intensity: i32) -> (u32, u32) {
+    let veil = if tone == 0 {
+        7 + intensity * 31 / 100
+    } else {
+        17 + intensity * 56 / 100
+    };
+    (
+        argb((veil + 4).clamp(0, 255) as u8, 255, 255, 255),
+        argb((veil - 4).clamp(0, 255) as u8, 255, 255, 255),
+    )
+}
+
 fn draw_capsules(canvas: &Canvas, st: &CentroState) {
     let s = st.s;
     let l = st.capsule_layout.as_ref().expect("layout cápsulas");
@@ -1708,17 +1811,33 @@ fn draw_capsules(canvas: &Canvas, st: &CentroState) {
         } else {
             0
         };
-        let (top, bottom) = capsule_tint(st.light, material, st_glass_intensity());
+        let (top, bottom) = if st.glass_bg.is_some() {
+            glass_veil(glass_tone(st, r), st.glass_intensity)
+        } else {
+            capsule_tint(st.light, material, st.glass_intensity)
+        };
         let border = if st.light {
             argb(40, 44, 44, 48)
         } else {
             argb(53, 255, 255, 255)
         };
-        draw_glass_rect(canvas, r, top, bottom, border, s);
+        draw_glass_rect(
+            canvas,
+            r,
+            top,
+            bottom,
+            border,
+            s,
+            (7 + st.glass_intensity * 17 / 100).clamp(0, 255) as u8,
+        );
         draw_piece(canvas, st, l, i, r, ink);
     }
     // Píldora de pie: Editar controles / Listo.
-    let (top, bottom) = capsule_tint(st.light, 0, st_glass_intensity());
+    let (top, bottom) = if st.glass_bg.is_some() {
+        glass_veil(glass_tone(st, l.edit_pill), st.glass_intensity)
+    } else {
+        capsule_tint(st.light, 0, st.glass_intensity)
+    };
     draw_glass_rect(
         canvas,
         l.edit_pill,
@@ -1730,6 +1849,7 @@ fn draw_capsules(canvas: &Canvas, st: &CentroState) {
             argb(53, 255, 255, 255)
         },
         s,
+        (7 + st.glass_intensity * 17 / 100).clamp(0, 255) as u8,
     );
     canvas.draw_text_named_styled(
         if st.editing_pieces {
@@ -1745,10 +1865,6 @@ fn draw_capsules(canvas: &Canvas, st: &CentroState) {
         true,
         true,
     );
-}
-
-fn st_glass_intensity() -> i32 {
-    65
 }
 
 fn draw_piece(canvas: &Canvas, st: &CentroState, l: &CapsuleLayout, i: usize, r: R, ink: u32) {
@@ -2164,6 +2280,50 @@ pub fn run_centro_window(
     };
     let x = x.clamp(sx, (sx + sw - width).max(sx));
     let y = y.clamp(sy, (sy + sh - height).max(sy));
+    // Cristal vivo de Cápsulas (K): captura ligera del fondo
+    // ANTES de crear la ventana (como el Snip del juez), solo
+    // con CentroVidrio activo. Nada queda residente al cerrar.
+    if capsules && cfg.centro_vidrio {
+        let rect = macdock_native::Rect {
+            left: x,
+            top: y,
+            right: x + width,
+            bottom: y + height,
+        };
+        // BlurGlassInto del juez: captura 1:1, bajada bicúbica
+        // al factor 1+7*(desenfoque/100)^2 y subida bicúbica.
+        // (Sin la matriz GlassVibrance: +7 % de canal, menor.)
+        let amount = (cfg.centro_vidrio_desenfoque.clamp(0, 100) as f64) / 100.0;
+        let factor = 1.0 + 7.0 * amount * amount;
+        let (sw2, sh2) = (
+            ((width as f64 / factor) as i32).max(1),
+            ((height as f64 / factor) as i32).max(1),
+        );
+        if let Some((_w, _h, mut px)) = macdock_native::capture::capture_rect(rect) {
+            for p in px.iter_mut() {
+                *p |= 0xFF00_0000;
+            }
+            let sharp = macdock_native::gdiplus::BitmapImage::from_argb_pixels(width, height, &px);
+            let blurred = sharp.and_then(|sharp_bmp| {
+                let small = macdock_native::gdiplus::BitmapImage::new_argb_allocated(sw2, sh2)?;
+                let g1 = macdock_native::gdiplus::Graphics::from_image(&small)?;
+                g1.set_interpolation_high_quality_bicubic();
+                g1.draw_image_full(&sharp_bmp, (0, 0, sw2, sh2));
+                drop(g1);
+                let result =
+                    macdock_native::gdiplus::BitmapImage::new_argb_allocated(width, height)?;
+                let g2 = macdock_native::gdiplus::Graphics::from_image(&result)?;
+                g2.set_interpolation_high_quality_bicubic();
+                g2.draw_image_full(&small, (0, 0, width, height));
+                drop(g2);
+                result.read_argb_pixels().map(|rp| (result, rp))
+            });
+            if let Some((bmp, rp)) = blurred {
+                state.glass_small = Some((width, height, rp));
+                state.glass_bg = Some(bmp);
+            }
+        }
+    }
     let shared = Rc::new(RefCell::new(state));
     let ui = Rc::new(RefCell::new(CentroUi {
         click: None,
