@@ -194,6 +194,7 @@ struct DockState {
     slide_target: f32,
     hidden_full: bool,
     full_app: bool,
+    last_fg: isize,
     peeking: bool,
     leave_since: Option<std::time::Instant>,
     corners: macdock_dock::corners::HotCorners,
@@ -4034,7 +4035,27 @@ fn burst_loop(
             if edge_need && edge_due {
                 state.borrow_mut().edge_last = Some(std::time::Instant::now());
                 state.borrow_mut().last_edge_cursor = cursor;
-                let full_now = compute_full_app(&state.borrow(), window);
+                // Pantalla completa solo al cambiar el primer
+                // plano (como el hook del juez): al arrancar se
+                // toma línea base sin ocultar nada.
+                let fg_now = win32::foreground_window() as isize;
+                let fg_changed = {
+                    let mut st2 = state.borrow_mut();
+                    if st2.last_fg == 0 {
+                        st2.last_fg = fg_now;
+                        false
+                    } else if st2.last_fg != fg_now {
+                        st2.last_fg = fg_now;
+                        true
+                    } else {
+                        false
+                    }
+                };
+                let full_now = if fg_changed {
+                    compute_full_app(&state.borrow(), window)
+                } else {
+                    state.borrow().full_app
+                };
                 if full_now != state.borrow().full_app {
                     state.borrow_mut().full_app = full_now;
                     if let Some(mb) = state.borrow_mut().menubar.as_mut() {
@@ -4534,6 +4555,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         slide_target: 0.0,
         hidden_full: false,
         full_app: false,
+        last_fg: 0,
         peeking: false,
         leave_since: None,
         corners: macdock_dock::corners::HotCorners::new(),
@@ -4661,6 +4683,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     slide_target: 0.0,
                                     hidden_full: false,
                                     full_app: false,
+                                    last_fg: 0,
                                     peeking: false,
                                     leave_since: None,
                                     corners: macdock_dock::corners::HotCorners::new(),

@@ -872,3 +872,26 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    de mecanismo. Queda registrada como tal, sin tocar la
    tolerancia. BASE no se mueve (la captura solo vive con
    el Centro abierto).
+
+## Franja de la MenuBar: dibujo directo y pantalla completa por eventos
+
+1. **Composición**: la barra dibuja directo sobre su superficie
+   en capa (sin temporal PArgb intermedio; el temporal se
+   elimina, −0,26 MiB retenidos). Medido en la puerta de la
+   franja (captura 1920×40, chat maximizado detrás): el paso
+   por temporal llevaba las filas altas al gris del chat
+   (50,6 % de diff) porque su composición alteraba el alfa;
+   directo, total **2,031 %** (antes: 2,45 % histórico sobre
+   fondo oscuro; la mejora real es de corrección compositiva,
+   no del AA). Se fija `PixelOffsetModeHighQuality` como el
+   juez (`MenuBar.cs:362`; medido: sin él el resultado era
+   peor en las primeras corridas). El residuo restante
+   (segmento del título, 11,6 %) es AA de glifos DIB vs
+   bitmap PArgb del juez: sin palanca más tras medir
+   hint/pixel-offset/composición por tres rutas.
+2. **Pantalla completa por eventos**: `compute_full_app` solo
+   se reevalúa cuando cambia la ventana en primer plano
+   (línea base al arrancar), como el hook del juez. Antes el
+   sondeo por ticks ocultaba la barra recién arrancada si el
+   chat estaba en busy/D3D (QUNS): divergencia conductual
+   corregida de paso. BASE: 9,29 MiB (1×60 s), sin regresión.

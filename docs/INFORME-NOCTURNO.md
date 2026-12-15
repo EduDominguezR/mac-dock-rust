@@ -263,6 +263,19 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
 - Exe 1.265.152 B (E2457E72…585C); zip ABF7C3E5…D613CE.
   Tests: 136.
 
+## Franja de la MenuBar (directo + pantalla completa por eventos)
+
+- La barra dibuja directo sobre su superficie (fuera el
+  temporal PArgb): la composición por temporal alteraba el
+  alfa (filas altas al gris del chat tras la barra, 50 %.
+  directo: 2,031 % total en 1920×40, con el título como
+  residuo AA (11,6 % en su segmento) y el resto en 0–1 %.
+- `PixelOffsetModeHighQuality` como el juez; la detección de
+  pantalla completa pasa a ser por cambio de primer plano
+  (al arrancar ya no oculta la barra con el chat en busy).
+- BASE 9,29 MiB (1×60 s): sin regresión. Exe 1.264.128 B
+  (4F42F90D…7BC3F); zip AAA6F1CC…1E9.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

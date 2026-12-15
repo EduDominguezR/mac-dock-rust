@@ -48,6 +48,7 @@ const MONTHS_ES: [&str; 12] = [
 ];
 
 /// ¿El bitmap temporal persistente falta o ya no coincide en tamaño?
+#[allow(dead_code)] // solo lo ejercita el test de ciclo de vida
 fn tmp_stale(img: Option<&macdock_native::gdiplus::BitmapImage>, w: i32, h: i32) -> bool {
     img.is_none_or(|i| i.width != w || i.height != h)
 }
@@ -100,8 +101,6 @@ impl BarUi {
 pub struct MenuBarWin {
     window: LayeredWindow,
     canvas: Canvas,
-    tmp_canvas: Option<Canvas>,
-    tmp_img: Option<macdock_native::gdiplus::BitmapImage>,
     s: f32,
     light: bool,
     x: i32,
@@ -187,8 +186,6 @@ impl MenuBarWin {
         let mut mb = MenuBarWin {
             window,
             canvas,
-            tmp_canvas: None,
-            tmp_img: None,
             s: scale,
             light,
             x,
@@ -309,36 +306,14 @@ impl MenuBarWin {
             return;
         }
         self.last_key = key;
-        // Bitmap temporal persistente (RenderSurface): crearlo por
-        // repintado dejaba ~1 MiB retenidos en el heap de GDI+ (T0).
-        let stale = tmp_stale(self.tmp_img.as_ref(), self.w, self.h);
-        if stale {
-            self.tmp_canvas = None;
-            self.tmp_img =
-                macdock_native::gdiplus::BitmapImage::new_pargb_allocated(self.w, self.h);
-            self.tmp_canvas = self.tmp_img.as_ref().and_then(Canvas::from_image);
-        }
-        let Some(canvas) = self.tmp_canvas.as_ref() else {
-            return;
-        };
-        let rects = self.draw_bar(canvas, clock, net, bat_pct, bat_online);
-        self.ui.borrow_mut().rects = rects;
-        // Composición del temporal sobre la superficie en capa. La copia
-        // directa de píxeles se probó en T1 y presentaba en negro
-        // (LockBits premultiplicado no compone igual en esta ruta);
-        // DrawImage es la ruta verificada (franja al 2,45 %).
+        // Directo sobre la superficie en capa (medido: es la ruta
+        // que mejor compone el alfa de la franja; el paso por
+        // temporal PArgb la llevaba a 53 vs 24 en las filas altas).
+        // PixelOffsetModeHighQuality como MenuBar.cs:362.
         self.canvas.clear(0, self.w, self.h);
-        if let Some(img) = self.tmp_img.as_ref() {
-            self.canvas.draw_image_rect_f(
-                img,
-                RectF {
-                    x: 0.0,
-                    y: 0.0,
-                    width: self.w as f32,
-                    height: self.h as f32,
-                },
-            );
-        }
+        self.canvas.set_pixel_offset_high_quality();
+        let rects = self.draw_bar(&self.canvas, clock, net, bat_pct, bat_online);
+        self.ui.borrow_mut().rects = rects;
         self.present_at();
     }
 
