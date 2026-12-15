@@ -4,6 +4,7 @@
 //! de animación sí están en `animations`. Ver docs/RUST-INVENTARIO.md.
 
 pub mod animations;
+pub mod layout;
 
 /// Causa documentada de la pendiente (no es un stub silencioso).
 pub const PENDING_REASON: &str =
