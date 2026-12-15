@@ -39,6 +39,10 @@ Sin opción arranca el Dock (GUI todavía pendiente en el puerto Rust).
 Se aceptan las variables MACDOCK_TEST_* conocidas (arnés de pruebas).
 ";
 
+fn out(text: &str) {
+    macdock_native::win32::console_println(text);
+}
+
 fn real_data_dir() -> String {
     match std::env::var_os("LOCALAPPDATA") {
         Some(base) => PathBuf::from(base)
@@ -59,7 +63,7 @@ fn battery_probe() -> i32 {
         }
     };
     for error in &errors {
-        eprintln!("{error}");
+        out(error);
     }
     for d in &readings {
         let level = match d.porcentaje {
@@ -69,10 +73,13 @@ fn battery_probe() -> i32 {
                 .clone()
                 .unwrap_or_else(|| "sin lectura actualizada".to_string()),
         };
-        println!("{}: {} ({}), batería: {}", d.origen, d.nombre, d.id, level);
+        out(&format!(
+            "{}: {} ({}), batería: {}",
+            d.origen, d.nombre, d.id, level
+        ));
     }
     if readings.is_empty() {
-        println!("BatteryHub: ningún periférico con lectura.");
+        out("BatteryHub: ningún periférico con lectura.");
     }
     if errors.is_empty() {
         0
@@ -126,12 +133,13 @@ fn main() {
     // aceptadas y no cambian el comportamiento sin la GUI instrumentada.
     let _test_arnes = std::env::vars().any(|(k, _)| k.starts_with("MACDOCK_TEST_"));
 
+    macdock_native::win32::attach_parent_console();
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        print!("{USAGE}");
+        out(USAGE.trim_end());
         return;
     }
     if args.iter().any(|a| a == "--version") {
-        println!("MacDock 3.7.0 (Rust)");
+        out("MacDock 3.7.0 (Rust)");
         return;
     }
     if !args.is_empty() && args[0] == "--battery-probe" {
@@ -157,6 +165,23 @@ fn main() {
         return;
     }
 
+    // Sondas de red (WinHTTP) y ventanas de prueba aisladas (Olas 1c/2).
+    if !args.is_empty() && args[0] == "--lyrics-probe" {
+        exit(lyrics_probe(&args[1..], &data_dir));
+    }
+    if !args.is_empty() && args[0] == "--weather-probe" {
+        exit(weather_probe(&args[1..], &data_dir));
+    }
+    if std::env::var_os("MACDOCK_TEST_SPOTLIGHT_WINDOW").is_some() {
+        exit(test_spotlight_window(&data_dir));
+    }
+    if std::env::var_os("MACDOCK_TEST_QUICKLOOK_WINDOW").is_some() {
+        exit(test_quicklook_window(&data_dir));
+    }
+    if std::env::var_os("MACDOCK_TEST_IDLE").is_some() {
+        exit(test_idle_window());
+    }
+
     let exe_name = std::env::current_exe()
         .ok()
         .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().to_lowercase()))
@@ -166,10 +191,10 @@ fn main() {
     let install = !uninstall
         && ((!args.is_empty() && args[0] == "--install") || exe_name == "instalar macdock");
     if uninstall || install {
-        eprintln!(
+        out(&format!(
             "{}: implementación pendiente en el puerto Rust (Fase 4, solo en seco).",
             if uninstall { "Desinstalar" } else { "Instalar" }
-        );
+        ));
         exit(3);
     }
 
@@ -185,9 +210,347 @@ fn main() {
     let _ = macdock_control_center::glass_blur_factor(cfg.centro_vidrio_desenfoque);
     let _ = macdock_spotlight::try_eval("1+1");
     let _ = macdock_media::weather::now_ticks();
-    eprintln!(
+    out(&format!(
         "MacDock (Rust): la interfaz del Dock todavía no está portada; \
          config leída de {data_dir}\\config.ini. PENDIENTE (ver docs/RUST-INVENTARIO.md)."
-    );
+    ));
     exit(3);
+}
+
+fn lyrics_probe(rest: &[String], data_dir: &str) -> i32 {
+    let (title, artist) = if rest.len() == 1 {
+        match rest[0].split_once('|') {
+            Some((t, a)) => (t.to_string(), a.to_string()),
+            None => (rest[0].clone(), String::new()),
+        }
+    } else if rest.len() >= 2 {
+        (rest[0].clone(), rest[1..].join(" "))
+    } else {
+        out("Uso: --lyrics-probe \"Título|Artista\"");
+        return 2;
+    };
+    let cache = macdock_media::lyrics::LyricsCache::new();
+    let lines = cache.load(
+        std::path::Path::new(data_dir),
+        &title,
+        &artist,
+        &|| false,
+        &macdock_media::lyrics::WinHttpLyricsFetcher,
+    );
+    if lines.is_empty() {
+        out("sin letras");
+        return 1;
+    }
+    for line in lines.iter().take(3) {
+        out(&format!("[{:.2}] {}", line.at, line.text));
+    }
+    0
+}
+
+fn weather_probe(rest: &[String], data_dir: &str) -> i32 {
+    let city = rest.join(" ");
+    if city.trim().is_empty() {
+        out("Uso: --weather-probe <ciudad>");
+        return 2;
+    }
+    let path = macdock_media::weather::cache_path(std::path::Path::new(data_dir));
+    let _ = std::fs::create_dir_all(data_dir);
+    let fetched = macdock_media::weather::WinHttpWeatherFetcher::new();
+    match macdock_media::weather::try_load(
+        &path,
+        &city,
+        macdock_media::weather::now_ticks(),
+        &fetched,
+    ) {
+        Some(w) => {
+            out(&format!("{}: {}° código {}", city, w.temperature, w.code));
+            0
+        }
+        None => {
+            out("sin clima");
+            1
+        }
+    }
+}
+
+fn primary_work() -> (i32, i32, i32, i32, f32) {
+    let monitors = macdock_native::monitors();
+    let m = monitors
+        .iter()
+        .find(|m| m.primary)
+        .or_else(|| monitors.first());
+    match m {
+        Some(m) => (
+            m.work.left,
+            m.work.top,
+            m.work.right - m.work.left,
+            m.work.bottom - m.work.top,
+            m.scale(),
+        ),
+        None => (0, 0, 1920, 1040, 1.0),
+    }
+}
+
+fn save_capture(hwnd: macdock_native::Hwnd, path: &std::path::Path) -> bool {
+    match macdock_native::capture::capture_window(hwnd) {
+        Some((w, h, pixels)) => {
+            let bmp = macdock_native::capture::encode_bmp_argb(w, h, &pixels);
+            std::fs::write(path, bmp).is_ok()
+        }
+        None => false,
+    }
+}
+
+/// Ola 2: ventana Spotlight en capa con GDI+, banco de 60 fotogramas y
+/// captura BMP en la carpeta de datos aislada para el diff visual.
+fn test_spotlight_window(data_dir: &str) -> i32 {
+    use macdock_native::gdiplus::RectF;
+    use macdock_native::window::{pump_for, LayeredWindow};
+    macdock_native::set_process_dpi_awareness_per_monitor_v2();
+    let (wl, wt, ww, wh, scale) = primary_work();
+    let width = (640.0 * scale) as i32;
+    let height = (120.0 * scale) as i32;
+    let x = wl + (ww - width) / 2;
+    let y = wt + (wh * 22) / 100;
+    let Some(mut window) = LayeredWindow::create(
+        "MacDockSpotlightTest",
+        "Spotlight",
+        x,
+        y,
+        width,
+        height,
+        Box::new(|_, _, _, _| None),
+    ) else {
+        out("SPOTLIGHT_WINDOW_FAIL crear ventana");
+        return 1;
+    };
+    let Some(dc) = window.dc() else {
+        out("SPOTLIGHT_WINDOW_FAIL sin DC");
+        return 1;
+    };
+    let Some(canvas) = macdock_render::canvas::Canvas::from_hdc(dc) else {
+        out("SPOTLIGHT_WINDOW_FAIL sin canvas GDI+");
+        return 1;
+    };
+    window.show_no_activate();
+    let s = scale;
+    let mut stats = macdock_render::FrameStats::new();
+    for _ in 0..60 {
+        let started = std::time::Instant::now();
+        canvas.clear(0, width, height);
+        canvas.fill_rounded_rect(
+            0xF228282C,
+            RectF {
+                x: 0.0,
+                y: 0.0,
+                width: width as f32,
+                height: height as f32,
+            },
+            18.0 * s,
+        );
+        let pad = (24.0 * s) as i32;
+        let cy = height / 2;
+        let r = (9.0 * s) as i32;
+        canvas.stroke_ellipse(0xFF9696A0, 2.0 * s, pad, cy - r, r * 2, r * 2);
+        canvas.draw_line(
+            0xFF9696A0,
+            2.0 * s,
+            pad + r + (r / 2),
+            cy + r - r / 3,
+            pad + r + r,
+            cy + r + (r / 2),
+        );
+        canvas.draw_text(
+            "Buscar",
+            macdock_render::canvas::FontKind::Regular,
+            20.0 * s,
+            RectF {
+                x: (pad + (34.0 * s) as i32) as f32,
+                y: (cy - (14.0 * s) as i32) as f32,
+                width: 300.0 * s,
+                height: 30.0 * s,
+            },
+            0xFFECECF0,
+            false,
+        );
+        canvas.draw_text(
+            "Alt + Espacio",
+            macdock_render::canvas::FontKind::Regular,
+            12.0 * s,
+            RectF {
+                x: (width as f32) - 150.0 * s,
+                y: (cy - (9.0 * s) as i32) as f32,
+                width: 126.0 * s,
+                height: 20.0 * s,
+            },
+            0xFF9696A0,
+            true,
+        );
+        window.present(x, y, 255);
+        stats.push(started.elapsed().as_secs_f64() * 1000.0);
+        pump_for(2, &mut || {});
+    }
+    let _ = std::fs::create_dir_all(data_dir);
+    let bmp_path = std::path::Path::new(data_dir).join("spotlight.bmp");
+    let captured = save_capture(window.hwnd(), &bmp_path);
+    let dpi = (scale * 96.0).round() as u32;
+    out(&format!(
+        "Fotogramas (prueba): {}",
+        stats.summary_line(scale as f64, dpi)
+    ));
+    out(&format!(
+        "SPOTLIGHT_WINDOW_{} {} ({}x{})",
+        if captured { "OK" } else { "FAIL captura" },
+        bmp_path.display(),
+        width,
+        height
+    ));
+    window.destroy();
+    if captured {
+        0
+    } else {
+        1
+    }
+}
+
+/// Ola 2: Quick Look de texto en capa (sin handlers COM todavía).
+fn test_quicklook_window(data_dir: &str) -> i32 {
+    use macdock_native::gdiplus::RectF;
+    use macdock_native::window::{pump_for, LayeredWindow};
+    macdock_native::set_process_dpi_awareness_per_monitor_v2();
+    let dir = std::path::Path::new(data_dir);
+    let _ = std::fs::create_dir_all(dir);
+    let file = std::env::var_os("MACDOCK_TEST_QUICKLOOK_FILE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| dir.join("quicklook-test.txt"));
+    let text = match std::fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(_) => {
+            let sample = "Vista previa de texto\nSegunda línea con acentos: áéíóú ñ\nTercera línea de Quick Look\n".repeat(4);
+            let _ = std::fs::write(&file, &sample);
+            sample
+        }
+    };
+    let (wl, wt, ww, wh, scale) = primary_work();
+    let width = (560.0 * scale) as i32;
+    let height = (380.0 * scale) as i32;
+    let x = wl + (ww - width) / 2;
+    let y = wt + (wh - height) / 2;
+    let Some(mut window) = LayeredWindow::create(
+        "MacDockQuickLookTest",
+        "Quick Look",
+        x,
+        y,
+        width,
+        height,
+        Box::new(|_, _, _, _| None),
+    ) else {
+        out("QUICKLOOK_WINDOW_FAIL crear ventana");
+        return 1;
+    };
+    let Some(dc) = window.dc() else {
+        out("QUICKLOOK_WINDOW_FAIL sin DC");
+        return 1;
+    };
+    let Some(canvas) = macdock_render::canvas::Canvas::from_hdc(dc) else {
+        out("QUICKLOOK_WINDOW_FAIL sin canvas GDI+");
+        return 1;
+    };
+    window.show_no_activate();
+    let mut stats = macdock_render::FrameStats::new();
+    for _ in 0..30 {
+        let started = std::time::Instant::now();
+        canvas.clear(0, width, height);
+        canvas.fill_rounded_rect(
+            0xFFF6F6F8,
+            RectF {
+                x: 0.0,
+                y: 0.0,
+                width: width as f32,
+                height: height as f32,
+            },
+            12.0 * scale,
+        );
+        let name = file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        canvas.draw_text(
+            &name,
+            macdock_render::canvas::FontKind::SemiBold,
+            15.0 * scale,
+            RectF {
+                x: 20.0 * scale,
+                y: 14.0 * scale,
+                width: width as f32 - 40.0 * scale,
+                height: 24.0 * scale,
+            },
+            0xFF1C1C1E,
+            false,
+        );
+        for (i, line) in text.lines().take(14).enumerate() {
+            canvas.draw_text(
+                line,
+                macdock_render::canvas::FontKind::Regular,
+                15.0 * scale,
+                RectF {
+                    x: 20.0 * scale,
+                    y: (52.0 + i as f32 * 24.0) * scale,
+                    width: width as f32 - 40.0 * scale,
+                    height: 22.0 * scale,
+                },
+                0xFF1C1C20,
+                false,
+            );
+        }
+        window.present(x, y, 255);
+        stats.push(started.elapsed().as_secs_f64() * 1000.0);
+        pump_for(2, &mut || {});
+    }
+    let bmp_path = dir.join("quicklook.bmp");
+    let captured = save_capture(window.hwnd(), &bmp_path);
+    let dpi = (scale * 96.0).round() as u32;
+    out(&format!(
+        "Fotogramas (prueba): {}",
+        stats.summary_line(scale as f64, dpi)
+    ));
+    out(&format!(
+        "QUICKLOOK_WINDOW_{} {}",
+        if captured { "OK" } else { "FAIL captura" },
+        bmp_path.display()
+    ));
+    window.destroy();
+    if captured {
+        0
+    } else {
+        1
+    }
+}
+
+/// Proceso inactivo con ventana oculta para medir el coste base con
+/// tools/medir.ps1 (no es el reposo del Dock: NO VERIFICADO como tal).
+fn test_idle_window() -> i32 {
+    use macdock_native::window::{pump_for, LayeredWindow};
+    macdock_native::set_process_dpi_awareness_per_monitor_v2();
+    let ms: u64 = std::env::var("MACDOCK_TEST_IDLE_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(60_000);
+    let Some(mut window) = LayeredWindow::create(
+        "MacDockIdleTest",
+        "",
+        -100,
+        -100,
+        1,
+        1,
+        Box::new(|_, _, _, _| None),
+    ) else {
+        out("IDLE_FAIL crear ventana");
+        return 1;
+    };
+    out("IDLE_RUNNING");
+    pump_for(ms as u32, &mut || {});
+    window.destroy();
+    out("IDLE_OK");
+    0
 }
