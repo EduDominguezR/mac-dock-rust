@@ -279,6 +279,14 @@ CPU ~0 %. Dentro de la varianza entre arranques ya medida en T3
 y carátula solo al cambiar de pista). La medición completa 3×60 s
 queda para la integración final.
 
+**BASE final (T11, exe de `dist-rust`, 3×60 s)**: medianas
+11,42 / 12,27 / 12,23 → **12,23 MiB** (handles ~371 planos,
+CPU 0 %). Frente al techo anti-regresión vigente de 11,15 MiB:
+superado en esta medición, aunque dentro de la banda entre
+arranques en frío documentada desde T3 (11,42–12,46 MiB en
+esta sesión final; 10,23 MiB con K0 en su momento). El objetivo
+≤10 MiB sigue incumplido; no se relaja.
+
 Puerta visual tras T0: repetida con la sesión activa — **OK**
 (reposo 0,331 %, lupa 0,879 %, vista 0,487 %, pila 0,868 %); la
 primera repetición dio lupa 1,006 % por fondo cambiante entre

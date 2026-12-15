@@ -787,3 +787,40 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    Tests: 136 (sin tests nuevos: el parseo y los accesores
    ya estaban cubiertos; el popup y el cristal se verifican
    en vivo).
+
+## T11: integración final (verificación)
+
+1. **Puerta visual del Dock** con el código final:
+   reposo **0,338 %**, lupa **0,886 %**, vista **0,529 %**,
+   pila **0,850 %** — PUERTA OK (mapas de calor regenerados
+   en `docs/img/rust-vs-original/`).
+2. **Ciclos**: 60 aperturas/cierres de ventana
+   (`MACDOCK_TEST_SPOTLIGHT_CYCLES=60`): handles 160 → 174
+   estables desde el ciclo 10, Private 1,94 → 2,76 MiB plano
+   (sin fuga lineal). Las demás ventanas se abrieron/cerraron
+   repetidamente en las puertas vivas de T3–T10 sin restos.
+3. **Memoria final**: BASE (Dock+MenuBar+Isla compacta,
+   mediana de 3×60 s) = **12,23 MiB** (corridas 11,42 / 12,27
+   / 12,23), handles ~371 planos, CPU 0 %. El objetivo
+   ≤10 MiB **sigue incumplido** y el techo anti-regresión
+   operativo (11,15 MiB) queda superado en esta medición
+   final dentro de la banda entre arranques en frío ya
+   documentada (10,23–12,46 MiB según proceso): no se declara
+   conformidad; el trabajo de memoria queda como siguiente
+   acción con objetivo intacto. Sin GPU residente (DXGI/D3D11
+   enlazados pero sin dispositivo creado en reposo).
+4. **Tamaño**: exe Rust 1.262.592 B frente a 1.066.496 B del
+   C# (+18 %); perfil `z` ya aplicado en todo el puerto.
+   `cargo-bloat` no disponible en esta máquina (no instalado).
+5. **Estado de puertas numéricas** (todas en
+   PUERTAS-PENDIENTES.md): Dock OK; Centro clásico 3,082 %
+   (sin medios 1,705 %); Cápsulas 70,7 % (cristal trasero real,
+   pendiente de Live); MenuBar 2,45 %; Isla expandida sin
+   ≤1 % limpio. Funcionalmente, todas las ventanas existen y
+   se verificaron en vivo en T3–T10.
+6. **Pendiente honesto**: cristal Live del Dock (solo el
+   Lanzador lo usa), ecualizador/letras verificadas (letras
+   sin verificar en vivo), menús contextuales del Finder,
+   categorías/anclados del Lanzador, AppNap aplicado, ventana
+   de Ajustes con buscador y radios, y el trabajo de memoria
+   hacia ≤10 MiB. MSVC sigue NO VERIFICADO (GNU).

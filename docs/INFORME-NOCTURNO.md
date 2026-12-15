@@ -223,8 +223,27 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
 - N: el clima ya existía en la Isla. Tests: 136. Exe
   1.262.592 B (BB68A212…63E2); zip 13DC4130…8B59.
 
-## Siguiente paso
+## T11 — Integración final (verificación, sin cambios de código)
 
-T11 (integración final): puerta visual del Dock con el binario
-actual, re-medición del BASE (3×60 s), ciclos de ventanas,
-perfil de tamaño y cierre documental de puertas pendientes.
+- Puerta visual del Dock con el código final: reposo 0,338 %,
+  lupa 0,886 %, vista 0,529 %, pila 0,850 % — **OK** (mapas de
+  calor regenerados).
+- 60 ciclos de ventana: handles estables desde el ciclo 10
+  (174), Private plano (2,76 MiB). Sin fuga.
+- BASE final (3×60 s, exe de `dist-rust`): **12,23 MiB**
+  (11,42/12,27/12,23), handles ~371, CPU 0 %. Objetivo
+  ≤10 MiB incumplido (preexistente); techo anti-regresión
+  superado en esta medición dentro de la banda en frío ya
+  documentada. Queda como siguiente acción de memoria.
+- Tamaño: 1.262.592 B (+18 % frente al C# 1.066.496 B),
+  perfil `z` ya activo. MSVC NO VERIFICADO.
+
+## Estado final del puerto
+
+Todas las ventanas del original existen en runtime (Dock,
+MenuBar, Isla, Centro, Finder, Spotlight, Quick Look con
+visores COM, Launcher, Ajustes, instalador en seco). Pendiente
+honesto: puertas numéricas de Centro/Cápsulas/MenuBar/Isla
+expandida, cristal Live del Dock, letras verificadas en vivo,
+menús contextuales del Finder, categorías del Lanzador y el
+trabajo de memoria hacia ≤10 MiB. Siguiente acción: memoria.
