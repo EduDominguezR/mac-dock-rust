@@ -350,6 +350,23 @@ pub fn downloads_folder() -> Option<PathBuf> {
     }
 }
 
+/// FOLDERID_Desktop {B4BFCC3A-DB2C-424C-B029-7FE99A87C641} (redirigida a OneDrive si aplica).
+pub fn desktop_folder() -> Option<PathBuf> {
+    let guid = Guid::parse("B4BFCC3A-DB2C-424C-B029-7FE99A87C641")?;
+    let mut ptr: *mut u16 = std::ptr::null_mut();
+    let hr = unsafe { SHGetKnownFolderPath(&guid, 0, 0, &mut ptr) };
+    if hr != 0 || ptr.is_null() {
+        return None;
+    }
+    let text = wide_lossy(ptr);
+    unsafe { CoTaskMemFree(ptr) };
+    if text.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(text))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct MonitorRaw {
     pub bounds: Rect,
@@ -563,25 +580,34 @@ impl LayeredSurface {
         self.height
     }
 
-    /// `Present`: copia ARGB premultiplicado a BGRA y presenta en (x, y).
-    pub fn present_argb(&self, pixels: &[u32], x: i32, y: i32, alpha: u8) -> bool {
+    /// Copia ARGB a los bits del DIBSection sin presentar (copia de bytes
+    /// del fondo del Dock, como TileColumn del original).
+    pub fn write_pixels_argb(&self, pixels: &[u32]) {
         if pixels.len() < (self.width as usize) * (self.height as usize) {
-            return false;
+            return;
         }
-        // stride DIB 32bpp = width*4 (sin padding: 32bpp ya es múltiplo de 4).
         let stride = self.width as usize * 4;
         unsafe {
             for row in 0..self.height as usize {
                 let src = &pixels[row * self.width as usize..(row + 1) * self.width as usize];
                 let dst = self.bits.add(row * stride);
                 for (i, &px) in src.iter().enumerate() {
-                    // ARGB -> BGRA en memoria.
                     *dst.add(i * 4) = (px & 0xFF) as u8;
                     *dst.add(i * 4 + 1) = ((px >> 8) & 0xFF) as u8;
                     *dst.add(i * 4 + 2) = ((px >> 16) & 0xFF) as u8;
                     *dst.add(i * 4 + 3) = (px >> 24) as u8;
                 }
             }
+        }
+    }
+
+    /// `Present`: copia ARGB premultiplicado a BGRA y presenta en (x, y).
+    pub fn present_argb(&self, pixels: &[u32], x: i32, y: i32, alpha: u8) -> bool {
+        if pixels.len() < (self.width as usize) * (self.height as usize) {
+            return false;
+        }
+        self.write_pixels_argb(pixels);
+        unsafe {
             let size = Size {
                 cx: self.width,
                 cy: self.height,

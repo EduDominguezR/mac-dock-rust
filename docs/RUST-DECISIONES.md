@@ -117,3 +117,46 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 - Espacio libre: al empezar esta tanda 11.771.023.360 B; al terminar
   11.839.565.824 B (neto +68.542.464 B; el resto lo consumió la caché de
   `windows`/dependencias en el registro de cargo, que se conserva).
+
+## Puerta visual del Dock (esta tanda)
+
+1. **Bitmaps asignados por GDI+** (`GdipCreateBitmapFromScan0` con
+   `scan0=NULL`), como `new Bitmap(w,h,PixelFormat…)` de .NET, para la
+   columna de fondo (Argb), las tapas (PArgb) y la caché de iconos (Argb).
+   Dibujar sobre un bitmap FromScan0 con buffer externo NO almacena lo
+   mismo (en la sonda: alfa a la mitad); verificado byte a byte contra
+   System.Drawing (fondo: `BB68686A`/`B51D1D24`, idénticos en ambos).
+2. **Exports reales**: `GdipGetImageGraphicsContext` y
+   `GdipBitmapUnlockBits` (los nombres cortos no existen en gdiplus.dll);
+   se resuelven en tiempo de ejecución porque el import-lib de MinGW no
+   los trae. `GdipSetCompositingQuality` igual.
+3. **Fondo en capas fiel al original**: columna central Argb cacheada por
+   (top,bottom,light,scale) —`BgColumn` Dock.cs:4128— copiada por bytes
+   sobre la superficie premultiplicada (`TileColumn`), y tapas dibujadas
+   en un bitmap PArgb asignado y copiadas por bytes. Dibujar las tapas
+   directo sobre el DIBSection-from-HDC cambiaba los píxeles (reposo
+   0,978 % → 0,459 % al pasarlas a PArgb).
+4. **Coordenadas reales sin truncar** en arcos de `Ui.RoundPath`
+   (`add_arc_f`), `FillRectangle`/`DrawLine` del fondo y elipses del
+   Lanzador/indicador: truncar a entero desplazaba el borde 1 px.
+5. **Degradado lineal con `GdipCreateLineBrush`** (puntos `PointF` reales);
+   la variante `…I` espera enteros y rendía un color plano. El degradado
+   del botón Inicio/sistema es horizontal (ángulo 90, Dock.cs:720).
+6. **Texto**: `TextRenderingHint.AntiAliasGridFit = 3` (el 4 es ClearType
+   y ensanchaba los glifos: era la causa principal del tooltip); tamaño
+   de fuente en cubetas de 1/4 px con redondeo bancario (Dock.cs:3857,
+   15,625→15,5); se prefiere la Inter instalada del sistema
+   (`UiFont.Pick`, Native.cs:320) y la embebida queda de respaldo.
+7. **Medición de reposo**: bandera solo-prueba `MACDOCK_TEST_DOCK_HOLD_MS`
+   que retiene la ventana del Dock con cursor real quieto para medir con
+   `tools\medir.ps1` (mediana 3×60 s: 10,00 MiB, 0,000 % CPU) y 60 ciclos
+   de lupa planos. El bucle principal real sigue sin conectar (`main`
+   sale con código 3): NO VERIFICADO como reposo de la app completa.
+8. **Limpieza**: borrados de `docs\img\rust-vs-original\` los crops
+   diagnósticos (start/clock/capizq/zoom) y las capturas pila/vista
+   (las regenera `tools\visual-diff.ps1` en cada corrida); se conservan
+   reposo/lupa en bmp+png con calor y lado a lado. Resultado de la
+   puerta: reposo 0,320 % y lupa 0,868 % (umbral ≤1 %, tolerancia ±3).
+   Borrado el `CARGO_TARGET_DIR` `%TEMP%\opencode\macdock-rust-target`
+   (893.237.833 B; entrega ya copiada a `dist\`/`Releases\` con SHA-256
+   verificado por `build-rust.ps1`).

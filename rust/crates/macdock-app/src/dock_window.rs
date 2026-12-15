@@ -10,7 +10,7 @@ use macdock_core::Config;
 use macdock_dock::layout::{
     do_layout, dock_metrics, dock_window_size, hit_index, slot_width, DockItemKind, PlacedItem,
 };
-use macdock_native::gdiplus::{BitmapImage, RectF};
+use macdock_native::gdiplus::{BitmapImage, Brush, Pen, RectF};
 use macdock_native::window::{pump_for, wait_for_message, LayeredWindow};
 use macdock_native::{capture, dwm, win32, Hwnd, Rect};
 use macdock_render::canvas::{Canvas, FontKind};
@@ -55,6 +55,16 @@ struct DockEntry {
     running: bool,
     badge: usize,
     launch_at_ms: i64,
+    aumid: String,
+}
+
+/// Columna de fondo cacheada (BgColumn, Dock.cs:4128): un pixel por fila.
+struct BgColumnCache {
+    top: u32,
+    bottom: u32,
+    light: bool,
+    scale: u32,
+    column: Vec<u32>,
 }
 
 struct DockState {
@@ -73,6 +83,7 @@ struct DockState {
     last_cursor: (i32, i32),
     peripherals: Vec<PeripheralEntry>,
     icon_bitmaps: HashMap<String, BitmapImage>,
+    bg_column: Option<BgColumnCache>,
     light: bool,
     window_w: i32,
     window_h: i32,
@@ -104,6 +115,7 @@ fn load_items(
             running: false,
             badge: 0,
             launch_at_ms: 0,
+            aumid: String::new(),
         });
     }
     if cfg.lanzador_en_dock {
@@ -117,6 +129,7 @@ fn load_items(
             running: false,
             badge: 0,
             launch_at_ms: 0,
+            aumid: String::new(),
         });
     }
     // Apps ancladas desde <datos>\Apps\*.lnk con orden de order.txt.
@@ -158,13 +171,19 @@ fn load_items(
         let (target, args) = macdock_native::shell_com::read_lnk(Path::new(&lnk))
             .map(|(t, a, _)| (t, a))
             .unwrap_or_default();
-        let stem = Path::new(&lnk)
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "App".into());
-        let icon = macdock_native::shell_com::shell_icon(&target, 128, 4)
-            .or_else(|| macdock_native::shell_com::shell_icon(&lnk, 128, 4));
-        let running = !target.is_empty() && win32::process_running(&exe_file_name(&target));
+        let stem = if target.to_lowercase().ends_with("\\explorer.exe") {
+            "Explorador de archivos".to_string()
+        } else {
+            Path::new(&lnk)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "App".into())
+        };
+        // IconFor(f) usa la ruta del .lnk anclado (Dock.cs:3143), no el exe.
+        let icon = macdock_native::shell_com::shell_icon(&lnk, 128, 4)
+            .or_else(|| macdock_native::shell_com::shell_icon(&target, 128, 4));
+        // Running lo marca collect_transients por ventanas (como RefreshRunning).
+        let running = false;
         items.push(DockEntry {
             name: stem,
             target,
@@ -175,9 +194,12 @@ fn load_items(
             running,
             badge: 0,
             launch_at_ms: 0,
+            aumid: String::new(),
         });
     }
-    let _ = items.len();
+    // Transitorias tras las ancladas (Compose: pinned + transient).
+    let transients = collect_transients(&mut items);
+    items.extend(transients);
     items.push(DockEntry {
         name: String::new(),
         target: String::new(),
@@ -188,6 +210,7 @@ fn load_items(
         running: false,
         badge: 0,
         launch_at_ms: 0,
+        aumid: String::new(),
     });
     // Reloj / Centro de control.
     items.push(DockEntry {
@@ -200,23 +223,13 @@ fn load_items(
         running: false,
         badge: 0,
         launch_at_ms: 0,
+        aumid: String::new(),
     });
     let downloads = macdock_native::downloads_folder()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
-    items.push(DockEntry {
-        name: "Descargas".into(),
-        icon: macdock_native::shell_com::shell_icon(&downloads, 128, 4),
-        target: downloads,
-        args: String::new(),
-        lnk_name: None,
-        kind: ItemKind::Downloads,
-        running: false,
-        badge: 0,
-        launch_at_ms: 0,
-    });
-    let desktop = std::env::var_os("USERPROFILE")
-        .map(|h| format!("{}\\Desktop", h.to_string_lossy()))
+    let desktop = macdock_native::desktop_folder()
+        .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
     items.push(DockEntry {
         name: "Escritorio".into(),
@@ -228,6 +241,19 @@ fn load_items(
         running: false,
         badge: 0,
         launch_at_ms: 0,
+        aumid: String::new(),
+    });
+    items.push(DockEntry {
+        name: "Descargas".into(),
+        icon: macdock_native::shell_com::shell_icon(&downloads, 128, 4),
+        target: downloads,
+        args: String::new(),
+        lnk_name: None,
+        kind: ItemKind::Downloads,
+        running: false,
+        badge: 0,
+        launch_at_ms: 0,
+        aumid: String::new(),
     });
     items.push(DockEntry {
         name: "Papelera".into(),
@@ -243,6 +269,7 @@ fn load_items(
         running: false,
         badge: 0,
         launch_at_ms: 0,
+        aumid: String::new(),
     });
     if cfg.battery_hub && cfg.perifericos_dock && !peripherals.is_empty() {
         let entry = DockEntry {
@@ -255,6 +282,7 @@ fn load_items(
             running: false,
             badge: 0,
             launch_at_ms: 0,
+            aumid: String::new(),
         };
         if cfg.perifericos_lado == 0 {
             items.insert(0, entry);
@@ -351,7 +379,8 @@ fn draw_badge(canvas: &Canvas, icon: RectF, n: usize, s: f32) {
 /// `DrawDockBackground` (Dock.cs:4178) exacto: dos sombras, relleno,
 /// luz cenital y sombra inferior recortadas, borde y línea superior.
 #[allow(clippy::too_many_arguments)] // espejo de DrawDockBackground
-fn draw_background(
+fn draw_background_g(
+    g: &macdock_native::gdiplus::Graphics,
     canvas: &Canvas,
     left: f32,
     top: f32,
@@ -368,8 +397,10 @@ fn draw_background(
     }
     let radius = (ic * 0.34).min(h / 2.0);
     let shadow = |rect: RectF, rad: f32, color: u32| {
-        if let Some(path) = canvas.rounded_rect_path(rect, rad) {
-            canvas.fill_path(&path, color);
+        if let (Some(path), Some(brush)) =
+            (canvas.rounded_rect_path(rect, rad), Brush::solid(color))
+        {
+            g.fill_path(&brush, &path);
         }
     };
     shadow(
@@ -401,52 +432,179 @@ fn draw_background(
     let Some(bar_path) = canvas.rounded_rect_path(bar, radius) else {
         return;
     };
-    canvas.fill_path(
-        &bar_path,
-        if light {
-            argb(194, 248, 248, 250)
-        } else {
-            argb(182, 30, 30, 36)
-        },
-    );
-    let saved = canvas.save();
-    canvas.clip_path_intersect(&bar_path);
-    canvas.fill_rect(
-        argb(if light { 30 } else { 24 }, 255, 255, 255),
-        left as i32,
-        top as i32,
-        w as i32,
-        (h * 0.42) as i32,
-    );
-    canvas.fill_rect(
-        argb(if light { 12 } else { 30 }, 0, 0, 0),
-        left as i32,
-        (bottom - h * 0.30) as i32,
-        w as i32,
-        (h * 0.30) as i32,
-    );
-    canvas.restore(saved);
-    canvas.stroke_path(
-        &bar_path,
+    if let Some(brush) = Brush::solid(if light {
+        argb(194, 248, 248, 250)
+    } else {
+        argb(182, 30, 30, 36)
+    }) {
+        g.fill_path(&brush, &bar_path);
+    }
+    let saved = g.save();
+    g.set_clip_path(&bar_path, true);
+    if let Some(brush) = Brush::solid(argb(if light { 30 } else { 24 }, 255, 255, 255)) {
+        g.fill_rectangle_f(&brush, left, top, w, h * 0.42);
+    }
+    if let Some(brush) = Brush::solid(argb(if light { 12 } else { 30 }, 0, 0, 0)) {
+        g.fill_rectangle_f(&brush, left, bottom - h * 0.30, w, h * 0.30);
+    }
+    g.restore(saved);
+    if let Some(pen) = Pen::new(
         if light {
             argb(40, 0, 0, 0)
         } else {
             argb(54, 255, 255, 255)
         },
         (s * 0.8).max(1.0),
-    );
-    canvas.draw_line(
+    ) {
+        g.draw_path(&pen, &bar_path);
+    }
+    if let Some(pen) = Pen::new(
         if light {
             argb(70, 255, 255, 255)
         } else {
             argb(34, 255, 255, 255)
         },
         (s * 0.7).max(1.0),
-        (left + radius) as i32,
-        (top + (1.0f32).max(s * 0.8)) as i32,
-        (right - radius) as i32,
-        (top + (1.0f32).max(s * 0.8)) as i32,
-    );
+    ) {
+        let y = top + (1.0f32).max(s * 0.8);
+        g.draw_line_f(&pen, left + radius, y, right - radius, y);
+    }
+}
+
+/// Fondo en capas del original (DrawDockBackgroundLayered): el cuerpo se
+/// pinta en un bitmap Argb y se copia por columnas (bytes), las tapas se
+/// redibujan directas sobre la superficie recortadas a sus regiones.
+#[allow(clippy::too_many_arguments)] // espejo de DrawDockBackgroundLayered
+fn draw_background_layered(
+    canvas: &Canvas,
+    window: &LayeredWindow,
+    cache: &mut Option<BgColumnCache>,
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    light: bool,
+    s: f32,
+    ic: f32,
+    width: i32,
+    height: i32,
+) {
+    let g = canvas.graphics();
+    let radius = (ic * 0.34).min((bottom - top) / 2.0);
+    let cap = (radius + 8.0 * s).ceil() as i32;
+    let x0 = left.floor() as i32 + cap;
+    let x1 = right.ceil() as i32 - cap;
+    let mut done = false;
+    let mut caps_done = false;
+    if x1 - x0 >= 2 {
+        // Columna cacheada por (top, bottom, light, scale), como BgColumn.
+        let key = (top.to_bits(), bottom.to_bits(), light, s.to_bits());
+        let column: Option<Vec<u32>> = match cache {
+            Some(c)
+                if (c.top, c.bottom, c.light, c.scale) == key
+                    && c.column.len() == height as usize =>
+            {
+                Some(c.column.clone())
+            }
+            _ => {
+                let computed: Option<Vec<u32>> = (|| {
+                    let bg = BitmapImage::new_argb_allocated(width, height)?;
+                    let bg_g = macdock_native::gdiplus::Graphics::from_image(&bg)?;
+                    bg_g.set_smoothing_antialias();
+                    bg_g.set_pixel_offset_high_quality();
+                    bg_g.set_compositing_high_quality();
+                    draw_background_g(&bg_g, canvas, 0.0, top, width as f32, bottom, light, s, ic);
+                    drop(bg_g);
+                    let pixels = bg.read_argb_pixels()?;
+                    let mid = (width / 2).max(0) as usize;
+                    Some(
+                        (0..height as usize)
+                            .map(|row| pixels[row * width as usize + mid])
+                            .collect::<Vec<u32>>(),
+                    )
+                })();
+                if let Some(col) = &computed {
+                    *cache = Some(BgColumnCache {
+                        top: key.0,
+                        bottom: key.1,
+                        light: key.2,
+                        scale: key.3,
+                        column: col.clone(),
+                    });
+                }
+                computed
+            }
+        };
+        if let Some(column) = column {
+            if let Some(surface) = window.surface.as_ref() {
+                // Copia por bytes solo del cuerpo (TileColumn).
+                let mut frame = vec![0u32; (width as usize) * (height as usize)];
+                if let Some((_, _, current)) = capture::bitmap_to_argb(surface.dib_handle()) {
+                    frame = current;
+                }
+                // TileColumn: la columna central (W/2) replicada en la banda.
+                for row in 0..height as usize {
+                    let px = column[row];
+                    for x in x0.max(0) as usize..x1.min(width) as usize {
+                        frame[row * width as usize + x] = px;
+                    }
+                }
+                // Tapas en bitmap PArgb asignado (como la imagen de
+                // RenderSurface): bytes premultiplicados a la banda.
+                let caps_left = (left - 3.0 * s).floor() as i32 - 2;
+                let caps_right = (right + 3.0 * s).ceil() as i32 + 2;
+                if let Some(caps) = BitmapImage::new_pargb_allocated(width, height) {
+                    if let Some(cg) = macdock_native::gdiplus::Graphics::from_image(&caps) {
+                        cg.set_smoothing_antialias();
+                        cg.set_pixel_offset_high_quality();
+                        cg.set_compositing_high_quality();
+                        for (rx, rw) in [(caps_left, x0 - caps_left), (x1, caps_right - x1)] {
+                            if rw <= 0 {
+                                continue;
+                            }
+                            let saved = cg.save();
+                            cg.set_clip_rect(rx, 0, rw, height, false);
+                            draw_background_g(&cg, canvas, left, top, right, bottom, light, s, ic);
+                            cg.restore(saved);
+                        }
+                        drop(cg);
+                        if let Some(cp) = caps.read_pargb_pixels() {
+                            caps_done = true;
+                            for row in 0..height as usize {
+                                for x in caps_left.max(0) as usize..x0.min(width).max(0) as usize {
+                                    frame[row * width as usize + x] = cp[row * width as usize + x];
+                                }
+                                for x in x1.max(0) as usize..caps_right.min(width).max(0) as usize {
+                                    frame[row * width as usize + x] = cp[row * width as usize + x];
+                                }
+                            }
+                        }
+                    }
+                }
+                surface.write_pixels_argb(&frame);
+                done = true;
+            }
+        }
+    }
+    if !done {
+        draw_background_g(g, canvas, left, top, right, bottom, light, s, ic);
+        return;
+    }
+    if caps_done {
+        return;
+    }
+    // Respaldo: tapas directas sobre la superficie.
+    let caps_left = (left - 3.0 * s).floor() as i32 - 2;
+    let caps_right = (right + 3.0 * s).ceil() as i32 + 2;
+    for (rx, rw) in [(caps_left, x0 - caps_left), (x1, caps_right - x1)] {
+        if rw <= 0 {
+            continue;
+        }
+        let saved = g.save();
+        g.set_clip_rect(rx, 0, rw, height, false);
+        draw_background_g(g, canvas, left, top, right, bottom, light, s, ic);
+        g.restore(saved);
+    }
 }
 
 fn gradient_glyph_back(canvas: &Canvas, r: RectF, c1: u32, c2: u32) {
@@ -455,18 +613,29 @@ fn gradient_glyph_back(canvas: &Canvas, r: RectF, c1: u32, c2: u32) {
     };
     let saved = canvas.save();
     canvas.clip_path_intersect(&path);
-    canvas.fill_rect_gradient_v(
-        r.x as i32,
-        r.y as i32,
-        r.width as i32,
-        r.height as i32,
+    // startFill/systemFill (Dock.cs:720, angulo 90): degradado horizontal c1->c2.
+    if let Some(grad) = Brush::linear_gradient(
+        macdock_native::gdiplus::PointF { x: r.x, y: r.y },
+        macdock_native::gdiplus::PointF {
+            x: r.x + r.width,
+            y: r.y,
+        },
         c1,
         c2,
-    );
+    ) {
+        canvas
+            .graphics()
+            .fill_rectangle_f(&grad, r.x, r.y, r.width, r.height);
+    }
     canvas.restore(saved);
 }
 
-fn draw_dock(canvas: &Canvas, state: &mut DockState, stats: &mut macdock_render::FrameStats) {
+fn draw_dock(
+    canvas: &Canvas,
+    window: &LayeredWindow,
+    state: &mut DockState,
+    stats: &mut macdock_render::FrameStats,
+) {
     let started = std::time::Instant::now();
     let metrics = dock_metrics(state.cfg.icon_size as f32, state.scale);
     let s = state.scale;
@@ -474,6 +643,9 @@ fn draw_dock(canvas: &Canvas, state: &mut DockState, stats: &mut macdock_render:
     let w = state.window_w;
     let h = state.window_h;
     canvas.clear(0, w, h);
+    // Modos del lienzo principal en reposo (Dock.cs:3899-3908).
+    canvas.graphics().set_pixel_offset_high_quality();
+    canvas.graphics().set_compositing_high_quality();
     relayout(state);
     let top = h as f32 - metrics.bottom_m - metrics.bar_h;
     let bottom = h as f32 - metrics.bottom_m;
@@ -482,7 +654,22 @@ fn draw_dock(canvas: &Canvas, state: &mut DockState, stats: &mut macdock_render:
     }
     let left = state.placed.first().unwrap().x - metrics.pad_x;
     let right = state.placed.last().unwrap().x + state.placed.last().unwrap().w + metrics.pad_x;
-    draw_background(canvas, left, top, right, bottom, light, s, metrics.ic);
+
+    draw_background_layered(
+        canvas,
+        window,
+        &mut state.bg_column,
+        left,
+        top,
+        right,
+        bottom,
+        light,
+        s,
+        metrics.ic,
+        w,
+        h,
+    );
+
     let hover_idx = state.hover;
     let now = crate::anim_engine::now_ms();
     let mut hover_top = 0.0f32;
@@ -643,19 +830,17 @@ fn draw_dock(canvas: &Canvas, state: &mut DockState, stats: &mut macdock_render:
                 let gap = size * 0.035;
                 let ox = ix + (size - q * 2.0 - gap) / 2.0;
                 let oy = iy + (size - q * 2.0 - gap) / 2.0;
-                for (dx, dy) in [
-                    (0.0, 0.0),
-                    (q + gap, 0.0),
-                    (0.0, q + gap),
-                    (q + gap, q + gap),
-                ] {
-                    canvas.fill_rect(
-                        argb(245, 255, 255, 255),
-                        (ox + dx) as i32,
-                        (oy + dy) as i32,
-                        q as i32,
-                        q as i32,
-                    );
+                if let Some(w) = Brush::solid(argb(245, 255, 255, 255)) {
+                    for (dx, dy) in [
+                        (0.0, 0.0),
+                        (q + gap, 0.0),
+                        (0.0, q + gap),
+                        (q + gap, q + gap),
+                    ] {
+                        canvas
+                            .graphics()
+                            .fill_rectangle_f(&w, ox + dx, oy + dy, q, q);
+                    }
                 }
             }
             ItemKind::Launcher => {
@@ -668,12 +853,12 @@ fn draw_dock(canvas: &Canvas, state: &mut DockState, stats: &mut macdock_render:
                 };
                 for ry in 0..3 {
                     for cx in 0..3 {
-                        canvas.fill_ellipse(
+                        canvas.fill_ellipse_f(
                             brush,
-                            (ix + size / 2.0 - dot / 2.0 + (cx as f32 - 1.0) * step) as i32,
-                            (iy + size / 2.0 - dot / 2.0 + (ry as f32 - 1.0) * step) as i32,
-                            dot as i32,
-                            dot as i32,
+                            ix + size / 2.0 - dot / 2.0 + (cx as f32 - 1.0) * step,
+                            iy + size / 2.0 - dot / 2.0 + (ry as f32 - 1.0) * step,
+                            dot,
+                            dot,
                         );
                     }
                 }
@@ -805,36 +990,36 @@ fn draw_dock(canvas: &Canvas, state: &mut DockState, stats: &mut macdock_render:
                     let step = (((size / 4.0).round_ties_even()) as i32 * 4).max(4);
                     let key = format!("{}|{step}", state.items[i].target);
                     if !state.icon_bitmaps.contains_key(&key) {
-                        if let Some(src) = BitmapImage::from_argb_pixels(iw, ih, &pixels) {
-                            if let Some(surface) =
-                                macdock_native::LayeredSurface::create(0, step, step)
-                            {
-                                if let Some(tmp) = Canvas::from_hdc(surface.dc()) {
-                                    tmp.graphics().set_interpolation_high_quality_bicubic();
-                                    tmp.graphics().set_pixel_offset_high_quality();
-                                    tmp.graphics().draw_image_full(&src, (0, 0, step, step));
-                                    if let Some((_, _, scaled)) =
-                                        capture::bitmap_to_argb(surface.dib_handle())
-                                    {
-                                        if let Some(bmp) =
-                                            BitmapImage::from_argb_pixels(step, step, &scaled)
-                                        {
-                                            state.icon_bitmaps.insert(key.clone(), bmp);
-                                        }
-                                    }
+                        // `pixels` son bytes premultiplicados del DIB (Native.cs:462).
+                        if let Some(src) = BitmapImage::from_pargb_pixels(iw, ih, &pixels) {
+                            // Como DrawIcon: bitmap Argb asignado, bicúbico de alta calidad.
+                            if let Some(dest) = BitmapImage::new_argb_allocated(step, step) {
+                                if let Some(gi) =
+                                    macdock_native::gdiplus::Graphics::from_image(&dest)
+                                {
+                                    gi.set_interpolation_high_quality_bicubic();
+                                    gi.set_pixel_offset_high_quality();
+                                    gi.set_smoothing_antialias();
+                                    gi.set_compositing_high_quality();
+                                    gi.draw_image_full(&src, (0, 0, step, step));
+                                    drop(gi);
+                                    state.icon_bitmaps.insert(key.clone(), dest);
                                 }
                             }
                         }
                     }
+
                     if let Some(bmp) = state.icon_bitmaps.get(&key) {
                         canvas.set_interpolation_bilinear();
                         canvas.set_pixel_offset_half();
+                        canvas.graphics().set_compositing_default();
                         canvas.draw_image_rect_f(bmp, rect);
                         canvas.set_interpolation_high_quality_bilinear();
                         canvas.set_pixel_offset_high_quality();
+                        canvas.graphics().set_compositing_high_quality();
                     } else {
                         canvas.graphics().draw_image_full(
-                            &BitmapImage::from_argb_pixels(iw, ih, &pixels).unwrap(),
+                            &BitmapImage::from_pargb_pixels(iw, ih, &pixels).unwrap(),
                             (ix as i32, iy as i32, size as i32, size as i32),
                         );
                     }
@@ -867,16 +1052,16 @@ fn draw_dock(canvas: &Canvas, state: &mut DockState, stats: &mut macdock_render:
             let unit = state.cfg.icon_size as f32 / 48.0;
             let dr = 2.2 * s * unit;
             let dcx = placed.x + placed.w / 2.0;
-            canvas.fill_ellipse(
+            canvas.fill_ellipse_f(
                 if light {
                     argb(200, 30, 30, 30)
                 } else {
                     argb(220, 255, 255, 255)
                 },
-                (dcx - dr) as i32,
-                (bottom - metrics.pad_y / 2.0 - dr - 0.5 * s) as i32,
-                (dr * 2.0) as i32,
-                (dr * 2.0) as i32,
+                dcx - dr,
+                bottom - metrics.pad_y / 2.0 - dr - 0.5 * s,
+                dr * 2.0,
+                dr * 2.0,
             );
         }
     }
@@ -1051,6 +1236,57 @@ fn activate(state: &DockState, index: usize) {
     }
 }
 
+/// Geometría física del Dock para la puerta visual (x,y,w,h,escala,centroExplorador,centroDescargas).
+pub fn dock_geometry(data_dir: &str) -> (i32, i32, i32, i32, f32, i32, i32) {
+    let cfg = crate::load_or_create_config(data_dir);
+    let (wl, wt, ww, wh, scale) = crate::primary_work();
+    let metrics = dock_metrics(cfg.icon_size as f32, scale);
+    let items = load_items(&cfg, data_dir, scale, &[]);
+    let rest: f32 = items
+        .iter()
+        .map(|it| slot_width(layout_kind(&it.kind), &metrics, 0, 0.0))
+        .sum();
+    let max_mag = if cfg.magnify { cfg.magnification } else { 1.0 };
+    let (width, height) = dock_window_size(rest, &metrics, scale, max_mag, ww);
+    let x = wl + (ww - width) / 2;
+    let y = wt + wh - height;
+    let slots: Vec<f32> = items
+        .iter()
+        .map(|it| slot_width(layout_kind(&it.kind), &metrics, 0, 0.0))
+        .collect();
+    let kinds: Vec<DockItemKind> = items.iter().map(|it| layout_kind(&it.kind)).collect();
+    let placed = do_layout(
+        &slots,
+        &kinds,
+        width as f32,
+        metrics.ic,
+        -1000.0,
+        0.0,
+        max_mag,
+    );
+    let center_of = |kind: &ItemKind| -> i32 {
+        items
+            .iter()
+            .position(|it| &it.kind == kind)
+            .and_then(|i| placed.get(i))
+            .map_or(x + width / 2, |p| x + p.cx as i32)
+    };
+    let explorer_cx = items
+        .iter()
+        .position(|it| it.kind == ItemKind::App)
+        .and_then(|i| placed.get(i))
+        .map_or(x + width / 2, |p| x + p.cx as i32);
+    (
+        x,
+        y,
+        width,
+        height,
+        scale,
+        explorer_cx,
+        center_of(&ItemKind::Downloads),
+    )
+}
+
 pub fn run_dock_test(data_dir: &str) -> i32 {
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let _ = std::fs::create_dir_all(data_dir);
@@ -1147,6 +1383,7 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
         last_cursor: (i32::MIN, i32::MIN),
         peripherals,
         icon_bitmaps: HashMap::new(),
+        bg_column: None,
         light: macdock_native::registry::system_uses_light_theme(),
         window_w: width,
         window_h: height,
@@ -1212,6 +1449,7 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                                     last_cursor: st.last_cursor,
                                     peripherals: st.peripherals.clone(),
                                     icon_bitmaps: HashMap::new(),
+                                    bg_column: None,
                                     light: st.light,
                                     window_w: st.window_w,
                                     window_h: st.window_h,
@@ -1323,7 +1561,7 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
             drop(st);
             if needs_draw {
                 let mut st2 = state.borrow_mut();
-                draw_dock(canvas, &mut st2, stats);
+                draw_dock(canvas, window, &mut st2, stats);
                 *last_mag = st2.mag;
                 *last_mx = st2.mag_x;
                 window.present(x, y, 255);
@@ -1358,6 +1596,25 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
     pump_for(120, &mut || {});
     let mut captures = Vec::new();
     captures.push(save_screen_rect(window.hwnd(), dir, "dock.bmp"));
+    // Retención con cursor real para medir el reposo (tools/medir.ps1);
+    // sin la variable, la puerta visual no la activa.
+    if let Ok(ms) = std::env::var("MACDOCK_TEST_DOCK_HOLD_MS") {
+        if let Ok(ms) = ms.parse::<u64>() {
+            if ms > 0 {
+                run_burst(
+                    &state,
+                    &canvas,
+                    &window,
+                    &mut stats,
+                    &mut last_draw,
+                    &mut last_mag,
+                    &mut last_mx,
+                    ms,
+                    None,
+                );
+            }
+        }
+    }
     // 2) Lupa sobre el tercer elemento visible (cursor real en el icono).
     let mid_x = {
         let st = state.borrow();
@@ -1621,6 +1878,173 @@ fn load_stack_entries(folder: &std::path::Path) -> Vec<macdock_finder::model::En
         });
     }
     out
+}
+
+fn norm_path(p: &str) -> String {
+    // NormPath: GetFullPath + TrimEnd('\\') + minúsculas (aprox. Léxica).
+    let replaced = p.replace('/', "\\");
+    let mut out = replaced.trim_end_matches('\\').to_lowercase();
+    if out.len() == 2 && out.ends_with(':') {
+        out.push('\\');
+    }
+    out
+}
+
+fn name_from_aumid(aumid: &str) -> String {
+    let mut s = aumid;
+    if let Some(i) = s.find('!') {
+        if i > 0 {
+            s = &s[..i];
+        }
+    }
+    if let Some(i) = s.find('_') {
+        if i > 0 {
+            s = &s[..i];
+        }
+    }
+    if let Some(i) = s.rfind('.') {
+        if i + 1 < s.len() {
+            s = &s[i + 1..];
+        }
+    }
+    s.to_string()
+}
+
+/// `RefreshRunning` (Dock.cs:3378): enumera ventanas visibles y agrupa
+/// por AUMID/ruta/exe; las no ancladas se vuelven transitorias.
+fn collect_transients(items: &mut [DockEntry]) -> Vec<DockEntry> {
+    struct Win {
+        path: String,
+        cls: String,
+        aumid: String,
+    }
+    let mut wins: Vec<Win> = Vec::new();
+    let my_pid = std::process::id();
+    win32::enum_windows(|h| {
+        if !win32::is_window_visible(h) {
+            return true;
+        }
+        let pid = win32::window_process_id(h);
+        if pid == 0 || pid == my_pid {
+            return true;
+        }
+        if win32::window_owner(h).is_some() {
+            return true;
+        }
+        let ex = win32::get_window_long_ptr(h, -20) as i32;
+        if ex & 0x80 != 0 {
+            return true;
+        }
+        if win32::window_text(h).is_empty() {
+            return true;
+        }
+        if dwm::dwm_get_window_attribute_i32(h, 14).unwrap_or(0) != 0 {
+            return true;
+        }
+        let path = win32::process_path(pid).unwrap_or_default();
+        let cls = win32::class_name(h);
+        let aumid = if path.is_empty() {
+            String::new()
+        } else {
+            macdock_native::shell_com::window_aumid(h).unwrap_or_default()
+        };
+        if path.to_lowercase().ends_with("\\explorer.exe") && cls != "CabinetWClass" {
+            return true;
+        }
+        wins.push(Win { path, cls, aumid });
+        true
+    });
+
+    let is_explorer = |it: &DockEntry| it.target.to_lowercase().ends_with("\\explorer.exe");
+    let mut transients: Vec<DockEntry> = Vec::new();
+    for w in &wins {
+        if w.path.is_empty() {
+            continue;
+        }
+        let explorer_win = w.path.to_lowercase().ends_with("\\explorer.exe");
+        // 1) Explorador: solo marca en ejecución la ancla de Explorer.
+        if explorer_win {
+            if let Some(it) = items.iter_mut().find(|it| is_explorer(it)) {
+                it.running = true;
+            }
+            continue;
+        }
+        // 2) Coincidencia con ancladas por AUMID (no guardamos AUMID en ancladas:
+        // se compara por exe abajo si no hay) o por ruta normalizada o por exe único.
+        let np = norm_path(&w.path);
+        let mut matched = items.iter_mut().any(|it| {
+            it.kind == ItemKind::App
+                && !is_explorer(it)
+                && !it.target.is_empty()
+                && norm_path(&it.target) == np
+        });
+        if matched {
+            continue;
+        }
+        let exe = exe_file_name(&w.path);
+        let by_exe: Vec<&DockEntry> = items
+            .iter()
+            .filter(|it| {
+                it.kind == ItemKind::App
+                    && !is_explorer(it)
+                    && exe_file_name(&it.target).eq_ignore_ascii_case(&exe)
+            })
+            .collect();
+        if by_exe.len() == 1 {
+            matched = true;
+        }
+        if matched {
+            // Marca en ejecución la ancla coincidente.
+            for it in items.iter_mut() {
+                if it.kind == ItemKind::App && norm_path(&it.target) == np {
+                    it.running = true;
+                }
+            }
+            continue;
+        }
+        // 3) Transitoria: agrupar por AUMID o ruta.
+        let frame = w.cls.eq_ignore_ascii_case("ApplicationFrameHost")
+            || w.path
+                .to_lowercase()
+                .ends_with("\\applicationframehost.exe");
+        if w.aumid.is_empty() && frame {
+            continue;
+        }
+        let already = transients.iter().any(|t: &DockEntry| {
+            (!w.aumid.is_empty() && t.aumid.eq_ignore_ascii_case(&w.aumid))
+                || norm_path(&t.target) == np
+        });
+        if already {
+            continue;
+        }
+        let packed = !w.aumid.is_empty() && (w.aumid.contains('!') || frame);
+        let (target, name) = if packed {
+            (
+                format!("shell:AppsFolder\\{}", w.aumid),
+                name_from_aumid(&w.aumid),
+            )
+        } else {
+            let stem = Path::new(&w.path)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| exe.clone());
+            (w.path.clone(), stem)
+        };
+        let icon = macdock_native::shell_com::shell_icon(&target, 128, 4);
+        transients.push(DockEntry {
+            name,
+            target,
+            args: String::new(),
+            lnk_name: None,
+            kind: ItemKind::App,
+            icon,
+            running: true,
+            badge: 0,
+            launch_at_ms: 0,
+            aumid: w.aumid.clone(),
+        });
+    }
+    transients
 }
 
 fn save_screen_rect(hwnd: Hwnd, dir: &Path, name: &str) -> bool {

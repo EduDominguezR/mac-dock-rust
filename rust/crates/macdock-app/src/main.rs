@@ -204,6 +204,16 @@ fn main() {
     if !args.is_empty() && args[0] == "--weather-probe" {
         exit(weather_probe(&args[1..], &data_dir));
     }
+    if std::env::var_os("MACDOCK_TEST_DOCK_GEOMETRY").is_some() {
+        macdock_native::set_process_dpi_awareness_per_monitor_v2();
+        let (gx, gy, gw, gh, gs, gex, gdl) = dock_window::dock_geometry(&data_dir);
+        let _ = std::fs::write(
+            std::path::Path::new(&data_dir).join("dock-geometry.txt"),
+            format!("{gx},{gy},{gw},{gh},{gs},{gex},{gdl}"),
+        );
+        out(&format!("GEOMETRY {gx},{gy},{gw},{gh},{gs},{gex},{gdl}"));
+        return;
+    }
     if std::env::var_os("MACDOCK_TEST_DOCK_WINDOW").is_some() {
         exit(dock_window::run_dock_test(&data_dir));
     }

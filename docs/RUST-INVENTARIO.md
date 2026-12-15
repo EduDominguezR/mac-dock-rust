@@ -23,7 +23,7 @@ native/render → ventanas (dock/island/menubar/…) → app/instalador. Cada m�
 | Archivo C# | Líneas | Crate destino | Estado |
 |---|---:|---|---|
 | `DisplayGeometry.cs` | 61 | `core` | Portado (puro, tests) |
-| `Dock.cs` (parcial: `Program`, `Config`, `WinTapState`) | 5804 | `core` + `app` | Config/WinTap/--datos portados; DockForm GUI **PENDIENTE** |
+| `Dock.cs` (parcial: `Program`, `Config`, `WinTapState`) | 5804 | `core` + `app` | Config/WinTap/--datos portados; ventana del Dock con puerta visual OK (reposo 0,320 %, lupa 0,868 %); resto del formulario **pendiente** |
 | `Calc.cs` | 264 | `core` (o spotlight) | Portado (parser + unidades) |
 | `BatteryHub.cs` | 132 | `battery` | Portado (modelo + scan dedup/timeout) |
 | `PnpBatteryProvider.cs` | 142 | `battery`+`native` | `Kind()` portado; lectura PnP (cfgmgr32) **PENDIENTE** en native |

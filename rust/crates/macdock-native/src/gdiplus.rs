@@ -21,6 +21,25 @@ pub struct RectF {
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
+pub struct RectI {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+#[repr(C)]
+struct BitmapData {
+    width: u32,
+    height: u32,
+    stride: i32,
+    pixel_format: i32,
+    scan0: *mut u8,
+    reserved: *mut u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub struct PointF {
     pub x: f32,
     pub y: f32,
@@ -43,6 +62,15 @@ extern "system" {
         bitmap: *mut usize,
     ) -> i32;
     fn GdipDisposeImage(image: usize) -> i32;
+    fn LoadLibraryW(name: *const u16) -> isize;
+    fn GetProcAddress(module: isize, name: *const std::ffi::c_void) -> usize;
+    fn GdipBitmapLockBits(
+        image: usize,
+        rect: *const RectI,
+        flags: u32,
+        format: i32,
+        locked: *mut BitmapData,
+    ) -> i32;
     fn GdipDrawImageRectI(
         graphics: usize,
         image: usize,
@@ -59,6 +87,7 @@ extern "system" {
     fn GdipSaveGraphics(graphics: usize, state: *mut usize) -> i32;
     fn GdipRestoreGraphics(graphics: usize, state: usize) -> i32;
     fn GdipSetClipPath(graphics: usize, path: usize, combine: i32) -> i32;
+    fn GdipSetClipRectI(graphics: usize, x: i32, y: i32, w: i32, h: i32, combine: i32) -> i32;
     fn GdipSetPixelOffsetMode(graphics: usize, mode: i32) -> i32;
     fn GdipDrawImageRect(
         graphics: usize,
@@ -70,7 +99,7 @@ extern "system" {
         unit: i32,
     ) -> i32;
     fn GdipCreateSolidFill(argb: u32, brush: *mut usize) -> i32;
-    fn GdipCreateLineBrushI(
+    fn GdipCreateLineBrush(
         p1: *const PointF,
         p2: *const PointF,
         c1: u32,
@@ -82,7 +111,10 @@ extern "system" {
     fn GdipCreatePen1(argb: u32, width: f32, unit: i32, pen: *mut usize) -> i32;
     fn GdipDeletePen(pen: usize) -> i32;
     fn GdipFillRectangleI(graphics: usize, brush: usize, x: i32, y: i32, w: i32, h: i32) -> i32;
+    fn GdipFillRectangle(graphics: usize, brush: usize, x: f32, y: f32, w: f32, h: f32) -> i32;
+    fn GdipDrawLine(graphics: usize, pen: usize, x1: f32, y1: f32, x2: f32, y2: f32) -> i32;
     fn GdipFillEllipseI(graphics: usize, brush: usize, x: i32, y: i32, w: i32, h: i32) -> i32;
+    fn GdipFillEllipse(graphics: usize, brush: usize, x: f32, y: f32, w: f32, h: f32) -> i32;
     fn GdipDrawEllipseI(graphics: usize, pen: usize, x: i32, y: i32, w: i32, h: i32) -> i32;
     fn GdipDrawArc(
         graphics: usize,
@@ -147,6 +179,29 @@ fn ok(status: i32) -> bool {
     status == 0
 }
 
+/// Resuelve un export de gdiplus.dll en tiempo de ejecución (el
+/// import-lib de MinGW no trae todas las entradas, p. ej.
+/// GdipGetImageGraphicsContext). La librería no se libera nunca a propósito.
+fn gdiplus_proc(name: &str) -> Option<usize> {
+    unsafe {
+        let dll: Vec<u16> = "gdiplus.dll"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let module = LoadLibraryW(dll.as_ptr());
+        if module == 0 {
+            return None;
+        }
+        let cname = std::ffi::CString::new(name).ok()?;
+        let proc = GetProcAddress(module, cname.as_ptr() as *const std::ffi::c_void);
+        if proc == 0 {
+            None
+        } else {
+            Some(proc)
+        }
+    }
+}
+
 /// Token de arranque de GDI+ (GdiplusStartup). Debe vivir mientras se
 /// usen objetos creados con ÃƒÂ©l.
 pub struct Token {
@@ -180,6 +235,34 @@ pub struct Graphics {
     handle: usize,
 }
 impl Graphics {
+    pub fn from_image(image: &BitmapImage) -> Option<Graphics> {
+        // El import-lib de MinGW no trae GdipGetImageGraphicsContext: dinámico.
+        type FnGetImageGraphics = unsafe extern "system" fn(usize, *mut usize) -> i32;
+        let proc = gdiplus_proc("GdipGetImageGraphicsContext")?;
+        let f: FnGetImageGraphics = unsafe { std::mem::transmute(proc) };
+        unsafe {
+            let mut g: usize = 0;
+            if !ok(f(image.handle, &mut g)) || g == 0 {
+                return None;
+            }
+            Some(Graphics { handle: g })
+        }
+    }
+    /// CompositingQualityHighQuality = 2 (lienzo principal en reposo).
+    pub fn set_compositing_high_quality(&self) {
+        self.set_compositing_quality(2);
+    }
+    /// CompositingQualityDefault = 0 (dibujo del icono en caché, Dock.cs:4117).
+    pub fn set_compositing_default(&self) {
+        self.set_compositing_quality(0);
+    }
+    pub fn set_compositing_quality(&self, mode: i32) {
+        type FnSetCompositing = unsafe extern "system" fn(usize, i32) -> i32;
+        if let Some(proc) = gdiplus_proc("GdipSetCompositingQuality") {
+            let f: FnSetCompositing = unsafe { std::mem::transmute(proc) };
+            unsafe { f(self.handle, mode) };
+        }
+    }
     pub fn from_hdc(hdc: isize) -> Option<Graphics> {
         unsafe {
             let mut g: usize = 0;
@@ -209,6 +292,18 @@ impl Graphics {
     }
     pub fn restore(&self, state: usize) {
         unsafe { GdipRestoreGraphics(self.handle, state) };
+    }
+    pub fn set_clip_rect(&self, x: i32, y: i32, w: i32, h: i32, combine_intersect: bool) {
+        unsafe {
+            GdipSetClipRectI(
+                self.handle,
+                x,
+                y,
+                w,
+                h,
+                if combine_intersect { 1 } else { 0 },
+            )
+        };
     }
     /// CombineMode: Replace=0, Intersect=1.
     pub fn set_clip_path(&self, path: &Path, combine_intersect: bool) {
@@ -249,15 +344,27 @@ impl Graphics {
             );
         }
     }
-    /// TextRenderingHintAntiAliasGridFit = 4.
+    /// TextRenderingHintAntiAliasGridFit = 3 (4 seria ClearType).
     pub fn set_text_rendering_antialias(&self) {
-        unsafe { GdipSetTextRenderingHint(self.handle, 4) };
+        unsafe { GdipSetTextRenderingHint(self.handle, 3) };
     }
     pub fn fill_rectangle(&self, brush: &Brush, x: i32, y: i32, w: i32, h: i32) {
         unsafe { GdipFillRectangleI(self.handle, brush.handle, x, y, w, h) };
     }
+    /// `FillRectangle` con rect REAL (como el original en el fondo del Dock).
+    pub fn fill_rectangle_f(&self, brush: &Brush, x: f32, y: f32, w: f32, h: f32) {
+        unsafe { GdipFillRectangle(self.handle, brush.handle, x, y, w, h) };
+    }
+    /// `DrawLine` con coordenadas REALES.
+    pub fn draw_line_f(&self, pen: &Pen, x1: f32, y1: f32, x2: f32, y2: f32) {
+        unsafe { GdipDrawLine(self.handle, pen.handle, x1, y1, x2, y2) };
+    }
     pub fn fill_ellipse(&self, brush: &Brush, x: i32, y: i32, w: i32, h: i32) {
         unsafe { GdipFillEllipseI(self.handle, brush.handle, x, y, w, h) };
+    }
+    /// `FillEllipse` con rect REAL.
+    pub fn fill_ellipse_f(&self, brush: &Brush, x: f32, y: f32, w: f32, h: f32) {
+        unsafe { GdipFillEllipse(self.handle, brush.handle, x, y, w, h) };
     }
     pub fn draw_ellipse(&self, pen: &Pen, x: i32, y: i32, w: i32, h: i32) {
         unsafe { GdipDrawEllipseI(self.handle, pen.handle, x, y, w, h) };
@@ -371,18 +478,33 @@ macro_rules! owned_handle {
 /// PixelFormat32bppARGB (0x26200A): bytes B,G,R,A en memoria; un
 /// `u32` 0xAARRGGBB en little-endian ya estÃƒÂ¡ en ese orden.
 pub const FORMAT_32BPP_ARGB: i32 = 0x26200A;
+/// PixelFormat32bppPArgb (0xE200B): BGRA premultiplicado.
+pub const FORMAT_32BPP_PARGB: i32 = 0xE200B;
 
 pub struct BitmapImage {
     handle: usize,
     pub width: i32,
     pub height: i32,
+    // GdipCreateBitmapFromScan0 referencia el buffer del llamador: hay
+    // que conservar la copia mientras viva el bitmap.
+    #[allow(dead_code)]
+    pixels: Vec<u32>,
 }
 
 impl BitmapImage {
+    /// Bitmap transparente nuevo (destino de la caché de iconos escalados).
+    pub fn new_transparent(width: i32, height: i32) -> Option<BitmapImage> {
+        Self::from_argb_pixels(
+            width,
+            height,
+            &vec![0u32; (width.max(0) as usize) * (height.max(0) as usize)],
+        )
+    }
     pub fn from_argb_pixels(width: i32, height: i32, pixels_argb: &[u32]) -> Option<BitmapImage> {
         if width <= 0 || height <= 0 || pixels_argb.len() < (width as usize) * (height as usize) {
             return None;
         }
+        let owned: Vec<u32> = pixels_argb.to_vec();
         unsafe {
             let mut bmp: usize = 0;
             let rc = GdipCreateBitmapFromScan0(
@@ -390,7 +512,7 @@ impl BitmapImage {
                 height,
                 width * 4,
                 FORMAT_32BPP_ARGB,
-                pixels_argb.as_ptr() as *const u8,
+                owned.as_ptr() as *const u8,
                 &mut bmp,
             );
             if !ok(rc) {
@@ -400,11 +522,151 @@ impl BitmapImage {
                 handle: bmp,
                 width,
                 height,
+                pixels: owned,
+            })
+        }
+    }
+    /// Bitmap desde píxeles premultiplicados (u32 A<<R<<G<<B premult),
+    /// como el PArgb que `Native.FromHBitmap` rellena con los bytes del DIB.
+    pub fn from_pargb_pixels(width: i32, height: i32, pixels: &[u32]) -> Option<BitmapImage> {
+        if width <= 0 || height <= 0 || pixels.len() < (width as usize) * (height as usize) {
+            return None;
+        }
+        let owned: Vec<u32> = pixels.to_vec();
+        unsafe {
+            let mut bmp: usize = 0;
+            let rc = GdipCreateBitmapFromScan0(
+                width,
+                height,
+                width * 4,
+                FORMAT_32BPP_PARGB,
+                owned.as_ptr() as *const u8,
+                &mut bmp,
+            );
+            if !ok(rc) {
+                return None;
+            }
+            Some(BitmapImage {
+                handle: bmp,
+                width,
+                height,
+                pixels: owned,
+            })
+        }
+    }
+    /// Bitmap Argb asignado por GDI+ (scan0=NULL), como
+    /// `new Bitmap(w, h, PixelFormat.Format32bppArgb)` del original.
+    /// Dibujar sobre un bitmap FromScan0 externo no almacena lo mismo.
+    pub fn new_argb_allocated(width: i32, height: i32) -> Option<BitmapImage> {
+        if width <= 0 || height <= 0 {
+            return None;
+        }
+        unsafe {
+            let mut bmp: usize = 0;
+            let rc = GdipCreateBitmapFromScan0(
+                width,
+                height,
+                0,
+                FORMAT_32BPP_ARGB,
+                std::ptr::null(),
+                &mut bmp,
+            );
+            if !ok(rc) || bmp == 0 {
+                return None;
+            }
+            Some(BitmapImage {
+                handle: bmp,
+                width,
+                height,
+                pixels: Vec::new(),
+            })
+        }
+    }
+    /// Bitmap PArgb asignado por GDI+ (scan0=NULL), como la imagen de
+    /// `RenderSurface` del original (`Format32bppPArgb`).
+    pub fn new_pargb_allocated(width: i32, height: i32) -> Option<BitmapImage> {
+        if width <= 0 || height <= 0 {
+            return None;
+        }
+        unsafe {
+            let mut bmp: usize = 0;
+            let rc = GdipCreateBitmapFromScan0(
+                width,
+                height,
+                0,
+                FORMAT_32BPP_PARGB,
+                std::ptr::null(),
+                &mut bmp,
+            );
+            if !ok(rc) || bmp == 0 {
+                return None;
+            }
+            Some(BitmapImage {
+                handle: bmp,
+                width,
+                height,
+                pixels: Vec::new(),
             })
         }
     }
     pub fn handle(&self) -> usize {
         self.handle
+    }
+    /// Lee los píxeles ARGB (alfa directo) del bitmap con LockBits.
+    pub fn read_argb_pixels(&self) -> Option<Vec<u32>> {
+        self.read_pixels_format(FORMAT_32BPP_ARGB)
+    }
+    /// Lee los píxeles premultiplicados con LockBits en formato PArgb.
+    pub fn read_pargb_pixels(&self) -> Option<Vec<u32>> {
+        self.read_pixels_format(FORMAT_32BPP_PARGB)
+    }
+    fn read_pixels_format(&self, format: i32) -> Option<Vec<u32>> {
+        unsafe {
+            let rect = RectI {
+                x: 0,
+                y: 0,
+                width: self.width,
+                height: self.height,
+            };
+            let mut locked = BitmapData {
+                width: 0,
+                height: 0,
+                stride: 0,
+                pixel_format: 0,
+                scan0: std::ptr::null_mut(),
+                reserved: std::ptr::null_mut(),
+            };
+            // ImageLockModeRead = 1.
+            if !ok(GdipBitmapLockBits(
+                self.handle,
+                &rect,
+                1,
+                format,
+                &mut locked,
+            )) {
+                return None;
+            }
+            let stride = locked.stride.unsigned_abs() as usize;
+            let mut out = vec![0u32; (self.width as usize) * (self.height as usize)];
+            for y in 0..self.height as usize {
+                let row = locked.scan0.add(y * stride);
+                for x in 0..self.width as usize {
+                    let p = row.add(x * 4);
+                    let b = *p as u32;
+                    let g = *p.add(1) as u32;
+                    let r = *p.add(2) as u32;
+                    let a = *p.add(3) as u32;
+                    out[y * self.width as usize + x] = (a << 24) | (r << 16) | (g << 8) | b;
+                }
+            }
+            // GdipBitmapUnlockBits no está en el import-lib de MinGW: dinámico.
+            if let Some(proc) = gdiplus_proc("GdipBitmapUnlockBits") {
+                type FnUnlock = unsafe extern "system" fn(usize, *const BitmapData) -> i32;
+                let f: FnUnlock = std::mem::transmute(proc);
+                f(self.handle, &locked);
+            }
+            Some(out)
+        }
     }
 }
 
@@ -440,7 +702,7 @@ impl Brush {
         unsafe {
             let mut b: usize = 0;
             // WrapModeTile = 0.
-            if !ok(GdipCreateLineBrushI(&p1, &p2, c1, c2, 0, &mut b)) {
+            if !ok(GdipCreateLineBrush(&p1, &p2, c1, c2, 0, &mut b)) {
                 return None;
             }
             Some(Brush { handle: b })
@@ -568,6 +830,28 @@ impl FontFamily {
 }
 
 impl StringFormat {
+    /// `StringFormat.GenericTypographic()` de .NET (export directo de GDI+).
+    pub fn generic_typographic() -> Option<StringFormat> {
+        type FnGetGeneric = unsafe extern "system" fn(*mut usize) -> i32;
+        let proc = gdiplus_proc("GdipStringFormatGetGenericTypographic")?;
+        let f: FnGetGeneric = unsafe { std::mem::transmute(proc) };
+        unsafe {
+            let mut fmt: usize = 0;
+            if !ok(f(&mut fmt)) || fmt == 0 {
+                return None;
+            }
+            Some(StringFormat { handle: fmt })
+        }
+    }
+    pub fn with_flags(flags: i32) -> Option<StringFormat> {
+        unsafe {
+            let mut f: usize = 0;
+            if !ok(GdipCreateStringFormat(flags, 0, &mut f)) {
+                return None;
+            }
+            Some(StringFormat { handle: f })
+        }
+    }
     pub fn new() -> Option<StringFormat> {
         unsafe {
             let mut f: usize = 0;
@@ -604,6 +888,61 @@ mod tests {
             read[5], 0xFF112233,
             "color 0x112233 ida y vuelta: {:08X}",
             read[5]
+        );
+    }
+
+    #[test]
+    fn allocated_argb_bitmap_matches_dotnet_bytes() {
+        // BgColumn del original: Bitmap Argb asignado + LockBits Argb.
+        // Mismos bytes que System.Drawing (verificado con PowerShell):
+        // dibujar sobre un FromScan0 externo NO almacena lo mismo.
+        let Some(_token) = Token::start() else { return };
+        let Some(bg) = BitmapImage::new_argb_allocated(8, 8) else {
+            return;
+        };
+        let g = Graphics::from_image(&bg).expect("Graphics de imagen");
+        g.set_smoothing_antialias();
+        g.set_pixel_offset_high_quality();
+        g.set_compositing_high_quality();
+        if let Some(b) = Brush::solid(0xB61E1E24) {
+            g.fill_rectangle(&b, 0, 0, 8, 8);
+        }
+        if let Some(b) = Brush::solid(0x18FFFFFF) {
+            g.fill_rectangle(&b, 0, 0, 8, 4);
+        }
+        drop(g);
+        let px = bg.read_argb_pixels().expect("LockBits Argb");
+        assert_eq!(px[0], 0xBB68686A, "zona con luz cenital: {:08X}", px[0]);
+        assert_eq!(
+            px[6 * 8],
+            0xB51D1D24,
+            "solo relleno base: {:08X}",
+            px[6 * 8]
+        );
+    }
+
+    #[test]
+    fn draw_image_rect_f_roundtrip() {
+        let Some(_token) = Token::start() else { return };
+        let surface = crate::LayeredSurface::create(0, 16, 16).expect("DIBSection");
+        let pixels = vec![0xFF00FF00u32; 16];
+        let image = BitmapImage::from_argb_pixels(4, 4, &pixels).expect("bitmap");
+        let graphics = Graphics::from_hdc(surface.dc()).expect("Graphics");
+        graphics.draw_image_rect_f(
+            &image,
+            RectF {
+                x: 2.0,
+                y: 2.0,
+                width: 8.0,
+                height: 8.0,
+            },
+        );
+        let (_, _, read) = crate::capture::bitmap_to_argb(surface.dib_handle()).unwrap();
+        assert_eq!(
+            read[5 * 16 + 5],
+            0xFF00FF00,
+            "verde tras RectF: {:08X}",
+            read[5 * 16 + 5]
         );
     }
 

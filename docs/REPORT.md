@@ -30,12 +30,12 @@ Estado tras Ola 1-7: tests **85 en verde** (ver desglose abajo),
 | `Setup.cs` + auto-inicio | `installer::setup_plan` | **Migrado en seco** | Planes install/uninstall como datos, guardas y clasificador de auto-inicio; nunca escribe registro/Inicio |
 | `AdminRestart.cs` | — | **PENDIENTE** | Elevación/reinicio administrativo sin portar |
 | `Native.cs` | `native` | **Parcial-avanzado** | Ola 1a completa por familias: user32 (hooks WH_KEYBOARD_LL/WinEvent en hilo propio, SendInput, hotkeys, timers, SPI, cursor), gdi32 (captura BitBlt/PrintWindow/GetDIBits), dwmapi (atributos+thumbnails vía crate `windows`), shell32/ole32 COM (iconos `IShellItemImageFactory`, .lnk, AUMID), powrprof, dxva2, wlanapi, bthprops, WNF, advapi32 (token), DEVMODE, cfgmgr32. Sin portar: `Saver` audio (IMMDevice), `IContextMenu3`/verbos extra, `SHCreateStreamOnFileEx` |
-| `RenderSurface.cs` + GDI+ | `render` (+`native::gdiplus`) | **Migrado** (pipeline) | Canvas GDI+ plano: rutas redondeadas de `Ui.RoundPath`, degradados, elipses, texto Inter desde memoria; test píxel-exacto en DC real |
+| `RenderSurface.cs` + GDI+ | `render` (+`native::gdiplus`) | **Migrado** (pipeline) | Canvas GDI+ plano: rutas redondeadas de `Ui.RoundPath` (arcos reales), degradados, elipses, texto Inter; bitmaps asignados Argb/PArgb (scan0=NULL) verificados byte a byte contra .NET; test píxel-exacto en DC real |
 | `Ui.cs` (resto) | `render`/`native` | Parcial | Tokens+RoundPath sí; sombras/menús Mac **pendientes** |
 | `ControlCenterCapsules.cs` | `control-center` | Parcial | Validación de piezas/cristal sí; ventana **pendiente** |
 | `Island.cs` | `island` | Parcial | `BoundOffset` sí; paneles/clima (red ya migrada) y ventana **pendientes** |
 | `WindowAnimations.cs` | `dock::animations` | Parcial | Config + matemática `AnimationShape` sí; motor de captura/overlay **pendiente** |
-| `Dock.cs` (layout) | `dock::layout` | Parcial | `DoLayout` lupa (coseno, spread Ic·2.7), HitIndex, rebote 3 saltos, suavizado exp; DockForm/items/iconos **pendientes** |
+| `Dock.cs` (layout + ventana) | `dock::layout` + `app::dock_window` | Parcial | `DoLayout` lupa (coseno, spread Ic·2.7), HitIndex, rebote, suavizado exp; ventana del Dock (fondo en capas TileColumn, iconos preescalados, lupa, tooltip, arrastre) con **puerta visual OK** (reposo 0,320 %, lupa 0,868 %); el resto del formulario (eventos reales/menús) **pendiente** |
 | `DockPreview.cs` | `native::dwm` | Parcial | Registro/actualización de miniaturas DWM listos; ventana **pendiente** |
 | `Stack.cs` | `dock` | **PENDIENTE** | Sin portar |
 | `Ajustes.cs` + `AjustesControls.cs` | app | **PENDIENTE** | GUI de ajustes sin portar (el catálogo de opciones de `InitMacFeatures` no se transcribió) |
@@ -55,9 +55,8 @@ Estado tras Ola 1-7: tests **85 en verde** (ver desglose abajo),
 
 ## Números medidos (esta tanda)
 
-- Tests por crate: core 20, battery 12, media 10, native 12, installer 14,
-  render 4, dock 6, finder 3, launcher 1, island 1, control-center 1,
-  spotlight 1 = **85 en total**.
+- Tests por crate: **106 en total** en verde (`cargo test --workspace`;
+  antes 85; incluye el test de bytes del bitmap Argb asignado contra .NET).
 - **Auditoría Paso 0 (esta tanda)**: discrepancias encontradas y corregidas:
   (1) `fileops::struct_sizes` afirmaba 104 para `SHELLEXECUTEINFOW`; el
   tamaño real x64 es 112 (aserción corregida, struct sin cambios).
@@ -81,14 +80,44 @@ Estado tras Ola 1-7: tests **85 en verde** (ver desglose abajo),
   0,000 % CPU**, 110 handles planos, 2 hilos. Es el coste base del proceso,
   **NO VERIFICADO como reposo del Dock** (la ventana del Dock no existe aún;
   el original da ~36 MiB / 0,000 % con Dock+Isla).
-- Entrega: ver SHA-256 de la última corrida de `build-rust.ps1` en la
-  salida de la sesión y en `dist\LEEME.txt` (portable).
+- **Puerta visual del Dock** (`tools\visual-diff.ps1` + `tools\visual_diff.py`;
+  mismo `--datos`, geometría 1302×193 en (309,887) a escala 1,25, cursor sobre
+  el Explorador para la lupa; tolerancia ±3 por canal, umbral ≤1 %):
+  | pieza | % fuera de ±3 | diff medio | estado |
+  |---|---:|---:|---|
+  | reposo | 0,320 % | 0,069 | OK |
+  | lupa | 0,868 % | 0,242 | OK |
+
+  Progreso desde la primera corrida: reposo 27,423 % → 0,320 %; lupa
+  37,802 % → 0,868 %. Capturas, mapa de calor y lado a lado en
+  `docs\img\rust-vs-original\`. Causas corregidas (ver DECISIONES): bitmaps
+  asignados Argb/PArgb en vez de Scan0 externo, exports reales
+  `GdipGetImageGraphicsContext`/`GdipBitmapUnlockBits`, columna TileColumn
+  cacheada copiada por bytes, tapas en PArgb copiadas por bytes, arcos y
+  rectángulos reales (sin truncar), degradado lineal float e
+  `AntiAliasGridFit` (3, no ClearType 4).
+- **Reposo con la ventana del Dock** (exe release del arnés
+  `MACDOCK_TEST_DOCK_HOLD_MS` con cursor real quieto; `tools\medir.ps1`,
+  mediana 3×60 s): **10,00 MiB Private** (9,94–10,04), **0,000 % CPU**,
+  328 handles, 46 GDI. 60 ciclos de lupa (cursor entra/sale): Private
+  9,94→10,16 MiB, plano en 10,11 desde el ciclo 10; handles 326 planos;
+  GDI 46 plano. Sin crecimiento lineal. OJO: es el proceso del arnés de
+  prueba; el bucle principal real aún no está conectado (`main` sin
+  bandera sale con código 3), así que el reposo de la app completa sigue
+  **NO VERIFICADO**.
+- Entrega: `build-rust.ps1` — `dist\MacDock.exe` SHA-256
+  `3BBE529A599BA88C673DE9B25A74BA93509B62E6C3D5CA245BD3C86F3212B6CB`;
+  `Releases\MacDock-Portable.zip` SHA-256
+  `4622EC4F4FA13E8B5988D057D070AD72AB6DC2D9B91B0C61DBC0359270B4D30E`.
 
 ## NO VERIFICADO / límites conocidos
 
-- Paridad visual completa contra el original (sin builds C# por Defender;
-  solo tokens/píxeles propios y geometría de DryRun).
-- Reposo del Dock real y bench contra el original: imposibles sin la GUI.
+- Paridad visual completa del resto de ventanas (Isla, Finder, Launcher,
+  Centro, Spotlight, QuickLook, Ajustes): solo el Dock (reposo/lupa) tiene
+  puerta visual superada.
+- Reposo de la app completa con el bucle principal conectado (hoy `main`
+  sin bandera sale con código 3) y bench de fotogramas en release contra
+  el original: NO VERIFICADO (medido solo el arnés con la ventana del Dock).
 - Ola 3-5 completas: faltan las ventanas de Launcher/Finder/MenuBar/Centro/
   Ajustes y el motor de animaciones; la lógica pura y los nativos están.
 - `windows` crate en MSVC (aquí GNU), Windows 10, multimonitor real,

@@ -40,6 +40,12 @@ fn cached_font(kind: FontKind, size_px: f32) -> Option<(FontFamily, Font)> {
 }
 
 fn make_font(kind: FontKind, size_px: f32) -> Option<(FontFamily, Font)> {
+    // Dock.cs:3857 F(): cubeta a cuartos con redondeo bancario (15.625 -> 15.5).
+    let size_px = if size_px <= 0.0 {
+        1.0
+    } else {
+        ((size_px * 4.0).round_ties_even() as i32).max(1) as f32 / 4.0
+    };
     let names: &[&str] = match kind {
         FontKind::Regular => &["Inter", "Segoe UI"],
         FontKind::Medium => &["Inter Medium", "Inter", "Segoe UI Semibold"],
@@ -50,19 +56,21 @@ fn make_font(kind: FontKind, size_px: f32) -> Option<(FontFamily, Font)> {
             "Segoe UI Semibold",
         ],
     };
+    // Como UiFont.Pick (Native.cs:320): primero la Inter instalada del
+    // sistema; la embebida queda de respaldo si no está instalada.
+    for name in names {
+        if let Some(family) = FontFamily::from_name(name) {
+            if let Some(font) = family.font(size_px, 0) {
+                return Some((family, font));
+            }
+        }
+    }
     if let Some(collection) = font_collection() {
         for name in names {
             if let Some(family) = collection.family_from_name(name) {
                 if let Some(font) = family.font(size_px, 0) {
                     return Some((family, font));
                 }
-            }
-        }
-    }
-    for name in names {
-        if let Some(family) = FontFamily::from_name(name) {
-            if let Some(font) = family.font(size_px, 0) {
-                return Some((family, font));
             }
         }
     }
@@ -133,6 +141,12 @@ impl Canvas {
             self.graphics.fill_ellipse(&brush, x, y, w, h);
         }
     }
+    /// `FillEllipse` con rect REAL (puntos del Lanzador, indicador de ejecucion).
+    pub fn fill_ellipse_f(&self, argb: u32, x: f32, y: f32, w: f32, h: f32) {
+        if let Some(brush) = Brush::solid(argb) {
+            self.graphics.fill_ellipse_f(&brush, x, y, w, h);
+        }
+    }
     pub fn stroke_ellipse(&self, argb: u32, width: f32, x: i32, y: i32, w: i32, h: i32) {
         if let Some(pen) = Pen::new(argb, width) {
             self.graphics.draw_ellipse(&pen, x, y, w, h);
@@ -194,16 +208,16 @@ impl Canvas {
         let path = macdock_native::gdiplus::Path::new()?;
         let d = rad * 2.0;
         if d <= 0.0 {
-            path.add_rectangle(r.x as i32, r.y as i32, r.width as i32, r.height as i32);
+            path.add_rectangle_f(r.x, r.y, r.width, r.height);
             return Some(path);
         }
-        let di = d as i32;
-        let right = (r.x + r.width) as i32;
-        let bottom = (r.y + r.height) as i32;
-        path.add_arc(r.x as i32, r.y as i32, di, di, 180.0, 90.0);
-        path.add_arc(right - di, r.y as i32, di, di, 270.0, 90.0);
-        path.add_arc(right - di, bottom - di, di, di, 0.0, 90.0);
-        path.add_arc(r.x as i32, bottom - di, di, di, 90.0, 90.0);
+        // Ui.RoundPath usa arcos REALES: truncar a entero desplaza el borde.
+        let right = r.x + r.width;
+        let bottom = r.y + r.height;
+        path.add_arc_f(r.x, r.y, d, d, 180.0, 90.0);
+        path.add_arc_f(right - d, r.y, d, d, 270.0, 90.0);
+        path.add_arc_f(right - d, bottom - d, d, d, 0.0, 90.0);
+        path.add_arc_f(r.x, bottom - d, d, d, 90.0, 90.0);
         path.close_figure();
         Some(path)
     }
