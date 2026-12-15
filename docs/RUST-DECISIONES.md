@@ -1,0 +1,50 @@
+# RUST-DECISIONES
+
+Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
+
+## Decisiones
+
+1. **Raíz del trabajo**: `mac-os-rust/` replica la estructura original
+   (`src/*.cs` verbatim como referencia, `docs/`, `tools/`, `LICENSE`, `build.ps1`)
+   y añade `rust/` (workspace), `build-rust.ps1`, `dist/` y `Releases/`.
+   No se borra ni modifica ningún `.cs` hasta paridad total (no alcanzada: ver REPORT).
+2. **Toolchain GNU, no MSVC**: no existe `link.exe` en esta máquina (sin Visual
+   Studio/Build Tools); sí `x86_64-pc-windows-gnu` + gcc WinLibs. Todos los
+   comandos cargo usan `+stable-x86_64-pc-windows-gnu`. `build-rust.ps1` lo
+   detecta y cae a MSVC si apareciera el linker. Riesgo: binario enlazado con
+   MinGW (libgcc/libstdc++ si los hubiera; código Rust puro+extern "system"
+   no las necesita en runtime salvo `-static` — verificar con el `.exe` final).
+3. **`windows` crate NO usado (desviación justificada)**: descargarlo+compilarlo
+   con 12 GiB libres es la opción arriesgada; se usan bindings `extern "system"`
+   propios y mínimos en el crate `native` (único con `unsafe`). Si se instala
+   MSVC, migrar esos bindings al crate `windows` sin cambiar las API seguras.
+4. **Render = superficie de software premultiplicada + GDI**, igual que
+   `RenderSurface.cs` (directa con `CreateDIBSection`+`UpdateLayeredWindow`),
+   en vez de Direct2D/tiny-skia: iguala píxel a píxel la ruta original y no añade
+   dependencias. El rasterizado de texto (GDI+ en C#) queda PENDIENTE; no se
+   inventa un rasterizador nuevo sin comparar.
+5. **Sin dependencias externas** (solo std) en esta primera pasada: config,
+   calc, geometría, letras, caché de clima, baterías y backups .reg son
+   lógica pura portable. HTTPS (Lyrics/IslandWeather) no existe en std:
+   queda tras un trait `Fetcher`; caché y parsers sí portados.
+6. **Config en disco idéntica**: mismo `config.ini` (clave=valor, CRLF al
+   guardar, orden y redondeos de `Config.Save()`), misma lectura tolerante
+   (clamp, alias `AnimCerrarScale`, migración `AnimApertura→AnimVentanas`,
+   `BatteryHubDevice=id|nombre` con escape URL). Sin migración de datos.
+7. **Instalador/registro**: solo lectura/parser en seco. Nunca escribir en
+   `HKCU\...\Run`, `Uninstall`, Inicio real ni `%LOCALAPPDATA%\MacDock` en
+   pruebas; `--datos` rechaza rutas relativas y la carpeta real (exit 2).
+8. **Binario único** `macdock.exe` en `rust/macdock-app`; sin runtime externo
+   (salvo lo que exija el enlace GNU, ver decisión 2). Fuentes Inter y
+   `dock.ico`/manifiesto se incrustan/copian en `build-rust.ps1`.
+9. **Alcance honesto**: mareas GUI (DockForm, Ajustes, Finder, Launcher,
+   MenuBar, Island, Centro, Spotlight, QuickLook, animaciones, Saver) NO
+   están portadas en esta pasada; constan como PENDIENTE en el inventario y
+   en REPORT.md con la causa. Lo portado pasa `cargo test` contra valores del
+   original (ver REPORT.md por módulo).
+
+## Limpiezas de almacenamiento
+
+- Fase 0: borrados `inventory.py`/`inventory.txt` tras generar el inventario
+  (eran intermedios de esta fase). Espacio libre: ver RUST-INVENTARIO.md.
+- (Se anotará cada borrado grande con bytes recuperados.)
