@@ -834,6 +834,38 @@ pub fn process_list() -> Vec<(u32, String)> {
     out
 }
 
+extern "system" {
+    fn GetLogicalDriveStringsW(len: u32, buffer: *mut u16) -> u32;
+    fn GetDriveTypeW(root: *const u16) -> u32;
+}
+
+/// Raíces de unidades fijas/removibles/red listas (equivalente a
+/// `DriveInfo.GetDrives()` filtrado del juez): "C:\\", "D:\\"…
+pub fn logical_drives() -> Vec<String> {
+    let mut buf = vec![0u16; 512];
+    let n = unsafe { GetLogicalDriveStringsW(buf.len() as u32, buf.as_mut_ptr()) };
+    if n == 0 {
+        return Vec::new();
+    }
+    buf.truncate(n.min(buf.len() as u32) as usize);
+    let mut out = Vec::new();
+    let mut start = 0;
+    for i in 0..=buf.len() {
+        if i == buf.len() || buf[i] == 0 {
+            if i > start {
+                let root = String::from_utf16_lossy(&buf[start..i]);
+                // 2=removible, 3=fijo, 4=red (DRIVE_* de Windows).
+                let ty = unsafe { GetDriveTypeW(buf[start..].as_ptr()) };
+                if matches!(ty, 2..=4) {
+                    out.push(root);
+                }
+            }
+            start = i + 1;
+        }
+    }
+    out
+}
+
 pub fn process_path(pid: u32) -> Option<String> {
     unsafe {
         let handle = OpenProcess(0x1000, 0, pid);

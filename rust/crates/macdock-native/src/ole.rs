@@ -83,6 +83,12 @@ extern "system" {
     fn GlobalLock(handle: isize) -> *mut u8;
     fn GlobalUnlock(handle: isize) -> i32;
     fn GlobalFree(handle: isize) -> isize;
+    fn OpenClipboard(owner: isize) -> i32;
+    fn CloseClipboard() -> i32;
+    fn EmptyClipboard() -> i32;
+    fn SetClipboardData(format: u32, data: isize) -> isize;
+    fn GetClipboardData(format: u32) -> isize;
+    fn RegisterClipboardFormatW(name: *const u16) -> u32;
 }
 
 unsafe fn add_ref_impl(this: *mut c_void) -> u32 {
@@ -420,6 +426,156 @@ pub fn create_file_drop_object(files: Vec<String>) -> *mut c_void {
 /// `DoDragDrop` con los archivos (bloquea bombeando mensajes hasta soltar
 /// o cancelar, como `StartDrag` de Stack.cs:427). Devuelve true si el
 /// arrastre terminó sin error de OLE (soltado o cancelado por el usuario).
+/// Nombre del formato "Preferred DropEffect" (corte/pegar de Explorer).
+fn preferred_drop_effect_format() -> u32 {
+    let name: Vec<u16> = "Preferred DropEffect"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe { RegisterClipboardFormatW(name.as_ptr()) }
+}
+
+/// Copia rutas al portapapeles como CF_HDROP (+ Preferred DropEffect
+/// 1=copiar, 2=cortar), como `FileOps.ToClipboard` del juez.
+/// El HGLOBAL pasa a ser del sistema al entregarlo.
+pub fn clipboard_set_files(files: &[String], cut: bool) -> bool {
+    if files.is_empty() {
+        // Vaciar (Clipboard.Clear del juez tras un corte pegado).
+        unsafe {
+            if OpenClipboard(0) == 0 {
+                return false;
+            }
+            let ok = EmptyClipboard() != 0;
+            CloseClipboard();
+            return ok;
+        }
+    }
+    let bytes = dropfiles_bytes(files);
+    unsafe {
+        if OpenClipboard(0) == 0 {
+            return false;
+        }
+        let mut ok = false;
+        if EmptyClipboard() != 0 {
+            let hg = GlobalAlloc(2, bytes.len());
+            if hg != 0 {
+                let dst = GlobalLock(hg);
+                if !dst.is_null() {
+                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
+                    GlobalUnlock(hg);
+                    ok = SetClipboardData(CF_HDROP as u32, hg) != 0;
+                    if !ok {
+                        GlobalFree(hg);
+                    }
+                }
+            }
+            if ok {
+                // DropEffect: DWORD 1 (copiar) o 2 (mover/cortar).
+                let effect: u32 = if cut { 2 } else { 1 };
+                let hg2 = GlobalAlloc(2, 4);
+                if hg2 != 0 {
+                    let dst = GlobalLock(hg2) as *mut u32;
+                    if !dst.is_null() {
+                        *dst = effect;
+                        GlobalUnlock(hg2);
+                        let fmt = preferred_drop_effect_format();
+                        if SetClipboardData(fmt, hg2) == 0 {
+                            GlobalFree(hg2);
+                        }
+                    }
+                }
+            }
+        }
+        CloseClipboard();
+        ok
+    }
+}
+
+/// Lee las rutas CF_HDROP del portapapeles y si vienen de un corte
+/// (`FileOps.Paste` del juez). None si no hay CF_HDROP utilizable.
+pub fn clipboard_get_files() -> Option<(Vec<String>, bool)> {
+    unsafe {
+        if OpenClipboard(0) == 0 {
+            return None;
+        }
+        let result = (|| {
+            let hg = GetClipboardData(CF_HDROP as u32);
+            if hg == 0 {
+                return None;
+            }
+            let ptr = GlobalLock(hg);
+            if ptr.is_null() {
+                return None;
+            }
+            // SAFETY: el HGLOBAL vive mientras el portapapeles está
+            // abierto; copiamos a Vec antes de desbloquear.
+            let total = GlobalSize(hg);
+            let data = std::slice::from_raw_parts(ptr, total);
+            let files = parse_dropfiles(data);
+            GlobalUnlock(hg);
+            if files.is_empty() {
+                return None;
+            }
+            let fmt = preferred_drop_effect_format();
+            let mut cut = false;
+            {
+                let hg2 = GetClipboardData(fmt);
+                if hg2 != 0 {
+                    let p2 = GlobalLock(hg2) as *const u32;
+                    if !p2.is_null() {
+                        cut = *p2 == 2;
+                        GlobalUnlock(hg2);
+                    }
+                }
+            }
+            Some((files, cut))
+        })();
+        CloseClipboard();
+        result
+    }
+}
+
+extern "system" {
+    fn GlobalSize(handle: isize) -> usize;
+}
+
+/// Parsea un DROPFILES (fuera del portapapeles: testeable).
+fn parse_dropfiles(data: &[u8]) -> Vec<String> {
+    if data.len() < 20 {
+        return Vec::new();
+    }
+    let wide = i32::from_le_bytes([data[16], data[17], data[18], data[19]]) != 0;
+    let mut out = Vec::new();
+    if wide {
+        let words: Vec<u16> = data[20..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        let mut cur: Vec<u16> = Vec::new();
+        for w in words {
+            if w == 0 {
+                if cur.is_empty() {
+                    break;
+                }
+                out.push(String::from_utf16_lossy(&cur));
+                cur.clear();
+            } else {
+                cur.push(w);
+            }
+        }
+    } else {
+        for part in data[20..].split(|b| *b == 0) {
+            if part.is_empty() {
+                break;
+            }
+            out.push(String::from_utf8_lossy(part).into_owned());
+        }
+    }
+    out
+}
+
 pub fn do_drag_drop_files(files: &[String]) -> bool {
     if files.is_empty() {
         return false;
@@ -451,6 +607,13 @@ pub fn do_drag_drop_files(files: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropfiles_parse_roundtrip() {
+        let files = vec![r"C:\a.txt".to_string(), r"D:\b c.pdf".to_string()];
+        let bytes = dropfiles_bytes(&files);
+        assert_eq!(parse_dropfiles(&bytes), files);
+    }
 
     #[test]
     fn dropfiles_bytes_layout() {

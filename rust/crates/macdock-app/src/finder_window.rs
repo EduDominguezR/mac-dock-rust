@@ -6,7 +6,7 @@
 
 use macdock_finder::model::*;
 use macdock_native::gdiplus::{BitmapImage, RectF};
-use macdock_native::window::{pump_for, LayeredWindow};
+use macdock_native::window::{activate_window, pump_for, LayeredWindow, WM_DROPFILES};
 use macdock_render::canvas::{Canvas, FontKind};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -17,21 +17,75 @@ const WM_CLOSE: u32 = 0x0010;
 const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONUP: u32 = 0x0202;
 const WM_LBUTTONDBLCLK: u32 = 0x0203;
+const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_CHAR: u32 = 0x0102;
 const VK_BACK: usize = 0x08;
 const VK_ESCAPE: usize = 0x1B;
 const VK_RETURN: usize = 0x0D;
+const VK_SPACE: usize = 0x20;
+const VK_PRIOR: usize = 0x21;
+const VK_NEXT: usize = 0x22;
+const VK_END: usize = 0x23;
+const VK_HOME: usize = 0x24;
 const VK_LEFT: usize = 0x25;
 const VK_UP: usize = 0x26;
 const VK_RIGHT: usize = 0x27;
 const VK_DOWN: usize = 0x28;
+const VK_DELETE: usize = 0x2E;
+const VK_F2: usize = 0x71;
+const VK_F5: usize = 0x74;
+const VK_CONTROL: i32 = 0x11;
+const VK_SHIFT: i32 = 0x10;
+const VK_MENU: i32 = 0x12;
+// SHFileOperation (FileOps.Run del juez).
+const FO_COPY: u32 = 1;
+const FO_MOVE: u32 = 2;
+const FO_DELETE: u32 = 3;
+const FOF_RENAMEONCOLLISION: u16 = 0x0008;
+const FOF_NOCONFIRMATION: u16 = 0x0010;
+const FOF_ALLOWUNDO: u16 = 0x0040;
+const FOF_NOCONFIRMMKDIR: u16 = 0x0200;
+
+extern "system" {
+    fn GetKeyState(vk: i32) -> i16;
+    fn DragQueryFileW(drop: isize, index: u32, buffer: *mut u16, chars: u32) -> u32;
+    fn DragFinish(drop: isize);
+}
+
+fn key_down(vk: i32) -> bool {
+    unsafe { GetKeyState(vk) as u16 & 0x8000 != 0 }
+}
+
+/// Acciones externas que el bucle ejecuta fuera del handler (con la
+/// guarda del estado suelta: OLE/SHFileOperation bombean mensajes
+/// reentrantes y no deben ejecutarse con el RefCell prestado).
+#[derive(Debug)]
+enum FinderAction {
+    Open(String),
+    DragOut(Vec<String>),
+    Recycle(Vec<String>),
+    Paste,
+    QuickLook(String),
+    Navigate(String),
+    RecycleBin,
+    Drop(Vec<String>, String, bool, bool),
+}
 
 struct FinderState {
     current: String,
     entries: Vec<EntryInfo>,
     visible: Vec<usize>,
     selected: usize,
+    multi: Vec<bool>,
+    back: Vec<String>,
+    fwd: Vec<String>,
+    rename_buf: Option<String>,
+    sidebar: Vec<SideItem>,
+    pending: Vec<FinderAction>,
+    drag_src: Option<(i32, i32)>,
+    search_focus: bool,
+    dir_stamp: Option<std::time::SystemTime>,
     query: String,
     search_mode: bool,
     sort: SortState,
@@ -41,6 +95,195 @@ struct FinderState {
     side_width: f32,
     closed: bool,
     dirty: bool,
+}
+
+/// Barra lateral del juez (`ReadSidebar`): favoritos guardados en
+/// `<datos>/favoritos.txt` o las carpetas conocidas, más unidades
+/// y Papelera. Síncrono (el juez carga en segundo plano con texto
+/// «Cargando favoritos.»; aquí no hay parpadeo que disimular).
+pub fn build_sidebar(data_dir: &str) -> Vec<SideItem> {
+    let home = std::env::var("USERPROFILE").unwrap_or_default();
+    let join = |tail: &str| -> String {
+        if home.is_empty() {
+            return String::new();
+        }
+        Path::new(&home).join(tail).to_string_lossy().into_owned()
+    };
+    let user = std::env::var("USERNAME").unwrap_or_default();
+    let known: Vec<(String, String)> = vec![
+        (format!("Inicio ({user})"), home.clone()),
+        ("Escritorio".into(), join("Desktop")),
+        ("Descargas".into(), join("Downloads")),
+        ("Documentos".into(), join("Documents")),
+        ("Imágenes".into(), join("Pictures")),
+        ("Videos".into(), join("Videos")),
+        ("Música".into(), join("Music")),
+    ];
+    let fav_file = Path::new(data_dir).join("favoritos.txt");
+    let saved: Vec<String> = match std::fs::read_to_string(&fav_file) {
+        Ok(text) => {
+            let mut v: Vec<String> = Vec::new();
+            for p in parse_favorites(&text) {
+                if !v.iter().any(|x| x.eq_ignore_ascii_case(&p)) {
+                    v.push(p);
+                }
+                if v.len() >= FAVORITE_LIMIT {
+                    break;
+                }
+            }
+            v
+        }
+        Err(_) => known
+            .iter()
+            .map(|(_, p)| p.clone())
+            .filter(|p| !p.is_empty() && Path::new(p).is_dir())
+            .collect(),
+    };
+    let mut items = vec![SideItem {
+        title: "Favoritos".into(),
+        path: String::new(),
+        glyph: String::new(),
+        favorite: false,
+        missing: false,
+    }];
+    for p in &saved {
+        let kidx = known.iter().position(|(_, kp)| kp.eq_ignore_ascii_case(p));
+        let missing = !Path::new(p).is_dir();
+        let mut title = match kidx {
+            Some(i) => known[i].0.clone(),
+            None => folder_title(p, "", "", ""),
+        };
+        if missing {
+            title = format!("{title} (no disponible)");
+        }
+        items.push(SideItem {
+            title,
+            path: p.clone(),
+            glyph: match kidx {
+                Some(i) if i < SIDEBAR_GLYPHS.len() => SIDEBAR_GLYPHS[i].to_string(),
+                _ => GLYPH_FOLDER.to_string(),
+            },
+            favorite: true,
+            missing,
+        });
+    }
+    items.push(SideItem {
+        title: "Ubicaciones".into(),
+        path: String::new(),
+        glyph: String::new(),
+        favorite: false,
+        missing: false,
+    });
+    for root in macdock_native::win32::logical_drives() {
+        items.push(SideItem {
+            title: format!("Disco local ({})", root.trim_end_matches('\\')),
+            path: root,
+            glyph: GLYPH_DRIVE.to_string(),
+            favorite: false,
+            missing: false,
+        });
+    }
+    items.push(SideItem {
+        title: "Papelera".into(),
+        path: "shell:RecycleBinFolder".into(),
+        glyph: GLYPH_RECYCLE.to_string(),
+        favorite: false,
+        missing: false,
+    });
+    items
+}
+
+fn sidebar_row_h(scale: f32) -> f32 {
+    32.0 * scale
+}
+fn sidebar_top(scale: f32) -> f32 {
+    44.0 * scale
+}
+
+/// Zona pulsada en la ventana (espejo del layout de `draw_finder`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Hit {
+    None,
+    Close,
+    SearchBox,
+    Side(usize),
+    Item(usize),
+    SortCol(usize),
+}
+
+#[allow(clippy::too_many_arguments)] // espejo del layout de draw_finder
+fn finder_hit(
+    px: f32,
+    py: f32,
+    width: i32,
+    scale: f32,
+    icons_view: bool,
+    side_width: f32,
+    sidebar_len: usize,
+    visible_len: usize,
+) -> Hit {
+    // Semáforo rojo (cerrar).
+    if px >= 14.0 * scale && px < 26.0 * scale && py >= 12.0 * scale && py < 24.0 * scale {
+        return Hit::Close;
+    }
+    // Caja de búsqueda.
+    let bx = width as f32 - 222.0 * scale;
+    if px >= bx && px < bx + 200.0 * scale && py >= 8.0 * scale && py < 34.0 * scale {
+        return Hit::SearchBox;
+    }
+    if px < side_width {
+        let top = sidebar_top(scale);
+        if py >= top {
+            let idx = ((py - top) / sidebar_row_h(scale)) as usize;
+            if idx < sidebar_len {
+                return Hit::Side(idx);
+            }
+        }
+        return Hit::None;
+    }
+    let content_x = side_width;
+    let content_w = width as f32 - side_width;
+    let top = 44.0 * scale;
+    if icons_view {
+        let cell_w = 92.0 * scale;
+        let cell_h = 104.0 * scale;
+        if px < content_x + 12.0 * scale || py < top {
+            return Hit::None;
+        }
+        let col = ((px - content_x - 12.0 * scale) / cell_w).floor() as i64;
+        let row = ((py - top) / cell_h).floor() as i64;
+        if col < 0 || row < 0 {
+            return Hit::None;
+        }
+        let cols = ((content_w - 24.0 * scale) / cell_w).floor().max(1.0) as i64;
+        let vi = (row * cols + col) as usize;
+        if vi < visible_len {
+            return Hit::Item(vi);
+        }
+        return Hit::None;
+    }
+    // Lista: cabecera ordenable y filas.
+    if py >= top && py < top + 18.0 * scale {
+        let rel = px - content_x;
+        let col = if rel < 290.0 * scale {
+            Some(0)
+        } else if rel < 490.0 * scale {
+            Some(1)
+        } else if rel < content_w - 110.0 * scale {
+            Some(2)
+        } else {
+            Some(3)
+        };
+        return col.map(Hit::SortCol).unwrap_or(Hit::None);
+    }
+    let ry0 = top + 22.0 * scale;
+    if py >= ry0 && px >= content_x {
+        let vi = ((py - ry0) / (26.0 * scale)) as usize;
+        if vi < visible_len {
+            return Hit::Item(vi);
+        }
+    }
+    Hit::None
 }
 
 fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
@@ -149,8 +392,125 @@ fn walk_search(root: &str, query: &str, ty: i32, show_hidden: bool) -> Vec<Entry
 
 impl FinderState {
     fn reload(&mut self) {
+        self.dir_stamp = std::fs::metadata(&self.current)
+            .and_then(|m| m.modified())
+            .ok();
         self.entries = ordered(&load_entries(&self.current, self.show_hidden), self.sort);
+        self.multi = vec![false; self.entries.len()];
+        self.rename_buf = None;
         self.apply_filter();
+    }
+    /// Rutas de la selección (múltiple si hay, si no la entrada actual).
+    fn selection_paths(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .visible
+            .iter()
+            .filter(|&&ei| self.multi.get(ei).copied().unwrap_or(false))
+            .map(|&ei| self.entries[ei].path.clone())
+            .collect();
+        if out.is_empty() {
+            if let Some(&ei) = self.visible.get(self.selected) {
+                out.push(self.entries[ei].path.clone());
+            }
+        }
+        out
+    }
+    fn selected_entry(&self) -> Option<&EntryInfo> {
+        self.visible.get(self.selected).map(|&ei| &self.entries[ei])
+    }
+    /// Navega empujando historial.
+    fn navigate(&mut self, path: &str) {
+        if path.eq_ignore_ascii_case(&self.current) {
+            return;
+        }
+        self.back.push(self.current.clone());
+        self.fwd.clear();
+        self.current = path.to_string();
+        self.search_mode = false;
+        self.query.clear();
+        self.selected = 0;
+        self.search_focus = false;
+        self.reload();
+    }
+    fn go_back(&mut self) {
+        if let Some(prev) = self.back.pop() {
+            self.fwd.push(self.current.clone());
+            self.current = prev;
+            self.search_mode = false;
+            self.query.clear();
+            self.selected = 0;
+            self.reload();
+        }
+    }
+    fn go_fwd(&mut self) {
+        if let Some(next) = self.fwd.pop() {
+            self.back.push(self.current.clone());
+            self.current = next;
+            self.search_mode = false;
+            self.query.clear();
+            self.selected = 0;
+            self.reload();
+        }
+    }
+    /// Renombra la entrada seleccionada (F2 / carpeta nueva):
+    /// el buffer se dibuja sobre el nombre; Enter confirma.
+    fn commit_rename(&mut self) {
+        let Some(buf) = self.rename_buf.take() else {
+            return;
+        };
+        let name = buf.trim();
+        if name.is_empty()
+            || name
+                .chars()
+                .any(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        {
+            return;
+        }
+        let Some(old) = self.selected_entry().map(|e| e.path.clone()) else {
+            return;
+        };
+        let Some(parent) = Path::new(&old).parent().map(|p| p.to_path_buf()) else {
+            return;
+        };
+        let dest = parent.join(name);
+        if dest.to_string_lossy().eq_ignore_ascii_case(&old) {
+            return;
+        }
+        if std::fs::rename(&old, &dest).is_ok() {
+            let dest_s = dest.to_string_lossy().into_owned();
+            self.reload();
+            if let Some(vi) = self
+                .visible
+                .iter()
+                .position(|&ei| self.entries[ei].path == dest_s)
+            {
+                self.selected = vi;
+            }
+        }
+    }
+    fn new_folder(&mut self) {
+        for i in 0..100 {
+            let name = if i == 0 {
+                "Nueva carpeta".to_string()
+            } else {
+                format!("Nueva carpeta ({i})")
+            };
+            let path = Path::new(&self.current).join(&name);
+            if std::fs::create_dir(&path).is_ok() {
+                let ps = path.to_string_lossy().into_owned();
+                self.reload();
+                if let Some(vi) = self
+                    .visible
+                    .iter()
+                    .position(|&ei| self.entries[ei].path == ps)
+                {
+                    self.selected = vi;
+                }
+                self.rename_buf = Some(name);
+                self.dirty = true;
+                return;
+            }
+        }
     }
     fn apply_filter(&mut self) {
         if self.search_mode {
@@ -255,10 +615,101 @@ fn draw_finder(
             (12.0 * scale) as i32,
         );
     }
+    // Barra lateral: encabezados y favoritos/ubicaciones.
+    {
+        let mut sy = sidebar_top(scale);
+        for item in &state.sidebar {
+            let rh = sidebar_row_h(scale);
+            if item.path.is_empty() {
+                canvas.draw_text(
+                    &item.title,
+                    FontKind::SemiBold,
+                    11.0 * scale,
+                    RectF {
+                        x: 14.0 * scale,
+                        y: sy + 6.0 * scale,
+                        width: sw - 20.0 * scale,
+                        height: 18.0 * scale,
+                    },
+                    sub,
+                    false,
+                );
+            } else {
+                let active = item.path.eq_ignore_ascii_case(&state.current);
+                if active {
+                    canvas.fill_rounded_rect(
+                        accent,
+                        RectF {
+                            x: 8.0 * scale,
+                            y: sy + 2.0 * scale,
+                            width: (sw - 16.0 * scale).max(0.0),
+                            height: rh - 4.0 * scale,
+                        },
+                        8.0 * scale,
+                    );
+                }
+                let row_fg = if active {
+                    argb(255, 255, 255, 255)
+                } else if item.missing {
+                    sub
+                } else {
+                    fg
+                };
+                canvas.draw_text_named_styled(
+                    &item.glyph,
+                    "Segoe MDL2 Assets",
+                    14.0 * scale,
+                    0,
+                    RectF {
+                        x: 12.0 * scale,
+                        y: sy + 4.0 * scale,
+                        width: 22.0 * scale,
+                        height: 24.0 * scale,
+                    },
+                    row_fg,
+                    true,
+                    true,
+                );
+                canvas.draw_text(
+                    &item.title,
+                    FontKind::Regular,
+                    12.5 * scale,
+                    RectF {
+                        x: 36.0 * scale,
+                        y: sy + 6.0 * scale,
+                        width: (sw - 44.0 * scale).max(0.0),
+                        height: 20.0 * scale,
+                    },
+                    row_fg,
+                    false,
+                );
+            }
+            sy += rh;
+        }
+    }
     let title = if state.search_mode {
         format!("Buscar: {} — Finder", state.query.trim())
     } else {
-        format!("{} — Finder", folder_title(&state.current, "", "", ""))
+        // Carpetas conocidas con su nombre del juez (folder_title
+        // compara rutas: aquí basta el nombre de la carpeta).
+        let base = Path::new(&state.current)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let known = match base.as_str() {
+            "Desktop" => "Escritorio",
+            "Downloads" => "Descargas",
+            "Documents" => "Documentos",
+            "Pictures" => "Imágenes",
+            "Videos" => "Videos",
+            "Music" => "Música",
+            _ => "",
+        };
+        if known.is_empty() {
+            format!("{} — Finder", folder_title(&state.current, "", "", ""))
+        } else {
+            format!("{known} — Finder")
+        }
     };
     canvas.draw_text(
         &title,
@@ -321,7 +772,8 @@ fn draw_finder(
             let row = vi / cols;
             let cx = content_x + 12.0 * scale + col as f32 * cell_w;
             let cy = top + row as f32 * cell_h;
-            if vi == state.selected {
+            let is_sel = vi == state.selected || state.multi.get(ei).copied().unwrap_or(false);
+            if is_sel {
                 canvas.fill_rounded_rect(
                     accent,
                     RectF {
@@ -364,8 +816,16 @@ fn draw_finder(
                     8.0 * scale,
                 );
             }
+            let name_shown = if vi == state.selected {
+                match &state.rename_buf {
+                    Some(b) => b.clone(),
+                    None => e.name.clone(),
+                }
+            } else {
+                e.name.clone()
+            };
             canvas.draw_text(
-                &e.name,
+                &name_shown,
                 FontKind::Regular,
                 11.0 * scale,
                 RectF {
@@ -374,11 +834,7 @@ fn draw_finder(
                     width: cell_w - 4.0 * scale,
                     height: 30.0 * scale,
                 },
-                if vi == state.selected {
-                    argb(255, 255, 255, 255)
-                } else {
-                    fg
-                },
+                if is_sel { argb(255, 255, 255, 255) } else { fg },
                 true,
             );
         }
@@ -443,7 +899,8 @@ fn draw_finder(
             if ry > height as f32 - row_h {
                 break;
             }
-            if vi == state.selected {
+            let is_sel = vi == state.selected || state.multi.get(ei).copied().unwrap_or(false);
+            if is_sel {
                 canvas.fill_rect(
                     accent,
                     content_x as i32,
@@ -452,13 +909,17 @@ fn draw_finder(
                     row_h as i32,
                 );
             }
-            let row_fg = if vi == state.selected {
-                argb(255, 255, 255, 255)
+            let row_fg = if is_sel { argb(255, 255, 255, 255) } else { fg };
+            let name_shown = if vi == state.selected {
+                match &state.rename_buf {
+                    Some(b) => b.clone(),
+                    None => e.name.clone(),
+                }
             } else {
-                fg
+                e.name.clone()
             };
             canvas.draw_text(
-                &e.name,
+                &name_shown,
                 FontKind::Regular,
                 12.0 * scale,
                 RectF {
@@ -568,6 +1029,191 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
+/// Rutas soltadas (WM_DROPFILES): copia y `DragFinish` siempre.
+fn drag_files(w: usize) -> Vec<String> {
+    let drop = w as isize;
+    let count = unsafe { DragQueryFileW(drop, 0xFFFF_FFFF, std::ptr::null_mut(), 0) };
+    let mut out = Vec::new();
+    for i in 0..count {
+        let len = unsafe { DragQueryFileW(drop, i, std::ptr::null_mut(), 0) };
+        if len == 0 {
+            continue;
+        }
+        let mut buf = vec![0u16; len as usize + 1];
+        let got = unsafe { DragQueryFileW(drop, i, buf.as_mut_ptr(), (len + 1) as u32) };
+        if got > 0 {
+            buf.truncate(got as usize);
+            out.push(String::from_utf16_lossy(&buf));
+        }
+    }
+    unsafe { DragFinish(drop) };
+    out
+}
+
+/// Quick Look del Finder (Space): ventana modal con texto, imagen
+/// o icono grande según el archivo. Cierra con Esc, Espacio o clic.
+/// Los visores COM de documentos del juez llegan en la Ola F.
+pub fn run_quicklook(path: &str, light: bool) -> i32 {
+    macdock_native::set_process_dpi_awareness_per_monitor_v2();
+    let (wl, wt, ww, wh, scale) = crate::primary_work();
+    let width = (560.0 * scale) as i32;
+    let height = (380.0 * scale) as i32;
+    let x = wl + (ww - width) / 2;
+    let y = wt + (wh - height) / 2;
+    let closed = Rc::new(RefCell::new(false));
+    let ch = closed.clone();
+    let Some(mut window) = LayeredWindow::create(
+        "MacDockQuickLook",
+        "Quick Look",
+        x,
+        y,
+        width,
+        height,
+        Box::new(move |_hwnd, msg, w, _l| match msg {
+            WM_CLOSE => {
+                *ch.borrow_mut() = true;
+                Some(0)
+            }
+            WM_KEYDOWN if w == VK_ESCAPE || w == VK_SPACE => {
+                *ch.borrow_mut() = true;
+                Some(0)
+            }
+            WM_LBUTTONDOWN => {
+                *ch.borrow_mut() = true;
+                Some(0)
+            }
+            _ => None,
+        }),
+    ) else {
+        return 1;
+    };
+    let Some(dc) = window.dc() else {
+        window.destroy();
+        return 1;
+    };
+    let Some(canvas) = Canvas::from_hdc(dc) else {
+        window.destroy();
+        return 1;
+    };
+    window.show_no_activate();
+    window.activate();
+    let bg = if light {
+        argb(255, 246, 246, 248)
+    } else {
+        argb(255, 40, 40, 44)
+    };
+    let fg = if light {
+        argb(255, 28, 28, 30)
+    } else {
+        argb(255, 236, 236, 240)
+    };
+    canvas.clear(0, width, height);
+    canvas.fill_rounded_rect(
+        bg,
+        RectF {
+            x: 0.0,
+            y: 0.0,
+            width: width as f32,
+            height: height as f32,
+        },
+        12.0 * scale,
+    );
+    let name = Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string());
+    canvas.draw_text(
+        &name,
+        FontKind::SemiBold,
+        15.0 * scale,
+        RectF {
+            x: 20.0 * scale,
+            y: 14.0 * scale,
+            width: width as f32 - 40.0 * scale,
+            height: 24.0 * scale,
+        },
+        fg,
+        true,
+    );
+    let ext = extension_of(&name).to_lowercase();
+    let box_r = RectF {
+        x: 20.0 * scale,
+        y: 52.0 * scale,
+        width: width as f32 - 40.0 * scale,
+        height: height as f32 - 72.0 * scale,
+    };
+    let mut drew = false;
+    if ["png", "jpg", "jpeg", "gif", "bmp", "webp", "ico"].contains(&ext.trim_start_matches('.')) {
+        if let Ok(bytes) = std::fs::read(path) {
+            if let Some(img) = BitmapImage::from_image_bytes(&bytes) {
+                let fit = (box_r.width / img.width.max(1) as f32)
+                    .min(box_r.height / img.height.max(1) as f32);
+                let dw = img.width as f32 * fit;
+                let dh = img.height as f32 * fit;
+                canvas.draw_image_rect_f(
+                    &img,
+                    RectF {
+                        x: box_r.x + (box_r.width - dw) / 2.0,
+                        y: box_r.y + (box_r.height - dh) / 2.0,
+                        width: dw,
+                        height: dh,
+                    },
+                );
+                drew = true;
+            }
+        }
+    }
+    if !drew {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if !text[..text.len().min(4096)].contains('\0') {
+                for (i, line) in text.lines().take(16).enumerate() {
+                    canvas.draw_text(
+                        line,
+                        FontKind::Regular,
+                        14.0 * scale,
+                        RectF {
+                            x: box_r.x,
+                            y: box_r.y + i as f32 * 22.0 * scale,
+                            width: box_r.width,
+                            height: 20.0 * scale,
+                        },
+                        fg,
+                        false,
+                    );
+                }
+                drew = true;
+            }
+        }
+    }
+    if !drew {
+        if let Some((iw, ih, pixels)) = macdock_native::shell_com::shell_icon(path, 256, 4) {
+            if let Some(img) = BitmapImage::from_argb_pixels(iw, ih, &pixels) {
+                let side = (256.0 * scale).min(box_r.width).min(box_r.height);
+                canvas.graphics().draw_image_full(
+                    &img,
+                    (
+                        (box_r.x + (box_r.width - side) / 2.0) as i32,
+                        (box_r.y + (box_r.height - side) / 2.0) as i32,
+                        side as i32,
+                        side as i32,
+                    ),
+                );
+            }
+        }
+    }
+    window.present(x, y, 255);
+    loop {
+        if *closed.borrow() {
+            break;
+        }
+        if macdock_native::window::wait_for_message(Some(250)) {
+            pump_for(0, &mut || {});
+        }
+    }
+    window.destroy();
+    0
+}
+
 pub fn run_finder_test(data_dir: &str) -> i32 {
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let dir = Path::new(data_dir);
@@ -598,6 +1244,15 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         entries: Vec::new(),
         visible: Vec::new(),
         selected: 0,
+        multi: Vec::new(),
+        back: Vec::new(),
+        fwd: Vec::new(),
+        rename_buf: None,
+        sidebar: Vec::new(),
+        pending: Vec::new(),
+        drag_src: None,
+        search_focus: false,
+        dir_stamp: None,
         query: String::new(),
         search_mode: false,
         sort: SortState::default(),
@@ -609,6 +1264,7 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         dirty: true,
     }));
     state.borrow_mut().reload();
+    state.borrow_mut().sidebar = build_sidebar(data_dir);
     let state_handler = state.clone();
     let Some(mut window) = LayeredWindow::create(
         "MacDockFinderTest",
@@ -775,6 +1431,15 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
         entries: Vec::new(),
         visible: Vec::new(),
         selected: 0,
+        multi: Vec::new(),
+        back: Vec::new(),
+        fwd: Vec::new(),
+        rename_buf: None,
+        sidebar: Vec::new(),
+        pending: Vec::new(),
+        drag_src: None,
+        search_focus: false,
+        dir_stamp: None,
         query: String::new(),
         search_mode: false,
         sort: SortState::default(),
@@ -786,6 +1451,7 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
         dirty: true,
     }));
     state.borrow_mut().reload();
+    state.borrow_mut().sidebar = build_sidebar(data_dir);
     {
         let mut st = state.borrow_mut();
         let paths: Vec<String> = st.entries.iter().map(|e| e.path.clone()).collect();
@@ -803,57 +1469,289 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
         height,
         Box::new(move |hwnd, msg, w, l| {
             let mut st = state_handler.borrow_mut();
+            let px = (l & 0xFFFF) as i16 as i32 as f32;
+            let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
+            let hit = |st: &FinderState| {
+                finder_hit(
+                    px,
+                    py,
+                    width,
+                    scale,
+                    icons_view,
+                    st.side_width,
+                    st.sidebar.len(),
+                    st.visible.len(),
+                )
+            };
             match msg {
                 WM_CLOSE => {
                     st.closed = true;
                     Some(0)
                 }
+                WM_LBUTTONDOWN => {
+                    st.dirty = true;
+                    activate_window(hwnd);
+                    match hit(&st) {
+                        Hit::Close => st.closed = true,
+                        Hit::SearchBox => st.search_focus = true,
+                        Hit::Side(i) => {
+                            st.search_focus = false;
+                            if let Some(item) = st.sidebar.get(i).cloned() {
+                                if item.path == "shell:RecycleBinFolder" {
+                                    st.pending.push(FinderAction::RecycleBin);
+                                } else if !item.path.is_empty() && !item.missing {
+                                    st.pending.push(FinderAction::Navigate(item.path.clone()));
+                                }
+                            }
+                        }
+                        Hit::SortCol(c) => {
+                            st.sort.click_column(c);
+                            st.reload();
+                        }
+                        Hit::Item(vi) => {
+                            st.search_focus = false;
+                            if let Some(&ei) = st.visible.get(vi) {
+                                if key_down(VK_CONTROL) {
+                                    if ei < st.multi.len() {
+                                        st.multi[ei] = !st.multi[ei];
+                                    }
+                                } else {
+                                    st.multi.iter_mut().for_each(|m| *m = false);
+                                }
+                                st.selected = vi;
+                                st.drag_src = Some((px as i32, py as i32));
+                            }
+                        }
+                        Hit::None => st.search_focus = false,
+                    }
+                    Some(0)
+                }
+                WM_MOUSEMOVE => {
+                    if let Some((x0, y0)) = st.drag_src {
+                        let dx = px - x0 as f32;
+                        let dy = py - y0 as f32;
+                        let thr = 6.0 * scale;
+                        if dx * dx + dy * dy > thr * thr {
+                            st.drag_src = None;
+                            let paths = st.selection_paths();
+                            if !paths.is_empty() {
+                                st.pending.push(FinderAction::DragOut(paths));
+                            }
+                        }
+                    }
+                    Some(0)
+                }
+                WM_LBUTTONUP => {
+                    st.drag_src = None;
+                    st.dirty = true;
+                    Some(0)
+                }
+                WM_LBUTTONDBLCLK => {
+                    st.dirty = true;
+                    if let Hit::Item(vi) = hit(&st) {
+                        if let Some(&ei) = st.visible.get(vi) {
+                            let p = st.entries[ei].path.clone();
+                            st.pending.push(FinderAction::Open(p));
+                        }
+                    }
+                    Some(0)
+                }
+                WM_DROPFILES => {
+                    let files = drag_files(w);
+                    let target = match hit(&st) {
+                        Hit::Side(i) => st
+                            .sidebar
+                            .get(i)
+                            .filter(|it| !it.path.is_empty() && it.path != "shell:RecycleBinFolder")
+                            .map(|it| it.path.clone())
+                            .unwrap_or_else(|| st.current.clone()),
+                        Hit::Item(vi) => st
+                            .visible
+                            .get(vi)
+                            .filter(|&&ei| st.entries[ei].is_dir)
+                            .map(|&ei| st.entries[ei].path.clone())
+                            .unwrap_or_else(|| st.current.clone()),
+                        _ => st.current.clone(),
+                    };
+                    if !files.is_empty() {
+                        st.pending.push(FinderAction::Drop(
+                            files,
+                            target,
+                            key_down(VK_CONTROL),
+                            key_down(VK_SHIFT),
+                        ));
+                    }
+                    st.dirty = true;
+                    Some(0)
+                }
                 WM_KEYDOWN => {
                     st.dirty = true;
-                    match w {
-                        VK_ESCAPE => {
-                            if st.search_mode {
-                                st.query.clear();
-                                st.search_mode = false;
-                                st.reload();
-                            } else {
-                                st.closed = true;
+                    let ctrl = key_down(VK_CONTROL);
+                    let alt = key_down(VK_MENU);
+                    let shift = key_down(VK_SHIFT);
+                    if st.rename_buf.is_some() {
+                        match w {
+                            VK_ESCAPE => st.rename_buf = None,
+                            VK_RETURN => st.commit_rename(),
+                            VK_BACK => {
+                                if let Some(b) = &mut st.rename_buf {
+                                    b.pop();
+                                }
                             }
+                            _ => {}
                         }
-                        VK_BACK => {
-                            st.query.pop();
-                            if !st.search_mode {
-                                st.apply_filter();
+                    } else {
+                        let cols = (((width as f32 - st.side_width - 24.0 * scale)
+                            / (92.0 * scale))
+                            .floor()
+                            .max(1.0)) as usize;
+                        let page_step = if icons_view { cols * 2 } else { 10 };
+                        match w {
+                            VK_ESCAPE => {
+                                if st.search_mode || !st.query.is_empty() {
+                                    st.query.clear();
+                                    st.search_mode = false;
+                                    st.reload();
+                                } else if st.search_focus {
+                                    st.search_focus = false;
+                                } else {
+                                    st.closed = true;
+                                }
                             }
-                        }
-                        VK_RETURN => {
-                            if !st.search_mode {
-                                st.start_search();
+                            VK_SPACE if !st.search_focus && !ctrl && !alt => {
+                                if let Some(p) = st.selected_entry().map(|e| e.path.clone()) {
+                                    st.pending.push(FinderAction::QuickLook(p));
+                                }
                             }
+                            VK_BACK if alt => st.go_back(),
+                            VK_BACK => {
+                                if !st.query.is_empty() {
+                                    st.query.pop();
+                                    if !st.search_mode {
+                                        st.apply_filter();
+                                    }
+                                } else {
+                                    st.go_back();
+                                }
+                            }
+                            VK_RETURN => {
+                                if st.search_focus || (!st.query.is_empty() && !st.search_mode) {
+                                    st.start_search();
+                                    st.search_focus = false;
+                                } else if let Some(p) = st.selected_entry().map(|e| e.path.clone())
+                                {
+                                    st.pending.push(FinderAction::Open(p));
+                                }
+                            }
+                            VK_DELETE => {
+                                let paths = st.selection_paths();
+                                if !paths.is_empty() {
+                                    st.pending.push(FinderAction::Recycle(paths));
+                                }
+                            }
+                            VK_F2 => {
+                                let single = st.multi.iter().filter(|m| **m).count() <= 1;
+                                if single {
+                                    if let Some(e) = st.selected_entry() {
+                                        st.rename_buf = Some(e.name.clone());
+                                    }
+                                }
+                            }
+                            VK_F5 => st.reload(),
+                            VK_HOME => {
+                                st.selected = 0;
+                                st.search_focus = false;
+                            }
+                            VK_END => {
+                                if !st.visible.is_empty() {
+                                    st.selected = st.visible.len() - 1;
+                                }
+                                st.search_focus = false;
+                            }
+                            VK_PRIOR => {
+                                st.selected = st.selected.saturating_sub(page_step);
+                                st.search_focus = false;
+                            }
+                            VK_NEXT => {
+                                if !st.visible.is_empty() {
+                                    st.selected =
+                                        (st.selected + page_step).min(st.visible.len() - 1);
+                                }
+                                st.search_focus = false;
+                            }
+                            VK_LEFT if alt => st.go_back(),
+                            VK_RIGHT if alt => st.go_fwd(),
+                            VK_UP if alt => {
+                                if let Some(parent) = Path::new(&st.current)
+                                    .parent()
+                                    .map(|p| p.to_string_lossy().into_owned())
+                                {
+                                    if !parent.is_empty() {
+                                        st.pending.push(FinderAction::Navigate(parent));
+                                    }
+                                }
+                            }
+                            VK_DOWN => {
+                                let step = if icons_view { cols } else { 1 };
+                                if !st.visible.is_empty() {
+                                    st.selected = (st.selected + step).min(st.visible.len() - 1);
+                                }
+                                st.search_focus = false;
+                            }
+                            VK_UP => {
+                                let step = if icons_view { cols } else { 1 };
+                                st.selected = st.selected.saturating_sub(step);
+                                st.search_focus = false;
+                            }
+                            VK_RIGHT => {
+                                if st.selected + 1 < st.visible.len() {
+                                    st.selected += 1;
+                                }
+                                st.search_focus = false;
+                            }
+                            VK_LEFT => {
+                                st.selected = st.selected.saturating_sub(1);
+                                st.search_focus = false;
+                            }
+                            0x41 if ctrl => {
+                                let vis = st.visible.clone();
+                                for ei in vis {
+                                    if ei < st.multi.len() {
+                                        st.multi[ei] = true;
+                                    }
+                                }
+                            }
+                            0x43 if ctrl => {
+                                let paths = st.selection_paths();
+                                macdock_native::ole::clipboard_set_files(&paths, false);
+                            }
+                            0x58 if ctrl => {
+                                let paths = st.selection_paths();
+                                macdock_native::ole::clipboard_set_files(&paths, true);
+                            }
+                            0x56 if ctrl => st.pending.push(FinderAction::Paste),
+                            0x46 if ctrl => st.search_focus = true,
+                            0x4E if ctrl && shift => st.new_folder(),
+                            _ => {}
                         }
-                        VK_DOWN | VK_RIGHT if st.selected + 1 < st.visible.len() => {
-                            st.selected += 1
-                        }
-                        VK_UP | VK_LEFT if st.selected > 0 => st.selected -= 1,
-                        _ => {}
                     }
-                    let _ = hwnd;
                     Some(0)
                 }
                 WM_CHAR => {
                     st.dirty = true;
                     let c = char::from_u32(w as u32).unwrap_or('\0');
-                    if !c.is_control() {
+                    if st.rename_buf.is_some() {
+                        if !c.is_control() {
+                            if let Some(b) = &mut st.rename_buf {
+                                b.push(c);
+                            }
+                        }
+                    } else if !c.is_control() && (c != ' ' || st.search_focus) {
                         st.query.push(c);
                         if !st.search_mode {
                             st.apply_filter();
                         }
                     }
-                    Some(0)
-                }
-                WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
-                    let _ = l;
-                    st.dirty = true;
                     Some(0)
                 }
                 _ => None,
@@ -871,6 +1769,8 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
         return 1;
     };
     window.show_no_activate();
+    window.activate();
+    macdock_native::window::accept_dropped_files(window.hwnd());
     let mut bitmaps: HashMap<String, BitmapImage> = HashMap::new();
     let mut stats = macdock_render::FrameStats::default();
     draw_finder(
@@ -885,6 +1785,116 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
     state.borrow_mut().dirty = false;
     window.present(x, y, 255);
     loop {
+        // Acciones externas fuera del handler (OLE/operaciones de
+        // archivo bombean mensajes reentrantes: sin guarda prestada).
+        let actions: Vec<FinderAction> = {
+            let mut st = state.borrow_mut();
+            std::mem::take(&mut st.pending)
+        };
+        for action in actions {
+            match action {
+                FinderAction::Open(p) => {
+                    if Path::new(&p).is_dir() {
+                        state.borrow_mut().navigate(&p);
+                    } else {
+                        macdock_native::shell_execute_open(Path::new(&p));
+                    }
+                }
+                FinderAction::Navigate(p) => state.borrow_mut().navigate(&p),
+                FinderAction::RecycleBin => {
+                    macdock_native::shell_execute_open(Path::new("shell:RecycleBinFolder"));
+                }
+                FinderAction::DragOut(paths) => {
+                    macdock_native::ole::do_drag_drop_files(&paths);
+                }
+                FinderAction::Recycle(paths) => {
+                    macdock_native::fileops::run_file_operation(
+                        window.hwnd(),
+                        FO_DELETE,
+                        &paths,
+                        None,
+                        FOF_ALLOWUNDO | FOF_NOCONFIRMATION,
+                    );
+                    state.borrow_mut().reload();
+                }
+                FinderAction::Paste => {
+                    if let Some((files, cut)) = macdock_native::ole::clipboard_get_files() {
+                        let current = state.borrow().current.clone();
+                        let mut flags = FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR;
+                        if !cut
+                            && files.iter().any(|f| {
+                                Path::new(f)
+                                    .parent()
+                                    .map(|p| p.to_string_lossy().eq_ignore_ascii_case(&current))
+                                    .unwrap_or(false)
+                            })
+                        {
+                            flags |= FOF_RENAMEONCOLLISION;
+                        }
+                        let ok = macdock_native::fileops::run_file_operation(
+                            window.hwnd(),
+                            if cut { FO_MOVE } else { FO_COPY },
+                            &files,
+                            Some(&current),
+                            flags,
+                        );
+                        if ok && cut {
+                            macdock_native::ole::clipboard_set_files(&[], true);
+                        }
+                        state.borrow_mut().reload();
+                    }
+                }
+                FinderAction::QuickLook(p) => {
+                    let light = state.borrow().light;
+                    run_quicklook(&p, light);
+                }
+                FinderAction::Drop(files, target, ctrl, shift) => {
+                    // DropEffect del juez: Ctrl=copiar, Shift=mover,
+                    // por defecto mover si misma unidad.
+                    let same_root = {
+                        let root = |p: &str| -> String {
+                            p.chars().take(3).collect::<String>().to_uppercase()
+                        };
+                        files
+                            .first()
+                            .map(|f| root(f) == root(&target))
+                            .unwrap_or(false)
+                    };
+                    let mov = if ctrl {
+                        false
+                    } else if shift {
+                        true
+                    } else {
+                        same_root
+                    };
+                    let at_current = state.borrow().current.eq_ignore_ascii_case(&target);
+                    macdock_native::fileops::run_file_operation(
+                        window.hwnd(),
+                        if mov { FO_MOVE } else { FO_COPY },
+                        &files,
+                        Some(&target),
+                        FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR,
+                    );
+                    if at_current {
+                        state.borrow_mut().reload();
+                    }
+                }
+            }
+        }
+        {
+            // Watcher simplificado: si la carpeta cambió por fuera
+            // (mtime), recargar conservando la selección por índice.
+            let stamp = std::fs::metadata(state.borrow().current.clone())
+                .and_then(|m| m.modified())
+                .ok();
+            let stale = {
+                let st = state.borrow();
+                !st.search_mode && stamp.is_some() && stamp != st.dir_stamp
+            };
+            if stale {
+                state.borrow_mut().reload();
+            }
+        }
         {
             let st = state.borrow();
             if st.closed {

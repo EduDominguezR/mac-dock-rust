@@ -84,6 +84,68 @@ extern "system" {
     fn GetMessageW(msg: *mut Msg, hwnd: Hwnd, min_filter: u32, max_filter: u32) -> i32;
     fn GetCurrentThreadId() -> u32;
     fn PostThreadMessageW(thread_id: u32, msg: u32, w: usize, l: isize) -> i32;
+    fn GetWindowLongPtrW(hwnd: Hwnd, index: i32) -> isize;
+    fn SetWindowLongPtrW(hwnd: Hwnd, index: i32, value: isize) -> isize;
+    fn SetWindowPos(hwnd: Hwnd, after: Hwnd, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    fn SetForegroundWindow(hwnd: Hwnd) -> i32;
+    fn SetActiveWindow(hwnd: Hwnd) -> Hwnd;
+    fn SetFocus(hwnd: Hwnd) -> Hwnd;
+    fn AllowSetForegroundWindow(process_id: u32) -> i32;
+    fn DragAcceptFiles(hwnd: Hwnd, accept: i32) -> i32;
+    fn ChangeWindowMessageFilterEx(
+        hwnd: Hwnd,
+        message: u32,
+        action: u32,
+        params: *mut std::ffi::c_void,
+    ) -> i32;
+}
+
+/// WM_DROPFILES (shell32): soltada de archivos sobre la ventana.
+pub const WM_DROPFILES: u32 = 0x0233;
+
+/// Activa una ventana propia (Finder/QuickLook): quita el
+/// WS_EX_NOACTIVATE con el que nacen todas las ventanas en capa,
+/// la muestra y la trae al frente con el foco de teclado. Pensado
+/// para llamarse tras un gesto del usuario (el foreground lock lo
+/// permite entonces).
+pub fn activate_window(hwnd: Hwnd) {
+    const GWL_EXSTYLE: i32 = -20;
+    const SW_SHOW: i32 = 5;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        if ex & WS_EX_NOACTIVATE != 0 {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex & !WS_EX_NOACTIVATE) as isize);
+            SetWindowPos(
+                hwnd,
+                0,
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+            );
+        }
+        ShowWindow(hwnd, SW_SHOW);
+        // ASFW_ANY (0xFFFF_FFFF): gesto del usuario en este proceso.
+        AllowSetForegroundWindow(u32::MAX);
+        SetForegroundWindow(hwnd);
+        SetActiveWindow(hwnd);
+        SetFocus(hwnd);
+    }
+}
+
+/// Acepta soltadas de archivos (WM_DROPFILES) en esta ventana y
+/// levanta el filtro UIPI para el mensaje.
+pub fn accept_dropped_files(hwnd: Hwnd) {
+    const MSGFLT_ALLOW: u32 = 1;
+    unsafe {
+        DragAcceptFiles(hwnd, 1);
+        ChangeWindowMessageFilterEx(hwnd, WM_DROPFILES, MSGFLT_ALLOW, std::ptr::null_mut());
+    }
 }
 
 extern "system" {
@@ -294,6 +356,10 @@ impl LayeredWindow {
     }
     pub fn show_no_activate(&self) {
         unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
+    }
+    /// Activa esta ventana (ver `activate_window`).
+    pub fn activate(&self) {
+        activate_window(self.hwnd);
     }
     pub fn present(&self, x: i32, y: i32, alpha: u8) -> bool {
         if self.opaque {

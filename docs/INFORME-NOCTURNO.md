@@ -141,9 +141,33 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
 - Tests: 133. Exe 1.110.528 B (7F37151D…FE91D); zip EE8846D5…82B9.
   BASE 12,6 MiB (1×60 s, frío; dentro de la varianza medida).
 
+## T6 / Ola E — Finder completo (este commit)
+
+- Foco real (`activate_window` retira `WS_EX_NOACTIVATE` en
+  Finder/Quick Look), ratón completo con `finder_hit`
+  (semáforos, búsqueda, barra lateral con favoritos/unidades/
+  Papelera, cabeceras ordenables, doble clic, arrastre OLE con
+  umbral), drop de archivos (`WM_DROPFILES`, efecto
+  Ctrl/Shift/unidad del juez) y teclado completo de
+  `ListKeyDown` (Espacio→Quick Look, F2 renombra, Ctrl+C/X/V/A,
+  Supr recicla, historial, carpeta nueva).
+- Acciones externas por cola `pending` ejecutadas en el bucle
+  con la guarda suelta (OLE/SHFileOperation bombean mensajes).
+- Quick Look mínimo (texto/imagen/icono grande); visores COM
+  para la Ola F. Refresco por mtime de carpeta.
+- Verificado en vivo con HOME/datos temporales: navegación por
+  barra lateral a Escritorio, renombrado F2 en disco
+  (`subcarpeta`→`subcarpetax`), Quick Look con Espacio,
+  Esc×2 + `--exit` limpio; arnés exit 0. NO VERIFICADO en vivo:
+  arrastre a ventana externa, drop externo y pegar (no se tocó
+  el portapapeles del usuario; el parseo DROPFILES sí tiene
+  test). PARCIAL: menús contextuales, etiquetas, reordenar
+  favoritos.
+- Tests: 135. Exe 1.138.176 B (A7F20332…2BCF); zip
+  86D590B5…5E0E1. BASE no re-medido (el Finder no reside).
+
 ## Siguiente paso
 
-T6 / Ola E (Finder completo: foco/teclado real, OLE, Quick Look) y,
-en paralelo cuando la sesión lo permita, reintentar los numéricos
-pendientes de PUERTAS-PENDIENTES.md (Centro clásico sin medios
-vivos, MenuBar ≤1 %, Isla expandida).
+T7 / Ola F (Spotlight, Quick Look completo con visores COM y
+Launcher) y, en paralelo cuando la sesión lo permita, reintentar
+los numéricos pendientes de PUERTAS-PENDIENTES.md.

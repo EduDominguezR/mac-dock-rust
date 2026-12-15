@@ -599,3 +599,56 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    es dependiente del estado vivo). BASE (1×60 s de comprobación):
    12,6 MiB en arranque frío, dentro de la varianza ya medida
    (11,42–12,46); 133 tests.
+
+## T6/Ola E: Finder completo (foco, OLE, Quick Look)
+
+1. **Foco real**: las ventanas en capa nacen con
+   `WS_EX_NOACTIVATE` (todas las del puerto). `activate_window`
+   lo retira a las ventanas que deben tener teclado (Finder y
+   Quick Look): quita el estilo, `SetForegroundWindow` +
+   `SetActiveWindow` + `SetFocus` tras gesto del usuario. Sin
+   esto el teclado del Finder era inalcanzable (limitación
+   documentada desde la Ola 2).
+2. **Ratón completo** con `finder_hit` espejo del layout de
+   `draw_finder`: semáforo rojo cerrar, caja de búsqueda,
+   barra lateral (Favoritos guardados en `favoritos.txt` o
+   carpetas conocidas + unidades + Papelera, desde
+   `ReadSidebar` del juez), cabeceras de lista ordenables,
+   clic selecciona (Ctrl alterna múltiple), doble clic abre y
+   arrastre con umbral inicia OLE (`do_drag_drop_files`, el
+   mismo de la pila del Dock). Soltar archivos sobre la
+   ventana (`WM_DROPFILES` + `DragAcceptFiles`) copia/mueve
+   según Ctrl/Shift/unidad, como `DropEffect` del juez.
+3. **Teclado completo** (`ListKeyDown` del juez): Espacio =
+   Quick Look, Retroceso/Alt+izq atrás, Alt+der adelante,
+   Alt+arriba padre, Supr recicla, F2 renombra (buffer sobre el
+   nombre), F5 recarga, Ctrl+C/X/V/A portable (CF_HDROP +
+   Preferred DropEffect en `ole`), Ctrl+Shift+N carpeta nueva,
+   Ctrl+F busca, Inicio/Fin/AvPág/RePág y flechas conscientes
+   de la rejilla. Las operaciones externas (OLE,
+   SHFileOperation, Quick Look) se ejecutan en el bucle con la
+   guarda suelta vía cola `pending` (bombean mensajes).
+4. **Quick Look** mínimo (`run_quicklook`): texto, imagen
+   (GDI+ desde stream) o icono grande; cierra con
+   Esc/Espacio/clic. Los visores COM de documentos quedan para
+   la Ola F/T7.
+5. **Refresco**: watcher simplificado por mtime de la carpeta
+   en el bucle de la ventana (el juez usa FileSystemWatcher);
+   solo vive con el Finder abierto.
+6. **Verificación en vivo** (datos y HOME temporales, clics y
+   teclado reales): la barra lateral navega a Escritorio
+   («Escritorio — Finder», desk.txt), F2 renombra
+   `subcarpeta` → `subcarpetax` en disco, Espacio abre Quick
+   Look sobre la renombrada y Esc/Esc + `--exit` cierran limpio
+   (salida 0). Arnés `MACDOCK_TEST_FINDER_WINDOW` exit 0.
+   NO VERIFICADO en vivo: arrastrar fuera/soltar encima con una
+   ventana externa real y pegar desde el portapapeles del
+   sistema (no se tocó el portapapeles del usuario); el parseo
+   DROPFILES sí tiene test puro. Puerta numérica contra el
+   formulario WinForms del original: pendiente (las cromo
+   difieren); queda en PUERTAS-PENDIENTES.md.
+7. **Fuera** (PARCIAL): menús contextuales por archivo,
+   etiquetas de color, reordenar favoritos arrastrando,
+   visores COM de Quick Look, Papelera como carpeta navegable
+   (abre el Explorador del sistema). BASE no re-medido: el
+   Finder no reside (sin cambios en reposo). Tests: 135.

@@ -1,13 +1,13 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
-Base: commit `42ee0e9` (T3/Ola D) + T5/Ola H. Salida: **`dist-rust\`** y
+Base: commit `d0c2588` (T5/Ola H) + T6/Ola E. Salida: **`dist-rust\`** y
 **`Releases-rust\`** (nunca se mezclan con `dist\`/`Releases\` C#;
 `build-rust.ps1` se actualiza en la Ola 0 para escribir ahí).
 
-## Último paquete (T5/Ola H, en `dist-rust\`/`Releases-rust\`)
+## Último paquete (T6/Ola E, en `dist-rust\`/`Releases-rust\`)
 
-- `MacDock.exe` (1.110.528 B, opt `z`) SHA-256 `7F37151D00A4F0B62F0F60D4923B543E9FF928562BE80CE5A94470F6557FE91D`
-- `MacDock-Portable.zip` SHA-256 `EE8846D569745EEA4A0D7392FA5768C82297FDE451B505A955E9B11E136D82B9`
+- `MacDock.exe` (1.138.176 B, opt `z`) SHA-256 `A7F2033268F0D6D4BA9B248C6D2FA9CB37F4EECE2405BED900E543D8D33B2BCF`
+- `MacDock-Portable.zip` SHA-256 `86D590B562DD0C5AD91C25449DD9E84688E351F3B7ED2FCDB574F04D5D5E0E1E`
 - Smoke Ola 0 superado dentro de `build-rust.ps1` (Defender limpio,
   ventana presente a los 10 s, `--exit` salida 0). El paquete anterior
   se conserva en `Releases-rust\anteriores\` (rollback).
