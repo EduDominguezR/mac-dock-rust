@@ -1,0 +1,985 @@
+//! Ventana de Ajustes (Ola G, mínimo): 13 secciones del juez con
+//! interruptores, deslizadores y elecciones enlazados a `Config`
+//! (persistencia inmediata en `config.ini`), almacenamiento en
+//! solo lectura, energía con confirmación y Windows en solo
+//! lectura. Los efectos vivos completos del juez (recarga del
+//! Dock en caliente) llegan con la integración final: aquí se
+//! persiste y el Dock relee la configuración al cerrar Ajustes.
+
+use macdock_core::config::Config;
+use macdock_core::power::{confirm_text, confirm_title, needs_confirm, PowerKind};
+use macdock_native::gdiplus::RectF;
+use macdock_native::window::{activate_window, pump_for, LayeredWindow};
+use macdock_render::canvas::{Canvas, FontKind};
+use std::cell::RefCell;
+use std::path::Path;
+use std::rc::Rc;
+
+const WM_CLOSE: u32 = 0x0010;
+const WM_LBUTTONDOWN: u32 = 0x0201;
+const WM_MOUSEWHEEL: u32 = 0x020A;
+const WM_KEYDOWN: u32 = 0x0100;
+
+#[derive(Clone, PartialEq)]
+enum Row {
+    Toggle(&'static str, &'static str),
+    Slider(&'static str, &'static str, f32, f32),
+    Choice(&'static str, &'static str, &'static [&'static str]),
+    Button(&'static str, Act),
+    Info(String),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Act {
+    OpenDataDir,
+    OpenWindowsSettings,
+    Power(u8),
+}
+
+fn cfg_bool(cfg: &Config, field: &str) -> bool {
+    match field {
+        "menu_bar" => cfg.menu_bar,
+        "isla" => cfg.isla,
+        "auto_theme" => cfg.auto_theme,
+        "app_nap" => cfg.app_nap,
+        "auto_refresh" => cfg.auto_refresh,
+        "reserve_space" => cfg.reserve_space,
+        "auto_hide" => cfg.auto_hide,
+        "magnify" => cfg.magnify,
+        "lanzador_en_dock" => cfg.lanzador_en_dock,
+        "inicio_en_dock" => cfg.inicio_en_dock,
+        "menu_bar_auto_hide" => cfg.menu_bar_auto_hide,
+        "barra_minima" => cfg.barra_minima,
+        "isla_media" => cfg.isla_media,
+        "isla_bateria" => cfg.isla_bateria,
+        "isla_parpadeo" => cfg.isla_parpadeo,
+        "isla_panel_hoy" => cfg.isla_panel_hoy,
+        "anim_ventanas" => cfg.anim_ventanas,
+        "anim_apertura" => cfg.anim_apertura,
+        "anim_min_genie" => cfg.anim_min_genie,
+        "anim_cerrar_scale" => cfg.anim_cerrar_scale,
+        "vista_previa" => cfg.vista_previa,
+        "use_finder" => cfg.use_finder,
+        "spotlight_key" => cfg.spotlight_key,
+        "spotlight_history" => cfg.spotlight_history,
+        "finder_hidden" => cfg.finder_hidden,
+        "quick_look_explorer" => cfg.quick_look_explorer,
+        "diagnostico" => cfg.diagnostico,
+        "hide_taskbar" => cfg.hide_taskbar,
+        "perifericos_centro" => cfg.perifericos_centro,
+        "perifericos_dock" => cfg.perifericos_dock,
+        "volume_hud" => cfg.volume_hud,
+        "lanzador_en_barra" => cfg.lanzador_en_barra,
+        "lanzador_categorias" => cfg.lanzador_categorias,
+        "lanzador_herramientas" => cfg.lanzador_herramientas,
+        "lanzador_buscador_web" => cfg.lanzador_buscador_web != 0,
+        _ => false,
+    }
+}
+
+fn set_cfg_bool(cfg: &mut Config, field: &str, v: bool) {
+    match field {
+        "menu_bar" => cfg.menu_bar = v,
+        "isla" => cfg.isla = v,
+        "auto_theme" => cfg.auto_theme = v,
+        "app_nap" => cfg.app_nap = v,
+        "auto_refresh" => cfg.auto_refresh = v,
+        "reserve_space" => cfg.reserve_space = v,
+        "auto_hide" => cfg.auto_hide = v,
+        "magnify" => cfg.magnify = v,
+        "lanzador_en_dock" => cfg.lanzador_en_dock = v,
+        "inicio_en_dock" => cfg.inicio_en_dock = v,
+        "menu_bar_auto_hide" => cfg.menu_bar_auto_hide = v,
+        "barra_minima" => cfg.barra_minima = v,
+        "isla_media" => cfg.isla_media = v,
+        "isla_bateria" => cfg.isla_bateria = v,
+        "isla_parpadeo" => cfg.isla_parpadeo = v,
+        "isla_panel_hoy" => cfg.isla_panel_hoy = v,
+        "anim_ventanas" => cfg.anim_ventanas = v,
+        "anim_apertura" => cfg.anim_apertura = v,
+        "anim_min_genie" => cfg.anim_min_genie = v,
+        "anim_cerrar_scale" => cfg.anim_cerrar_scale = v,
+        "vista_previa" => cfg.vista_previa = v,
+        "use_finder" => cfg.use_finder = v,
+        "spotlight_key" => cfg.spotlight_key = v,
+        "spotlight_history" => cfg.spotlight_history = v,
+        "finder_hidden" => cfg.finder_hidden = v,
+        "quick_look_explorer" => cfg.quick_look_explorer = v,
+        "diagnostico" => cfg.diagnostico = v,
+        "hide_taskbar" => cfg.hide_taskbar = v,
+        "perifericos_centro" => cfg.perifericos_centro = v,
+        "perifericos_dock" => cfg.perifericos_dock = v,
+        "volume_hud" => cfg.volume_hud = v,
+        "lanzador_en_barra" => cfg.lanzador_en_barra = v,
+        "lanzador_categorias" => cfg.lanzador_categorias = v,
+        "lanzador_herramientas" => cfg.lanzador_herramientas = v,
+        "lanzador_buscador_web" => cfg.lanzador_buscador_web = if v { 1 } else { 0 },
+        _ => {}
+    }
+}
+
+fn cfg_f32(cfg: &Config, field: &str) -> f32 {
+    match field {
+        "icon_size" => cfg.icon_size as f32,
+        "magnification" => cfg.magnification * 100.0,
+        "light_from_h" => cfg.light_from.0 as f32,
+        "dark_from_h" => cfg.dark_from.0 as f32,
+        "anim_genie_vel" => cfg.anim_genie_vel as f32,
+        "volume_hud_duration_ms" => cfg.volume_hud_duration_ms as f32,
+        _ => 0.0,
+    }
+}
+
+fn set_cfg_f32(cfg: &mut Config, field: &str, v: f32) {
+    match field {
+        "icon_size" => cfg.icon_size = v.round() as i32,
+        "magnification" => cfg.magnification = v / 100.0,
+        "light_from_h" => cfg.light_from.0 = v.round() as i32,
+        "dark_from_h" => cfg.dark_from.0 = v.round() as i32,
+        "anim_genie_vel" => cfg.anim_genie_vel = v.round() as i32,
+        "volume_hud_duration_ms" => cfg.volume_hud_duration_ms = v.round() as i32,
+        _ => {}
+    }
+}
+
+fn cfg_int(cfg: &Config, field: &str) -> i32 {
+    match field {
+        "finder_default_view" => cfg.finder_default_view,
+        "lanzador_atajo" => cfg.lanzador_atajo,
+        _ => 0,
+    }
+}
+
+fn set_cfg_int(cfg: &mut Config, field: &str, v: i32) {
+    match field {
+        "finder_default_view" => cfg.finder_default_view = v,
+        "lanzador_atajo" => cfg.lanzador_atajo = v,
+        _ => {}
+    }
+}
+
+fn power_kind(code: u8) -> PowerKind {
+    match code {
+        0 => PowerKind::Lock,
+        1 => PowerKind::Suspend,
+        2 => PowerKind::Restart,
+        3 => PowerKind::Shutdown,
+        _ => PowerKind::Logoff,
+    }
+}
+
+fn data_size_text(data_dir: &str) -> String {
+    fn walk(dir: &Path, total: &mut u64) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            if e.file_type().map(|f| f.is_dir()).unwrap_or(false) {
+                walk(&e.path(), total);
+            } else if let Ok(m) = e.metadata() {
+                *total += m.len();
+            }
+        }
+    }
+    let mut total = 0u64;
+    walk(Path::new(data_dir), &mut total);
+    if total >= 1024 * 1024 {
+        format!("Datos de MacDock: {:.1} MB", total as f64 / 1048576.0)
+    } else {
+        format!("Datos de MacDock: {} KB", total.div_ceil(1024))
+    }
+}
+
+fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
+    use Row::*;
+    vec![
+        (
+            "General".into(),
+            vec![
+                Toggle("Barra superior", "menu_bar"),
+                Toggle("Isla dinámica", "isla"),
+                Toggle("Tema automático", "auto_theme"),
+                Toggle("Modo eficiencia con batería (App Nap)", "app_nap"),
+                Toggle("Actualizar el Dock al cambiar la carpeta", "auto_refresh"),
+                Toggle("Periféricos en el Dock", "perifericos_dock"),
+            ],
+        ),
+        (
+            "Dock".into(),
+            vec![
+                Slider("Tamaño de iconos", "icon_size", 32.0, 96.0),
+                Slider("Magnificación (%)", "magnification", 100.0, 250.0),
+                Toggle("Reservar espacio", "reserve_space"),
+                Toggle("Ocultar automáticamente", "auto_hide"),
+                Toggle("Magnificar iconos", "magnify"),
+                Toggle("Lanzador en el Dock", "lanzador_en_dock"),
+                Toggle("Botón de Inicio en el Dock", "inicio_en_dock"),
+            ],
+        ),
+        (
+            "Barra superior".into(),
+            vec![
+                Toggle("Mostrar barra superior", "menu_bar"),
+                Toggle("Ocultar automáticamente", "menu_bar_auto_hide"),
+                Toggle("Barra mínima", "barra_minima"),
+            ],
+        ),
+        (
+            "Isla dinámica".into(),
+            vec![
+                Toggle("Mostrar Isla dinámica", "isla"),
+                Toggle("Música", "isla_media"),
+                Toggle("Batería", "isla_bateria"),
+                Toggle("Parpadeo", "isla_parpadeo"),
+                Toggle("Panel Hoy", "isla_panel_hoy"),
+            ],
+        ),
+        (
+            "Animaciones".into(),
+            vec![
+                Toggle("Animaciones de ventanas", "anim_ventanas"),
+                Toggle("Animación de apertura", "anim_apertura"),
+                Toggle("Minimizar con Genie", "anim_min_genie"),
+                Toggle("Cerrar con escala", "anim_cerrar_scale"),
+                Toggle("Vista previa de ventanas", "vista_previa"),
+                Slider("Velocidad Genie", "anim_genie_vel", 0.0, 100.0),
+            ],
+        ),
+        (
+            "Apariencia".into(),
+            vec![
+                Toggle("Tema automático", "auto_theme"),
+                Slider("Tema claro desde (hora)", "light_from_h", 0.0, 23.0),
+                Slider("Tema oscuro desde (hora)", "dark_from_h", 0.0, 23.0),
+            ],
+        ),
+        (
+            "Spotlight y Finder".into(),
+            vec![
+                Toggle("Usar el Finder de MacDock", "use_finder"),
+                Toggle("Atajo de teclado de Spotlight", "spotlight_key"),
+                Toggle("Historial de Spotlight", "spotlight_history"),
+                Toggle("Mostrar archivos ocultos", "finder_hidden"),
+                Choice(
+                    "Vista del Finder por defecto",
+                    "finder_default_view",
+                    &["Lista", "Iconos"],
+                ),
+                Toggle("Quick Look en el Explorador", "quick_look_explorer"),
+            ],
+        ),
+        (
+            "Almacenamiento".into(),
+            vec![
+                Info(data_size_text(data_dir)),
+                Button("Abrir carpeta de datos", Act::OpenDataDir),
+            ],
+        ),
+        (
+            "Windows y energía".into(),
+            vec![
+                Info(
+                    "Los ajustes de Windows (registro) no se aplican desde aquí: \
+                     el plan en seco vive en el instalador (respaldo antes de escribir)."
+                        .into(),
+                ),
+                Button("Abrir ajustes de Windows", Act::OpenWindowsSettings),
+            ],
+        ),
+        (
+            "Avanzado".into(),
+            vec![
+                Toggle("Diagnóstico (banco de fotogramas)", "diagnostico"),
+                Toggle("Ocultar la barra de tareas de Windows", "hide_taskbar"),
+            ],
+        ),
+        (
+            "Centro de Control".into(),
+            vec![
+                Toggle("Periféricos en el Centro", "perifericos_centro"),
+                Toggle("Aviso flotante de volumen (HUD)", "volume_hud"),
+                Slider(
+                    "Duración del HUD (ms)",
+                    "volume_hud_duration_ms",
+                    500.0,
+                    5000.0,
+                ),
+            ],
+        ),
+        (
+            "Sistema".into(),
+            vec![
+                Button("Bloquear pantalla", Act::Power(0)),
+                Button("Suspender equipo", Act::Power(1)),
+                Button("Reiniciar equipo…", Act::Power(2)),
+                Button("Apagar equipo…", Act::Power(3)),
+                Button("Cerrar sesión…", Act::Power(4)),
+            ],
+        ),
+        (
+            "Lanzador".into(),
+            vec![
+                Toggle("Lanzador en la barra superior", "lanzador_en_barra"),
+                Toggle("Categorías", "lanzador_categorias"),
+                Toggle("Herramientas del sistema", "lanzador_herramientas"),
+                Toggle("Buscador web", "lanzador_buscador_web"),
+                Choice(
+                    "Atajo del Lanzador",
+                    "lanzador_atajo",
+                    &["Ctrl+Alt+Espacio", "Ctrl+Mayús+F12", "Ctrl+Mayús+F11"],
+                ),
+            ],
+        ),
+    ]
+}
+
+struct SettingsState {
+    cfg: Config,
+    sections: Vec<(String, Vec<Row>)>,
+    section: usize,
+    scroll: usize,
+    light: bool,
+    data_dir: String,
+    closed: bool,
+    dirty: bool,
+    confirm: Option<PowerKind>,
+    pending_power: Option<PowerKind>,
+}
+
+impl SettingsState {
+    fn save(&self) {
+        let _ = std::fs::create_dir_all(&self.data_dir);
+        let path = Path::new(&self.data_dir).join("config.ini");
+        let _ = std::fs::write(path, self.cfg.to_ini_text());
+    }
+}
+
+fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
+    ((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | b as u32
+}
+
+const SIDE_W: f32 = 210.0;
+const ROW_H: f32 = 38.0;
+const TOP: f32 = 56.0;
+
+fn rows_visible(height: i32, s: f32) -> usize {
+    (((height as f32 - TOP * s - 16.0 * s) / (ROW_H * s)) as usize).max(1)
+}
+
+fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s: f32) {
+    let (bg, fg, sub, side_bg, box_bg, border) = if st.light {
+        (
+            argb(255, 246, 246, 248),
+            argb(255, 28, 28, 30),
+            argb(255, 120, 120, 128),
+            argb(255, 236, 236, 240),
+            argb(255, 226, 226, 232),
+            argb(255, 216, 216, 222),
+        )
+    } else {
+        (
+            argb(255, 40, 40, 44),
+            argb(255, 236, 236, 240),
+            argb(255, 150, 150, 160),
+            argb(255, 32, 32, 36),
+            argb(255, 56, 56, 62),
+            argb(255, 70, 70, 78),
+        )
+    };
+    let accent = argb(255, 10, 132, 255);
+    canvas.clear(0, width, height);
+    canvas.fill_rounded_rect(
+        bg,
+        RectF {
+            x: 0.0,
+            y: 0.0,
+            width: width as f32,
+            height: height as f32,
+        },
+        12.0 * s,
+    );
+    let sw = SIDE_W * s;
+    canvas.fill_rect(side_bg, 0, 0, sw as i32, height);
+    // Semáforos (el rojo cierra, como en el Finder).
+    for (i, c) in [
+        argb(255, 237, 106, 90),
+        argb(255, 244, 191, 79),
+        argb(255, 98, 197, 84),
+    ]
+    .iter()
+    .enumerate()
+    {
+        canvas.fill_ellipse(
+            *c,
+            (14.0 * s + i as f32 * 20.0 * s) as i32,
+            (12.0 * s) as i32,
+            (12.0 * s) as i32,
+            (12.0 * s) as i32,
+        );
+    }
+    // Lista de secciones.
+    let mut sy = 44.0 * s;
+    for (i, (name, _)) in st.sections.iter().enumerate() {
+        if i == st.section {
+            canvas.fill_rounded_rect(
+                accent,
+                RectF {
+                    x: 10.0 * s,
+                    y: sy + 2.0 * s,
+                    width: sw - 20.0 * s,
+                    height: 28.0 * s,
+                },
+                8.0 * s,
+            );
+        }
+        canvas.draw_text(
+            name,
+            FontKind::Regular,
+            13.0 * s,
+            RectF {
+                x: 20.0 * s,
+                y: sy + 6.0 * s,
+                width: sw - 32.0 * s,
+                height: 20.0 * s,
+            },
+            if i == st.section {
+                argb(255, 255, 255, 255)
+            } else {
+                fg
+            },
+            false,
+        );
+        sy += 32.0 * s;
+    }
+    // Título de la sección.
+    let cx = sw;
+    let cw = width as f32 - sw;
+    canvas.draw_text(
+        &st.sections[st.section].0,
+        FontKind::SemiBold,
+        17.0 * s,
+        RectF {
+            x: cx + 20.0 * s,
+            y: 14.0 * s,
+            width: cw - 40.0 * s,
+            height: 26.0 * s,
+        },
+        fg,
+        false,
+    );
+    canvas.fill_rect(border, cx as i32, (44.0 * s) as i32, cw as i32, 1);
+    // Filas visibles.
+    let rows = &st.sections[st.section].1;
+    let vis = rows_visible(height, s);
+    let ctrl_x = width as f32 - 24.0 * s;
+    for vi in 0..vis {
+        let Some(row) = rows.get(st.scroll + vi) else {
+            break;
+        };
+        let ry = TOP * s + vi as f32 * ROW_H * s;
+        let label = match row {
+            Row::Toggle(l, _) => *l,
+            Row::Slider(l, _, _, _) => *l,
+            Row::Choice(l, _, _) => *l,
+            Row::Button(l, _) => *l,
+            Row::Info(t) => {
+                canvas.draw_text(
+                    t,
+                    FontKind::Regular,
+                    12.5 * s,
+                    RectF {
+                        x: cx + 20.0 * s,
+                        y: ry + 4.0 * s,
+                        width: cw - 40.0 * s,
+                        height: 30.0 * s,
+                    },
+                    sub,
+                    false,
+                );
+                continue;
+            }
+        };
+        canvas.draw_text(
+            label,
+            FontKind::Regular,
+            13.0 * s,
+            RectF {
+                x: cx + 20.0 * s,
+                y: ry + 9.0 * s,
+                width: cw - 220.0 * s,
+                height: 20.0 * s,
+            },
+            fg,
+            false,
+        );
+        match row {
+            Row::Toggle(_, field) => {
+                let on = cfg_bool(&st.cfg, field);
+                let (tw, th) = (44.0 * s, 24.0 * s);
+                let tx = ctrl_x - tw;
+                let ty = ry + (ROW_H * s - th) / 2.0;
+                canvas.fill_rounded_rect(
+                    if on { accent } else { box_bg },
+                    RectF {
+                        x: tx,
+                        y: ty,
+                        width: tw,
+                        height: th,
+                    },
+                    th / 2.0,
+                );
+                let kx = if on {
+                    tx + tw - th + 2.0 * s
+                } else {
+                    tx + 2.0 * s
+                };
+                canvas.fill_ellipse(
+                    argb(255, 255, 255, 255),
+                    kx as i32,
+                    (ty + 2.0 * s) as i32,
+                    (th - 4.0 * s) as i32,
+                    (th - 4.0 * s) as i32,
+                );
+            }
+            Row::Slider(_, field, min, max) => {
+                let tw = 170.0 * s;
+                let tx = ctrl_x - tw - 56.0 * s;
+                let ty = ry + ROW_H * s / 2.0;
+                let v = cfg_f32(&st.cfg, field);
+                let frac = ((v - min) / (max - min).max(1.0)).clamp(0.0, 1.0);
+                canvas.fill_rounded_rect(
+                    box_bg,
+                    RectF {
+                        x: tx,
+                        y: ty - 3.0 * s,
+                        width: tw,
+                        height: 6.0 * s,
+                    },
+                    3.0 * s,
+                );
+                canvas.fill_rounded_rect(
+                    accent,
+                    RectF {
+                        x: tx,
+                        y: ty - 3.0 * s,
+                        width: tw * frac,
+                        height: 6.0 * s,
+                    },
+                    3.0 * s,
+                );
+                canvas.fill_ellipse(
+                    argb(255, 255, 255, 255),
+                    (tx + tw * frac - 8.0 * s) as i32,
+                    (ty - 8.0 * s) as i32,
+                    (16.0 * s) as i32,
+                    (16.0 * s) as i32,
+                );
+                let text = if *field == "magnification" {
+                    format!("{}%", v.round() as i32)
+                } else if *field == "icon_size" {
+                    format!("{} px", v.round() as i32)
+                } else {
+                    format!("{}", v.round() as i32)
+                };
+                canvas.draw_text(
+                    &text,
+                    FontKind::Regular,
+                    12.0 * s,
+                    RectF {
+                        x: ctrl_x - 52.0 * s,
+                        y: ry + 9.0 * s,
+                        width: 52.0 * s,
+                        height: 20.0 * s,
+                    },
+                    sub,
+                    true,
+                );
+            }
+            Row::Choice(_, field, options) => {
+                let idx = cfg_int(&st.cfg, field).clamp(0, options.len() as i32 - 1) as usize;
+                let bw = 190.0 * s;
+                let bh = 28.0 * s;
+                let bx = ctrl_x - bw;
+                let by = ry + (ROW_H * s - bh) / 2.0;
+                canvas.fill_rounded_rect(
+                    box_bg,
+                    RectF {
+                        x: bx,
+                        y: by,
+                        width: bw,
+                        height: bh,
+                    },
+                    8.0 * s,
+                );
+                canvas.draw_text(
+                    &format!("‹ {} ›", options[idx]),
+                    FontKind::Regular,
+                    12.5 * s,
+                    RectF {
+                        x: bx,
+                        y: by + 5.0 * s,
+                        width: bw,
+                        height: 18.0 * s,
+                    },
+                    fg,
+                    true,
+                );
+            }
+            Row::Button(_, _) => {
+                let bw = 190.0 * s;
+                let bh = 28.0 * s;
+                let bx = ctrl_x - bw;
+                let by = ry + (ROW_H * s - bh) / 2.0;
+                canvas.fill_rounded_rect(
+                    box_bg,
+                    RectF {
+                        x: bx,
+                        y: by,
+                        width: bw,
+                        height: bh,
+                    },
+                    8.0 * s,
+                );
+                canvas.draw_text(
+                    label,
+                    FontKind::Regular,
+                    12.5 * s,
+                    RectF {
+                        x: bx,
+                        y: by + 5.0 * s,
+                        width: bw,
+                        height: 18.0 * s,
+                    },
+                    fg,
+                    true,
+                );
+            }
+            Row::Info(_) => unreachable!(),
+        }
+        if vi + 1 < vis && st.scroll + vi + 1 < rows.len() {
+            canvas.fill_rect(border, cx as i32, (ry + ROW_H * s) as i32, cw as i32, 1);
+        }
+    }
+    // Confirmación de energía (overlay).
+    if let Some(kind) = st.confirm {
+        let pw = 400.0 * s;
+        let ph = 190.0 * s;
+        let px0 = (width as f32 - pw) / 2.0;
+        let py0 = (height as f32 - ph) / 2.0;
+        canvas.fill_rounded_rect(
+            if st.light {
+                argb(255, 255, 255, 255)
+            } else {
+                argb(255, 56, 56, 62)
+            },
+            RectF {
+                x: px0,
+                y: py0,
+                width: pw,
+                height: ph,
+            },
+            12.0 * s,
+        );
+        canvas.stroke_rounded_rect(
+            border,
+            1.0,
+            RectF {
+                x: px0,
+                y: py0,
+                width: pw,
+                height: ph,
+            },
+            12.0 * s,
+        );
+        canvas.draw_text(
+            confirm_title(kind),
+            FontKind::SemiBold,
+            15.0 * s,
+            RectF {
+                x: px0 + 20.0 * s,
+                y: py0 + 16.0 * s,
+                width: pw - 40.0 * s,
+                height: 24.0 * s,
+            },
+            fg,
+            true,
+        );
+        // Texto con ajuste manual de línea (sin medir -> ~55 car./línea).
+        let mut wrapped: Vec<String> = Vec::new();
+        for para in confirm_text(kind).lines() {
+            if para.is_empty() {
+                wrapped.push(String::new());
+                continue;
+            }
+            let mut cur = String::new();
+            for word in para.split_whitespace() {
+                if cur.len() + word.len() + 1 > 52 && !cur.is_empty() {
+                    wrapped.push(std::mem::take(&mut cur));
+                }
+                if !cur.is_empty() {
+                    cur.push(' ');
+                }
+                cur.push_str(word);
+            }
+            if !cur.is_empty() {
+                wrapped.push(cur);
+            }
+        }
+        for (i, line) in wrapped.iter().enumerate() {
+            if line.is_empty() {
+                continue;
+            }
+            canvas.draw_text(
+                line,
+                FontKind::Regular,
+                12.0 * s,
+                RectF {
+                    x: px0 + 20.0 * s,
+                    y: py0 + 52.0 * s + i as f32 * 18.0 * s,
+                    width: pw - 40.0 * s,
+                    height: 18.0 * s,
+                },
+                fg,
+                true,
+            );
+        }
+        for (label, bx) in [("Cancelar", px0 + 30.0 * s), ("Sí", px0 + pw - 130.0 * s)] {
+            canvas.fill_rounded_rect(
+                if label == "Sí" { accent } else { box_bg },
+                RectF {
+                    x: bx,
+                    y: py0 + ph - 48.0 * s,
+                    width: 100.0 * s,
+                    height: 32.0 * s,
+                },
+                8.0 * s,
+            );
+            canvas.draw_text(
+                label,
+                FontKind::SemiBold,
+                13.0 * s,
+                RectF {
+                    x: bx,
+                    y: py0 + ph - 42.0 * s,
+                    width: 100.0 * s,
+                    height: 20.0 * s,
+                },
+                if label == "Sí" {
+                    argb(255, 255, 255, 255)
+                } else {
+                    fg
+                },
+                true,
+            );
+        }
+    }
+}
+
+/// Ventana de Ajustes del runtime (Ola G).
+pub fn run_settings_window(data_dir: &str) -> i32 {
+    macdock_native::set_process_dpi_awareness_per_monitor_v2();
+    let _ = std::fs::create_dir_all(data_dir);
+    let cfg = crate::load_or_create_config(data_dir);
+    let (wl, wt, ww, wh, scale) = crate::primary_work();
+    let width = (880.0 * scale).min(ww as f32) as i32;
+    let height = (600.0 * scale).min(wh as f32) as i32;
+    let x = wl + (ww - width) / 2;
+    let y = wt + (wh - height) / 2;
+    let state = Rc::new(RefCell::new(SettingsState {
+        cfg,
+        sections: sections(data_dir),
+        section: 0,
+        scroll: 0,
+        light: macdock_native::registry::system_uses_light_theme(),
+        data_dir: data_dir.to_string(),
+        closed: false,
+        dirty: true,
+        confirm: None,
+        pending_power: None,
+    }));
+    let state_handler = state.clone();
+    let Some(mut window) = LayeredWindow::create(
+        "MacDockSettings",
+        "Ajustes",
+        x,
+        y,
+        width,
+        height,
+        Box::new(move |hwnd, msg, w, l| {
+            let mut st = state_handler.borrow_mut();
+            let px = (l & 0xFFFF) as i16 as i32 as f32;
+            let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
+            match msg {
+                WM_CLOSE => {
+                    st.closed = true;
+                    Some(0)
+                }
+                WM_LBUTTONDOWN => {
+                    st.dirty = true;
+                    activate_window(hwnd);
+                    // Confirmación abierta: solo Sí/No.
+                    if let Some(kind) = st.confirm {
+                        let pw = 400.0 * scale;
+                        let ph = 190.0 * scale;
+                        let px0 = (width as f32 - pw) / 2.0;
+                        let py0 = (height as f32 - ph) / 2.0;
+                        let by = py0 + ph - 48.0 * scale;
+                        let in_btn = |bx: f32| {
+                            px >= bx
+                                && px < bx + 100.0 * scale
+                                && py >= by
+                                && py < by + 32.0 * scale
+                        };
+                        if in_btn(px0 + 30.0 * scale) {
+                            st.confirm = None;
+                        } else if in_btn(px0 + pw - 130.0 * scale) {
+                            st.confirm = None;
+                            st.pending_power = Some(kind);
+                        }
+                        return Some(0);
+                    }
+                    // Semáforo rojo.
+                    if px >= 14.0 * scale
+                        && px < 26.0 * scale
+                        && py >= 12.0 * scale
+                        && py < 24.0 * scale
+                    {
+                        st.closed = true;
+                        return Some(0);
+                    }
+                    let sw = SIDE_W * scale;
+                    if px < sw {
+                        let idx = ((py - 44.0 * scale) / (32.0 * scale)) as i32;
+                        if idx >= 0 && (idx as usize) < st.sections.len() {
+                            st.section = idx as usize;
+                            st.scroll = 0;
+                        }
+                        return Some(0);
+                    }
+                    let rows = st.sections[st.section].1.clone();
+                    if py < TOP * scale {
+                        return Some(0);
+                    }
+                    let vi = ((py - TOP * scale) / (ROW_H * scale)) as usize;
+                    let Some(row) = rows.get(st.scroll + vi).cloned() else {
+                        return Some(0);
+                    };
+                    match row {
+                        Row::Toggle(_, field) => {
+                            let v = !cfg_bool(&st.cfg, field);
+                            set_cfg_bool(&mut st.cfg, field, v);
+                            st.save();
+                        }
+                        Row::Slider(_, field, min, max) => {
+                            let tw = 170.0 * scale;
+                            let tx = width as f32 - 24.0 * scale - tw - 56.0 * scale;
+                            let frac = ((px - tx) / tw).clamp(0.0, 1.0);
+                            let v = min + frac * (max - min);
+                            set_cfg_f32(&mut st.cfg, field, v);
+                            st.save();
+                        }
+                        Row::Choice(_, field, options) => {
+                            let cur = cfg_int(&st.cfg, field);
+                            let next = if cur + 1 >= options.len() as i32 {
+                                0
+                            } else {
+                                cur + 1
+                            };
+                            set_cfg_int(&mut st.cfg, field, next);
+                            st.save();
+                        }
+                        Row::Button(_, Act::OpenDataDir) => {
+                            let d = st.data_dir.clone();
+                            macdock_native::shell_execute_open(Path::new(&d));
+                        }
+                        Row::Button(_, Act::OpenWindowsSettings) => {
+                            macdock_native::shell_execute_open(Path::new("ms-settings:"));
+                        }
+                        Row::Button(_, Act::Power(code)) => {
+                            let kind = power_kind(code);
+                            if needs_confirm(kind) {
+                                st.confirm = Some(kind);
+                            } else {
+                                st.pending_power = Some(kind);
+                            }
+                        }
+                        Row::Info(_) => {}
+                    }
+                    Some(0)
+                }
+                WM_MOUSEWHEEL => {
+                    let d = ((w >> 16) & 0xFFFF) as i16 as i32;
+                    let total = st.sections[st.section].1.len();
+                    let vis = rows_visible(height, scale);
+                    let max_scroll = total.saturating_sub(vis);
+                    if d > 0 {
+                        st.scroll = st.scroll.saturating_sub(1);
+                    } else {
+                        st.scroll = (st.scroll + 1).min(max_scroll);
+                    }
+                    st.dirty = true;
+                    Some(0)
+                }
+                WM_KEYDOWN => {
+                    st.dirty = true;
+                    if w == 0x1B {
+                        // VK_ESCAPE
+                        if st.confirm.is_some() {
+                            st.confirm = None;
+                        } else {
+                            st.closed = true;
+                        }
+                    }
+                    Some(0)
+                }
+                _ => None,
+            }
+        }),
+    ) else {
+        return 1;
+    };
+    let Some(dc) = window.dc() else {
+        window.destroy();
+        return 1;
+    };
+    let Some(canvas) = Canvas::from_hdc(dc) else {
+        window.destroy();
+        return 1;
+    };
+    window.show_no_activate();
+    window.activate();
+    draw_settings(&canvas, &state.borrow(), width, height, scale);
+    state.borrow_mut().dirty = false;
+    window.present(x, y, 255);
+    loop {
+        if let Some(kind) = state.borrow_mut().pending_power.take() {
+            let code = match kind {
+                PowerKind::Lock => 0,
+                PowerKind::Suspend => 1,
+                PowerKind::Restart => 2,
+                PowerKind::Shutdown => 3,
+                PowerKind::Logoff => 4,
+            };
+            macdock_native::win32::power_perform(code);
+            // Tras bloquear/suspender la ventana sigue ahí al volver.
+        }
+        {
+            let st = state.borrow();
+            if st.closed {
+                break;
+            }
+            if st.dirty {
+                drop(st);
+                draw_settings(&canvas, &state.borrow(), width, height, scale);
+                window.present(x, y, 255);
+                state.borrow_mut().dirty = false;
+                continue;
+            }
+        }
+        if macdock_native::window::wait_for_message(Some(250)) {
+            pump_for(0, &mut || {});
+        }
+    }
+    window.destroy();
+    0
+}

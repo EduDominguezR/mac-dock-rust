@@ -703,6 +703,34 @@ pub fn client_area_animation() -> bool {
     system_parameters_info_bool(0x1042).unwrap_or(true)
 }
 
+extern "system" {
+    fn LockWorkStation() -> i32;
+    fn ExitWindowsEx(flags: u32, reason: u32) -> i32;
+    fn SetSuspendState(hibernate: i32, force_critical: i32, wake_disabled: i32) -> i32;
+}
+
+/// Acciones de energía del sistema (`PowerActions` del juez):
+/// 0 bloquear, 1 suspender, 2 reiniciar, 3 apagar, 4 cerrar sesión.
+/// Reiniciar/apagar/cerrar sesión exigen SeShutdownPrivilege.
+/// Nunca llamar en pruebas (bloquea/suspende/apaga de verdad).
+pub fn power_perform(code: u8) -> bool {
+    unsafe {
+        match code {
+            0 => LockWorkStation() != 0,
+            1 => SetSuspendState(0, 0, 0) != 0,
+            2 => {
+                enable_token_privilege("SeShutdownPrivilege") && ExitWindowsEx(0x0000_0002, 0) != 0
+            }
+            3 => {
+                enable_token_privilege("SeShutdownPrivilege")
+                    && ExitWindowsEx(0x0000_0008 | 0x0000_0001, 0) != 0
+            }
+            4 => enable_token_privilege("SeShutdownPrivilege") && ExitWindowsEx(0, 0) != 0,
+            _ => false,
+        }
+    }
+}
+
 /// Habilita un privilegio del token del proceso (p. ej. SeShutdownPrivilege).
 pub fn enable_token_privilege(name: &str) -> bool {
     unsafe {

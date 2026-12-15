@@ -695,3 +695,57 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 5. Tests: 136 (+`parse_clsid`). BASE no re-medido: Spotlight,
    Launcher y Quick Look no residen. Puertas numéricas de
    estas tres ventanas: pendientes (ver PUERTAS-PENDIENTES.md).
+
+## T9/Ola I: instalador en seco
+
+1. **Cableado**: `--install`/`--uninstall` (y los nombres de exe
+   «Instalar/Desinstalar MacDock») aplican las guardas de
+   `RequireMaintenance` del juez (con `--datos` → «No se permite
+   instalar o desinstalar con --datos.», ventana abierta → «Cierra
+   MacDock…», carpeta enlace → error) e imprimen el plan completo
+   de `setup_plan` y salen 0. **Ningún paso se ejecuta**: ni
+   registro, ni menú Inicio, ni Run, ni `%LOCALAPPDATA%`.
+2. **Verificado en vivo**: con `--datos` sale 1 con la guarda; sin
+   `--datos` y `LOCALAPPDATA` temporal, ambos planes salen 0 y la
+   carpeta destino ni se crea. La salida por consola (CONOUT$)
+   no la captura el arnés de la sesión, pero los códigos y la
+   ausencia de efectos sí quedaron medidos.
+3. `IsInstalledBinary` aproximado por hash SHA-256 registrado
+   (el exe Rust no lleva VERSIONINFO: `build-rust.ps1` solo
+   incrusta manifiesto e icono); el `MacDock.exe.config` del plan
+   es artefacto del juez .NET que se conserva como dato.
+
+## T8/Ola G: Ajustes
+
+1. **Ventana** (`settings_window.rs`): barra lateral con las 13
+   secciones del juez («General», «Dock», «Barra superior»,
+   «Isla dinámica», «Animaciones», «Apariencia», «Spotlight y
+   Finder», «Almacenamiento», «Windows y energía», «Avanzado»,
+   «Centro de Control», «Sistema», «Lanzador») y filas con
+   interruptor/deslizador/elección/botón enlazados a campos de
+   `Config` por nombre, con persistencia inmediata en
+   `config.ini`. Al cerrar, el Dock relee config y tema
+   (aplicación parcial en caliente; el resto aplica al reiniciar
+   MacDock, documentado en la propia ventana de trabajo).
+2. **Energía**: sección Sistema con las cinco acciones de
+   `core::power` (confirmación con los textos del juez para
+   reiniciar/apagar/cerrar sesión) y backend real en
+   `win32::power_perform` (LockWorkStation, SetSuspendState,
+   ExitWindowsEx con SeShutdownPrivilege). Verificado en vivo
+   por accidente honesto: la primera puerta clicó «Suspender»
+   por un error de coordenadas y el equipo se suspendió de
+   verdad (prueba de que el backend funciona; la confirmación
+   de reinicio se verificó después cancelándola). No se ejecutó
+   ningún apagado/reinicio/bloqueo a propósito.
+3. **Verificado en vivo**: General y Dock se dibujan con los
+   valores reales; el deslizador de magnificación persistió
+   `Magnification=2.5` y el interruptor `ReserveSpace` pasó de
+   0 a 1 en disco. Almacenamiento calcula el tamaño real de la
+   carpeta de datos; Windows y energía queda en solo lectura
+   con acceso a `ms-settings:` (sin tocar el registro).
+4. **Fuera** (parcial): buscador de ajustes del juez, radios de
+   Apariencia con vista previa, deshacer/rehacer historial de
+   secciones, aplicación en caliente completa y el efecto real
+   de los interruptores sin portar aún (p. ej. Quick Look en
+   Explorador solo persiste). Tests: 136 (sin cambios: la
+   ventana no añade lógica pura nueva salvo el wrap de texto).

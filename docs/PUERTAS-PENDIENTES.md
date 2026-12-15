@@ -29,4 +29,4 @@ powershell -ExecutionPolicy Bypass -File tools\visual-diff.ps1
 | Spotlight (T7/Ola F) | Captura física contra el portable con la misma consulta/tema | Verificada funcionalmente en vivo (calc, apps, ajustes); sin puerta numérica todavía. |
 | Launcher (T7/Ola F) | Captura física contra el portable | Verificado funcionalmente en vivo (cuadrícula y filtro); sin puerta numérica. |
 | Quick Look (T7/Ola F) | Captura física contra el portable | Verificado funcionalmente en vivo (texto, imagen, PDF por visor COM); sin puerta numérica. |
-| Ajustes | Puerta propia de T8 | Ventana de arnés sin comparador todavía. |
+| Ajustes (T8/Ola G) | Captura física contra el portable | Verificada funcionalmente en vivo (secciones, persistencia medida en disco, confirmación de energía); sin puerta numérica contra el formulario WinForms todavía. |

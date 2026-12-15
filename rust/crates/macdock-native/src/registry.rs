@@ -6,6 +6,7 @@ use crate::wide;
 const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as isize;
 const KEY_READ: u32 = 0x20019;
 const REG_DWORD: u32 = 4;
+const REG_SZ: u32 = 1;
 const ERROR_SUCCESS: i32 = 0;
 
 extern "system" {
@@ -61,6 +62,54 @@ pub fn read_hkcu_dword(subkey: &str, name: &str) -> Option<i32> {
             return None;
         }
         Some(i32::from_le_bytes(data))
+    }
+}
+
+/// Cadena REG_SZ de HKCU\<subkey>\<name>, o None.
+pub fn read_hkcu_string(subkey: &str, name: &str) -> Option<String> {
+    unsafe {
+        let sub = wide(subkey);
+        let mut handle: isize = 0;
+        if RegOpenKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, KEY_READ, &mut handle) != ERROR_SUCCESS
+        {
+            return None;
+        }
+        let value_name = wide(name);
+        let mut kind: u32 = 0;
+        let mut size: u32 = 0;
+        let rc = RegQueryValueExW(
+            handle,
+            value_name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut kind,
+            std::ptr::null_mut(),
+            &mut size,
+        );
+        if rc != ERROR_SUCCESS || kind != REG_SZ || size < 2 {
+            RegCloseKey(handle);
+            return None;
+        }
+        let mut buf = vec![0u8; size as usize];
+        let rc = RegQueryValueExW(
+            handle,
+            value_name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut kind,
+            buf.as_mut_ptr(),
+            &mut size,
+        );
+        RegCloseKey(handle);
+        if rc != ERROR_SUCCESS {
+            return None;
+        }
+        let words: Vec<u16> = buf
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .take_while(|w| *w != 0)
+            .collect();
+        Some(String::from_utf16_lossy(&words))
     }
 }
 

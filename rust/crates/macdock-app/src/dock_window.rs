@@ -175,6 +175,7 @@ struct DockState {
     open_finder: bool,
     open_spotlight: bool,
     open_launcher: bool,
+    open_settings: bool,
     open_battery: bool,
     open_centro: bool,
     preview: Option<PreviewWin>,
@@ -3638,7 +3639,10 @@ fn execute_menu_action(
         MenuAction::OpenLauncher => {
             state.borrow_mut().open_launcher = true;
         }
-        MenuAction::None | MenuAction::OpenSettings => {}
+        MenuAction::OpenSettings => {
+            state.borrow_mut().open_settings = true;
+        }
+        MenuAction::None => {}
         MenuAction::TogglePeripherals => {
             state.borrow_mut().open_battery = true;
         }
@@ -3781,6 +3785,17 @@ fn burst_loop(
             st.open_launcher = false;
             drop(st);
             crate::launcher_window::run_launcher_window(data_dir);
+            continue;
+        }
+        if st.open_settings {
+            st.open_settings = false;
+            drop(st);
+            crate::settings_window::run_settings_window(data_dir);
+            // Releer config/tema al cerrar (aplicación parcial en caliente).
+            let mut st2 = state.borrow_mut();
+            st2.cfg = crate::load_or_create_config(data_dir);
+            st2.light = macdock_native::registry::system_uses_light_theme();
+            st2.last_cursor = (i32::MIN, i32::MIN);
             continue;
         }
         if st.open_battery {
@@ -4499,6 +4514,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         open_finder: false,
         open_spotlight: false,
         open_launcher: false,
+        open_settings: false,
         open_battery: false,
         open_centro: false,
         preview: None,
@@ -4533,6 +4549,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
     let msg_spot = macdock_native::register_window_message("MacDockOpenSpotlight");
     let msg_trim = macdock_native::register_window_message("MacDockTrim");
     let msg_launcher = macdock_native::register_window_message("MacDockOpenLauncher");
+    let msg_settings = macdock_native::register_window_message("MacDockOpenSettings");
     let Some(window) = LayeredWindow::create(
         class_name,
         "MacDockWindow",
@@ -4624,6 +4641,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     open_finder: false,
                                     open_spotlight: false,
                                     open_launcher: false,
+                                    open_settings: false,
                                     open_battery: false,
                                     open_centro: false,
                                     preview: None,
@@ -4675,6 +4693,10 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                 }
                 m if m == msg_launcher => {
                     st.open_launcher = true;
+                    Some(0)
+                }
+                m if m == msg_settings => {
+                    st.open_settings = true;
                     Some(0)
                 }
                 m if m == msg_trim => {

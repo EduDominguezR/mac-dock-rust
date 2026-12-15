@@ -189,8 +189,26 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   PARCIAL: Launcher sin categorías/anclados/UWP; fila de
   archivos de Spotlight sin verificar tras scroll.
 
+## T9 (instalador seco) y T8/Ola G (Ajustes) — este commit
+
+- Instalador en seco cableado: guardas del juez (con `--datos`
+  exit 1) y planes completos impresos con exit 0; verificado
+  que no crea ni escribe nada (LOCALAPPDATA temporal).
+- Ajustes: 13 secciones con filas enlazadas a `Config` y
+  persistencia inmediata; Dock relee config al cerrar.
+  Verificado en vivo: secciones General/Dock/Sistema,
+  `Magnification=2.5` y `ReserveSpace` 0→1 en disco, y la
+  confirmación de reinicio (cancelada sin ejecutar). La
+  primera puerta clicó «Suspender» por error de coordenadas
+  y el equipo se suspendió de verdad: queda registrado como
+  prueba accidental del backend de energía.
+- Tests: 136. Exe 1.235.968 B (19E6BE05…C2DA); zip
+  8C5374D9…B2A2. Smoke build-rust OK. PARCIAL: buscador de
+  ajustes, radios con vista previa, Windows solo lectura.
+
 ## Siguiente paso
 
-T8 / Ola G (Ajustes: todas las categorías con controles reales) y,
-en paralelo cuando la sesión lo permita, los numéricos de
-PUERTAS-PENDIENTES.md.
+T10 (Olas K–O: cristal Live en producción sobre la ruta ligera
+de K0, volumen por app, widgets y demás funciones nuevas) y
+T11 (integración final: 60 ciclos/ventana, banco ×3, re-medición
+del BASE, perfil de tamaño y cierre de puertas).

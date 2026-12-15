@@ -12,6 +12,7 @@ mod finder_window;
 mod island_window;
 mod launcher_window;
 mod menubar_window;
+mod settings_window;
 
 use macdock_battery::pnp::scan_pnp;
 use macdock_core::config::Config;
@@ -38,6 +39,7 @@ Uso: MacDock [--datos <carpeta absoluta>] [opción]
   --finder            Abrir el Finder (mensaje a la ventana; si no hay, Explorer)
   --spotlight         Abrir Spotlight (mensaje a la ventana)
   --launcher          Abrir el Lanzador (mensaje a la ventana)
+  --settings          Abrir Ajustes (mensaje a la ventana)
   --exit              Cerrar MacDock (mensaje a la ventana)
   --trim              Recortar memoria de la instancia en curso (mensaje)
   --install           Instalar (pendiente: solo en seco, ver docs)
@@ -142,6 +144,46 @@ fn append_log(data_dir: &str, file: &str, text: &str) {
 
 /// Pánico del hilo principal a error.log (equivalente ligero del handler
 /// de excepciones de Program.Main, Dock.cs:243-246).
+fn format_plan_step(step: &macdock_installer::setup_plan::PlanStep) -> String {
+    use macdock_installer::setup_plan::PlanStep::*;
+    match step {
+        CreateDirectory(d) => format!("Crear carpeta {d}"),
+        CopySelfToExe { from, to } => format!("Copiar {from} a {to}"),
+        WriteRuntimeConfig(p) => format!("Escribir {p} si no existe"),
+        RegistryUninstallValues(vals) => {
+            let parts: Vec<String> = vals
+                .iter()
+                .map(|(n, k, v)| format!("{n}={v} ({k:?})"))
+                .collect();
+            format!("Registro de desinstalación: {}", parts.join(", "))
+        }
+        UpdateStartLink {
+            path,
+            target,
+            args,
+            enabled,
+            replace,
+        } => format!(
+            "{} acceso {path} -> {target} {args} (replace={replace})",
+            if *enabled { "Activar" } else { "Desactivar" }
+        ),
+        RemoveLegacyRun => "Quitar MacDock de HKCU\\...\\Run (legado)".into(),
+        MenuLinks(links) => {
+            let parts: Vec<String> = links
+                .iter()
+                .map(|(n, dest, args, on)| {
+                    format!("{n} {dest} {args} [{}]", if *on { "sí" } else { "no" })
+                })
+                .collect();
+            format!("Accesos del menú Inicio: {}", parts.join("; "))
+        }
+        RestoreSettingsDryRun => "Restaurar ajustes de Windows desde respaldo (seco)".into(),
+        DeleteLink(p) => format!("Borrar acceso {p}"),
+        DeleteFileIfMatches(p) => format!("Borrar {p} si coincide"),
+        DeleteUninstallKeyTree => "Borrar clave de desinstalación".into(),
+    }
+}
+
 fn install_crash_log(data_dir: &str) {
     let dir = data_dir.to_string();
     std::panic::set_hook(Box::new(move |info| {
@@ -195,12 +237,17 @@ fn main() {
         exit(battery_probe());
     }
     if !args.is_empty()
-        && (args[0] == "--finder" || args[0] == "--spotlight" || args[0] == "--launcher")
+        && (args[0] == "--finder"
+            || args[0] == "--spotlight"
+            || args[0] == "--launcher"
+            || args[0] == "--settings")
     {
         let name = if args[0] == "--finder" {
             "MacDockOpenFinder"
         } else if args[0] == "--launcher" {
             "MacDockOpenLauncher"
+        } else if args[0] == "--settings" {
+            "MacDockOpenSettings"
         } else {
             "MacDockOpenSpotlight"
         };
@@ -304,11 +351,66 @@ fn main() {
     let install = !uninstall
         && ((!args.is_empty() && args[0] == "--install") || exe_name == "instalar macdock");
     if uninstall || install {
+        // Instalador en seco (T9): guardas del juez y plan como
+        // datos (setup_plan). No se ejecuta ningún paso.
+        let dir = real_data_dir();
+        let user_registration = data_dir.eq_ignore_ascii_case(&dir);
+        let window_exists = macdock_native::find_window(None, Some("MacDockWindow")).is_some();
+        let dir_is_link = std::fs::symlink_metadata(&dir)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false);
+        if let Some(err) = macdock_installer::setup_plan::maintenance_error(
+            user_registration,
+            window_exists,
+            dir_is_link,
+        ) {
+            out(&err);
+            exit(1);
+        }
+        let self_path = std::env::current_exe()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let exe_len = std::fs::metadata(&self_path).map(|m| m.len()).unwrap_or(0);
+        let plan = if uninstall {
+            let exe = macdock_installer::setup_plan::exe_path(&dir);
+            let config_matches = std::fs::read_to_string(format!("{exe}.config"))
+                .map(|c| c == macdock_installer::setup_plan::RUNTIME_CONFIG)
+                .unwrap_or(false);
+            // IsInstalledBinary aproximado: sin VERSIONINFO en el
+            // exe Rust, manda el hash registrado (o su ausencia).
+            let is_installed = {
+                let exists = std::path::Path::new(&exe).is_file();
+                let registered = macdock_native::registry::read_hkcu_string(
+                    macdock_installer::setup_plan::UNINSTALL_KEY,
+                    "MacDockSha256",
+                );
+                let hash_ok = match &registered {
+                    None => true,
+                    Some(h) => {
+                        let bytes = std::fs::read(&exe).unwrap_or_default();
+                        let digest = macdock_media::sha256::sha256(&bytes);
+                        macdock_media::sha256::bit_converter_string(&digest).eq_ignore_ascii_case(h)
+                    }
+                };
+                exists && hash_ok
+            };
+            macdock_installer::setup_plan::uninstall_plan(
+                &dir,
+                &self_path,
+                config_matches,
+                is_installed,
+            )
+        } else {
+            macdock_installer::setup_plan::install_plan(&dir, &self_path, exe_len, false)
+        };
         out(&format!(
-            "{}: implementación pendiente en el puerto Rust (Fase 4, solo en seco).",
+            "{} MacDock (modo seco: no se aplica ningún cambio):",
             if uninstall { "Desinstalar" } else { "Instalar" }
         ));
-        exit(3);
+        for (i, step) in plan.iter().enumerate() {
+            out(&format!("  {}. {}", i + 1, format_plan_step(step)));
+        }
+        exit(0);
     }
 
     macdock_native::set_process_dpi_awareness_per_monitor_v2();

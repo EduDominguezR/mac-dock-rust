@@ -22,14 +22,14 @@ del turno nocturno: 10.404.405.248 B.
 | T5 = Ola H (servicios + Isla) | PARCIAL | (este commit) | GSMTC único + fallback audible en Centro e Isla; puerta clásica 3,082 % (medios 5,665 % dependiente del vivo); BASE 12,6 MiB (1×60 s frío) | Ecualizador/letras/compacta de música y AppNap pendientes; cristal Live en T9/K |
 | T6 = Ola E (Finder completo) | PARCIAL | (este commit) | Foco real + ratón/teclado/OLE/drop/Quick Look verificados en vivo (sidebar, F2 en disco, QL con Espacio); arnés exit 0 | Menús contextuales, etiquetas, visores COM QL (T7); puerta numérica pendiente |
 | T7 = Ola F (Spotlight/QuickLook/Launcher) | PARCIAL | (este commit) | Spotlight calc/apps/ajustes en vivo; Launcher cuadrícula buscable; QL con visor COM (PDF real); foco con AttachThreadInput | Categorías/anclados UWP del Launcher, buscador web, botón Abrir con; puertas numéricas; verificar fila de archivos Spotlight con scroll |
-| T8 = Ola G (Ajustes) | PENDIENTE | — | — | Todas las categorías; controles reales |
-| T9 = Ola I (instalador seco) | PARCIAL (planes/tests) | — | Solo seco | Planes como datos; nunca en pruebas |
+| T8 = Ola G (Ajustes) | PARCIAL | (este commit) | 13 secciones enlazadas a Config; persistencia medida (Magnification=2.5, ReserveSpace 0→1); energía con confirmación (backend real) | Buscador de ajustes, radios con vista previa, Windows solo lectura, aplicación en caliente completa |
+| T9 = Ola I (instalador seco) | PARCIAL | (este commit) | `--install`/`--uninstall` en seco: guarda con --datos exit 1; planes exit 0 sin crear nada | Ejecutable real nunca en pruebas; AdminRestart sin portar |
 | T10 = Olas K–O (v4) | PENDIENTE | — | — | Live Glass → Music → Volumen → Widgets → Ajustes nuevos |
 | T11 = Ola J/P (integración final) | PENDIENTE | — | — | 60 ciclos/ventana, banco ×3, cargo-bloat, perfil s/z/3 |
 
 Puertas vigentes: Dock reposo 0,320 % / lupa 0,868 % / vista 0,497 % /
 pila 0,865 % (todas OK, tol ±3). Isla compacta 0,0 % en cápsula.
-MenuBar 2,45 % (residuo AA). Centro clásico 3,082 % / Cápsulas 70,7 % (ver PUERTAS-PENDIENTES.md). Tests: 136. Exe: 1.203.712 B (C# 1.066.496 B).
+MenuBar 2,45 % (residuo AA). Centro clásico 3,082 % / Cápsulas 70,7 % (ver PUERTAS-PENDIENTES.md). Tests: 136. Exe: 1.235.968 B (C# 1.066.496 B).
 
 Memoria BASE (Dock+MenuBar+Isla compacta, 3×60 s): **10,23 MiB** con
 K0 (techo anti-regresión vigente: 11,15 MiB; ver RUST-MEMORIA.md).
