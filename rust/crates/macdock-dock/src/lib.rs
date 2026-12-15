@@ -5,6 +5,7 @@
 
 pub mod animations;
 pub mod layout;
+pub mod window_anims;
 
 /// Causa documentada de la pendiente (no es un stub silencioso).
 pub const PENDING_REASON: &str =
