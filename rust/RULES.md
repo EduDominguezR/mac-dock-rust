@@ -6,3 +6,5 @@ Behavior the port must keep exactly, learned from corrections. Every agent promp
 - Math.Round en C# redondea al par: usar round_ties_even, nunca round.
 - GdipDrawString y GdipMeasureString reciben el handle StringFormat por valor (usize), nunca su direccion.
 - GDI+ se arranca una sola vez por proceso: nunca apagar el token entre lienzos si hay colecciones de fuentes vivas.
+- GdipDrawImageRectRect(I) crashea con bitmaps scan0 en este entorno: usar DrawImageRectI para imagenes completas y StretchBlt para segmentos Genie.
+- No reescribir .rs con PowerShell Set-Content: doble-codifica los acentos UTF-8 (mojibake).

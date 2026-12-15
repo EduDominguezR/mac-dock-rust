@@ -9,6 +9,8 @@ dependencies = [
  "macdock-battery",
  "macdock-control-center",
  "macdock-core",
+ "macdock-dock",
+ "macdock-finder",
  "macdock-island",
  "macdock-media",
  "macdock-native",
@@ -21,6 +23,7 @@ name = "macdock-battery"
 version = "3.7.0"
 dependencies = [
  "macdock-native",
+ "macdock-render",
 ]
 
 [[package]]
