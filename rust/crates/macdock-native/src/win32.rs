@@ -543,6 +543,16 @@ pub fn file_description(path: &str) -> Option<String> {
     }
 }
 
+extern "system" {
+    fn SetWindowDisplayAffinity(hwnd: Hwnd, affinity: u32) -> i32;
+}
+
+/// `SetWindowDisplayAffinity`: WDA_NONE=0, WDA_MONITOR=1,
+/// WDA_EXCLUDEFROMCAPTURE=0x11 (Win10 ≥2004). Devuelve si tuvo éxito.
+pub fn set_window_display_affinity(hwnd: Hwnd, affinity: u32) -> bool {
+    unsafe { SetWindowDisplayAffinity(hwnd, affinity) != 0 }
+}
+
 /// Compacta el heap del proceso (devuelve páginas libres al SO cuando el
 /// gestor puede; se llama al contraer la Isla para no retener buffers).
 pub fn heap_compact_process() {

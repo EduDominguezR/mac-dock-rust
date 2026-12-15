@@ -482,3 +482,24 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    lo que no explica el 2,45 %; queda registrado como límite conocido.
 5. **Tests**: 130 (+2 de ciclo de vida: frame adquirir/liberar/reutilizar
    y temporal de MenuBar).
+
+## K0 (T2): experimento del cristal — decisión
+
+1. **Método**: dos arneses tras banderas (`MACDOCK_TEST_GLASS_LIGHT`,
+   `MACDOCK_TEST_GLASS_GPU`) sobre la región real tras el Dock
+   (1302×193), 30 fotogramas cada uno, con sonda
+   `WDA_EXCLUDEFROMCAPTURE` (magenta propio) en ambas rutas.
+   Tabla completa en RUST-MEMORIA.md.
+2. **Decisión**: **Live por defecto = ligera** (StretchBlt 1/8 +
+   desenfoque CPU + bicúbico; fidelidad 0,61 %, ΔPrivate de buffers
+   ≤1,2 MiB la primera vez, WDA excluye en BitBlt). **GPU como perfil
+   opcional desactivado**: fidelidad 0,00 % pero crear el dispositivo
+   D3D11 cuesta +19,3 MiB de Private (incompatible con el BASE);
+   solo se activaría si una región grande exigiera su fidelidad.
+3. **Condiciones de producción** (Ola K/T9): captura BitBlt directa
+   a DIBSection sin conversión completa, reducción en CPU,
+   actualización por cambios ≤4 Hz y nada en reposo, exclusión WDA
+   en toda ventana glass, fallback Frosted/Static. Deuda: d3d11/dxgi
+   enlazados estáticamente por el experimento (54 módulos en reposo);
+   al activar Live se cargarán diferidos y el BASE volverá a 49 sin
+   la función. BASE medido con K0: 10,23 MiB (sin regresión).

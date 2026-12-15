@@ -228,10 +228,17 @@ Estado tras Ola 1-7: tests **85 en verde** (ver desglose abajo),
   si la sesión está bloqueada y las pendientes viven en
   `docs/PUERTAS-PENDIENTES.md`. BH1 con refresco PnP por plazo único
   de 2 s solo con el anillo visible. Tests: **130**.
-- Entrega: `build-rust.ps1` — `dist-rust\MacDock.exe` (989.184 B) SHA-256
-  `19DBF687500C3EEC3787E044BC011CED21B3A6A61926651BA4800FA04F365CC1`;
+- **K0 (T2, experimento del cristal)**: ligera GDI (StretchBlt 1/8 +
+  blur CPU + bicúbico) 16 ms/update, fidelidad 0,61 %, ΔPrivate
+  ≤1,2 MiB; GPU DXGI+D3D11 fidelidad 0,00 % pero +19,3 MiB de
+  dispositivo. `WDA_EXCLUDEFROMCAPTURE` excluye en ambas rutas.
+  Decisión: **Live por defecto = ligera**; GPU opcional desactivado.
+  BASE con K0 enlazado: 10,23 MiB (sin regresión; deuda de carga
+  diferida de d3d11/dxgi registrada para la Ola K).
+- Entrega: `build-rust.ps1` — `dist-rust\MacDock.exe` (1.003.008 B) SHA-256
+  `1BAEAA13E41A3834D71965F620944E7FB50A7933E2BB2957E69C59338FF313C6`;
   `Releases-rust\MacDock-Portable.zip` SHA-256
-  `920A1748266464CCC2391833AD7F34EEF244CCC6669E4677A516933FA49EA532`.
+  `25DCA0A13C02A9F276AE9EF66B3751DEB1C18CD298EF21F9D74A7EC39714C50C`.
 
 ## NO VERIFICADO / límites conocidos
 

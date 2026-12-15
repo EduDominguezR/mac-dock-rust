@@ -6,6 +6,7 @@
 #![allow(clippy::missing_safety_doc)]
 
 pub mod capture;
+pub mod deskdup;
 pub mod dwm;
 pub mod fileops;
 pub mod gdiplus;

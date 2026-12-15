@@ -17,7 +17,7 @@ del turno nocturno: 10.404.405.248 B.
 | BatteryHub runtime (T2) | PARCIAL | (este commit) | Popup BH1 en runtime verificado en vivo (Esc cierra, salida 0) | Cajón de dispositivos → T4; datos reales según hardware |
 | Post-T0 (banco + palancas + puerta anti-regresión) | HECHA | (este commit) | Banco: p50 5,71/p95 7,07 (sin regresión vs pre-T0); BASE 11,15 MiB; puerta anti-regresión ≤+0,10/tarea | — |
 | T1 v5 (puertas pendientes) | PARCIAL | (este commit) | Puerta Dock OK post-T0; BH1 refresco 2 s hecho; MenuBar 2,45 % e Isla expandida numéricos pendientes (ver PUERTAS-PENDIENTES.md) | Cerrar numéricos cuando el fondo esté estático; después T2/K0 |
-| T2 = Ola K0 (experimento cristal) | PENDIENTE | — | — | Prototipo ligero (captura reducida + desenfoque CPU) vs GPU (DXGI+D3D11) sobre la región del Dock; tabla en RUST-MEMORIA.md; `WDA_EXCLUDEFROMCAPTURE` |
+| T2 = Ola K0 (experimento cristal) | HECHA | (este commit) | Ligera: 16 ms/update, +0,3–1,2 MiB, fidelidad 0,61 %, WDA excluye. GPU: +19,3 MiB dispositivo, fidelidad 0,00 %, WDA excluye. Decisión: ligera por defecto, GPU opcional OFF | Producción del Live en T9/K con captura DIB directa y carga diferida de DLLs |
 | T4 = Ola D (Centro) | PENDIENTE | — | — | Tras K0: clásico + Cápsulas Static/Frosted |
 | T5 = Ola H (servicios + Isla completa) | PENDIENTE | — | — | GSMTC único compartido; audio; Saver |
 | T6 = Ola E (Finder) | PARCIAL (arnés) | `0c0566e` | `--finder` abre/cierra en runtime | Completo con foco/teclado real, OLE, Quick Look |
@@ -29,9 +29,8 @@ del turno nocturno: 10.404.405.248 B.
 
 Puertas vigentes: Dock reposo 0,320 % / lupa 0,868 % / vista 0,497 % /
 pila 0,865 % (todas OK, tol ±3). Isla compacta 0,0 % en cápsula.
-MenuBar 2,45 % (residuo AA). Tests: 130. Exe: 989.184 B (C# 1.066.496 B).
+MenuBar 2,45 % (residuo AA). Tests: 130. Exe: 1.003.008 B (C# 1.066.496 B).
 
-Memoria BASE (Dock+MenuBar+Isla compacta, 3×60 s): **11,15 MiB**
-(objetivo ≤10 incumplido por ~1,15 MiB de retención difusa tras T0;
-puerta anti-regresión ≤+0,10 MiB/tarea; ver RUST-MEMORIA.md).
+Memoria BASE (Dock+MenuBar+Isla compacta, 3×60 s): **10,23 MiB** con
+K0 (techo anti-regresión vigente: 11,15 MiB; ver RUST-MEMORIA.md).
 GPU en reposo: 0 (sin D3D cargado; 49 módulos en reposo).

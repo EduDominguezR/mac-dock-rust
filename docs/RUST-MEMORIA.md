@@ -234,6 +234,35 @@ MiB en cribado; la varianza en frío con COM de iconos es ±1–2 MiB).
 BASE más de **0,10 MiB** sobre el valor vigente sin justificación
 registrada y optimización compensatoria en la misma tarea.
 
+## K0 — Experimento del cristal (T2, región tras el Dock 1302×193)
+
+Arneses `MACDOCK_TEST_GLASS_LIGHT` / `MACDOCK_TEST_GLASS_GPU`
+(30 fotogramas, escritorio estático; fidelidad = % píxeles fuera de
+±8 frente a desenfoque a resolución completa):
+
+| Ruta | Captura | Proceso CPU | Δ Private | Fidelidad | WDA excluye |
+|---|---|---:|---:|---:|---|
+| (a) Ligera GDI: StretchBlt HALFTONE a 1/8 + blur CPU + bicúbico | 10,0–10,6 ms (BitBlt 1:1: 15,9 ms) | blur 2,7–2,9 + comp 2,9–3,9 ms | +0,27…+1,22 MiB (buffers, 1ª vez) | 0,61 % | **sí** (BitBlt) |
+| (b) GPU: DXGI Duplication + D3D11 staging | acquire 4,4–6,0 ms | downscale+blur+comp 10,0–11,5 ms | **dispositivo +19,3 MiB** (total +21,6) | 0,00 % | **sí** (Duplication) |
+
+GPU aparte: no medida por API en el arnés (el coste ya domina en
+Private del proceso: +19,3 MiB solo crear el dispositivo).
+**Decisión**: Live por defecto = **ligera** (sin DLL nuevas en
+runtime, fidelidad suficiente a esta escala); GPU queda como perfil
+opcional **desactivado** (+19,3 MiB no cabe en el BASE). Condiciones
+de producción de la ligera (Ola K): captura BitBlt directa a
+DIBSection sin conversión `GetDIBits` completa, reducción en CPU,
+actualización solo por cambios a ≤4 Hz (a 4 Hz fijos serían ~6 % de
+CPU: inaceptable en reposo; en reposo no se captura), y
+`WDA_EXCLUDEFROMCAPTURE` en toda ventana glass (probado: excluye en
+BitBlt y en Duplication en este equipo, Win11). Deuda registrada:
+d3d11/dxgi están enlazados (54 módulos en reposo frente a 49) aunque
+sin coste Private apreciable medido; al activar Live en producción
+se cargarán de forma diferida (`LoadLibrary`/delay-load) para que el
+BASE vuelva a 49 módulos sin la función activa. BASE con K0
+enlazado: **10,23 MiB** (3×60 s), sin regresión (varianza en frío
+±1 MiB; el techo anti-regresión operativo sigue en 11,15 MiB).
+
 Puerta visual tras T0: repetida con la sesión activa — **OK**
 (reposo 0,331 %, lupa 0,879 %, vista 0,487 %, pila 0,868 %); la
 primera repetición dio lupa 1,006 % por fondo cambiante entre

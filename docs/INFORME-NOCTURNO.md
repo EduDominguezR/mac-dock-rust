@@ -82,8 +82,24 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
 - BH1: refresco PnP por plazo único de 2 s solo con el anillo visible.
 - Tests: 130. Exe 989.184 B (19DBF687…).
 
+## K0 (T2) — Experimento del cristal (este commit)
+
+- Ligera (GDI StretchBlt 1/8 + blur CPU + bicúbico): captura
+  10,0–10,6 ms (BitBlt 1:1: 15,9 ms), blur 2,7–2,9 ms, composición
+  2,9–3,9 ms; ΔPrivate +0,27…+1,22 MiB (buffers); fidelidad 0,61 %.
+- GPU (DXGI Duplication + D3D11 staging): acquire 4,4–6,0 ms,
+  proceso 10,0–11,5 ms; **dispositivo +19,3 MiB** (total +21,6);
+  fidelidad 0,00 %. GPU aparte no medida por API (el Private ya
+  descalifica para el BASE).
+- `WDA_EXCLUDEFROMCAPTURE` excluye en ambas rutas (BitBlt y
+  Duplication) con control positivo en esta máquina.
+- **Decisión**: Live por defecto = ligera (con captura DIB directa y
+  ≤4 Hz por cambios en producción); GPU opcional desactivado.
+  Deuda: d3d11/dxgi enlazados (54 módulos); carga diferida al activar.
+- BASE con K0 en el binario: 10,23 MiB (3×60 s), sin regresión.
+
 ## Siguiente paso
 
-T2 / Ola K0 (experimento del cristal acotado) y, en paralelo cuando la
-sesión lo permita, reintentar los numéricos pendientes de
-PUERTAS-PENDIENTES.md (MenuBar ≤1 %, Isla expandida).
+T3 / Ola D (Centro de Control clásico y Cápsulas Static/Frosted) y, en
+paralelo cuando la sesión lo permita, reintentar los numéricos
+pendientes de PUERTAS-PENDIENTES.md (MenuBar ≤1 %, Isla expandida).

@@ -266,6 +266,12 @@ fn main() {
     if std::env::var_os("MACDOCK_TEST_ISLA_WINDOW").is_some() {
         exit(island_window::run_island_test(&data_dir));
     }
+    if std::env::var_os("MACDOCK_TEST_GLASS_LIGHT").is_some() {
+        exit(test_glass_light(&data_dir));
+    }
+    if std::env::var_os("MACDOCK_TEST_GLASS_GPU").is_some() {
+        exit(test_glass_gpu(&data_dir));
+    }
     if std::env::var_os("MACDOCK_TEST_ANIM_WINDOW").is_some() {
         exit(test_anim_window(&data_dir));
     }
@@ -1039,6 +1045,416 @@ fn test_floor_stage(stage: &str) -> i32 {
             0
         }
         _ => 2,
+    }
+}
+
+// ---------- K0: experimento del cristal (T2) ----------
+
+fn glass_blur(px: &[u32], w: i32, h: i32, radius: i32, passes: usize) -> Vec<u32> {
+    let (w, h) = (w.max(1) as usize, h.max(1) as usize);
+    let mut cur: Vec<u32> = px.to_vec();
+    let mut tmp = vec![0u32; w * h];
+    let chan = |v: u32, shift: u32| -> i32 { ((v >> shift) & 0xFF) as i32 };
+    for _ in 0..passes {
+        // Horizontal
+        for y in 0..h {
+            for x in 0..w {
+                let (mut sa, mut sr, mut sg, mut sb, mut n) = (0i32, 0i32, 0i32, 0i32, 0i32);
+                for k in -radius..=radius {
+                    let xx = (x as i32 + k).clamp(0, w as i32 - 1) as usize;
+                    let v = cur[y * w + xx];
+                    sa += chan(v, 24);
+                    sr += chan(v, 16);
+                    sg += chan(v, 8);
+                    sb += chan(v, 0);
+                    n += 1;
+                }
+                tmp[y * w + x] = (((sa / n) as u32) << 24)
+                    | (((sr / n) as u32) << 16)
+                    | (((sg / n) as u32) << 8)
+                    | ((sb / n) as u32);
+            }
+        }
+        std::mem::swap(&mut cur, &mut tmp);
+        // Vertical
+        for y in 0..h {
+            for x in 0..w {
+                let (mut sa, mut sr, mut sg, mut sb, mut n) = (0i32, 0i32, 0i32, 0i32, 0i32);
+                for k in -radius..=radius {
+                    let yy = (y as i32 + k).clamp(0, h as i32 - 1) as usize;
+                    let v = cur[yy * w + x];
+                    sa += chan(v, 24);
+                    sr += chan(v, 16);
+                    sg += chan(v, 8);
+                    sb += chan(v, 0);
+                    n += 1;
+                }
+                tmp[y * w + x] = (((sa / n) as u32) << 24)
+                    | (((sr / n) as u32) << 16)
+                    | (((sg / n) as u32) << 8)
+                    | ((sb / n) as u32);
+            }
+        }
+        std::mem::swap(&mut cur, &mut tmp);
+    }
+    cur
+}
+
+fn glass_downscale_avg(px: &[u32], w: i32, h: i32, f: i32) -> (Vec<u32>, i32, i32) {
+    let (w, h, f) = (w.max(1), h.max(1), f.max(1));
+    let (ow, oh) = ((w + f - 1) / f, (h + f - 1) / f);
+    let mut out = vec![0u32; (ow * oh) as usize];
+    for oy in 0..oh {
+        for ox in 0..ow {
+            let (mut sa, mut sr, mut sg, mut sb, mut n) = (0i64, 0i64, 0i64, 0i64, 0i64);
+            for dy in 0..f {
+                for dx in 0..f {
+                    let (x, y) = (ox * f + dx, oy * f + dy);
+                    if x < w && y < h {
+                        let v = px[(y * w + x) as usize];
+                        sa += ((v >> 24) & 0xFF) as i64;
+                        sr += ((v >> 16) & 0xFF) as i64;
+                        sg += ((v >> 8) & 0xFF) as i64;
+                        sb += (v & 0xFF) as i64;
+                        n += 1;
+                    }
+                }
+            }
+            out[(oy * ow + ox) as usize] = (((sa / n.max(1)) as u32) << 24)
+                | (((sr / n.max(1)) as u32) << 16)
+                | (((sg / n.max(1)) as u32) << 8)
+                | ((sb / n.max(1)) as u32);
+        }
+    }
+    (out, ow, oh)
+}
+
+/// Referencia de fidelidad: difiere >8 por canal entre la salida del
+/// pipeline (pequeña desenfocada reescalada lineal) y el desenfoque a
+/// resolución completa equivalente (radio × factor).
+fn glass_fidelity(
+    small_blurred: &[u32],
+    sw: i32,
+    sh: i32,
+    full_ref_blurred: &[u32],
+    w: i32,
+    h: i32,
+) -> f64 {
+    let mut out = 0usize;
+    let mut tot = 0usize;
+    for y in 0..h {
+        for x in 0..w {
+            let sx = (x * sw / w).min(sw - 1).max(0) as usize;
+            let sy = (y * sh / h).min(sh - 1).max(0) as usize;
+            let a = small_blurred[sy * sw as usize + sx];
+            let b = full_ref_blurred[(y * w + x) as usize];
+            tot += 1;
+            // Solo RGB: la captura de pantalla trae alfa 0 en GDI.
+            let d = (0..3).map(|s| ((a >> (s * 8)) & 0xFF).abs_diff((b >> (s * 8)) & 0xFF));
+            if d.max().unwrap_or(0) > 8 {
+                out += 1;
+            }
+        }
+    }
+    100.0 * out as f64 / tot.max(1) as f64
+}
+
+/// Sonda WDA_EXCLUDEFROMCAPTURE sobre la ventana del experimento:
+/// rellena magenta, activa la exclusión y captura el centro por GDI
+/// (BitBlt). Devuelve (con exclusión no se ve magenta, sin ella sí).
+fn glass_wda_probe(
+    window: &macdock_native::window::LayeredWindow,
+    canvas: &macdock_render::canvas::Canvas,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> (bool, bool) {
+    let center = macdock_native::Rect {
+        left: x + w / 2 - 5,
+        top: y + h / 2 - 5,
+        right: x + w / 2 + 5,
+        bottom: y + h / 2 + 5,
+    };
+    let sample = |capture: &dyn Fn() -> Option<Vec<u32>>| -> bool {
+        match capture() {
+            Some(px) => {
+                let c = px[px.len() / 2];
+                (c & 0xFF) > 200 && ((c >> 8) & 0xFF) < 80 && ((c >> 16) & 0xFF) > 200
+            }
+            None => false,
+        }
+    };
+    canvas.fill_rect(0xFFFF00FF, 0, 0, w, h);
+    window.present(x, y, 255);
+    macdock_native::window::pump_for(150, &mut || {});
+    let excluded_ok = macdock_native::win32::set_window_display_affinity(window.hwnd(), 0x11);
+    macdock_native::window::pump_for(300, &mut || {});
+    let with_excl = sample(&|| macdock_native::capture::capture_rect(center).map(|(_, _, p)| p));
+    macdock_native::win32::set_window_display_affinity(window.hwnd(), 0);
+    macdock_native::window::pump_for(300, &mut || {});
+    let without_excl = sample(&|| macdock_native::capture::capture_rect(center).map(|(_, _, p)| p));
+    (excluded_ok && !with_excl, without_excl)
+}
+
+#[allow(clippy::too_many_arguments)] // espejo de la presentación con rect
+fn glass_present_blurred(
+    canvas: &macdock_render::canvas::Canvas,
+    window: &macdock_native::window::LayeredWindow,
+    small: &[u32],
+    sw: i32,
+    sh: i32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    let Some(img) = macdock_native::gdiplus::BitmapImage::from_argb_pixels(sw, sh, small) else {
+        return false;
+    };
+    canvas.clear(0, w, h);
+    canvas.graphics().set_interpolation_high_quality_bicubic();
+    canvas.draw_image_rect_f(
+        &img,
+        macdock_native::gdiplus::RectF {
+            x: 0.0,
+            y: 0.0,
+            width: w as f32,
+            height: h as f32,
+        },
+    );
+    window.present(x, y, 255)
+}
+
+/// K0 ligera: captura reducida por GDI (StretchBlt HALFTONE) +
+/// desenfoque en baja resolución en CPU + reescalado bicúbico.
+fn test_glass_light(data_dir: &str) -> i32 {
+    use macdock_native::window::LayeredWindow;
+    macdock_native::set_process_dpi_awareness_per_monitor_v2();
+    let _ = std::fs::create_dir_all(data_dir);
+    let dir = std::path::Path::new(data_dir);
+    let (gx, gy, gw, gh, _gs, _ex, _dl) = dock_window::dock_geometry(data_dir);
+    let factor: i32 = 8;
+    let (sw, sh) = (
+        ((gw + factor - 1) / factor).max(1),
+        ((gh + factor - 1) / factor).max(1),
+    );
+    let rect = macdock_native::Rect {
+        left: gx,
+        top: gy,
+        right: gx + gw,
+        bottom: gy + gh,
+    };
+    let Some(mut window) = LayeredWindow::create(
+        "MacDockGlassLight",
+        "Cristal ligero",
+        gx,
+        gy,
+        gw,
+        gh,
+        Box::new(|_, _, _, _| None),
+    ) else {
+        out("GLASS_LIGHT_FAIL crear ventana");
+        return 1;
+    };
+    let Some(dc) = window.dc() else {
+        out("GLASS_LIGHT_FAIL sin DC");
+        return 1;
+    };
+    let Some(canvas) = macdock_render::canvas::Canvas::from_hdc(dc) else {
+        out("GLASS_LIGHT_FAIL sin canvas");
+        return 1;
+    };
+    window.show_no_activate();
+    // Sin autocaptura durante el bucle (la ventana se excluye de la
+    // captura de pantalla; probado en la sonda WDA posterior).
+    macdock_native::win32::set_window_display_affinity(window.hwnd(), 0x11);
+    let p_before = macdock_native::win32::process_private_bytes();
+    let (mut t_cap, mut t_blur, mut t_comp) = (0.0f64, 0.0f64, 0.0f64);
+    let mut frames = 0usize;
+    let mut last_small: Vec<u32> = Vec::new();
+    for _ in 0..30 {
+        let t0 = std::time::Instant::now();
+        let got = macdock_native::capture::capture_rect_scaled(rect, sw, sh);
+        t_cap += t0.elapsed().as_secs_f64() * 1000.0;
+        let Some((_w, _h, mut small)) = got else {
+            continue;
+        };
+        for px in small.iter_mut() {
+            *px |= 0xFF00_0000;
+        }
+        let t1 = std::time::Instant::now();
+        let blurred = glass_blur(&small, sw, sh, 3, 2);
+        t_blur += t1.elapsed().as_secs_f64() * 1000.0;
+        let t2 = std::time::Instant::now();
+        if glass_present_blurred(&canvas, &window, &blurred, sw, sh, gx, gy, gw, gh) {
+            frames += 1;
+            last_small = blurred;
+        }
+        t_comp += t2.elapsed().as_secs_f64() * 1000.0;
+        macdock_native::window::pump_for(33, &mut || {});
+    }
+    // Coste de la captura completa 1:1 (BitBlt) como referencia para
+    // la variante de producción (BitBlt + reducción en CPU).
+    let t_full0 = std::time::Instant::now();
+    let mut full_ok = 0usize;
+    for _ in 0..10 {
+        if macdock_native::capture::capture_rect(rect).is_some() {
+            full_ok += 1;
+        }
+    }
+    let full_ms = t_full0.elapsed().as_secs_f64() * 1000.0 / 10.0;
+    let _ = full_ok;
+    let p_after = macdock_native::win32::process_private_bytes();
+    // Fidelidad primero (la sonda WDA repinta la ventana de magenta).
+    let fidelity = match macdock_native::capture::capture_rect(rect) {
+        Some((_w2, _h2, full)) if !last_small.is_empty() => {
+            let ref_blur = glass_blur(&full, gw, gh, 3 * factor, 2);
+            glass_fidelity(&last_small, sw, sh, &ref_blur, gw, gh)
+        }
+        _ => -1.0,
+    };
+    let (wda_excl, wda_control) = glass_wda_probe(&window, &canvas, gx, gy, gw, gh);
+    let _ = crate::save_capture(window.hwnd(), &dir.join("glass-light.bmp"));
+    let line = format!(
+        "GLASS_LIGHT frames={frames} cap_ms={:.2} cap_full_bitblt_ms={:.2} blur_ms={:.2} comp_ms={:.2} privado_delta={} wda_excluida={} wda_control={} fidelidad_fuera8={:.2}%",
+        t_cap / 30.0,
+        full_ms,
+        t_blur / 30.0,
+        t_comp / 30.0,
+        p_after as i64 - p_before as i64,
+        wda_excl,
+        wda_control,
+        fidelity
+    );
+    out(&line);
+    let _ = std::fs::write(
+        dir.join("glass-light.txt"),
+        format!("{line}\nprivado_antes={p_before}\nprivado_despues={p_after}\n"),
+    );
+    window.destroy();
+    if frames >= 25 {
+        out("GLASS_LIGHT_OK");
+        0
+    } else {
+        out("GLASS_LIGHT_FAIL");
+        1
+    }
+}
+
+/// K0 GPU: DXGI Desktop Duplication + D3D11 (un dispositivo, staging).
+fn test_glass_gpu(data_dir: &str) -> i32 {
+    use macdock_native::window::LayeredWindow;
+    macdock_native::set_process_dpi_awareness_per_monitor_v2();
+    let _ = std::fs::create_dir_all(data_dir);
+    let dir = std::path::Path::new(data_dir);
+    let (gx, gy, gw, gh, _gs, _ex, _dl) = dock_window::dock_geometry(data_dir);
+    let p_before = macdock_native::win32::process_private_bytes();
+    let Some(mut dup) = macdock_native::deskdup::DeskDup::create() else {
+        out("GLASS_GPU_FAIL sin dispositivo D3D11/DXGI");
+        return 1;
+    };
+    let p_device = macdock_native::win32::process_private_bytes();
+    let Some(mut window) = LayeredWindow::create(
+        "MacDockGlassGpu",
+        "Cristal GPU",
+        gx,
+        gy,
+        gw,
+        gh,
+        Box::new(|_, _, _, _| None),
+    ) else {
+        out("GLASS_GPU_FAIL crear ventana");
+        return 1;
+    };
+    let Some(dc) = window.dc() else {
+        out("GLASS_GPU_FAIL sin DC");
+        return 1;
+    };
+    let Some(canvas) = macdock_render::canvas::Canvas::from_hdc(dc) else {
+        out("GLASS_GPU_FAIL sin canvas");
+        return 1;
+    };
+    window.show_no_activate();
+    let factor: i32 = 8;
+    let (mut t_acq, mut t_proc) = (0.0f64, 0.0f64);
+    let mut frames = 0usize;
+    let mut last_small: Vec<u32> = Vec::new();
+    let (mut sw_u, mut sh_u) = (0i32, 0i32);
+    for _ in 0..30 {
+        let t0 = std::time::Instant::now();
+        let got = dup.acquire_region((gx, gy, gx + gw, gy + gh), 50);
+        t_acq += t0.elapsed().as_secs_f64() * 1000.0;
+        let Some(full) = got else {
+            macdock_native::window::pump_for(16, &mut || {});
+            continue;
+        };
+        let t1 = std::time::Instant::now();
+        let (small, sw, sh) = glass_downscale_avg(&full, gw, gh, factor);
+        let blurred = glass_blur(&small, sw, sh, 3, 2);
+        (sw_u, sh_u) = (sw, sh);
+        if glass_present_blurred(&canvas, &window, &blurred, sw, sh, gx, gy, gw, gh) {
+            frames += 1;
+            last_small = blurred;
+        }
+        t_proc += t1.elapsed().as_secs_f64() * 1000.0;
+        macdock_native::window::pump_for(16, &mut || {});
+    }
+    let p_after = macdock_native::win32::process_private_bytes();
+    let fidelity = match macdock_native::capture::capture_rect(macdock_native::Rect {
+        left: gx,
+        top: gy,
+        right: gx + gw,
+        bottom: gy + gh,
+    }) {
+        Some((_w2, _h2, full)) if !last_small.is_empty() => {
+            let ref_blur = glass_blur(&full, gw, gh, 3 * factor, 2);
+            glass_fidelity(&last_small, sw_u, sh_u, &ref_blur, gw, gh)
+        }
+        _ => -1.0,
+    };
+    // Sonda WDA con Desktop Duplication: magenta excluido o capturado.
+    let center_at = |dup: &mut macdock_native::deskdup::DeskDup| -> bool {
+        match dup.acquire_region((gx, gy, gx + gw, gy + gh), 250) {
+            Some(px) => {
+                let c = px[px.len() / 2];
+                (c & 0xFF) > 200 && ((c >> 8) & 0xFF) < 80 && ((c >> 16) & 0xFF) > 200
+            }
+            None => false,
+        }
+    };
+    canvas.fill_rect(0xFFFF00FF, 0, 0, gw, gh);
+    window.present(gx, gy, 255);
+    macdock_native::window::pump_for(300, &mut || {});
+    let wda_set = macdock_native::win32::set_window_display_affinity(window.hwnd(), 0x11);
+    macdock_native::window::pump_for(300, &mut || {});
+    let gpu_wda_excluded = wda_set && !center_at(&mut dup);
+    macdock_native::win32::set_window_display_affinity(window.hwnd(), 0);
+    macdock_native::window::pump_for(300, &mut || {});
+    let gpu_wda_control = center_at(&mut dup);
+    let _ = crate::save_capture(window.hwnd(), &dir.join("glass-gpu.bmp"));
+    let line = format!(
+        "GLASS_GPU frames={frames} acq_ms={:.2} proc_ms={:.2} privado_dispositivo={} privado_total={} fidelidad_fuera8={:.2}% wda_excluida={} wda_control={}",
+        t_acq / 30.0,
+        t_proc / 30.0,
+        p_device as i64 - p_before as i64,
+        p_after as i64 - p_before as i64,
+        fidelity,
+        gpu_wda_excluded,
+        gpu_wda_control
+    );
+    out(&line);
+    let _ = std::fs::write(
+        dir.join("glass-gpu.txt"),
+        format!("{line}\nprivado_antes={p_before}\nprivado_despues={p_after}\n"),
+    );
+    window.destroy();
+    if frames >= 10 {
+        out("GLASS_GPU_OK");
+        0
+    } else {
+        out("GLASS_GPU_FAIL sin fotogramas");
+        1
     }
 }
 
