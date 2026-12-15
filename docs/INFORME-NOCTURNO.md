@@ -98,8 +98,33 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   Deuda: d3d11/dxgi enlazados (54 módulos); carga diferida al activar.
 - BASE con K0 en el binario: 10,23 MiB (3×60 s), sin regresión.
 
+## T3 / Ola D — Centro de Control (este commit)
+
+- Ventana del Centro en runtime desde el icono CC: clásico fiel a
+  `MenuBar.cs` (tarjetas, sliders, pie) y Cápsulas con material
+  Static neutro; se crea al abrir y se destruye al cerrar.
+- Sistema real en vivo: SSID Wi-Fi correcto, radios WinRT,
+  Compartir por registro CDP (solo si la clave existe), volumen
+  maestro leído (nunca cambiado en pruebas) y brillo de panel WMI
+  al 45 % (clave: `CoInitializeSecurity` DESPUÉS del primer
+  `CoInitializeEx`, enumerador síncrono).
+- Corregidos: `--exit` con el Centro abierto ahora sale (el bucle
+  observa el cierre del Dock) y un pánico «RefCell already
+  borrowed» al abrirlo (handler del Dock a `try_borrow_mut`).
+- Puertas (sesión activa, clic real): clásico 3,111 % total /
+  2,329 % interior / 1,705 % sin medios (residuo AA + GSMTC de T5);
+  Cápsulas 70,7 % (fondo real tras el cristal del original; Static
+  no lo iguala: pendiente Ola K). Sin ≤1 %: quedan en
+  PUERTAS-PENDIENTES.md, no se dan por verdes.
+- Memoria: BASE 11,42 MiB (3×60 s), arranque en frío 12,46 MiB;
+  varianza ±1 MiB: anti-regresión NO VERIFICADA (ni conforme ni
+  regresión atribuible); ≤10 MiB sigue incumplido.
+- Tests: 132. Exe 1.069.568 B (402891D1…3B80A); zip 50E014F3…25FD8.
+  Smoke de `build-rust.ps1` OK (Defender limpio).
+
 ## Siguiente paso
 
-T3 / Ola D (Centro de Control clásico y Cápsulas Static/Frosted) y, en
-paralelo cuando la sesión lo permita, reintentar los numéricos
-pendientes de PUERTAS-PENDIENTES.md (MenuBar ≤1 %, Isla expandida).
+T5 / Ola H (servicios: GSMTC único compartido Centro+Isla, audio y
+Saver; completa la Isla) y, en paralelo cuando la sesión lo permita,
+reintentar los numéricos pendientes de PUERTAS-PENDIENTES.md
+(MenuBar ≤1 %, Isla expandida, Centro clásico tras GSMTC).

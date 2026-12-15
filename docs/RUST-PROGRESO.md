@@ -18,7 +18,7 @@ del turno nocturno: 10.404.405.248 B.
 | Post-T0 (banco + palancas + puerta anti-regresión) | HECHA | (este commit) | Banco: p50 5,71/p95 7,07 (sin regresión vs pre-T0); BASE 11,15 MiB; puerta anti-regresión ≤+0,10/tarea | — |
 | T1 v5 (puertas pendientes) | PARCIAL | (este commit) | Puerta Dock OK post-T0; BH1 refresco 2 s hecho; MenuBar 2,45 % e Isla expandida numéricos pendientes (ver PUERTAS-PENDIENTES.md) | Cerrar numéricos cuando el fondo esté estático; después T2/K0 |
 | T2 = Ola K0 (experimento cristal) | HECHA | (este commit) | Ligera: 16 ms/update, +0,3–1,2 MiB, fidelidad 0,61 %, WDA excluye. GPU: +19,3 MiB dispositivo, fidelidad 0,00 %, WDA excluye. Decisión: ligera por defecto, GPU opcional OFF | Producción del Live en T9/K con captura DIB directa y carga diferida de DLLs |
-| T4 = Ola D (Centro) | PENDIENTE | — | — | Tras K0: clásico + Cápsulas Static/Frosted |
+| T3/T4 = Ola D (Centro) | PARCIAL | (este commit) | Clásico 3,111 % (interior 2,329 %); Cápsulas 70,7 % (cristal trasero real); SSID/radios/brillo 45 % en vivo; BASE 11,42 MiB (frío 12,46) | GSMTC de T5 baja la tarjeta de medios; cristal Live en T9/K; repetir puertas |
 | T5 = Ola H (servicios + Isla completa) | PENDIENTE | — | — | GSMTC único compartido; audio; Saver |
 | T6 = Ola E (Finder) | PARCIAL (arnés) | `0c0566e` | `--finder` abre/cierra en runtime | Completo con foco/teclado real, OLE, Quick Look |
 | T7 = Ola F (Spotlight/QuickLook/Launcher) | PARCIAL (lógica/arnés) | — | Spotlight abre/cierra | Completo + SysToggles |
@@ -29,8 +29,8 @@ del turno nocturno: 10.404.405.248 B.
 
 Puertas vigentes: Dock reposo 0,320 % / lupa 0,868 % / vista 0,497 % /
 pila 0,865 % (todas OK, tol ±3). Isla compacta 0,0 % en cápsula.
-MenuBar 2,45 % (residuo AA). Tests: 130. Exe: 1.003.008 B (C# 1.066.496 B).
+MenuBar 2,45 % (residuo AA). Centro clásico 3,111 % / Cápsulas 70,7 % (ver PUERTAS-PENDIENTES.md). Tests: 132. Exe: 1.069.568 B (C# 1.066.496 B).
 
 Memoria BASE (Dock+MenuBar+Isla compacta, 3×60 s): **10,23 MiB** con
 K0 (techo anti-regresión vigente: 11,15 MiB; ver RUST-MEMORIA.md).
-GPU en reposo: 0 (sin D3D cargado; 49 módulos en reposo).
+GPU en reposo: 0 (sin D3D cargado). BASE tras T3: 11,42 MiB (3×60 s; arranque en frío 12,46 MiB, varianza ±1 MiB): puerta anti-regresión NO VERIFICADA como conforme/superada; re-medir en integración final.

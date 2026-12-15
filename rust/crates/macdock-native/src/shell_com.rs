@@ -42,7 +42,13 @@ fn to_hwnd(v: Hwnd) -> HWND {
 /// prácticos: RPC_E_CHANGED_MODE se ignora como haría el original con su
 /// hilo STA). Devuelve true si COM quedó disponible.
 pub fn ensure_com() -> bool {
-    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok() }
+    let ok = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok() };
+    if ok {
+        // Tras el primer CoInitializeEx: seguridad del proceso para
+        // WMI (una sola vez; si se llamara antes, falla y se consume).
+        crate::sys::init_com_security();
+    }
+    ok
 }
 
 /// Expansión de `%VAR%` equivalente a `ExpandEnvironmentVariables`.

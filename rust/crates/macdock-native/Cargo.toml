@@ -8,6 +8,7 @@ description.workspace = true
 [dependencies]
 # COM/Shell/DWM/Consola vía el crate oficial (features mínimas, ver
 # docs/RUST-DECISIONES.md). El resto de familias usa bindings propios.
+windows-future = "0.3"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_System_Com",
@@ -25,4 +26,11 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
+    "Win32_Media_Audio",
+    "Win32_System_Wmi",
+    "Win32_Security",
+    "Win32_System_Ole",
+    "Win32_Media_Audio_Endpoints",
+    "Devices_Radios",
+    "Foundation",
 ] }

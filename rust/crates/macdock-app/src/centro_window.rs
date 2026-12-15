@@ -1,0 +1,2594 @@
+//! Centro de Control (`MenuBar.cs:726+` clásico y
+//! `ControlCenterCapsules.cs` cápsulas, Ola D): ventana opaca creada al
+//! abrir y destruida al cerrar; se pinta en `WM_PAINT` directo sobre el
+//! DC real (ClearTypeGridFit, como el original). Las cápsulas usan el
+//! material Static neutro (sin captura trasera; el Live es la Ola K).
+//! Pendiente documentado: cajones (Wi-Fi/Bluetooth/audio/dispositivos),
+//! editor de piezas con arrastre y la música real (GSMTC, Ola H).
+
+use macdock_core::Config;
+use macdock_native::gdiplus::RectF;
+use macdock_native::win32;
+use macdock_native::window::LayeredWindow;
+use macdock_render::canvas::Canvas;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Instant;
+
+fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
+    ((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | b as u32
+}
+
+const BOLD: &str = "Inter SemiBold";
+const REG: &str = "Inter";
+const ICON: &str = "Segoe MDL2 Assets";
+
+// Piezas de cápsulas (índices de PieceNames en el original).
+#[allow(dead_code)]
+const P_WIFI: usize = 0;
+const P_BLUETOOTH: usize = 1;
+const P_MUSIC: usize = 2;
+const P_DEVICES: usize = 3;
+const P_PROJECT: usize = 4;
+const P_THEME: usize = 5;
+const P_SNIP: usize = 6;
+#[allow(dead_code)]
+const P_FOCUS: usize = 7;
+const P_SCREEN: usize = 8;
+const P_SOUND: usize = 9;
+
+#[derive(Clone, Copy)]
+struct R {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+impl R {
+    fn contains(&self, px: f32, py: f32) -> bool {
+        px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h
+    }
+    fn rectf(&self) -> RectF {
+        RectF {
+            x: self.x,
+            y: self.y,
+            width: self.w,
+            height: self.h,
+        }
+    }
+}
+
+struct ClassicLayout {
+    conn: R,
+    wifi_row: R,
+    bt_row: R,
+    share_row: R,
+    wifi_chev: R,
+    bt_chev: R,
+    dark: R,
+    dnd: Option<R>,
+    disp: R,
+    bright: R,
+    bright_track: R,
+    sound: R,
+    sound_track: R,
+    mute_btn: R,
+    audio_out: R,
+    audio_hint: R,
+    media: R,
+    media_icon: R,
+    prev_btn: R,
+    play_btn: R,
+    next_btn: R,
+    foot_power: R,
+    foot_snip: R,
+}
+
+struct CapsuleLayout {
+    pieces: [Option<R>; 10],
+    edit_pill: R,
+    bright_track: Option<R>,
+    sound_track: Option<R>,
+    mute_btn: R,
+    audio_out: R,
+    media_icon: R,
+    prev_btn: R,
+    play_btn: R,
+    next_btn: R,
+    height: i32,
+    width: i32,
+}
+
+struct CentroState {
+    s: f32,
+    light: bool,
+    capsules: bool,
+    width: i32,
+    height: i32,
+    classic: Option<ClassicLayout>,
+    capsule_layout: Option<CapsuleLayout>,
+    editing_pieces: bool,
+    share_avail: bool,
+    share_on: bool,
+    // radios / red
+    wifi_state: i32, // -2 ocupado, -1 no disponible, 0 apagado, 1 encendido
+    wifi_name: Option<String>,
+    is_ethernet: bool,
+    net_on: bool,
+    bt_state: i32,
+    bt_name: Option<String>,
+    // tema / enfoque / pantallas
+    dnd_avail: bool,
+    dnd_on: bool,
+    // sliders
+    brightness: f32,
+    capsule_brightness: bool,
+    volume: f32,
+    muted: bool,
+    // medios (sin GSMTC hasta la Ola H: valores por defecto del ctor)
+    media_title: String,
+    media_app: String,
+    media_playing: bool,
+    // pie
+    has_battery: bool,
+    battery_pct: f32,
+    charging: bool,
+    is_desktop: bool,
+    high_perf: bool,
+    cpu_pct: i32,
+    ram_used_gb: f32,
+    ram_total_gb: f32,
+    // dispositivos (detalle de la pieza)
+    devices_count: usize,
+    // tema cambiado durante la sesión (para sincronizar el Dock)
+    theme_changed: bool,
+    hover_part: i32,
+}
+
+struct CentroUi {
+    click: Option<i32>,
+    drag_slider: i32,
+    closed: bool,
+    snip_at: Option<Instant>,
+}
+
+fn read_state(
+    _cfg: &Config,
+    scale: f32,
+    light: bool,
+    capsules: bool,
+    devices_count: usize,
+) -> CentroState {
+    // Wi-Fi / Ethernet
+    let (mut wifi_state, mut wifi_name, mut is_ethernet) = (-1i32, None, false);
+    let net_on = win32::network_available();
+    let wlan = macdock_native::sys::WlanHandle::open();
+    if let Some(w) = &wlan {
+        let ifaces = w.interfaces();
+        if !ifaces.is_empty() {
+            wifi_state = 0;
+            for iface in &ifaces {
+                if iface.state == 1 {
+                    wifi_state = 1;
+                    wifi_name = w.connected_ssid(&iface.guid);
+                    break;
+                }
+            }
+        }
+    }
+    if wifi_state < 0 && net_on {
+        // Sin interfaz Wi-Fi pero con red: Ethernet (MenuBar.cs:1934).
+        let any_wifi = wlan
+            .as_ref()
+            .map(|w| !w.interfaces().is_empty())
+            .unwrap_or(false);
+        if !any_wifi {
+            is_ethernet = true;
+        }
+    }
+    // Radios WinRT (estado real si está disponible).
+    let (radio_wifi, radio_bt) = macdock_native::sys::radio_states().unwrap_or((None, None));
+    if let Some(on) = radio_wifi {
+        if wifi_state >= 0 {
+            wifi_state = if on { 1 } else { 0 };
+            if !on {
+                wifi_name = None;
+            }
+        }
+    }
+    let (share_avail, share_on) = match macdock_native::sys::near_share() {
+        Some(on) => (true, on),
+        None => (false, false),
+    };
+    let mut bt_state = match radio_bt {
+        Some(true) => 1,
+        Some(false) => 0,
+        None => -1,
+    };
+    if bt_state < 0 && !macdock_native::sys::paired_bluetooth_devices().is_empty() {
+        bt_state = 0;
+    }
+    let bt_name = macdock_native::sys::paired_bluetooth_devices()
+        .into_iter()
+        .find(|d| d.connected)
+        .map(|d| d.name);
+    // Volumen / brillo / batería / DND / plan
+    let (volume, muted) = macdock_native::sys::master_volume().unwrap_or((0.45, false));
+    let hmon = win32::monitor_from_point(macdock_native::Point { x: 960, y: 540 }, 2);
+    let bright_read = macdock_native::sys::panel_brightness().or_else(|| {
+        macdock_native::sys::monitor_brightness(hmon)
+            .into_iter()
+            .next()
+            .map(|(min, cur, max)| {
+                if max > min {
+                    (cur.saturating_sub(min)) as f32 / (max - min) as f32
+                } else {
+                    0.65
+                }
+            })
+    });
+    let capsule_brightness = bright_read.is_some();
+    let (battery_pct, charging, has_battery) = match macdock_native::sys::system_battery() {
+        Some((pct, ch, present)) if present && pct >= 0 => (pct as f32 / 100.0, ch, true),
+        _ => (1.0, false, false),
+    };
+    let dnd = macdock_native::sys::get_dnd();
+    let high_perf = macdock_native::sys::power_active_scheme()
+        .map(|g| {
+            g.to_lowercase()
+                .contains("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c")
+        })
+        .unwrap_or(false);
+    let (cpu_pct, ram_used_gb, ram_total_gb) = footer_stats();
+    CentroState {
+        s: scale,
+        light,
+        capsules,
+        width: 0,
+        height: 0,
+        classic: None,
+        capsule_layout: None,
+        editing_pieces: false,
+        wifi_state,
+        wifi_name,
+        is_ethernet,
+        net_on,
+        bt_state,
+        bt_name,
+        dnd_avail: dnd.is_some(),
+        dnd_on: dnd.unwrap_or(false),
+        brightness: bright_read.unwrap_or(0.65).clamp(0.10, 1.0),
+        capsule_brightness,
+        volume,
+        muted,
+        media_title: "Reproductor multimedia".into(),
+        media_app: "Ahora suena".into(),
+        media_playing: false,
+        has_battery,
+        battery_pct,
+        charging,
+        is_desktop: !has_battery,
+        high_perf,
+        cpu_pct,
+        ram_used_gb,
+        ram_total_gb,
+        devices_count,
+        share_on,
+        share_avail,
+        theme_changed: false,
+        hover_part: -1,
+    }
+}
+
+fn footer_stats() -> (i32, f32, f32) {
+    let t0 = win32::system_times();
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    let cpu = match (t0, win32::system_times()) {
+        (Some((i0, k0, u0)), Some((i1, k1, u1))) => {
+            let dt = (k1 + u1).saturating_sub(k0 + u0) as f64;
+            let di = i1.saturating_sub(i0) as f64;
+            if dt > 0.0 {
+                ((dt - di) / dt * 100.0).clamp(0.0, 100.0).round() as i32
+            } else {
+                0
+            }
+        }
+        _ => 0,
+    };
+    let (used, total) = win32::memory_status()
+        .map(|m| {
+            let total = m.total_phys() as f32 / 1_073_741_824.0;
+            let used = (m.total_phys().saturating_sub(m.avail_phys())) as f32 / 1_073_741_824.0;
+            (used, total)
+        })
+        .unwrap_or((0.0, 0.0));
+    (cpu, used, total)
+}
+
+fn layout_classic(width: i32, s: f32, dnd_avail: bool, is_desktop: bool) -> ClassicLayout {
+    let p = 12.0 * s;
+    let gap = 9.0 * s;
+    let width_f = width as f32;
+    let col_w = (width_f - p * 2.0 - gap) / 2.0;
+    let top_h = 134.0 * s;
+    let conn = R {
+        x: p,
+        y: p,
+        w: col_w,
+        h: top_h,
+    };
+    let rh = top_h / 3.0;
+    let wifi_row = R {
+        x: conn.x,
+        y: conn.y,
+        w: col_w,
+        h: rh,
+    };
+    let bt_row = R {
+        x: conn.x,
+        y: conn.y + rh,
+        w: col_w,
+        h: rh,
+    };
+    let share_row = R {
+        x: conn.x,
+        y: conn.y + rh * 2.0,
+        w: col_w,
+        h: rh,
+    };
+    let wifi_chev = R {
+        x: wifi_row.x + wifi_row.w - 24.0 * s,
+        y: wifi_row.y,
+        w: 24.0 * s,
+        h: rh,
+    };
+    let bt_chev = R {
+        x: bt_row.x + bt_row.w - 24.0 * s,
+        y: bt_row.y,
+        w: 24.0 * s,
+        h: rh,
+    };
+    let rx = p + col_w + gap;
+    let half_h = (top_h - gap) / 2.0;
+    let dark = R {
+        x: rx,
+        y: p,
+        w: col_w,
+        h: half_h,
+    };
+    let (dnd, disp) = if dnd_avail {
+        let mini_w = (col_w - gap) / 2.0;
+        (
+            Some(R {
+                x: rx,
+                y: p + half_h + gap,
+                w: mini_w,
+                h: half_h,
+            }),
+            R {
+                x: rx + mini_w + gap,
+                y: p + half_h + gap,
+                w: mini_w,
+                h: half_h,
+            },
+        )
+    } else {
+        (
+            None,
+            R {
+                x: rx,
+                y: p + half_h + gap,
+                w: col_w,
+                h: half_h,
+            },
+        )
+    };
+    let _ = is_desktop;
+    let mut y = p + top_h + gap;
+    let sl_h = 66.0 * s;
+    let bright = R {
+        x: p,
+        y,
+        w: width_f - p * 2.0,
+        h: sl_h,
+    };
+    let bright_track = R {
+        x: bright.x + 12.0 * s,
+        y: bright.y + 31.0 * s,
+        w: bright.w - 24.0 * s,
+        h: 24.0 * s,
+    };
+    y += sl_h + gap;
+    let sound = R {
+        x: p,
+        y,
+        w: width_f - p * 2.0,
+        h: sl_h,
+    };
+    let sound_track = R {
+        x: sound.x + 12.0 * s,
+        y: sound.y + 31.0 * s,
+        w: sound.w - 54.0 * s,
+        h: 24.0 * s,
+    };
+    let mute_btn = R {
+        x: sound_track.x,
+        y: sound_track.y,
+        w: 28.0 * s,
+        h: sound_track.h,
+    };
+    let audio_out = R {
+        x: sound.x + sound.w - 34.0 * s,
+        y: sound_track.y,
+        w: 24.0 * s,
+        h: 24.0 * s,
+    };
+    let audio_hint = R {
+        x: audio_out.x + audio_out.w - 131.0 * s,
+        y: audio_out.y + audio_out.h + 3.0 * s,
+        w: 131.0 * s,
+        h: 22.0 * s,
+    };
+    y += sl_h + gap;
+    let media_h = 58.0 * s;
+    let media = R {
+        x: p,
+        y,
+        w: width_f - p * 2.0,
+        h: media_h,
+    };
+    let btn_sz = 28.0 * s;
+    let btn_y = media.y + (media_h - btn_sz) / 2.0;
+    let next_btn = R {
+        x: media.x + media.w - 10.0 * s - btn_sz,
+        y: btn_y,
+        w: btn_sz,
+        h: btn_sz,
+    };
+    let play_btn = R {
+        x: next_btn.x - 4.0 * s - btn_sz,
+        y: btn_y,
+        w: btn_sz,
+        h: btn_sz,
+    };
+    let prev_btn = R {
+        x: play_btn.x - 4.0 * s - btn_sz,
+        y: btn_y,
+        w: btn_sz,
+        h: btn_sz,
+    };
+    let d = 36.0 * s;
+    let media_icon = R {
+        x: media.x + 11.0 * s,
+        y: media.y + (media_h - d) / 2.0,
+        w: d,
+        h: d,
+    };
+    y += media_h + gap;
+    let foot_power = R {
+        x: width_f - p - 154.0 * s,
+        y: y + 1.0 * s,
+        w: 88.0 * s,
+        h: 25.0 * s,
+    };
+    let foot_snip = R {
+        x: width_f - p - 60.0 * s,
+        y: y + 1.0 * s,
+        w: 60.0 * s,
+        h: 25.0 * s,
+    };
+    ClassicLayout {
+        conn,
+        wifi_row,
+        bt_row,
+        share_row,
+        wifi_chev,
+        bt_chev,
+        dark,
+        dnd,
+        disp,
+        bright,
+        bright_track,
+        sound,
+        sound_track,
+        mute_btn,
+        audio_out,
+        audio_hint,
+        media,
+        media_icon,
+        prev_btn,
+        play_btn,
+        next_btn,
+        foot_power,
+        foot_snip,
+    }
+}
+
+fn soft_color(light: bool, l: (u8, u8, u8, u8), d: (u8, u8, u8, u8)) -> u32 {
+    let c = if light { l } else { d };
+    argb(c.0, c.1, c.2, c.3)
+}
+
+struct Palette {
+    card_bg: u32,
+    card_border: u32,
+    fg: u32,
+    sub: u32,
+    blue: u32,
+    off: u32,
+    hover: u32,
+}
+
+fn palette(light: bool) -> Palette {
+    Palette {
+        card_bg: soft_color(light, (255, 250, 250, 253), (255, 44, 44, 52)),
+        card_border: soft_color(light, (22, 0, 0, 0), (32, 255, 255, 255)),
+        fg: soft_color(light, (255, 24, 24, 28), (255, 242, 242, 246)),
+        sub: soft_color(light, (255, 93, 93, 103), (255, 170, 170, 181)),
+        blue: argb(255, 10, 132, 255),
+        off: soft_color(light, (255, 220, 220, 228), (255, 68, 68, 78)),
+        hover: macdock_core::tokens::hover(light).to_u32_argb(),
+    }
+}
+
+fn draw_card(canvas: &Canvas, r: R, rad: f32, pal: &Palette, hov: bool, s: f32) {
+    let _ = s;
+    canvas.fill_rounded_rect(pal.card_bg, r.rectf(), rad);
+    if hov {
+        canvas.fill_rounded_rect(pal.hover, r.rectf(), rad);
+    }
+    canvas.stroke_rounded_rect(pal.card_border, 1.0, r.rectf(), rad);
+}
+
+fn draw_chevron(
+    canvas: &Canvas,
+    bounds: R,
+    expanded: bool,
+    hov: bool,
+    pressed: bool,
+    pal: &Palette,
+    s: f32,
+) {
+    if hov || pressed {
+        let inf = R {
+            x: bounds.x + 3.0 * s,
+            y: bounds.y + 9.0 * s,
+            w: (bounds.w - 6.0 * s).max(0.0),
+            h: (bounds.h - 18.0 * s).max(0.0),
+        };
+        canvas.fill_ellipse_f(
+            if pressed { pal.off } else { pal.hover },
+            inf.x,
+            inf.y,
+            inf.w,
+            inf.h,
+        );
+    }
+    let x = bounds.x + bounds.w / 2.0;
+    let y = bounds.y + bounds.h / 2.0;
+    let col = if true {
+        soft_color(false, (255, 50, 50, 55), (255, 255, 255, 255))
+    } else {
+        pal.fg
+    };
+    let col = if pal_is_light(pal) {
+        argb(255, 50, 50, 55)
+    } else {
+        col
+    };
+    if let Some(pen) = macdock_native::gdiplus::Pen::new(col, 1.0) {
+        let g = canvas.graphics();
+        if expanded {
+            g.draw_line_f(&pen, x - 4.0 * s, y - 2.0 * s, x, y + 2.0 * s);
+            g.draw_line_f(&pen, x, y + 2.0 * s, x + 4.0 * s, y - 2.0 * s);
+        } else {
+            g.draw_line_f(&pen, x - 2.0 * s, y - 4.0 * s, x + 2.0 * s, y);
+            g.draw_line_f(&pen, x + 2.0 * s, y, x - 2.0 * s, y + 4.0 * s);
+        }
+    }
+}
+
+fn pal_is_light(pal: &Palette) -> bool {
+    // El fondo de tarjeta claro es casi blanco; truco estable para el
+    // color del chevron (el original usa `light` directamente).
+    pal.card_bg == argb(255, 250, 250, 253)
+}
+
+#[allow(clippy::too_many_arguments)] // espejo de DrawConnRow/DrawMiniCard/DrawPillButton
+fn draw_conn_row(
+    canvas: &Canvas,
+    r: R,
+    hover_rect: R,
+    glyph: &str,
+    title: &str,
+    status: &str,
+    on: bool,
+    enabled: bool,
+    on_col: u32,
+    hov: bool,
+    pal: &Palette,
+    s: f32,
+    right_limit: f32,
+) {
+    if hov && enabled {
+        canvas.fill_rounded_rect(pal.hover, hover_rect.rectf(), 8.0 * s);
+    }
+    let d = 28.0 * s;
+    let cx = r.x + 10.0 * s;
+    let cy = r.y + (r.h - d) / 2.0;
+    let circle = if enabled {
+        if on {
+            on_col
+        } else {
+            pal.off
+        }
+    } else {
+        pal.off
+    };
+    canvas.fill_ellipse_f(circle, cx, cy, d, d);
+    let icon_col = if enabled {
+        if on {
+            argb(255, 255, 255, 255)
+        } else {
+            pal.fg
+        }
+    } else {
+        pal.sub
+    };
+    canvas.draw_text_named_styled(
+        glyph,
+        ICON,
+        13.5 * s,
+        0,
+        RectF {
+            x: cx,
+            y: cy,
+            width: d,
+            height: d,
+        },
+        icon_col,
+        true,
+        true,
+    );
+    let text_x = cx + d + 9.0 * s;
+    canvas.draw_text_named_point(
+        title,
+        BOLD,
+        12.0 * s,
+        text_x,
+        cy - 1.0 * s,
+        if enabled { pal.fg } else { pal.sub },
+    );
+    canvas.draw_text_named_default(
+        status,
+        REG,
+        10.5 * s,
+        RectF {
+            x: text_x,
+            y: cy + 14.0 * s,
+            width: (right_limit - text_x).max(1.0),
+            height: 15.0 * s,
+        },
+        pal.sub,
+        false,
+        false,
+        true,
+    );
+}
+
+#[allow(clippy::too_many_arguments)] // espejo de DrawConnRow/DrawMiniCard/DrawPillButton
+fn draw_mini_card(
+    canvas: &Canvas,
+    r: R,
+    glyph: &str,
+    label: &str,
+    on: bool,
+    active_col: u32,
+    hov: bool,
+    pal: &Palette,
+    s: f32,
+) {
+    draw_card(canvas, r, 12.0 * s, pal, false, s);
+    if on {
+        canvas.fill_rounded_rect(active_col, r.rectf(), 12.0 * s);
+        canvas.stroke_rounded_rect(pal.card_border, 1.0, r.rectf(), 12.0 * s);
+        if hov {
+            canvas.fill_rounded_rect(pal.hover, r.rectf(), 12.0 * s);
+        }
+    } else if hov {
+        canvas.fill_rounded_rect(pal.hover, r.rectf(), 12.0 * s);
+    }
+    let col = if on { argb(255, 255, 255, 255) } else { pal.fg };
+    canvas.draw_text_named_styled(
+        glyph,
+        ICON,
+        13.5 * s,
+        0,
+        RectF {
+            x: r.x,
+            y: r.y + 6.0 * s,
+            width: r.w,
+            height: 24.0 * s,
+        },
+        col,
+        true,
+        true,
+    );
+    canvas.draw_text_named_styled(
+        label,
+        BOLD,
+        10.5 * s,
+        0,
+        RectF {
+            x: r.x,
+            y: r.y + r.h - 22.0 * s,
+            width: r.w,
+            height: 18.0 * s,
+        },
+        col,
+        true,
+        true,
+    );
+}
+
+fn draw_pill_slider(canvas: &Canvas, track: R, val: f32, glyph: &str, light: bool, s: f32) {
+    let rad = track.h / 2.0;
+    canvas.fill_rounded_rect(
+        if light {
+            argb(255, 222, 222, 230)
+        } else {
+            argb(255, 64, 64, 74)
+        },
+        track.rectf(),
+        rad,
+    );
+    let fw = (track.w * val.clamp(0.0, 1.0)).max(track.h);
+    let saved = canvas.save();
+    canvas.graphics().set_clip_rect(
+        track.x as i32,
+        track.y as i32,
+        track.w as i32,
+        track.h as i32,
+        true,
+    );
+    canvas.fill_rect_f(
+        if light {
+            argb(255, 255, 255, 255)
+        } else {
+            argb(255, 240, 240, 245)
+        },
+        track.x,
+        track.y,
+        fw,
+        track.h,
+    );
+    canvas.restore(saved);
+    canvas.stroke_rounded_rect(
+        if light {
+            argb(35, 0, 0, 0)
+        } else {
+            argb(40, 255, 255, 255)
+        },
+        1.0,
+        track.rectf(),
+        rad,
+    );
+    canvas.draw_text_named_styled(
+        glyph,
+        ICON,
+        13.5 * s,
+        0,
+        RectF {
+            x: track.x + 4.0 * s,
+            y: track.y,
+            width: 24.0 * s,
+            height: track.h,
+        },
+        argb(255, 95, 95, 105),
+        true,
+        true,
+    );
+}
+
+#[allow(clippy::too_many_arguments)] // espejo de DrawConnRow/DrawMiniCard/DrawPillButton
+fn draw_pill_button(
+    canvas: &Canvas,
+    r: R,
+    text: &str,
+    bg: u32,
+    border: u32,
+    fg: u32,
+    hov: bool,
+    pal: &Palette,
+    s: f32,
+) {
+    let rad = r.h / 2.0;
+    canvas.fill_rounded_rect(bg, r.rectf(), rad);
+    if hov {
+        canvas.fill_rounded_rect(pal.hover, r.rectf(), rad);
+    }
+    canvas.stroke_rounded_rect(border, 1.0, r.rectf(), rad);
+    canvas.draw_text_named_styled(text, REG, 10.5 * s, 0, r.rectf(), fg, true, true);
+}
+
+fn draw_circle_btn(canvas: &Canvas, r: R, glyph: &str, hov: bool, pal: &Palette, s: f32) {
+    if hov {
+        canvas.fill_ellipse_f(pal.hover, r.x, r.y, r.w, r.h);
+    }
+    canvas.draw_text_named_styled(glyph, ICON, 13.5 * s, 0, r.rectf(), pal.fg, true, true);
+}
+
+fn draw_classic(canvas: &Canvas, st: &CentroState) {
+    let s = st.s;
+    let pal = palette(st.light);
+    let l = st.classic.as_ref().expect("layout clásico");
+    canvas.clear(0, st.width, st.height);
+    let bg = if st.light {
+        argb(255, 236, 236, 242)
+    } else {
+        argb(255, 30, 30, 36)
+    };
+    canvas.fill_rect(bg, 0, 0, st.width, st.height);
+    canvas.fill_rect_f(
+        if st.light {
+            argb(18, 255, 255, 255)
+        } else {
+            argb(10, 255, 255, 255)
+        },
+        0.0,
+        0.0,
+        st.width as f32,
+        64.0 * s,
+    );
+    // 1) conectividad
+    draw_card(canvas, l.conn, 12.0 * s, &pal, false, s);
+    let show_eth = st.wifi_state == -1 && st.is_ethernet;
+    let (conn_title, conn_glyph) = if show_eth {
+        ("Ethernet", "\u{E839}")
+    } else {
+        ("Wi-Fi", "\u{E701}")
+    };
+    let wifi_sub = if show_eth {
+        "Conectado".to_string()
+    } else if st.wifi_state == -2 {
+        "...".into()
+    } else if st.wifi_state == -1 {
+        "No disponible".into()
+    } else if st.wifi_state == 0 {
+        "Desactivado".into()
+    } else {
+        st.wifi_name
+            .clone()
+            .unwrap_or_else(|| "Activado, sin conexion".into())
+    };
+    let wifi_on = if show_eth {
+        st.net_on
+    } else {
+        st.wifi_state == 1
+    };
+    let wifi_enabled = st.wifi_state >= 0 || show_eth;
+    let infl = |r: &R| R {
+        x: r.x + 4.0 * s,
+        y: r.y + 2.0 * s,
+        w: (r.w - 8.0 * s).max(0.0),
+        h: (r.h - 4.0 * s).max(0.0),
+    };
+    draw_conn_row(
+        canvas,
+        l.wifi_row,
+        infl(&l.wifi_row),
+        conn_glyph,
+        conn_title,
+        &wifi_sub,
+        wifi_on,
+        wifi_enabled,
+        pal.blue,
+        st.hover_part == 1,
+        &pal,
+        s,
+        l.wifi_chev.x,
+    );
+    draw_chevron(
+        canvas,
+        l.wifi_chev,
+        false,
+        st.hover_part == 13,
+        false,
+        &pal,
+        s,
+    );
+    let bt_sub_owned: String = if st.bt_state == -2 {
+        "...".into()
+    } else if st.bt_state == -1 {
+        "No disponible".into()
+    } else if st.bt_state == 0 {
+        "Desactivado".into()
+    } else {
+        st.bt_name.clone().unwrap_or_else(|| "Activado".into())
+    };
+    let bt_sub: &str = &bt_sub_owned;
+    draw_conn_row(
+        canvas,
+        l.bt_row,
+        infl(&l.bt_row),
+        "\u{E702}",
+        "Bluetooth",
+        bt_sub,
+        st.bt_state == 1,
+        st.bt_state >= 0,
+        pal.blue,
+        st.hover_part == 2,
+        &pal,
+        s,
+        l.bt_chev.x,
+    );
+    draw_chevron(
+        canvas,
+        l.bt_chev,
+        false,
+        st.hover_part == 14,
+        false,
+        &pal,
+        s,
+    );
+    let share_sub = if !st.share_avail {
+        "No disponible"
+    } else if st.share_on {
+        "Mis dispositivos"
+    } else {
+        "Desactivado"
+    };
+    draw_conn_row(
+        canvas,
+        l.share_row,
+        infl(&l.share_row),
+        "\u{E72D}",
+        "Compartir",
+        share_sub,
+        st.share_on,
+        st.share_avail,
+        pal.blue,
+        st.hover_part == 3,
+        &pal,
+        s,
+        l.share_row.x + l.share_row.w - 4.0 * s,
+    );
+    // 2) tema
+    draw_card(canvas, l.dark, 12.0 * s, &pal, st.hover_part == 7, s);
+    {
+        let d = 30.0 * s;
+        let cx = l.dark.x + 12.0 * s;
+        let cy = l.dark.y + (l.dark.h - d) / 2.0;
+        canvas.fill_ellipse_f(
+            if st.light {
+                argb(255, 255, 159, 10)
+            } else {
+                pal.blue
+            },
+            cx,
+            cy,
+            d,
+            d,
+        );
+        canvas.draw_text_named_styled(
+            if st.light { "\u{E706}" } else { "\u{E708}" },
+            ICON,
+            13.5 * s,
+            0,
+            RectF {
+                x: cx,
+                y: cy,
+                width: d,
+                height: d,
+            },
+            if st.light {
+                pal.fg
+            } else {
+                argb(255, 255, 255, 255)
+            },
+            true,
+            true,
+        );
+        canvas.draw_text_named_point(
+            if st.light {
+                "Modo claro"
+            } else {
+                "Modo oscuro"
+            },
+            BOLD,
+            12.0 * s,
+            cx + d + 10.0 * s,
+            cy + 1.0 * s,
+            pal.fg,
+        );
+        canvas.draw_text_named_point(
+            "Cambiar tema",
+            REG,
+            10.5 * s,
+            cx + d + 10.0 * s,
+            cy + 16.0 * s,
+            pal.sub,
+        );
+    }
+    // 3) mini tarjetas
+    if let Some(dnd) = l.dnd {
+        draw_mini_card(
+            canvas,
+            dnd,
+            "\u{E708}",
+            "Enfoque",
+            st.dnd_on,
+            argb(255, 94, 92, 230),
+            st.hover_part == 8,
+            &pal,
+            s,
+        );
+    }
+    draw_mini_card(
+        canvas,
+        l.disp,
+        "\u{E7F4}",
+        "Pantallas",
+        false,
+        pal.blue,
+        st.hover_part == 9,
+        &pal,
+        s,
+    );
+    // 4) brillo
+    draw_card(canvas, l.bright, 12.0 * s, &pal, false, s);
+    canvas.draw_text_named_point(
+        if st.is_desktop {
+            "Pantalla (Monitor)"
+        } else {
+            "Pantalla"
+        },
+        BOLD,
+        12.0 * s,
+        l.bright.x + 12.0 * s,
+        l.bright.y + 8.0 * s,
+        pal.fg,
+    );
+    let bpct = format!("{}%", (st.brightness * 100.0).round() as i32);
+    canvas.draw_text_named_point(
+        &bpct,
+        REG,
+        10.5 * s,
+        l.bright.x + l.bright.w - 42.0 * s,
+        l.bright.y + 9.0 * s,
+        pal.sub,
+    );
+    draw_pill_slider(
+        canvas,
+        l.bright_track,
+        st.brightness,
+        "\u{E706}",
+        st.light,
+        s,
+    );
+    // 5) sonido
+    draw_card(canvas, l.sound, 12.0 * s, &pal, false, s);
+    canvas.draw_text_named_point(
+        "Sonido",
+        BOLD,
+        12.0 * s,
+        l.sound.x + 12.0 * s,
+        l.sound.y + 8.0 * s,
+        pal.fg,
+    );
+    let vtxt = if st.muted {
+        "Silenciado".to_string()
+    } else {
+        format!("{}%", (st.volume * 100.0).round() as i32)
+    };
+    canvas.draw_text_named_point(
+        &vtxt,
+        REG,
+        10.5 * s,
+        l.sound.x + l.sound.w - if st.muted { 68.0 } else { 42.0 } * s,
+        l.sound.y + 9.0 * s,
+        pal.sub,
+    );
+    let v_glyph = if st.muted || st.volume <= 0.01 {
+        "\u{E74F}"
+    } else if st.volume < 0.45 {
+        "\u{E993}"
+    } else {
+        "\u{E767}"
+    };
+    draw_pill_slider(
+        canvas,
+        l.sound_track,
+        if st.muted { 0.0 } else { st.volume },
+        v_glyph,
+        st.light,
+        s,
+    );
+    canvas.fill_ellipse_f(
+        pal.off,
+        l.audio_out.x,
+        l.audio_out.y,
+        l.audio_out.w,
+        l.audio_out.h,
+    );
+    if st.hover_part == 10 {
+        canvas.fill_ellipse_f(
+            pal.hover,
+            l.audio_out.x,
+            l.audio_out.y,
+            l.audio_out.w,
+            l.audio_out.h,
+        );
+    }
+    canvas.draw_text_named_styled(
+        "\u{E767}",
+        ICON,
+        13.5 * s,
+        0,
+        l.audio_out.rectf(),
+        pal.fg,
+        true,
+        true,
+    );
+    // 6) medios (sin GSMTC hasta la Ola H: título por defecto)
+    draw_card(canvas, l.media, 12.0 * s, &pal, false, s);
+    canvas.fill_rounded_rect(pal.off, l.media_icon.rectf(), 8.0 * s);
+    canvas.draw_text_named_styled(
+        "\u{EC4F}",
+        ICON,
+        13.5 * s,
+        0,
+        l.media_icon.rectf(),
+        pal.fg,
+        true,
+        true,
+    );
+    let tx = l.media_icon.x + l.media_icon.w + 10.0 * s;
+    let max_tw = (l.prev_btn.x - tx - 6.0 * s).max(40.0 * s);
+    canvas.draw_text_named_default(
+        &st.media_title,
+        BOLD,
+        12.0 * s,
+        RectF {
+            x: tx,
+            y: l.media_icon.y + 2.0 * s,
+            width: max_tw,
+            height: 18.0 * s,
+        },
+        pal.fg,
+        false,
+        false,
+        true,
+    );
+    if !st.media_app.is_empty() && st.media_app != "Ahora suena" {
+        canvas.draw_text_named_default(
+            &st.media_app,
+            REG,
+            10.5 * s,
+            RectF {
+                x: tx,
+                y: l.media_icon.y + 19.0 * s,
+                width: max_tw,
+                height: 16.0 * s,
+            },
+            pal.sub,
+            false,
+            false,
+            true,
+        );
+    }
+    draw_circle_btn(canvas, l.prev_btn, "\u{E892}", st.hover_part == 4, &pal, s);
+    draw_circle_btn(
+        canvas,
+        l.play_btn,
+        if st.media_playing {
+            "\u{E769}"
+        } else {
+            "\u{E768}"
+        },
+        st.hover_part == 5,
+        &pal,
+        s,
+    );
+    draw_circle_btn(canvas, l.next_btn, "\u{E893}", st.hover_part == 6, &pal, s);
+    // 7) pie
+    if st.is_desktop {
+        let foot = format!(
+            "CPU {}% · RAM {:.1}/{} GB",
+            st.cpu_pct,
+            st.ram_used_gb,
+            st.ram_total_gb.round() as i32
+        );
+        canvas.draw_text_named_point(
+            &foot,
+            REG,
+            10.5 * s,
+            14.0 * s,
+            l.foot_snip.y + 5.0 * s,
+            pal.sub,
+        );
+        draw_pill_button(
+            canvas,
+            l.foot_power,
+            if st.high_perf {
+                "⚡ Turbo ON"
+            } else {
+                "Equilibrado"
+            },
+            if st.high_perf {
+                argb(255, 48, 209, 88)
+            } else {
+                pal.card_bg
+            },
+            pal.card_border,
+            if st.high_perf {
+                argb(255, 19, 34, 25)
+            } else {
+                pal.fg
+            },
+            st.hover_part == 11,
+            &pal,
+            s,
+        );
+    } else {
+        let bat_txt = if st.has_battery {
+            format!(
+                "Batería {}% · {}",
+                (st.battery_pct * 100.0).round() as i32,
+                if st.charging { "Cargando" } else { "Batería" }
+            )
+        } else {
+            "Modo Laptop".into()
+        };
+        canvas.draw_text_named_point(
+            &bat_txt,
+            REG,
+            10.5 * s,
+            14.0 * s,
+            l.foot_snip.y + 5.0 * s,
+            pal.sub,
+        );
+        draw_pill_button(
+            canvas,
+            l.foot_power,
+            "Win + A",
+            pal.card_bg,
+            pal.card_border,
+            pal.fg,
+            st.hover_part == 11,
+            &pal,
+            s,
+        );
+    }
+    draw_pill_button(
+        canvas,
+        l.foot_snip,
+        "Captura",
+        pal.card_bg,
+        pal.card_border,
+        pal.fg,
+        st.hover_part == 12,
+        &pal,
+        s,
+    );
+    if st.hover_part == 10 {
+        canvas.fill_rect(
+            pal.card_bg,
+            l.audio_hint.x as i32,
+            l.audio_hint.y as i32,
+            l.audio_hint.w as i32,
+            l.audio_hint.h as i32,
+        );
+        canvas.stroke_rounded_rect(pal.card_border, 1.0, l.audio_hint.rectf(), 0.0);
+        canvas.draw_text_named_styled(
+            "Elegir salida de audio",
+            REG,
+            10.5 * s,
+            0,
+            l.audio_hint.rectf(),
+            pal.fg,
+            true,
+            true,
+        );
+    }
+}
+
+fn radio_label(state: i32) -> &'static str {
+    match state {
+        -2 => "...",
+        -1 => "No disponible",
+        0 => "Desactivado",
+        _ => "Activado",
+    }
+}
+
+/// Disposición de cápsulas (`LayoutCapsules`, sin cajones ni edición):
+/// rejilla de 2 columnas por orden de piezas, anchas a 2, música a 2
+/// filas y fila incompleta estirada a ancho completo.
+fn layout_capsules(
+    cfg: &Config,
+    s: f32,
+    screen_w: i32,
+    capsule_brightness: bool,
+    editing: bool,
+) -> CapsuleLayout {
+    let pad = 10.0 * s;
+    let gap = 8.0 * s;
+    let row = 57.0 * s;
+    let width = (screen_w as f32).min((290.0 * s).round_ties_even());
+    let col = (width - 2.0 * pad - gap) / 2.0;
+    let mut occupied = [0u32; 12];
+    let mut pieces: [Option<R>; 10] = [None; 10];
+    let mut rows = 0i32;
+    let mut slot = 0usize;
+    let order: Vec<usize> = cfg
+        .centro_orden
+        .chars()
+        .filter_map(|c| c.to_digit(10).map(|d| d as usize))
+        .collect();
+    for i in order {
+        if i >= 10 || (cfg.centro_piezas & (1 << i)) == 0 {
+            continue;
+        }
+        let wide = cfg.centro_tamanos.chars().nth(i).is_some_and(|c| c == '1');
+        let depth = if i == P_MUSIC { 2 } else { 1 };
+        let mut cell = slot;
+        while cell < 11 * 2 {
+            let r = (cell / 2) as i32;
+            let c = cell % 2;
+            let mask: u32 = if wide { 3 } else { 1 << c };
+            let blocked = (wide && c != 0)
+                || (occupied[r as usize] & mask) != 0
+                || (depth == 2 && (occupied[(r + 1) as usize] & mask) != 0);
+            cell += 1;
+            if blocked {
+                continue;
+            }
+            occupied[r as usize] |= mask;
+            if depth == 2 {
+                occupied[(r + 1) as usize] |= mask;
+            }
+            pieces[i] = Some(R {
+                x: pad + c as f32 * (col + gap),
+                y: pad + r as f32 * (row + gap),
+                w: if wide { 2.0 * col + gap } else { col },
+                h: if depth == 2 { 2.0 * row + gap } else { row },
+            });
+            slot = cell + if wide { 1 } else { 0 };
+            rows = rows.max(r + depth);
+            break;
+        }
+    }
+    for (i, piece) in pieces.iter_mut().enumerate() {
+        if let Some(rc) = *piece {
+            let r = ((rc.y - pad) / (row + gap)).round_ties_even() as usize;
+            if i != P_MUSIC && occupied[r] != 3 {
+                *piece = Some(R {
+                    x: pad,
+                    y: rc.y,
+                    w: width - 2.0 * pad,
+                    h: row,
+                });
+            }
+        }
+    }
+    let foot_y = pad + rows as f32 * (row + gap);
+    let foot_w = if editing { 90.0 * s } else { 143.0 * s };
+    let edit_pill = R {
+        x: if editing { pad } else { (width - foot_w) / 2.0 },
+        y: foot_y,
+        w: foot_w,
+        h: 25.0 * s,
+    };
+    let height = (edit_pill.y + edit_pill.h + pad).ceil() as i32;
+    let track = |card: Option<R>, extra: f32| -> Option<R> {
+        card.map(|c| R {
+            x: c.x + 10.0 * s,
+            y: c.y + 26.0 * s,
+            w: c.w - 20.0 * s - extra,
+            h: 24.0 * s,
+        })
+    };
+    let bright_track = if capsule_brightness {
+        track(pieces[P_SCREEN], 0.0)
+    } else {
+        None
+    };
+    let sound_track = track(pieces[P_SOUND], 34.0 * s);
+    let mute_btn = sound_track.map_or(
+        R {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+        },
+        |t| R {
+            x: t.x,
+            y: t.y,
+            w: 26.0 * s,
+            h: t.h,
+        },
+    );
+    let audio_out = pieces[P_SOUND].map_or(
+        R {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+        },
+        |c| R {
+            x: c.x + c.w - 34.0 * s,
+            y: sound_track.map_or(c.y, |t| t.y),
+            w: 24.0 * s,
+            h: 24.0 * s,
+        },
+    );
+    let music = pieces[P_MUSIC];
+    let (media_icon, prev_btn, play_btn, next_btn) = match music {
+        Some(m) => {
+            let d = (43.0 * s).min(m.w - 16.0 * s);
+            let mid = m.x + m.w / 2.0;
+            let y = m.y + m.h - 31.0 * s;
+            (
+                R {
+                    x: m.x + 8.0 * s,
+                    y: m.y + 8.0 * s,
+                    w: d,
+                    h: d,
+                },
+                R {
+                    x: mid - 43.0 * s,
+                    y,
+                    w: 27.0 * s,
+                    h: 27.0 * s,
+                },
+                R {
+                    x: mid - 13.0 * s,
+                    y,
+                    w: 27.0 * s,
+                    h: 27.0 * s,
+                },
+                R {
+                    x: mid + 17.0 * s,
+                    y,
+                    w: 27.0 * s,
+                    h: 27.0 * s,
+                },
+            )
+        }
+        None => {
+            let z = R {
+                x: 0.0,
+                y: 0.0,
+                w: 0.0,
+                h: 0.0,
+            };
+            (z, z, z, z)
+        }
+    };
+    CapsuleLayout {
+        pieces,
+        edit_pill,
+        bright_track,
+        sound_track,
+        mute_btn,
+        audio_out,
+        media_icon,
+        prev_btn,
+        play_btn,
+        next_btn,
+        height,
+        width: width as i32,
+    }
+}
+
+fn capsule_tint(light: bool, material: u32, intensity: i32) -> (u32, u32) {
+    // Material neutro sin captura (glassBlur == null en el original):
+    // tono medio (1) de las tablas de PrepareGlassMaterial.
+    let a: u8 = if light {
+        (174 + intensity * 40 / 100 + 8).clamp(0, 255) as u8
+    } else {
+        (199 + intensity * 32 / 100 + 8).clamp(0, 255) as u8
+    };
+    match (material, light) {
+        (0, true) => (argb(a, 255, 255, 255), argb(a, 241, 241, 244)),
+        (1, true) => (argb(a, 252, 252, 253), argb(a, 236, 236, 239)),
+        (2, true) => (argb(a, 248, 248, 250), argb(a, 238, 238, 241)),
+        (_, true) => (argb(a, 247, 247, 249), argb(a, 234, 234, 237)),
+        (0, false) => (argb(a, 26, 26, 28), argb(a, 14, 14, 16)),
+        (1, false) => (argb(a, 36, 36, 39), argb(a, 24, 24, 27)),
+        (2, false) => (argb(a, 34, 34, 37), argb(a, 28, 28, 31)),
+        _ => (argb(a, 32, 32, 35), argb(a, 21, 21, 24)),
+    }
+}
+
+fn draw_glass_rect(canvas: &Canvas, r: R, top: u32, bottom: u32, border: u32, s: f32) {
+    let path = match canvas.rounded_rect_path(r.rectf(), 16.0 * s) {
+        Some(p) => p,
+        None => return,
+    };
+    let saved = canvas.save();
+    canvas.clip_path_intersect(&path);
+    canvas.fill_rect_gradient_v(
+        r.x.floor() as i32,
+        r.y.floor() as i32,
+        r.w.ceil() as i32,
+        r.h.ceil() as i32,
+        top,
+        bottom,
+    );
+    canvas.restore(saved);
+    canvas.stroke_rounded_rect(border, 1.0, r.rectf(), 16.0 * s);
+}
+
+fn capsule_slider_start(track: R, s: f32) -> f32 {
+    (track.x + track.w - 4.0 * s).min(track.x + 28.0 * s)
+}
+
+fn draw_capsule_slider(
+    canvas: &Canvas,
+    track: R,
+    value: f32,
+    glyph: &str,
+    light: bool,
+    ink: u32,
+    s: f32,
+) {
+    let x0 = capsule_slider_start(track, s);
+    let end = track.x + track.w - 4.0 * s;
+    let y = track.y + track.h / 2.0;
+    let level = x0 + (end - x0) * value.clamp(0.0, 1.0);
+    canvas.draw_text_named_styled(
+        glyph,
+        ICON,
+        13.5 * s,
+        0,
+        RectF {
+            x: track.x,
+            y: track.y,
+            width: 24.0 * s,
+            height: track.h,
+        },
+        ink,
+        true,
+        true,
+    );
+    // Pista fina redondeada + relleno hasta el nivel + pulgar.
+    canvas.fill_rounded_rect(
+        if light {
+            argb(52, 0, 0, 0)
+        } else {
+            argb(56, 255, 255, 255)
+        },
+        R {
+            x: x0 - 4.0 * s,
+            y: y - 4.0 * s,
+            w: (end - x0 + 4.0 * s).max(0.0),
+            h: 8.0 * s,
+        }
+        .rectf(),
+        4.0 * s,
+    );
+    if value > 0.0 {
+        canvas.fill_rect_f(
+            if light {
+                argb(255, 38, 38, 42)
+            } else {
+                argb(255, 236, 236, 240)
+            },
+            x0 - 4.0 * s,
+            y - 4.0 * s,
+            level - x0 + 4.0 * s,
+            8.0 * s,
+        );
+    }
+    // Pulgar: elipse vertical 10x14 (sliderThumb del original).
+    canvas.fill_ellipse_f(
+        if light {
+            argb(70, 0, 0, 0)
+        } else {
+            argb(70, 255, 255, 255)
+        },
+        level - 5.0 * s,
+        y - 7.0 * s + s,
+        10.0 * s,
+        14.0 * s,
+    );
+    canvas.fill_ellipse_f(
+        if light {
+            argb(255, 255, 255, 255)
+        } else {
+            argb(255, 24, 24, 28)
+        },
+        level - 5.0 * s,
+        y - 7.0 * s,
+        10.0 * s,
+        14.0 * s,
+    );
+}
+
+fn draw_glass_icon_btn(
+    canvas: &Canvas,
+    r: R,
+    glyph: &str,
+    active: bool,
+    hov: bool,
+    light: bool,
+    s: f32,
+) {
+    let back = if active {
+        soft_color(light, (255, 30, 30, 34), (255, 238, 238, 242))
+    } else if hov {
+        argb(95, 245, 245, 248)
+    } else {
+        argb(44, 245, 245, 248)
+    };
+    canvas.fill_ellipse_f(back, r.x, r.y, r.w, r.h);
+    let ink = if active {
+        soft_color(light, (255, 255, 255, 255), (255, 20, 20, 22))
+    } else {
+        soft_color(light, (255, 24, 24, 28), (255, 242, 242, 246))
+    };
+    canvas.draw_text_named_styled(glyph, ICON, 13.5 * s, 0, r.rectf(), ink, true, true);
+}
+
+fn draw_capsules(canvas: &Canvas, st: &CentroState) {
+    let s = st.s;
+    let l = st.capsule_layout.as_ref().expect("layout cápsulas");
+    let pal = palette(st.light);
+    let ink = pal.fg;
+    let _ = pal;
+    canvas.clear(0, st.width, st.height);
+    let bg = if st.light {
+        argb(255, 236, 236, 242)
+    } else {
+        argb(255, 30, 30, 36)
+    };
+    canvas.fill_rect(bg, 0, 0, st.width, st.height);
+    for (i, piece) in l.pieces.iter().enumerate() {
+        let Some(r) = *piece else { continue };
+        let disabled = (i == P_SCREEN && !st.capsule_brightness)
+            || (i == P_WIFI && st.wifi_state == -1)
+            || (i == P_BLUETOOTH && st.bt_state == -1);
+        let material = if disabled {
+            2
+        } else if i >= P_SCREEN {
+            3
+        } else if (i == P_WIFI && st.wifi_state == 1) || (i == P_BLUETOOTH && st.bt_state == 1) {
+            1
+        } else {
+            0
+        };
+        let (top, bottom) = capsule_tint(st.light, material, st_glass_intensity());
+        let border = if st.light {
+            argb(40, 44, 44, 48)
+        } else {
+            argb(53, 255, 255, 255)
+        };
+        draw_glass_rect(canvas, r, top, bottom, border, s);
+        draw_piece(canvas, st, l, i, r, ink);
+    }
+    // Píldora de pie: Editar controles / Listo.
+    let (top, bottom) = capsule_tint(st.light, 0, st_glass_intensity());
+    draw_glass_rect(
+        canvas,
+        l.edit_pill,
+        top,
+        bottom,
+        if st.light {
+            argb(40, 44, 44, 48)
+        } else {
+            argb(53, 255, 255, 255)
+        },
+        s,
+    );
+    canvas.draw_text_named_styled(
+        if st.editing_pieces {
+            "Listo"
+        } else {
+            "Editar controles"
+        },
+        BOLD,
+        10.5 * s,
+        0,
+        l.edit_pill.rectf(),
+        ink,
+        true,
+        true,
+    );
+}
+
+fn st_glass_intensity() -> i32 {
+    65
+}
+
+fn draw_piece(canvas: &Canvas, st: &CentroState, l: &CapsuleLayout, i: usize, r: R, ink: u32) {
+    let s = st.s;
+    match i {
+        P_MUSIC => {
+            canvas.fill_rounded_rect(st_off(st), l.media_icon.rectf(), 8.0 * s);
+            canvas.draw_text_named_styled(
+                "\u{EC4F}",
+                ICON,
+                13.5 * s,
+                0,
+                l.media_icon.rectf(),
+                ink,
+                true,
+                true,
+            );
+            canvas.stroke_rounded_rect(argb(70, 0, 0, 0), 1.0, l.media_icon.rectf(), 8.0 * s);
+            let title = if st.media_title.trim().is_empty() {
+                "No se reproduce"
+            } else {
+                &st.media_title
+            };
+            canvas.draw_text_named_default(
+                title,
+                BOLD,
+                12.0 * s,
+                RectF {
+                    x: r.x + 8.0 * s,
+                    y: l.media_icon.y + l.media_icon.h + 4.0 * s,
+                    width: r.w - 16.0 * s,
+                    height: 17.0 * s,
+                },
+                ink,
+                false,
+                false,
+                true,
+            );
+            draw_glass_icon_btn(
+                canvas,
+                l.prev_btn,
+                "\u{E892}",
+                false,
+                st.hover_part == 4,
+                st.light,
+                s,
+            );
+            draw_glass_icon_btn(
+                canvas,
+                l.play_btn,
+                if st.media_playing {
+                    "\u{E769}"
+                } else {
+                    "\u{E768}"
+                },
+                st.media_playing,
+                st.hover_part == 5,
+                st.light,
+                s,
+            );
+            draw_glass_icon_btn(
+                canvas,
+                l.next_btn,
+                "\u{E893}",
+                false,
+                st.hover_part == 6,
+                st.light,
+                s,
+            );
+        }
+        P_SCREEN | P_SOUND => {
+            let names = [
+                "Wi-Fi",
+                "Bluetooth",
+                "Música",
+                "Dispositivos",
+                "Proyectar",
+                "Tema",
+                "Captura",
+                "Concentración",
+                "Pantalla",
+                "Sonido",
+            ];
+            canvas.draw_text_named_point(
+                names[i],
+                BOLD,
+                12.0 * s,
+                r.x + 12.0 * s,
+                r.y + 6.0 * s,
+                ink,
+            );
+            if i == P_SOUND || st.capsule_brightness {
+                let (value, muted) = if i == P_SCREEN {
+                    (st.brightness, false)
+                } else {
+                    (st.volume, st.muted)
+                };
+                let txt = if muted {
+                    "Silenciado".to_string()
+                } else {
+                    format!("{}%", (value * 100.0).round() as i32)
+                };
+                canvas.draw_text_named_point(
+                    &txt,
+                    REG,
+                    10.5 * s,
+                    r.x + r.w - if i == P_SOUND && muted { 65.0 } else { 42.0 } * s,
+                    r.y + 7.0 * s,
+                    ink,
+                );
+            }
+            if i == P_SCREEN && !st.capsule_brightness {
+                canvas.draw_text_named_point(
+                    "No disponible",
+                    REG,
+                    10.5 * s,
+                    r.x + 12.0 * s,
+                    r.y + 28.0 * s,
+                    ink,
+                );
+            } else if i == P_SCREEN {
+                if let Some(track) = l.bright_track {
+                    draw_capsule_slider(canvas, track, st.brightness, "\u{E706}", st.light, ink, s);
+                }
+            } else {
+                if let Some(track) = l.sound_track {
+                    draw_capsule_slider(
+                        canvas,
+                        track,
+                        st.volume,
+                        if st.muted { "\u{E74F}" } else { "\u{E767}" },
+                        st.light,
+                        ink,
+                        s,
+                    );
+                }
+                draw_glass_icon_btn(
+                    canvas,
+                    l.audio_out,
+                    "\u{E767}",
+                    false,
+                    st.hover_part == 10,
+                    st.light,
+                    s,
+                );
+            }
+        }
+        _ => {
+            let (glyph, detail): (&str, Option<String>) = match i {
+                P_WIFI => (
+                    "\u{E701}",
+                    Some(if st.wifi_state == 1 {
+                        st.wifi_name.clone().unwrap_or_else(|| "Activado".into())
+                    } else {
+                        radio_label(st.wifi_state).into()
+                    }),
+                ),
+                P_BLUETOOTH => ("\u{E702}", Some(radio_label(st.bt_state).into())),
+                P_DEVICES => (
+                    "\u{E772}",
+                    Some(
+                        if st.devices_count > 0 {
+                            "Batería y audio"
+                        } else {
+                            "Salidas de audio"
+                        }
+                        .into(),
+                    ),
+                ),
+                P_PROJECT => ("\u{E7F4}", None),
+                P_THEME => (
+                    "\u{E706}",
+                    Some(
+                        if st.light {
+                            "Cambiar a oscuro"
+                        } else {
+                            "Cambiar a claro"
+                        }
+                        .into(),
+                    ),
+                ),
+                P_SNIP => ("\u{E722}", None),
+                _ => ("\u{E708}", Some("Abrir ajustes".into())),
+            };
+            let names = [
+                "Wi-Fi",
+                "Bluetooth",
+                "Música",
+                "Dispositivos",
+                "Proyectar",
+                "Tema",
+                "Captura",
+                "Concentración",
+                "Pantalla",
+                "Sonido",
+            ];
+            let active =
+                (i == P_WIFI && st.wifi_state == 1) || (i == P_BLUETOOTH && st.bt_state == 1);
+            let d = 27.0 * s;
+            let x = r.x + 8.0 * s;
+            let y = r.y + (r.h - d) / 2.0;
+            let disc = if active {
+                soft_color(st.light, (255, 30, 30, 34), (255, 238, 238, 242))
+            } else if st.light {
+                argb(30, 0, 0, 0)
+            } else {
+                argb(85, 255, 255, 255)
+            };
+            canvas.fill_ellipse_f(disc, x, y, d, d);
+            let glyph_col = if active {
+                soft_color(st.light, (255, 255, 255, 255), (255, 20, 20, 22))
+            } else {
+                ink
+            };
+            canvas.draw_text_named_styled(
+                glyph,
+                ICON,
+                13.5 * s,
+                0,
+                RectF {
+                    x,
+                    y,
+                    width: d,
+                    height: d,
+                },
+                glyph_col,
+                true,
+                true,
+            );
+            let tx = x + d + 6.0 * s;
+            canvas.draw_text_named_default(
+                names[i],
+                BOLD,
+                12.0 * s,
+                RectF {
+                    x: tx,
+                    y: y + if detail.is_some() { -2.0 * s } else { 6.0 * s },
+                    width: (r.x + r.w - tx - 5.0 * s).max(1.0),
+                    height: 17.0 * s,
+                },
+                ink,
+                false,
+                false,
+                true,
+            );
+            if let Some(detail) = detail {
+                canvas.draw_text_named_default(
+                    &detail,
+                    REG,
+                    10.5 * s,
+                    RectF {
+                        x: tx,
+                        y: y + 13.0 * s,
+                        width: (r.x + r.w - tx - 5.0 * s).max(1.0),
+                        height: 16.0 * s,
+                    },
+                    ink,
+                    false,
+                    false,
+                    true,
+                );
+            }
+        }
+    }
+}
+
+fn st_off(st: &CentroState) -> u32 {
+    soft_color(st.light, (255, 220, 220, 228), (255, 68, 68, 78))
+}
+
+fn draw_centro(canvas: &Canvas, st: &CentroState) {
+    canvas.graphics().set_text_rendering_hint(5);
+    if st.capsules {
+        draw_capsules(canvas, st);
+    } else {
+        draw_classic(canvas, st);
+    }
+}
+
+fn classic_hit(st: &CentroState, px: f32, py: f32) -> i32 {
+    let Some(l) = &st.classic else { return -1 };
+    if l.wifi_chev.contains(px, py) {
+        return 13;
+    }
+    if l.bt_chev.contains(px, py) {
+        return 14;
+    }
+    if l.wifi_row.contains(px, py) {
+        return 1;
+    }
+    if l.bt_row.contains(px, py) {
+        return 2;
+    }
+    if l.share_row.contains(px, py) {
+        return 3;
+    }
+    if l.prev_btn.contains(px, py) {
+        return 4;
+    }
+    if l.play_btn.contains(px, py) {
+        return 5;
+    }
+    if l.next_btn.contains(px, py) {
+        return 6;
+    }
+    if l.dark.contains(px, py) {
+        return 7;
+    }
+    if let Some(dnd) = l.dnd {
+        if dnd.contains(px, py) {
+            return 8;
+        }
+    }
+    if l.disp.contains(px, py) {
+        return 9;
+    }
+    if l.audio_out.contains(px, py) {
+        return 10;
+    }
+    if l.foot_power.contains(px, py) {
+        return 11;
+    }
+    if l.foot_snip.contains(px, py) {
+        return 12;
+    }
+    -1
+}
+
+fn capsule_hit(st: &CentroState, px: f32, py: f32) -> i32 {
+    let Some(l) = &st.capsule_layout else {
+        return -1;
+    };
+    if l.edit_pill.contains(px, py) {
+        return 100;
+    }
+    for (i, piece) in l.pieces.iter().enumerate() {
+        if let Some(r) = piece {
+            if r.contains(px, py) {
+                return i as i32;
+            }
+        }
+    }
+    -1
+}
+
+fn slider_value_at(track: R, mx: f32, s: f32, capsules: bool) -> f32 {
+    let v = if capsules {
+        let left = capsule_slider_start(track, s);
+        (mx - left) / (track.x + track.w - 4.0 * s - left).max(1.0)
+    } else {
+        (mx - track.x) / track.w.max(1.0)
+    };
+    v.clamp(0.0, 1.0)
+}
+
+/// Ventana del Centro en el runtime (Ola D). Devuelve true si el tema
+/// cambió durante la sesión (el Dock debe resincronizar su `light`).
+#[allow(clippy::too_many_arguments)] // espejo del ctor de ControlCenter
+pub fn run_centro_window(
+    cfg: &Config,
+    scale: f32,
+    light: bool,
+    anchor: (i32, i32),
+    from_top: bool,
+    screen: (i32, i32, i32, i32),
+    devices_count: usize,
+    dock_closed: &dyn Fn() -> bool,
+) -> bool {
+    use macdock_native::window::{begin_paint, end_paint, invalidate, pump_for, wait_for_message};
+    macdock_native::set_process_dpi_awareness_per_monitor_v2();
+    let s = scale;
+    let capsules = cfg.centro_estilo == 1;
+    let mut state = read_state(cfg, scale, light, capsules, devices_count);
+    let (sw, sh) = (screen.2, screen.3);
+    let (width, height) = if capsules {
+        let l = layout_capsules(cfg, s, sw, state.capsule_brightness, false);
+        let (w2, h2) = (l.width, l.height);
+        state.capsule_layout = Some(l);
+        (w2, h2)
+    } else {
+        let w2 = sw.min((332.0 * s) as i32);
+        let h2 = sh.min((430.0 * s) as i32);
+        state.classic = Some(layout_classic(w2, s, state.dnd_avail, state.is_desktop));
+        (w2, h2)
+    };
+    state.width = width;
+    state.height = height;
+    let (sx, sy, _, _) = screen;
+    let x = if from_top {
+        (sx + sw - width - (10.0 * s) as i32).min((anchor.0 - width).max(sx + (10.0 * s) as i32))
+    } else {
+        (sx + sw - width - (10.0 * s) as i32)
+            .min((anchor.0 - width / 2).max(sx + (10.0 * s) as i32))
+    };
+    let y = if from_top {
+        anchor.1
+    } else {
+        (anchor.1 - height - (8.0 * s) as i32).max(sy + (10.0 * s) as i32)
+    };
+    let x = x.clamp(sx, (sx + sw - width).max(sx));
+    let y = y.clamp(sy, (sy + sh - height).max(sy));
+    let shared = Rc::new(RefCell::new(state));
+    let ui = Rc::new(RefCell::new(CentroUi {
+        click: None,
+        drag_slider: 0,
+        closed: false,
+        snip_at: None,
+    }));
+    let shared_h = shared.clone();
+    let ui_h = ui.clone();
+    let Some(mut window) = LayeredWindow::create_opaque(
+        "MacDockCentro",
+        "Centro de Control",
+        x,
+        y,
+        width.max(1),
+        height.max(1),
+        Box::new(move |hwnd, msg, w, l| {
+            if msg == macdock_native::window::WM_PAINT {
+                let (dc, ps) = begin_paint(hwnd);
+                if dc != 0 {
+                    if let Some(canvas) = Canvas::from_hdc(dc) {
+                        let st = shared_h.borrow();
+                        draw_centro(&canvas, &st);
+                    }
+                    end_paint(hwnd, &ps);
+                }
+                return Some(0);
+            }
+            if msg == 0x0014 {
+                return Some(0);
+            }
+            let px = (l & 0xFFFF) as i16 as i32 as f32;
+            let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
+            match msg {
+                macdock_native::window::WM_CLOSE => {
+                    ui_h.borrow_mut().closed = true;
+                    Some(0)
+                }
+                0x0100 => {
+                    if w == 0x1B {
+                        ui_h.borrow_mut().closed = true;
+                    }
+                    Some(0)
+                }
+                0x0200 => {
+                    let mut st = shared_h.borrow_mut();
+                    let part = if st.capsules {
+                        capsule_hit(&st, px, py)
+                    } else {
+                        classic_hit(&st, px, py)
+                    };
+                    st.hover_part = part;
+                    // Arrastre de sliders (brillo/sonido).
+                    let drag = ui_h.borrow().drag_slider;
+                    if drag != 0 {
+                        let (track, bright) = slider_track(&st, drag).unwrap_or((
+                            R {
+                                x: 0.0,
+                                y: 0.0,
+                                w: 0.0,
+                                h: 0.0,
+                            },
+                            true,
+                        ));
+                        let v = slider_value_at(track, px, st.s, st.capsules);
+                        if bright {
+                            st.brightness = v.max(0.10);
+                        } else {
+                            st.volume = v;
+                            st.muted = v <= 0.005;
+                        }
+                    }
+                    drop(st);
+                    macdock_native::window::invalidate(hwnd);
+                    Some(0)
+                }
+                0x0201 => {
+                    let st = shared_h.borrow();
+                    let (track_b, track_s) = slider_tracks(&st);
+                    let mut u = ui_h.borrow_mut();
+                    if let Some(t) = track_b {
+                        if t.contains(px, py) {
+                            u.drag_slider = 1;
+                        }
+                    }
+                    if let Some(t) = track_s {
+                        if t.contains(px, py) {
+                            u.drag_slider = 2;
+                        }
+                    }
+                    Some(0)
+                }
+                0x0202 => {
+                    let mut u = ui_h.borrow_mut();
+                    if u.drag_slider != 0 {
+                        u.click = Some(100 + u.drag_slider);
+                        u.drag_slider = 0;
+                        return Some(0);
+                    }
+                    let st = shared_h.borrow();
+                    if st.capsules {
+                        if let Some(l) = &st.capsule_layout {
+                            if l.mute_btn.w > 0.0 && l.mute_btn.contains(px, py) {
+                                ui_h.borrow_mut().click = Some(20);
+                                return Some(0);
+                            }
+                        }
+                    }
+                    let part = if st.capsules {
+                        capsule_hit(&st, px, py)
+                    } else {
+                        classic_hit(&st, px, py)
+                    };
+                    // Botón de silencio (track): zona izquierda del track de sonido.
+                    if !st.capsules {
+                        if let Some(l) = &st.classic {
+                            if l.mute_btn.contains(px, py) {
+                                u.click = Some(20);
+                                return Some(0);
+                            }
+                        }
+                    }
+                    if part >= 0 {
+                        u.click = Some(part);
+                    }
+                    Some(0)
+                }
+                _ => None,
+            }
+        }),
+    ) else {
+        return false;
+    };
+    window.show_no_activate();
+    let _ = win32::set_foreground_window(window.hwnd());
+    invalidate(window.hwnd());
+    let mut was_down = false;
+    loop {
+        // Snip diferido (180 ms como el original).
+        let snip_due = ui
+            .borrow()
+            .snip_at
+            .map(|t| t.elapsed().as_millis() >= 180)
+            .unwrap_or(false);
+        if snip_due {
+            ui.borrow_mut().snip_at = None;
+            ui.borrow_mut().closed = true;
+            win32::press_keys(&[0x5B, 0x10, 0x53]);
+        }
+        if dock_closed() {
+            break;
+        }
+        let closed = ui.borrow().closed;
+        if closed {
+            break;
+        }
+        // Drenar acciones.
+        let click = ui.borrow_mut().click.take();
+        if let Some(part) = click {
+            let theme_changed = apply_click(&shared, part, &ui, &window, cfg, width);
+            if theme_changed {
+                shared.borrow_mut().light = !shared.borrow().light;
+                shared.borrow_mut().theme_changed = true;
+            }
+            if ui.borrow().closed {
+                break;
+            }
+            invalidate(window.hwnd());
+        }
+        // Clic fuera cierra.
+        let cursor = macdock_native::cursor_pos();
+        let down_now = win32::key_down(0x01);
+        let outside = down_now
+            && !was_down
+            && !(cursor.x >= x && cursor.x < x + width && cursor.y >= y && cursor.y < y + height);
+        was_down = down_now;
+        if outside {
+            break;
+        }
+        let wake = ui
+            .borrow()
+            .snip_at
+            .map(|t| (180u128.saturating_sub(t.elapsed().as_millis())) as u32)
+            .unwrap_or(250);
+        if wait_for_message(Some(wake.max(16))) {
+            pump_for(0, &mut || {});
+        }
+    }
+    let changed = shared.borrow().theme_changed;
+    window.destroy();
+    changed
+}
+
+fn slider_tracks(st: &CentroState) -> (Option<R>, Option<R>) {
+    if st.capsules {
+        match &st.capsule_layout {
+            Some(l) => {
+                let b = if st.capsule_brightness {
+                    l.bright_track
+                } else {
+                    None
+                };
+                (b, l.sound_track)
+            }
+            None => (None, None),
+        }
+    } else {
+        match &st.classic {
+            Some(l) => (Some(l.bright_track), Some(l.sound_track)),
+            None => (None, None),
+        }
+    }
+}
+
+fn slider_track(st: &CentroState, which: i32) -> Option<(R, bool)> {
+    let (b, s) = slider_tracks(st);
+    if which == 1 {
+        b.map(|t| (t, true))
+    } else {
+        s.map(|t| (t, false))
+    }
+}
+
+fn apply_primary_brightness(st: &CentroState) {
+    let hmon = win32::monitor_from_point(macdock_native::Point { x: 960, y: 540 }, 2);
+    let mut applied = false;
+    if let Some((min, _cur, max)) = macdock_native::sys::monitor_brightness(hmon)
+        .into_iter()
+        .next()
+    {
+        let v = min + ((max - min) as f32 * st.brightness).round() as u32;
+        applied = macdock_native::sys::set_monitor_brightness(hmon, v);
+    }
+    if !applied {
+        // Panel interno sin DDC: rampa gamma (respaldo de DisplayBrightness).
+        macdock_native::sys::set_gamma_brightness(st.brightness);
+    }
+}
+
+/// Aplica la acción de un clic (parte clásica, pieza de cápsula o
+/// especial de slider). Devuelve true si cambió el tema.
+fn apply_click(
+    shared: &Rc<RefCell<CentroState>>,
+    part: i32,
+    ui: &Rc<RefCell<CentroUi>>,
+    window: &LayeredWindow,
+    cfg: &Config,
+    _width: i32,
+) -> bool {
+    let mut theme_changed = false;
+    let mut close_after = false;
+    let mut snip = false;
+    {
+        let mut st = shared.borrow_mut();
+        match part {
+            100 | 101 => {
+                // Fin de arrastre de slider: aplicar al hardware.
+                if part == 100 {
+                    apply_primary_brightness(&st);
+                } else {
+                    let _ = macdock_native::sys::set_master_volume(st.volume, Some(st.muted));
+                }
+            }
+            20 => {
+                // Botón de silencio (track de sonido clásico).
+                st.muted = !st.muted;
+                let _ = macdock_native::sys::set_master_volume(st.volume, Some(st.muted));
+            }
+            1 | 13 if !st.capsules => {
+                if st.wifi_state == -1 && st.is_ethernet {
+                    close_after = true;
+                    macdock_native::shell_execute_open(std::path::Path::new(
+                        "ms-settings:network-ethernet",
+                    ));
+                } else if st.wifi_state == -1 {
+                    close_after = true;
+                    macdock_native::shell_execute_open(std::path::Path::new(
+                        "ms-settings:network-wifi",
+                    ));
+                } else if st.wifi_state >= 0 {
+                    let want = st.wifi_state != 1;
+                    st.wifi_state = -2;
+                    drop(st);
+                    let ok = macdock_native::sys::radio_set(true, want);
+                    let mut st = shared.borrow_mut();
+                    if ok {
+                        st.wifi_state = if want { 1 } else { 0 };
+                        if !want {
+                            st.wifi_name = None;
+                        }
+                    } else {
+                        st.wifi_state = if want { 0 } else { 1 };
+                    }
+                    return theme_changed;
+                }
+            }
+            2 | 14 if !st.capsules => {
+                if st.bt_state == -1 {
+                    close_after = true;
+                    macdock_native::shell_execute_open(std::path::Path::new(
+                        "ms-settings:bluetooth",
+                    ));
+                } else if st.bt_state >= 0 {
+                    let want = st.bt_state != 1;
+                    st.bt_state = -2;
+                    drop(st);
+                    let ok = macdock_native::sys::radio_set(false, want);
+                    let mut st = shared.borrow_mut();
+                    st.bt_state = if ok {
+                        if want {
+                            1
+                        } else {
+                            0
+                        }
+                    } else if want {
+                        0
+                    } else {
+                        1
+                    };
+                    return theme_changed;
+                }
+            }
+            3 if !st.capsules => {
+                if st.share_avail {
+                    let want = !st.share_on;
+                    if macdock_native::sys::set_near_share(want) {
+                        st.share_on = want;
+                    }
+                }
+            }
+            7 if !st.capsules => {
+                theme_changed = true;
+            }
+            8 if !st.capsules => {
+                if st.dnd_on || true {
+                    let want = !st.dnd_on;
+                    if macdock_native::sys::set_dnd(want) {
+                        st.dnd_on = want;
+                    } else if let Some(now) = macdock_native::sys::get_dnd() {
+                        st.dnd_avail = true;
+                        st.dnd_on = now;
+                    }
+                }
+            }
+            9 if !st.capsules => {
+                close_after = true;
+                if !macdock_native::shell_execute_open(std::path::Path::new("DisplaySwitch.exe")) {
+                    macdock_native::shell_execute_open(std::path::Path::new("ms-settings:display"));
+                }
+            }
+            11 if !st.capsules => {
+                if st.is_desktop {
+                    let want = !st.high_perf;
+                    let guid = if want {
+                        "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
+                    } else {
+                        "381b4222-f694-41f0-9685-ff5bb260df2e"
+                    };
+                    if macdock_native::sys::power_set_active_scheme(guid) {
+                        st.high_perf = want;
+                    }
+                } else {
+                    close_after = true;
+                    win32::press_keys(&[0x5B, 0x41]);
+                }
+            }
+            12 if !st.capsules => {
+                snip = true;
+            }
+            _ if st.capsules => {
+                // Piezas de cápsula (0..9): mismas acciones que el clásico.
+                match part {
+                    0 => {
+                        // Wi-Fi: alterna radio (sin cajón por ahora).
+                        if st.wifi_state >= 0 {
+                            let want = st.wifi_state != 1;
+                            st.wifi_state = -2;
+                            drop(st);
+                            let ok = macdock_native::sys::radio_set(true, want);
+                            let mut st = shared.borrow_mut();
+                            st.wifi_state = if ok {
+                                if want {
+                                    1
+                                } else {
+                                    0
+                                }
+                            } else if want {
+                                0
+                            } else {
+                                1
+                            };
+                            if !want {
+                                st.wifi_name = None;
+                            }
+                            return theme_changed;
+                        }
+                    }
+                    1 => {
+                        if st.bt_state >= 0 {
+                            let want = st.bt_state != 1;
+                            st.bt_state = -2;
+                            drop(st);
+                            let ok = macdock_native::sys::radio_set(false, want);
+                            let mut st = shared.borrow_mut();
+                            st.bt_state = if ok {
+                                if want {
+                                    1
+                                } else {
+                                    0
+                                }
+                            } else if want {
+                                0
+                            } else {
+                                1
+                            };
+                            return theme_changed;
+                        }
+                    }
+                    5 => {
+                        theme_changed = true;
+                    }
+                    6 => {
+                        snip = true;
+                    }
+                    4 => {
+                        close_after = true;
+                        win32::press_keys(&[0x5B, 0x50]);
+                    }
+                    7 => {
+                        close_after = true;
+                        macdock_native::shell_execute_open(std::path::Path::new(
+                            "ms-settings:quietmomentshome",
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    if theme_changed {
+        // ToggleTheme del Dock: ambas claves + broadcast (Dock.cs:1778).
+        let current = macdock_native::registry::read_hkcu_dword(
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "SystemUsesLightTheme",
+        ) == Some(1);
+        let next = if current { 0 } else { 1 };
+        let sub = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+        macdock_native::registry::write_hkcu_dword(sub, "SystemUsesLightTheme", next);
+        macdock_native::registry::write_hkcu_dword(sub, "AppsUseLightTheme", next);
+        win32::broadcast_setting_change("ImmersiveColorSet");
+        let _ = cfg;
+    }
+    if snip {
+        win32::show_window(window.hwnd(), 0);
+        ui.borrow_mut().snip_at = Some(Instant::now());
+    }
+    if close_after {
+        ui.borrow_mut().closed = true;
+    }
+    theme_changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classic_layout_rows_stack() {
+        let l = layout_classic(415, 1.25, true, true);
+        assert!((l.conn.h - 167.5).abs() < 0.01);
+        assert!((l.wifi_row.y - l.conn.y).abs() < 0.01);
+        assert!((l.bt_row.y - (l.conn.y + l.conn.h / 3.0)).abs() < 0.01);
+        assert!(l.foot_snip.y > l.media.y);
+        assert!(l.dnd.is_some());
+        let l2 = layout_classic(415, 1.25, false, true);
+        assert!(l2.dnd.is_none());
+        assert!(l2.disp.w > l.disp.w);
+    }
+
+    #[test]
+    fn capsule_layout_grid_and_music_depth() {
+        let cfg = Config::default();
+        let l = layout_capsules(&cfg, 1.25, 1920, true, false);
+        assert!(l.pieces[P_WIFI].is_some());
+        assert!(l.pieces[P_MUSIC].is_some());
+        let music = l.pieces[P_MUSIC].unwrap();
+        assert!(music.h > 70.0 * 1.25, "la música ocupa 2 filas");
+        assert!(l.height > 0);
+    }
+}

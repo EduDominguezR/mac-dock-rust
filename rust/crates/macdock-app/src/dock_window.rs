@@ -175,6 +175,7 @@ struct DockState {
     open_finder: bool,
     open_spotlight: bool,
     open_battery: bool,
+    open_centro: bool,
     preview: Option<PreviewWin>,
     hover_since: Option<(usize, std::time::Instant)>,
     open_stack: Option<usize>,
@@ -3774,24 +3775,57 @@ fn burst_loop(
         }
         if st.open_battery {
             st.open_battery = false;
-            let (entries, scale_b, light_b) = {
-                let st2 = state.borrow();
-                (st2.peripherals.clone(), st2.scale, st2.light)
-            };
+            let (entries, scale_b, light_b) = (st.peripherals.clone(), st.scale, st.light);
             let anchor = {
-                let st2 = state.borrow();
-                let idx = st2
+                let idx = st
                     .items
                     .iter()
                     .position(|it| it.kind == ItemKind::Peripheral);
                 let cx = idx
-                    .and_then(|i| st2.placed.get(i))
+                    .and_then(|i| st.placed.get(i))
                     .map(|p| x + p.cx as i32)
                     .unwrap_or(x + width / 2);
                 (cx, y)
             };
             drop(st);
             crate::battery_popup::run_battery_popup_window(&entries, scale_b, light_b, anchor);
+            continue;
+        }
+        if st.open_centro {
+            st.open_centro = false;
+            let anch = st.menubar.as_ref().map(|mb| mb.centro_anchor()).unwrap_or((
+                x + width - (12.0 * st.scale) as i32,
+                y + (6.0 * st.scale) as i32,
+            ));
+            let cfg_c = st.cfg.clone();
+            let scale_c = st.scale;
+            let light_c = st.light;
+            let devices_n = st.peripherals.len();
+            drop(st);
+            let screen = crate::primary_bounds();
+            let state_for_centro = state.clone();
+            let theme_changed = crate::centro_window::run_centro_window(
+                &cfg_c,
+                scale_c,
+                light_c,
+                anch,
+                true,
+                screen,
+                devices_n,
+                &move || state_for_centro.borrow().closed,
+            );
+            if theme_changed {
+                let mut st2 = state.borrow_mut();
+                st2.cfg.auto_theme = false;
+                if std::fs::create_dir_all(data_dir).is_ok() {
+                    let _ = std::fs::write(
+                        Path::new(data_dir).join("config.ini"),
+                        st2.cfg.to_ini_text(),
+                    );
+                }
+                st2.light = macdock_native::registry::system_uses_light_theme();
+                st2.last_cursor = (i32::MIN, i32::MIN);
+            }
             continue;
         }
         let cursor = match &mut scripted_mouse {
@@ -4196,6 +4230,9 @@ fn burst_loop(
             }
             if let Some(mb) = st.menubar.as_mut() {
                 mb.tick(cursor);
+                if mb.take_open_centro() {
+                    st.open_centro = true;
+                }
             }
         }
         // BH1/T1: refresco PnP con plazo único de 2 s solo mientras el
@@ -4446,6 +4483,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         open_finder: false,
         open_spotlight: false,
         open_battery: false,
+        open_centro: false,
         preview: None,
         hover_since: None,
         open_stack: None,
@@ -4485,7 +4523,12 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         width,
         height,
         Box::new(move |_hwnd, msg, w, l| {
-            let mut st = handler_state.borrow_mut();
+            // try_borrow: un mensaje síncrono reentrante durante el
+            // bucle (p. ej. al abrir el Centro) no debe tumbar el Dock;
+            // el siguiente tick ya redibuja/actualiza el estado.
+            let Ok(mut st) = handler_state.try_borrow_mut() else {
+                return Some(0);
+            };
             let px = (l & 0xFFFF) as i16 as i32 as f32;
             match msg {
                 WM_MOUSEMOVE => {
@@ -4558,6 +4601,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     open_finder: false,
                                     open_spotlight: false,
                                     open_battery: false,
+                                    open_centro: false,
                                     preview: None,
                                     hover_since: None,
                                     open_stack: None,

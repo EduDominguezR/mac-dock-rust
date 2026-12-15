@@ -263,6 +263,15 @@ BASE vuelva a 49 módulos sin la función activa. BASE con K0
 enlazado: **10,23 MiB** (3×60 s), sin regresión (varianza en frío
 ±1 MiB; el techo anti-regresión operativo sigue en 11,15 MiB).
 
+**BASE tras T3/Ola D** (Centro integrado en el binario, sin abrirlo
+durante la medida): 11,42 MiB (3×60 s); segundo arranque en frío:
+12,46 MiB. Varianza en frío ±1 MiB entre procesos: el valor no se
+puede atribuir de forma repetible a T3 frente al techo vigente de
+11,15 MiB, y tampoco se declara regresión cero: queda NO VERIFICADO
+como superación/conformidad de la puerta anti-regresión hasta
+medir con más arranques en la integración final. El objetivo
+≤10 MiB sigue incumplido (preexistente desde T0).
+
 Puerta visual tras T0: repetida con la sesión activa — **OK**
 (reposo 0,331 %, lupa 0,879 %, vista 0,487 %, pila 0,868 %); la
 primera repetición dio lupa 1,006 % por fondo cambiante entre

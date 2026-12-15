@@ -23,5 +23,6 @@ powershell -ExecutionPolicy Bypass -File tools\visual-diff.ps1
 | Isla expandida — panel Sistema | Igual que Hoy, flecha derecha alcanzada en AMBOS lados con ratón real | Contenido idéntico (CPU/Memoria, formatos «N%»); diff numérico por valores instantáneos (7 % vs 6 %), desplazamiento ~2 px y fondo. Sin ≤1 % limpio. |
 | Isla expandida — panel Dispositivos | Igual que Hoy con ≥1 periférico Bluetooth real | Sin hardware en esta máquina; el arnés con sintéticos sí lo muestra (Isla PARCIAL). |
 | MenuBar (franja completa) | Medición física 1920×34 contra el portable (protocolo de la Ola C) | Último valor 2,45 % (umbral 1 %): relleno y posiciones exactos; residuo de bordes AA app/título. Repetir tras cualquier cambio de superficie. |
-| Centro (clásico y Cápsulas) | Puerta propia de la Ola D (T3) | Sin implementar aún. |
+| Centro clásico (T3/Ola D) | Clic real en CC con sesión activa; captura física 432×560 (1480,30) contra el portable, mismo config/tema | **Corrida válida: 3,111 %** (interior de ventana 2,329 %; sin tarjeta de medios 1,705 %). Rellenos idénticos; residuo: AA del texto y medios (GSMTC llega en T5). Repetir tras T5 para el ≤1 %. |
+| Centro Cápsulas (T3/Ola D) | Igual que el clásico con `CentroEstilo=1` | **Corrida válida: 70,7 %**. El original compone cristal sobre el fondo real (colores por píxel); el Static neutro no lo iguala. Pendiente de la Ola K (Live) + GSMTC (T5). |
 | Finder / Spotlight / Quick Look / Launcher / Ajustes | Puertas propias de T5–T7 | Ventanas de arnés sin comparador todavía. |

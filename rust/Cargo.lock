@@ -83,6 +83,7 @@ name = "macdock-native"
 version = "3.7.0"
 dependencies = [
  "windows",
+ "windows-future",
 ]
 
 [[package]]

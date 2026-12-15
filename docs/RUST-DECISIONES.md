@@ -503,3 +503,53 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    enlazados estáticamente por el experimento (54 módulos en reposo);
    al activar Live se cargarán diferidos y el BASE volverá a 49 sin
    la función. BASE medido con K0: 10,23 MiB (sin regresión).
+
+## T3 / Ola D: Centro de Control (clásico + Cápsulas)
+
+1. **Ventana**: `centro_window.rs`, ventana opaca no en capa con
+   `WM_PAINT` directo sobre el HDC (GDI+). Clásico fiel a
+   `MenuBar.cs` (332×430·s, tarjetas `LayoutCards`) y Cápsulas con
+   material Static neutro de las tablas de `PrepareGlassMaterial`
+   (sin captura trasera: el cristal vivo es la Ola K/T9). Se crea al
+   abrir desde el icono CC de la MenuBar y se destruye al cerrar;
+   nada residente con el Centro cerrado.
+2. **Cierre con el Dock**: el bucle del Centro observa el flag
+   `closed` del Dock (`dock_closed`); sin esto, `--exit` con el
+   Centro abierto no salía (verificado y corregido).
+3. **Reentradas**: el handler del Dock pasa a `try_borrow_mut`
+   (mismo patrón que menús/popup): un mensaje síncrono reentrante al
+   abrir el Centro ya no tumba el proceso con «RefCell already
+   borrowed» (pánico reproducido y corregido).
+4. **Tema**: `ToggleTheme` escribe `AppsUseLightTheme` y
+   `SystemUsesLightTheme` en Personalize, publica
+   `ImmersiveColorSet` y guarda `AutoTheme=0`; el Dock resincroniza
+   su `light` al cerrar el Centro.
+5. **Sistema**: volumen maestro (sin tocarlo en pruebas más allá de
+   sesiones propias), SSID Wi-Fi (offset 520/524 de
+   `WLAN_CONNECTION_ATTRIBUTES`), radios WinRT, Compartir por el
+   DWORD CDP `NearShareChannelUserAuthzPolicy` (solo si la clave
+   existe, como el juez) y brillo de panel por WMI.
+   **WMI**: `CoInitializeSecurity` debe ir DESPUÉS del primer
+   `CoInitializeEx` (antes falla y consume el único intento);
+   enumerador síncrono `FORWARD_ONLY` + `Next(WBEM_INFINITE)` con
+   blanket CALL/impersonate (el inmediato con `Next(0)` no entregaba
+   en la app). Verificado en vivo: 45 %.
+6. **Puertas**: clásico 3,111 % en la caja de captura (432×560,
+   incluidos márgenes con fondo ajeno); interior de la ventana
+   2,329 % y sin la tarjeta de medios 1,705 % (rellenos idénticos;
+   residuo: bordes AA del texto y la tarjeta de medios, que espera
+   al GSMTC de T5). Cápsulas 70,7 %: el original compone el cristal
+   sobre el fondo real (variable por píxel) y el Static neutro no
+   puede igualarlo; puerta pendiente de la Ola K (Live). Ninguna
+   se da por verde; quedan en PUERTAS-PENDIENTES.md. El experimento
+   `TextRenderingHint=5` en el pintado no cambió ni un píxel:
+   revertido.
+7. **Memoria**: BASE (Dock+MenuBar+Isla compacta, 3×60 s) = **11,42
+   MiB**; un segundo arranque en frío dio 12,46 MiB. La varianza
+   entre arranques en frío (±1 MiB, ya documentada) domina sobre el
+   techo anti-regresión de 11,15 MiB: no se atribuye regresión
+   repetible a esta tarea (el Centro ni se abrió durante la
+   medida), pero el ≤10 MiB sigue incumplido y la re-medición con
+   más arranques queda para la integración final (T10/T11).
+   Tests: 132. Borrado el `CARGO_TARGET_DIR` (2.376.713.811 B;
+   entrega en `dist-rust\`).

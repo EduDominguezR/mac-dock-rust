@@ -553,6 +553,35 @@ pub fn set_window_display_affinity(hwnd: Hwnd, affinity: u32) -> bool {
     unsafe { SetWindowDisplayAffinity(hwnd, affinity) != 0 }
 }
 
+extern "system" {
+    fn SendMessageTimeoutW(
+        hwnd: isize,
+        msg: u32,
+        wparam: usize,
+        lparam: isize,
+        flags: u32,
+        timeout: u32,
+        result: *mut usize,
+    ) -> isize;
+}
+
+/// `N.BroadcastSetting`: avisa a las ventanas del cambio de tema
+/// (WM_SETTINGCHANGE a HWND_BROADCAST, SMTO_ABORTIFHUNG).
+pub fn broadcast_setting_change(param: &str) {
+    let wide: Vec<u16> = param.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        SendMessageTimeoutW(
+            -1isize,
+            0x001A,
+            0,
+            wide.as_ptr() as isize,
+            0x0002,
+            1000,
+            std::ptr::null_mut(),
+        );
+    }
+}
+
 /// Compacta el heap del proceso (devuelve páginas libres al SO cuando el
 /// gestor puede; se llama al contraer la Isla para no retener buffers).
 pub fn heap_compact_process() {

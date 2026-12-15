@@ -379,6 +379,15 @@ extern "system" {
         flags: u32,
         list: *mut *mut std::ffi::c_void,
     ) -> u32;
+    fn WlanQueryInterface(
+        handle: isize,
+        guid: *const Guid,
+        opcode: u32,
+        reserved: *mut std::ffi::c_void,
+        data_size: *mut u32,
+        data: *mut *mut std::ffi::c_void,
+        memory: *mut *mut std::ffi::c_void,
+    ) -> u32;
 }
 
 pub struct WlanHandle {
@@ -419,6 +428,49 @@ impl WlanHandle {
             WlanFreeMemory(list);
             out
         }
+    }
+
+    /// SSID de la red conectada (`WLAN_OPCODE_CURRENT_CONNECTION`):
+    /// Saver.GetNetworkInfo lee el nombre de la Wi-Fi activa así.
+    pub fn connected_ssid(&self, interface_guid: &str) -> Option<String> {
+        let g = guid(interface_guid)?;
+        let mut size: u32 = 0;
+        let mut data: *mut std::ffi::c_void = std::ptr::null_mut();
+        let rc = unsafe {
+            WlanQueryInterface(
+                self.handle,
+                &g,
+                7,
+                std::ptr::null_mut(),
+                &mut size,
+                &mut data,
+                std::ptr::null_mut(),
+            )
+        };
+        if rc != 0 || data.is_null() || size < 556 {
+            return None;
+        }
+        let ssid = unsafe {
+            // WLAN_CONNECTION_ATTRIBUTES: wlanState@0, profileName[257]@4
+            // (514 bytes), Ssid alineado@520: uSsidLength@520, ucSSID@524.
+            let base = data as *const u8;
+            let len = u32::from_le_bytes([
+                *base.add(520),
+                *base.add(521),
+                *base.add(522),
+                *base.add(523),
+            ]) as usize;
+            if len == 0 || len > 32 || size < 524 + len as u32 {
+                WlanFreeMemory(data);
+                return None;
+            }
+            let bytes = std::slice::from_raw_parts(base.add(524), len);
+            String::from_utf8_lossy(bytes).into_owned()
+        };
+        unsafe {
+            WlanFreeMemory(data);
+        }
+        Some(ssid)
     }
 
     pub fn scan(&self, interface_guid: &str) -> bool {
@@ -746,6 +798,337 @@ pub fn set_dnd(on: bool) -> bool {
         )
     };
     rc == 0 && get_dnd() == Some(on)
+}
+
+// ---------- Volumen maestro (Core Audio) y radios WinRT (Ola D) ----------
+
+fn endpoint_volume() -> Option<windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume> {
+    use windows::Win32::Media::Audio::{
+        eMultimedia, eRender, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+    };
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    if !crate::shell_com::ensure_com() {
+        return None;
+    }
+    let enumerator: IMMDeviceEnumerator =
+        unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.ok()?;
+    let device: IMMDevice =
+        unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia) }.ok()?;
+    unsafe {
+        device.Activate::<windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume>(
+            CLSCTX_ALL, None,
+        )
+    }
+    .ok()
+}
+
+/// (nivel 0..1, silenciado) del endpoint de reproducción por defecto.
+pub fn master_volume() -> Option<(f32, bool)> {
+    let ep = endpoint_volume()?;
+    let level: f32 = unsafe { ep.GetMasterVolumeLevelScalar() }.ok()?;
+    let mute = unsafe { ep.GetMute() }.ok()?;
+    Some((level.clamp(0.0, 1.0), mute.as_bool()))
+}
+
+/// Fija nivel (y mute si se da) del endpoint por defecto.
+pub fn set_master_volume(level: f32, mute: Option<bool>) -> bool {
+    let Some(ep) = endpoint_volume() else {
+        return false;
+    };
+    let ctx = windows::core::GUID::zeroed();
+    let mut ok = unsafe {
+        ep.SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), &ctx)
+            .is_ok()
+    };
+    if let Some(m) = mute {
+        ok = unsafe { ep.SetMute(m, &ctx) }.is_ok() && ok;
+    }
+    ok
+}
+
+/// Ejecuta `f` en un hilo MTA corto con COM inicializado (las radios
+/// WinRT se consultan/fijan ahí, como `ReadRadiosAsync` del original,
+/// sin bloquear el hilo de UI más allá del join).
+fn radio_thread<F, R>(f: F) -> Option<R>
+where
+    F: FnOnce() -> Option<R> + Send + 'static,
+    R: Send + 'static,
+{
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        init_com_security();
+        let _ = tx.send(f());
+    })
+    .join()
+    .ok()?;
+    rx.recv().ok()?
+}
+
+/// Inicializa la seguridad COM del proceso para WMI (como hace el
+/// runtime .NET). Debe llamarse DESPUÉS del primer CoInitializeEx
+/// (antes falla con RPC_E_NO_COM_AUTH y consume el único intento);
+/// sin ella, WMI devuelve WBEM_E_ACCESS_DENIED. Una sola vez.
+pub fn init_com_security() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeSecurity(
+            None,
+            -1,
+            None,
+            None,
+            windows::Win32::System::Com::RPC_C_AUTHN_LEVEL_CALL,
+            windows::Win32::System::Com::RPC_C_IMP_LEVEL_IMPERSONATE,
+            None,
+            windows::Win32::System::Com::EOLE_AUTHENTICATION_CAPABILITIES(0),
+            None,
+        );
+    });
+}
+
+/// Brillo actual del panel interno vía WMI
+/// (`WmiMonitorBrightness.CurrentBrightness`, como
+/// `DisplayBrightness.TryReadPanelBrightness` de Saver.cs).
+/// Corre en el hilo MTA corto compartido con las radios.
+pub fn panel_brightness() -> Option<f32> {
+    radio_thread(|| {
+        use windows::core::BSTR;
+        use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+        use windows::Win32::System::Variant::VT_EMPTY;
+        use windows::Win32::System::Wmi::{
+            IWbemLocator, WbemLocator, WBEM_FLAG_FORWARD_ONLY, WBEM_INFINITE,
+        };
+        let locator: IWbemLocator =
+            unsafe { CoCreateInstance(&WbemLocator, None, CLSCTX_ALL) }.ok()?;
+        let services = unsafe {
+            locator.ConnectServer(
+                &BSTR::from("ROOT\\WMI"),
+                &BSTR::default(),
+                &BSTR::default(),
+                &BSTR::default(),
+                0,
+                &BSTR::default(),
+                None,
+            )
+        }
+        .ok()?;
+        // Blanket de seguridad como el que aplica
+        // ManagementObjectSearcher de .NET (sin él, Next da
+        // WBEM_E_ACCESS_DENIED 0x80041003).
+        {
+            use windows::core::Interface;
+            if let Ok(unk) = services.cast::<windows::core::IUnknown>() {
+                unsafe {
+                    let _ = windows::Win32::System::Com::CoSetProxyBlanket(
+                        Some(&unk),
+                        10,
+                        0,
+                        None,
+                        windows::Win32::System::Com::RPC_C_AUTHN_LEVEL_CALL,
+                        windows::Win32::System::Com::RPC_C_IMP_LEVEL_IMPERSONATE,
+                        None,
+                        windows::Win32::System::Com::EOLE_AUTHENTICATION_CAPABILITIES(0),
+                    );
+                }
+            }
+        }
+        let iter = unsafe {
+            services.ExecQuery(
+                &BSTR::from("WQL"),
+                &BSTR::from(
+                    "SELECT CurrentBrightness FROM WmiMonitorBrightness WHERE Active = TRUE",
+                ),
+                WBEM_FLAG_FORWARD_ONLY,
+                None,
+            )
+        }
+        .ok()?;
+        let mut objects: [Option<windows::Win32::System::Wmi::IWbemClassObject>; 1] = [None];
+        let mut returned: u32 = 0;
+        let hr = unsafe { iter.Next(WBEM_INFINITE, &mut objects, &mut returned) };
+        if hr.is_err() || returned == 0 {
+            return None;
+        }
+        let obj = objects.into_iter().next().flatten()?;
+        let mut variant = windows::Win32::System::Variant::VARIANT::default();
+        unsafe {
+            obj.Get(
+                &BSTR::from("CurrentBrightness"),
+                0,
+                &mut variant,
+                None,
+                None,
+            )
+        }
+        .ok()?;
+        // SAFETY: el VARIANT lo rellenó IWbemClassObject::Get en esta
+        // llamada; leemos vt/bVal solo si vt == VT_UI1 (17).
+        unsafe {
+            if variant.Anonymous.Anonymous.vt.0 == 17 {
+                Some(variant.Anonymous.Anonymous.Anonymous.bVal as f32 / 100.0)
+            } else {
+                let _ = VT_EMPTY;
+                None
+            }
+        }
+    })
+}
+
+extern "system" {
+    fn CreateDCW(
+        driver: *const u16,
+        device: *const u16,
+        port: *const u16,
+        devmode: *const std::ffi::c_void,
+    ) -> isize;
+    fn DeleteDC(dc: isize) -> i32;
+    fn SetDeviceGammaRamp(dc: isize, ramp: *const std::ffi::c_void) -> i32;
+}
+
+/// Respaldo gamma (`ApplyGamma` de Saver): rampa atenuada identidad
+/// factor 0.45+0.55*clamp. Solo al soltar el slider (acción del usuario).
+pub fn set_gamma_brightness(value: f32) -> bool {
+    #[repr(C)]
+    struct Ramp {
+        red: [u16; 256],
+        green: [u16; 256],
+        blue: [u16; 256],
+    }
+    let factor = 0.45 + 0.55 * value.clamp(0.10, 1.0) as f64;
+    let mut ch = [0u16; 256];
+    for (i, v) in ch.iter_mut().enumerate() {
+        *v = (i as f64 * 256.0 * factor)
+            .round_ties_even()
+            .clamp(0.0, 65535.0) as u16;
+    }
+    let ramp = Ramp {
+        red: ch,
+        green: ch,
+        blue: ch,
+    };
+    unsafe {
+        let dc = CreateDCW(
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+        );
+        if dc == 0 {
+            return false;
+        }
+        let ok = SetDeviceGammaRamp(dc, &ramp as *const Ramp as *const std::ffi::c_void) != 0;
+        DeleteDC(dc);
+        ok
+    }
+}
+
+/// Compartir en proximidad (`SysToggles.NearShare*`): DWORD
+/// NearShareChannelUserAuthzPolicy en HKCU\...\CDP. None si la clave
+/// no existe (no disponible, sin inventarla).
+pub fn near_share() -> Option<bool> {
+    crate::registry::read_hkcu_dword(
+        r"Software\Microsoft\Windows\CurrentVersion\CDP",
+        "NearShareChannelUserAuthzPolicy",
+    )
+    .map(|v| v > 0)
+}
+
+/// Escribe el DWORD oficial de Windows para Compartir en proximidad.
+pub fn set_near_share(on: bool) -> bool {
+    if near_share().is_none() {
+        return false;
+    }
+    crate::registry::write_hkcu_dword(
+        r"Software\Microsoft\Windows\CurrentVersion\CDP",
+        "NearShareChannelUserAuthzPolicy",
+        if on { 1 } else { 0 },
+    ) && near_share() == Some(on)
+}
+
+/// Estado de radios WinRT: (Wi-Fi, Bluetooth) encendida si se conoce.
+pub fn radio_states() -> Option<(Option<bool>, Option<bool>)> {
+    use windows::Devices::Radios::{Radio, RadioKind, RadioState};
+    use windows_future::AsyncStatus;
+    radio_thread(|| {
+        let op = Radio::GetRadiosAsync().ok()?;
+        let mut radios = None;
+        for _ in 0..400 {
+            match op.Status() {
+                Ok(AsyncStatus::Started) => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Ok(_) => {
+                    radios = op.GetResults().ok();
+                    break;
+                }
+                Err(_) => return None,
+            }
+        }
+        let radios = radios?;
+        let (mut wifi, mut bt) = (None, None);
+        for i in 0..radios.Size().ok()? {
+            let Ok(radio) = radios.GetAt(i) else { continue };
+            let Ok(kind) = radio.Kind() else { continue };
+            let Ok(state) = radio.State() else { continue };
+            match kind {
+                RadioKind::WiFi => wifi = Some(state == RadioState::On),
+                RadioKind::Bluetooth => bt = Some(state == RadioState::On),
+                _ => {}
+            }
+        }
+        Some((wifi, bt))
+    })
+}
+
+/// Enciende/apaga una radio por WinRT (`SysToggles.SetRadio`).
+pub fn radio_set(wifi: bool, on: bool) -> bool {
+    use windows::Devices::Radios::{Radio, RadioKind, RadioState};
+    use windows_future::AsyncStatus;
+    radio_thread(move || {
+        let op = Radio::GetRadiosAsync().ok()?;
+        let mut radios = None;
+        for _ in 0..400 {
+            match op.Status() {
+                Ok(AsyncStatus::Started) => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Ok(_) => {
+                    radios = op.GetResults().ok();
+                    break;
+                }
+                Err(_) => return Some(false),
+            }
+        }
+        let radios = radios?;
+        for i in 0..radios.Size().ok()? {
+            let Ok(radio) = radios.GetAt(i) else { continue };
+            let Ok(kind) = radio.Kind() else { continue };
+            let target = if wifi {
+                kind == RadioKind::WiFi
+            } else {
+                kind == RadioKind::Bluetooth
+            };
+            if target {
+                let want = if on { RadioState::On } else { RadioState::Off };
+                let op = radio.SetStateAsync(want).ok()?;
+                for _ in 0..400 {
+                    match op.Status() {
+                        Ok(AsyncStatus::Started) => {
+                            std::thread::sleep(std::time::Duration::from_millis(5));
+                        }
+                        Ok(_) => return Some(true),
+                        Err(_) => return Some(false),
+                    }
+                }
+                return Some(false);
+            }
+        }
+        Some(false)
+    })
+    .unwrap_or(false)
 }
 
 #[cfg(test)]

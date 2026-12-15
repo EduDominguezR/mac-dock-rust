@@ -6,6 +6,7 @@
 
 mod anim_engine;
 mod battery_popup;
+mod centro_window;
 mod dock_window;
 mod finder_window;
 mod island_window;

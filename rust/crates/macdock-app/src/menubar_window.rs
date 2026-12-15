@@ -80,6 +80,7 @@ struct BarUi {
     hover: i32,
     click: Option<i32>,
     rects: HashMap<i32, (f32, f32, f32, f32)>,
+    open_centro: bool,
 }
 
 impl BarUi {
@@ -139,6 +140,7 @@ impl MenuBarWin {
             hover: -1,
             click: None,
             rects: HashMap::new(),
+            open_centro: false,
         }));
         let ui_handler = ui.clone();
         let window = LayeredWindow::create(
@@ -820,10 +822,28 @@ impl MenuBarWin {
                 // traerá el menú completo con energía y ajustes).
                 win32::press_keys(&[0x5B]);
             }
-            // Launcher (Ola F), App/Tray (bandeja del sistema),
-            // Wi-Fi/Volumen/Batería/Centro (Ola D): sin acción aún.
+            PART_WIFI | PART_VOLUME | PART_BATTERY | PART_CC => {
+                self.ui.borrow_mut().open_centro = true;
+            }
+            // Launcher (Ola F), App/Tray (bandeja del sistema): pendientes.
             _ => {}
         }
+    }
+
+    /// ¿Se pidió abrir el Centro (clic en CC/Wi-Fi/Vol/Bat)? Lo consume el Dock.
+    pub fn take_open_centro(&mut self) -> bool {
+        let mut u = self.ui.borrow_mut();
+        let v = u.open_centro;
+        u.open_centro = false;
+        v
+    }
+
+    /// Ancla del Centro desde la MenuBar (MenuBar.cs:551).
+    pub fn centro_anchor(&self) -> (i32, i32) {
+        (
+            self.x + self.w - (12.0 * self.s) as i32,
+            self.y + self.h + (6.0 * self.s) as i32,
+        )
     }
 
     /// Un paso: hover/clic, app activa, auto-ocultación, deslizamiento,

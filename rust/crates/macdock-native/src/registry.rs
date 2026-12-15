@@ -1,6 +1,5 @@
-//! Lectura mínima del registro (solo HKCU, solo lectura): el tema claro
-//! del sistema que usa el Dock (`ReadTheme`, Dock.cs:2954) y valores de
-//! respaldo en seco. Nunca escribe.
+//! Registro HKCU mínimo: tema claro del sistema (`ReadTheme`,
+//! Dock.cs:2954) y su escritura para `ToggleTheme` (Dock.cs:1778).
 
 use crate::wide;
 
@@ -26,6 +25,14 @@ extern "system" {
         size: *mut u32,
     ) -> i32;
     fn RegCloseKey(key: isize) -> i32;
+    fn RegSetValueExW(
+        key: isize,
+        name: *const u16,
+        reserved: u32,
+        kind: u32,
+        data: *const u8,
+        size: u32,
+    ) -> i32;
 }
 
 /// DWORD de HKCU\<subkey>\<name>, o None si no existe/no es DWORD.
@@ -54,6 +61,30 @@ pub fn read_hkcu_dword(subkey: &str, name: &str) -> Option<i32> {
             return None;
         }
         Some(i32::from_le_bytes(data))
+    }
+}
+
+/// Escribe un DWORD en HKCU\<subkey> (ToggleTheme del Dock).
+pub fn write_hkcu_dword(subkey: &str, name: &str, value: i32) -> bool {
+    const KEY_SET_VALUE: u32 = 0x0002;
+    unsafe {
+        let sub = wide(subkey);
+        let mut handle: isize = 0;
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            sub.as_ptr(),
+            0,
+            KEY_SET_VALUE,
+            &mut handle,
+        ) != ERROR_SUCCESS
+        {
+            return false;
+        }
+        let value_name = wide(name);
+        let data = value.to_le_bytes();
+        let rc = RegSetValueExW(handle, value_name.as_ptr(), 0, REG_DWORD, data.as_ptr(), 4);
+        RegCloseKey(handle);
+        rc == ERROR_SUCCESS
     }
 }
 
