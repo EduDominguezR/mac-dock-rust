@@ -203,10 +203,23 @@ Estado tras Ola 1-7: tests **85 en verde** (ver desglose abajo),
   la MenuBar constan PARCIAL con sus listas pendientes (ver
   RUST-PARITY.md). Estado de olas y siguiente acción (T3/K0) en
   `docs/RUST-PROGRESO.md`; resumen nocturno en `docs/INFORME-NOCTURNO.md`.
-- Entrega: `build-rust.ps1` — `dist-rust\MacDock.exe` (986.624 B) SHA-256
-  `ECD9D8C3107CA22E81A4F5FCF5F2B0BB288E980350CAE8272254EF57B1435C7D`;
+- **T0 (v5, regresión de memoria)**: bisección con worktree en 6 commits
+  (10,01 → **12,96 en 63ce88b** → 12,89 en HEAD). Causa: `frame_scratch`
+  y `caps_scratch` retenidos. Palancas medidas una a una (tabla en
+  RUST-MEMORIA.md): liberar el frame por fotograma (−2,84 MiB), tapas
+  sin retener (−0,13), HeapCompact post-arranque (−0,06), columna por
+  LockBits (neutro), temporal de MenuBar persistente (BASE −0,62);
+  revertidas por empeorar: soltar fuentes de iconos, LFH, caché de
+  pinceles, iconos a 96 px. Confirmación 3×60 s: Dock **9,75**,
+  Dock+Isla **10,25**, **BASE 11,04 MiB** (objetivo ≤10 incumplido por
+  ~1,0 MiB de retención difusa, sin relajarlo). `contextos.ps1` pasa a
+  `QueryProcessCycleTime` (0 ciclos en reposo). **Puerta visual tras
+  T0: NO VERIFICADA en esta corrida** (sesión bloqueada durante las
+  capturas; la última corrida válida, pre-T0, fue verde completa).
+- Entrega: `build-rust.ps1` — `dist-rust\MacDock.exe` (987.136 B) SHA-256
+  `E5F312E6F156DB785BDE835211BD54316A4B5E3FD5899BE021C55B6117DB0C9E`;
   `Releases-rust\MacDock-Portable.zip` SHA-256
-  `3808D193406A20EB154688839696E8D5954C804E96E606EC1E8AA9DDADE74B32`.
+  `F1CAD71A3852DB96F1280A97111604D4002D76C7139B9B5F6EC6A907369B81BA`.
 
 ## NO VERIFICADO / límites conocidos
 

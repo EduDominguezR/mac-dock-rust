@@ -631,6 +631,55 @@ impl BitmapImage {
     pub fn read_pargb_pixels(&self) -> Option<Vec<u32>> {
         self.read_pixels_format(FORMAT_32BPP_PARGB)
     }
+    /// Lee una sola columna ARGB con LockBits sin materializar el frame
+    /// completo (la columna de fondo del Dock: evita un Vec de 1 MiB
+    /// transitorio en el pico de arranque; T0 palanca 6).
+    pub fn read_argb_column(&self, x: i32) -> Option<Vec<u32>> {
+        if x < 0 || x >= self.width || self.height <= 0 {
+            return None;
+        }
+        unsafe {
+            let rect = RectI {
+                x: 0,
+                y: 0,
+                width: self.width,
+                height: self.height,
+            };
+            let mut locked = BitmapData {
+                width: 0,
+                height: 0,
+                stride: 0,
+                pixel_format: 0,
+                scan0: std::ptr::null_mut(),
+                reserved: std::ptr::null_mut(),
+            };
+            if !ok(GdipBitmapLockBits(
+                self.handle,
+                &rect,
+                1,
+                FORMAT_32BPP_ARGB,
+                &mut locked,
+            )) {
+                return None;
+            }
+            let stride = locked.stride.unsigned_abs() as usize;
+            let mut out = Vec::with_capacity(self.height as usize);
+            for y in 0..self.height as usize {
+                let p = locked.scan0.add(y * stride + x as usize * 4);
+                let b = *p as u32;
+                let g = *p.add(1) as u32;
+                let r = *p.add(2) as u32;
+                let a = *p.add(3) as u32;
+                out.push((a << 24) | (r << 16) | (g << 8) | b);
+            }
+            if let Some(proc) = gdiplus_proc("GdipBitmapUnlockBits") {
+                type FnUnlock = unsafe extern "system" fn(usize, *const BitmapData) -> i32;
+                let f: FnUnlock = std::mem::transmute(proc);
+                f(self.handle, &locked);
+            }
+            Some(out)
+        }
+    }
     fn read_pixels_format(&self, format: i32) -> Option<Vec<u32>> {
         unsafe {
             let rect = RectI {

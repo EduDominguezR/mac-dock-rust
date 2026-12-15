@@ -1,10 +1,7 @@
 # Trabajo en reposo de un proceso MacDock durante -Segundos: ciclos de
-# CPU (delta kernel+usuario de GetProcessTimes, unidades de 100 ns) y,
-# si el equipo tiene contadores PDH, cambios de contexto/s de \Process.
-# En esta máquina el conjunto \Process no existe (CounterApiError), así
-# que la medida válida es el tiempo de CPU acumulado en la ventana: un
-# proceso bloqueado sin despertares acumula ~0; cada despertar suma ms.
-# (TotalProcessorTime de .NET no refrescó en este equipo; por eso P/Invoke.)
+# CPU (QueryProcessCycleTime: contador de ciclos del proceso, sin el
+# cuanto de 15,6 ms de GetProcessTimes) y, si el equipo tiene PDH,
+# cambios de contexto/s de \Process como referencia.
 # Uso: powershell -File tools\contextos.ps1 [-Segundos 60] [-Proceso MacDock]
 param(
     [int]$Segundos = 60,
@@ -16,13 +13,13 @@ if (-not $proc) { Write-Output "CONTEXTOS_FAIL sin proceso $Proceso"; exit 1 }
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
-public static class MacDockProcTimes {
-    [DllImport("kernel32.dll")] public static extern bool GetProcessTimes(IntPtr h, out long c, out long e, out long k, out long u);
+public static class MacDockCycles {
+    [DllImport("kernel32.dll")] public static extern bool QueryProcessCycleTime(IntPtr h, out ulong cycles);
 }
 '@
 $h = $proc.Handle
-$c = 0L; $e = 0L; $k0 = 0L; $u0 = 0L
-[void][MacDockProcTimes]::GetProcessTimes($h, [ref]$c, [ref]$e, [ref]$k0, [ref]$u0)
+$c0 = [uint64]0
+[void][MacDockCycles]::QueryProcessCycleTime($h, [ref]$c0)
 $t0 = Get-Date
 $ctxTxt = "no-disponible(sin conjunto \Process)"
 try {
@@ -37,12 +34,12 @@ try {
             ($vals | Measure-Object -Maximum).Maximum)
     }
 } catch {
-    # Sin PDH: se mide solo el tiempo de CPU (abajo).
+    # Sin PDH en esta máquina: manda el contador de ciclos (abajo).
 }
 $restan = $Segundos - ((Get-Date) - $t0).TotalSeconds
 if ($restan -gt 0) { Start-Sleep -Seconds $restan }
-$k = 0L; $u = 0L
-[void][MacDockProcTimes]::GetProcessTimes($h, [ref]$c, [ref]$e, [ref]$k, [ref]$u)
-$cpuMs = (($k - $k0) + ($u - $u0)) / 10000.0
-Write-Output ("CONTEXTOS pid={0} segundos={1} contextos/s={2} cpu_delta_ms={3:N2} cpu_pct={4:N4}" -f `
-    $proc.Id, $Segundos, $ctxTxt, $cpuMs, (100.0 * $cpuMs / ($Segundos * 1000.0)))
+$c1 = [uint64]0
+[void][MacDockCycles]::QueryProcessCycleTime($h, [ref]$c1)
+$delta = [double]($c1 - $c0)
+Write-Output ("CONTEXTOS pid={0} segundos={1} contextos/s={2} ciclos={3:N0} ciclos/s={4:N0}" -f `
+    $proc.Id, $Segundos, $ctxTxt, $delta, ($delta / $Segundos))

@@ -10,11 +10,13 @@ del turno nocturno: 10.404.405.248 B.
 | Ola 0 (runtime) | HECHA | `0c0566e` | smoke OK | — |
 | Puerta visual Dock | HECHA | `f4c4760` | reposo/lupa OK | — |
 | Ola A (Dock completo) | HECHA | `210cf61`+`63ce88b` | LRU 1 MiB; pila OLE | — |
-| Correctivo pre-C (T1) | HECHA | `365670b` | Piso: Dock 12,75 / +Isla 13,31 / tras ciclo 13,21; **puerta completa verde** (pila 0,865 %); 124 tests | Deuda: regresión heap ~2,8 MiB (Ola P) |
+| Correctivo pre-C (T1) | HECHA | `365670b` | Piso: Dock 12,75 / +Isla 13,31 / tras ciclo 13,21; **puerta completa verde** (pila 0,865 %); 124 tests | Regresión cerrada en T0 |
+| T0 v5 (regresión memoria) | HECHA | (este commit) | Bisección: salto en 63ce88b (frame_scratch). Dock 9,75 / BASE 11,04 (3×60 s). Puerta visual NO VERIFICADA en su corrida (sesión bloqueada) | Repetir puerta en T1 con sesión activa |
 | Ola B (Isla) | PARCIAL | `0f2f413` | Compacta idéntica; Hoy layout exacto; Isla +0,56 MiB | GSMTC/carátulas/ecualizador/arrastre/mirada/volumen/microinteracciones/mov. reducido → T5 (Ola H) |
 | Ola C (MenuBar, parte de T2) | PARCIAL | `1463985` | BASE 13,61 MiB; franja 2,45 % (AA bordes) | Clics Centro/bandeja/Launcher → T4/T7 |
 | BatteryHub runtime (T2) | PARCIAL | (este commit) | Popup BH1 en runtime verificado en vivo (Esc cierra, salida 0) | Cajón de dispositivos → T4; datos reales según hardware |
-| T3 = Ola K0 (experimento cristal) | **PENDIENTE — SIGUIENTE** | — | — | Prototipo ligero (captura reducida + desenfoque CPU) vs GPU (DXGI+D3D11) sobre la región del Dock; tabla en RUST-MEMORIA.md; `WDA_EXCLUDEFROMCAPTURE` |
+| T1 v5 (puertas pendientes) | **PENDIENTE — SIGUIENTE** | — | — | MenuBar ≤1 % (AA exacto); puerta Sistema Isla; BH1 refresco 2 s. Previo: repetir puerta Dock con sesión activa |
+| T2 = Ola K0 (experimento cristal) | PENDIENTE | — | — | Prototipo ligero (captura reducida + desenfoque CPU) vs GPU (DXGI+D3D11) sobre la región del Dock; tabla en RUST-MEMORIA.md; `WDA_EXCLUDEFROMCAPTURE` |
 | T4 = Ola D (Centro) | PENDIENTE | — | — | Tras K0: clásico + Cápsulas Static/Frosted |
 | T5 = Ola H (servicios + Isla completa) | PENDIENTE | — | — | GSMTC único compartido; audio; Saver |
 | T6 = Ola E (Finder) | PARCIAL (arnés) | `0c0566e` | `--finder` abre/cierra en runtime | Completo con foco/teclado real, OLE, Quick Look |
@@ -28,6 +30,7 @@ Puertas vigentes: Dock reposo 0,320 % / lupa 0,868 % / vista 0,497 % /
 pila 0,865 % (todas OK, tol ±3). Isla compacta 0,0 % en cápsula.
 MenuBar 2,45 % (residuo AA). Tests: 126. Exe: 986.624 B (C# 1.066.496 B).
 
-Memoria BASE (Dock+MenuBar+Isla compacta, 3×60 s): **13,61 MiB**
-(objetivo ≤10 incumplido por el Dock solo, 12,75; ver RUST-MEMORIA.md).
+Memoria BASE (Dock+MenuBar+Isla compacta, 3×60 s): **11,04 MiB**
+(objetivo ≤10 incumplido por ~1,0 MiB de retención difusa tras T0;
+ver RUST-MEMORIA.md).
 GPU en reposo: 0 (sin D3D cargado; 49 módulos en reposo).

@@ -93,6 +93,8 @@ impl BarUi {
 pub struct MenuBarWin {
     window: LayeredWindow,
     canvas: Canvas,
+    tmp_canvas: Option<Canvas>,
+    tmp_img: Option<macdock_native::gdiplus::BitmapImage>,
     s: f32,
     light: bool,
     x: i32,
@@ -176,6 +178,8 @@ impl MenuBarWin {
         let mut mb = MenuBarWin {
             window,
             canvas,
+            tmp_canvas: None,
+            tmp_img: None,
             s: scale,
             light,
             x,
@@ -296,26 +300,50 @@ impl MenuBarWin {
             return;
         }
         self.last_key = key;
-        let rects = self.draw_bar(clock, net, bat_pct, bat_online);
+        // Bitmap temporal persistente (RenderSurface): crearlo por
+        // repintado dejaba ~1 MiB retenidos en el heap de GDI+ (T0).
+        let stale = self
+            .tmp_img
+            .as_ref()
+            .map_or(true, |i| i.width != self.w || i.height != self.h);
+        if stale {
+            self.tmp_canvas = None;
+            self.tmp_img =
+                macdock_native::gdiplus::BitmapImage::new_pargb_allocated(self.w, self.h);
+            self.tmp_canvas = self
+                .tmp_img
+                .as_ref()
+                .and_then(|img| Canvas::from_image(img));
+        }
+        let Some(canvas) = self.tmp_canvas.as_ref() else {
+            return;
+        };
+        let rects = self.draw_bar(canvas, clock, net, bat_pct, bat_online);
         self.ui.borrow_mut().rects = rects;
+        self.canvas.clear(0, self.w, self.h);
+        if let Some(img) = self.tmp_img.as_ref() {
+            self.canvas.draw_image_rect_f(
+                img,
+                RectF {
+                    x: 0.0,
+                    y: 0.0,
+                    width: self.w as f32,
+                    height: self.h as f32,
+                },
+            );
+        }
         self.present_at();
     }
 
     /// Cuerpo del repintado sobre un bitmap temporal (RenderSurface).
     fn draw_bar(
         &self,
+        canvas: &Canvas,
         clock: String,
         net: bool,
         bat_pct: i32,
         bat_online: bool,
     ) -> HashMap<i32, (f32, f32, f32, f32)> {
-        let Some(img) = macdock_native::gdiplus::BitmapImage::new_pargb_allocated(self.w, self.h)
-        else {
-            return HashMap::new();
-        };
-        let Some(canvas) = Canvas::from_image(&img) else {
-            return HashMap::new();
-        };
         let rects = {
             let s = self.s;
             let (w, h) = (self.w as f32, self.h as f32);
@@ -541,16 +569,6 @@ impl MenuBarWin {
             }
             rects
         };
-        self.canvas.clear(0, self.w, self.h);
-        self.canvas.draw_image_rect_f(
-            &img,
-            RectF {
-                x: 0.0,
-                y: 0.0,
-                width: self.w as f32,
-                height: self.h as f32,
-            },
-        );
         rects
     }
 

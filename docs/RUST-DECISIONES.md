@@ -425,3 +425,33 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    dispositivos es de la Ola D.
 3. **Siguiente acción**: T3 / Ola K0 (experimento del cristal), según
    el orden D1 (tras la C, antes de las demás olas nuevas).
+
+## T0 (v5): bisección de la regresión de memoria del Dock
+
+1. **Método**: worktree en `%TEMP%\opencode\bisect` (retirado al
+   terminar), mismo `--datos` de puerta en cada commit, Private a los
+   30 s (3 muestras). Resultado: 210cf61 = 10,01 → **63ce88b = 12,96**
+   → 0f2f413 = 12,89 → 365670b = 13,13 → 1463985 = 12,88 →
+   3380a13 = 12,89 MiB. La regresión entra en «Ola A completa».
+2. **Causa**: `frame_scratch` retenido (Vec 1302×193 ≈1,0 MiB que antes
+   se liberaba por fotograma vía VirtualAlloc) + `caps_scratch`
+   retenido. Palancas medidas una a una y registradas en
+   RUST-MEMORIA.md (tabla T0): liberación por fotograma (−2,84),
+   no retener tapas (−0,13), soltar fuentes de iconos (peor:
+   revertido), LFH (peor: revertido), HeapCompact tras el arranque y
+   al expirar iconos (−0,06), caché de pinceles (peor: revertido),
+   columna LockBits (neutro), iconos a 96 px (peor: revertido;
+   128 está cacheado por el shell), temporal de MenuBar persistente
+   (BASE −0,62). Confirmación 3×60 s: Dock **9,75**, Dock+Isla
+   **10,25**, BASE **11,04 MiB**. El ≤10 MiB sigue incumplido por
+   ~1,0 MiB de retención difusa de arena sin palanca única; no se
+   relaja el objetivo ni se falsean números.
+3. **Contextos**: `tools/contextos.ps1` pasa a `QueryProcessCycleTime`
+   (ciclos reales, sin quantum de 15,6 ms): 0 ciclos en reposo.
+   Contextos/s sigue NO DISPONIBLE (sin PDH `\Process`).
+4. **Puerta visual tras T0**: NO VERIFICADA en esta corrida — la
+   sesión estaba bloqueada y las capturas salieron con el escritorio
+   pelado en ambos lados (una corrida a negro y otra al escritorio).
+   Las palancas no alteran píxeles (mismos buffers de composición);
+   la última corrida válida (pre-T0) fue verde completa. Repetir la
+   puerta con la sesión activa en T1.

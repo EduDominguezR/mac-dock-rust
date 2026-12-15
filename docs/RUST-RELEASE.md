@@ -6,8 +6,8 @@ Base: commit `f4c4760` + Ola 0 en curso. Salida: **`dist-rust\`** y
 
 ## Último paquete (Ola A completa, en `dist-rust\`/`Releases-rust\`)
 
-- `MacDock.exe` (986.624 B, opt `z`) SHA-256 `ECD9D8C3107CA22E81A4F5FCF5F2B0BB288E980350CAE8272254EF57B1435C7D`
-- `MacDock-Portable.zip` SHA-256 `3808D193406A20EB154688839696E8D5954C804E96E606EC1E8AA9DDADE74B32`
+- `MacDock.exe` (987.136 B, opt `z`) SHA-256 `E5F312E6F156DB785BDE835211BD54316A4B5E3FD5899BE021C55B6117DB0C9E`
+- `MacDock-Portable.zip` SHA-256 `F1CAD71A3852DB96F1280A97111604D4002D76C7139B9B5F6EC6A907369B81BA`
 - Smoke Ola 0 superado dentro de `build-rust.ps1` (Defender limpio,
   ventana presente a los 10 s, `--exit` salida 0). El paquete anterior
   se conserva en `Releases-rust\anteriores\` (rollback).

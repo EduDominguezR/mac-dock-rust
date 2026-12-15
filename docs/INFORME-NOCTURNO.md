@@ -42,7 +42,28 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
 - Reproductores reales (Spotify/navegadores) para música/volumen (Olas L/M):
   solo observación pasiva; pruebas con sesiones propias (`MACDOCK_TEST_*`).
 
+## T0 (v5) — Regresión de memoria atribuida y recuperada (este commit)
+
+- Bisección con worktree (misma config de puerta): 210cf61 = 10,01 →
+  **63ce88b = 12,96** → 0f2f413 = 12,89 → 365670b = 13,13 →
+  1463985 = 12,88 → 3380a13 = 12,89 MiB. Causa: `frame_scratch`
+  retenido (+`caps_scratch`) introducidos en «Ola A completa».
+- Palancas (tabla completa en RUST-MEMORIA.md): liberar frame por
+  fotograma −2,84; tapas sin retener −0,13; HeapCompact −0,06;
+  temporal MenuBar persistente BASE −0,62. Revertidas: fuentes de
+  iconos sueltas (+0,19), LFH (+1,20), caché de pinceles (+0,26),
+  iconos 96 px (+1,20). Columna LockBits neutra (queda).
+- Confirmación 3×60 s: Dock **9,75**, Dock+Isla **10,25**, **BASE
+  11,04 MiB** (objetivo ≤10 incumplido por ~1,0 MiB difuso; sin
+  relajarlo). GDI 46, handles ~330, CPU 0 %, GPU 0 (sin D3D).
+  `contextos.ps1` → `QueryProcessCycleTime`: 0 ciclos en reposo.
+- Puerta visual tras T0: **NO VERIFICADA** (sesión bloqueada durante
+  las capturas; escritorio pelado en ambos lados). Las palancas no
+  cambian píxeles; última corrida válida (pre-T0) verde completa.
+- Exe 987.136 B (E5F312E6…), tests 126, smoke OK.
+
 ## Siguiente paso
 
-T3 / Ola K0: experimento del cristal (ligero CPU vs GPU DXGI+D3D11 sobre
-la región tras el Dock) con tabla en RUST-MEMORIA.md. Después T4 (Ola D).
+T1 v5: repetir la puerta Dock con la sesión activa; MenuBar ≤1 %;
+puerta Sistema de la Isla; BH1 con refresco por plazo de 2 s. Después
+T2/K0 (experimento del cristal).

@@ -89,7 +89,7 @@ volver al presupuesto de reposo (liberar superficies y cachés).
 | (a) Vacío: solo bucle de mensajes | 1,39 MiB | — |
 | (b) + GDI+ (token + lienzo 1×1 + fuente) | 2,22 MiB | +0,83 |
 | (c) + ventana en capa 1302×193 | 2,57 MiB | +0,35 |
-| (d) Dock runtime real, 13 iconos, Isla=0 (reposo limpio, 3×60 s) | 12,75 MiB | +10,18 |
+| (d) Dock runtime real, 13 iconos, Isla=0 (reposo limpio, 3×60 s) | 12,75 MiB → **9,75 MiB tras T0** | +10,18 → +7,18 |
 | (d') El mismo Dock por el arnés (`MACDOCK_TEST_DOCK_HOLD_MS`) | 12,94 MiB | ≈ (d) |
 | (e) Dock + Isla compacta LIMPIA sin expandir (3×60 s) | 13,31 MiB | Isla: **+0,56** (cuota ≤0,75 ✔) |
 | (f) Tras expandir y contraer (buffer reutilizado + `HeapCompact` al asentar) | 13,21 MiB | −0,10 vs (e): vuelve al reposo ±0,2 ✔ |
@@ -138,12 +138,10 @@ fondo/tapas, COM de iconos): tras interactuar el Private sube a
 ~14,3 MiB y ni la expiración de la caché de iconos a los 10 s lo baja
 (14,29→14,22 MiB medido: las páginas de heap/GDI+ no vuelven al SO).
 
-**Veredicto ≤10 MiB (estado BASE de la ampliación v4: Dock + MenuBar +
-Isla compacta): NO alcanzado.** Con el Dock solo en 12,75 MiB (d), la
-trayectoria BASE ya supera el objetivo antes de sumar MenuBar (~0,6) e
-Isla (+0,56 medido): **≈13,9 MiB esperados**. El objetivo no se relaja:
-recortar los ~2,8 MiB de regresión de arranque del Dock + ~1 MiB de
-retención es trabajo explícito (Ola P o antes si se atribuye la causa).
+**Veredicto ≤10 MiB (estado BASE): NO alcanzado (11,04 MiB medidos tras
+T0).** La regresión de ~2,8 MiB quedó atribuida y recuperada (ver
+sección T0); el resto es retención difusa de arranque sin una palanca
+única restante. El objetivo no se relaja.
 
 Cuotas por función (incremental medido o presupuesto):
 MenuBar ≤0,75 MiB (presupuesto, a medir en la Ola C),
@@ -158,6 +156,56 @@ widgets (Olas K–O): tope y desglose se medirán ahí; GPU aparte (hoy
 (mediana 3×60 s). Incremental MenuBar sobre (e): **+0,30 MiB** (cuota
 ≤0,75 ✔). Sigue por encima del objetivo ≤10 MiB por el Dock (d);
 la MenuBar no es el problema.
+
+## T0: bisección de la regresión y palancas (commit 63ce88b)
+
+Private en reposo por commit (misma config de puerta, 30 s + 3 muestras):
+
+| Commit | Private | Nota |
+|---|---:|---|
+| 210cf61 (Ola A base) | 10,01 MiB | referencia sana |
+| **63ce88b (Ola A completa)** | **12,96 MiB** | **+2,95: aquí se atribuye** |
+| 0f2f413 (Ola B) | 12,89 MiB | |
+| 365670b (correctivo) | 13,13 MiB | |
+| 1463985 (Ola C) | 12,88 MiB | |
+| 3380a13 (HEAD de partida) | 12,89 MiB | |
+
+Causa en 63ce88b: `frame_scratch` (Vec de 1302×193 retenido entre
+fotogramas, ≈1,0 MiB que antes se asignaba y liberaba por fotograma
+vía VirtualAlloc) + `caps_scratch` retenido (bitmap de tapas) y el
+churn asociado. Palancas medidas una a una (Dock solo, cribado
+30 s+3×10 s salvo confirmación 3×60 s):
+
+| Palanca | Antes | Después | Estado |
+|---|---:|---:|---|
+| 1. Liberar frame_scratch tras cada fotograma (`clear+shrink_to_fit`) | 12,89 | **10,05** | ✔ queda (−2,84) |
+| 2. No retener caps_scratch (crear/liberar por fotograma) | 10,05 | 9,92 | ✔ queda (−0,13) |
+| 3. Soltar fuentes de iconos tras cachear (+regenerar) | 9,92 | 10,11 | ✘ revertido (+0,19: churn de regeneración en arena) |
+| 4a. HeapSetInformation LFH | 9,92 | 11,12 | ✘ revertido (LFH reserva segmentos) |
+| 4b. HeapCompact tras el arranque (+al expirar iconos) | 9,92 | 9,86 | ✔ queda (−0,06) |
+| 5. Caché de pinceles/plumas en Canvas | 9,86 | 10,12 | ✘ revertido (+0,26) |
+| 6. Columna de fondo sin leer el frame (LockBits 1 columna) | 9,94 | 10,02 | ✔ queda (neutro, menos churn) |
+| 7. Iconos a 96 px (antes 128) | ~9,9 | 11,14 | ✘ revertido (128 está cacheado por el shell) |
+| 8. Bitmap temporal de MenuBar persistente (no por repintado) | BASE 11,66 | **BASE 11,04** | ✔ queda (−0,62) |
+
+Confirmación 3×60 s tras las palancas: Dock solo **9,75 MiB**,
+Dock+Isla **10,25 MiB** (Isla +0,50), **BASE 11,04 MiB** (MenuBar
++0,79 con su temporal persistente; DIB+temporal ≈0,5 MiB).
+**El BASE ≤10 MiB sigue incumplido por ~1,0 MiB**, ya sin una causa
+única: es retención difusa de arena/heap tras el arranque (fuentes de
+iconos, COM/Shell, DIBs) sobre el piso (c) de 2,57 MiB. El objetivo
+no se relaja; el siguiente recorte natural son las superficies
+exactas de Isla/MenuBar en sus olas, no recortar funciones.
+
+Contextos: `tools/contextos.ps1` usa ahora `QueryProcessCycleTime`
+(sin quantum de 15,6 ms): Dock solo en reposo = **0 ciclos** en 10 s
+de prueba y 0,00 ms en 60 s con GetProcessTimes; contextos/s sigue
+**NO DISPONIBLE** (sin conjunto PDH `\Process` en esta máquina).
+
+Puerta visual tras T0: **NO VERIFICADA en esta corrida** (la sesión
+estaba bloqueada durante las capturas: escritorio pelado en ambos
+lados; la última corrida válida, anterior a T0, fue verde completa).
+Las palancas no cambian píxeles (mismos buffers de composición).
 
 ## NO VERIFICADO / pendiente
 

@@ -193,6 +193,7 @@ struct DockState {
     corners: macdock_dock::corners::HotCorners,
     edge_last: Option<std::time::Instant>,
     last_edge_cursor: (i32, i32),
+    startup_compacted: bool,
     light: bool,
     window_w: i32,
     window_h: i32,
@@ -635,13 +636,10 @@ fn draw_background_layered(
                     bg_g.set_compositing_high_quality();
                     draw_background_g(&bg_g, canvas, 0.0, top, width as f32, bottom, light, s, ic);
                     drop(bg_g);
-                    let pixels = bg.read_argb_pixels()?;
-                    let mid = (width / 2).max(0) as usize;
-                    Some(
-                        (0..height as usize)
-                            .map(|row| pixels[row * width as usize + mid])
-                            .collect::<Vec<u32>>(),
-                    )
+                    // Solo la columna central (TileColumn): sin leer el
+                    // frame completo (1 MiB transitorio menos en el pico).
+                    let mid = (width / 2).max(0);
+                    bg.read_argb_column(mid)
                 })();
                 if let Some(col) = &computed {
                     *cache = Some(BgColumnCache {
@@ -715,10 +713,17 @@ fn draw_background_layered(
                         }
                     }
                 }
-                if caps_opt.is_some() {
-                    *scratch = caps_opt;
-                }
+                // El bitmap de tapas se crea y se libera por fotograma
+                // (retenerlo dejaba ~0,3 MiB comprometidos en el heap de
+                // GDI+; medido en la bisección T0, palanca 2).
+                drop(caps_opt);
                 surface.write_pixels_argb(&frame);
+                // Liberar el buffer grande (1 MiB) tras el fotograma: la
+                // asignación por VirtualAlloc vuelve al SO al liberarse
+                // (como el vec! por fotograma original); retenerlo le
+                // costaba ~1 MiB permanentes al reposo (bisección T0).
+                frame.clear();
+                frame.shrink_to_fit();
                 *frame_scratch = frame;
                 done = true;
             }
@@ -1132,7 +1137,7 @@ fn draw_dock(
                     if !state.icon_bitmaps.contains(&key) {
                         // `pixels` son bytes premultiplicados del DIB (Native.cs:462).
                         if let Some(src) = BitmapImage::from_pargb_pixels(iw, ih, &pixels) {
-                            // Como DrawIcon: bitmap Argb asignado, bicúbico de alta calidad.
+                            // Como DrawIcon: bitmap Argb asignado, bicÃºbico de alta calidad.
                             if let Some(dest) = BitmapImage::new_argb_allocated(step, step) {
                                 if let Some(gi) =
                                     macdock_native::gdiplus::Graphics::from_image(&dest)
@@ -4068,6 +4073,9 @@ fn burst_loop(
                 if t.elapsed().as_secs() >= 10 && st.icon_bitmaps.bytes() > 256 * 1024 {
                     st.icon_bitmaps.evict_down_to(256 * 1024);
                     st.last_icon_insert = None;
+                    // Segundo compactado tras expirar: el churn del
+                    // asentamiento ya pasó (T0, palanca 8).
+                    win32::heap_compact_process();
                 }
             }
         }
@@ -4159,6 +4167,12 @@ fn burst_loop(
             }
         }
         if scripted_mouse.is_none() && st_is_settled(state) {
+            // Tras el pico de arranque (primer dibujo asentado), devolver
+            // las páginas libres del heap una sola vez (T0, palanca 4).
+            if !state.borrow().startup_compacted {
+                state.borrow_mut().startup_compacted = true;
+                win32::heap_compact_process();
+            }
             // Reposo: bloquear hasta el próximo mensaje; con borde activo
             // (auto-ocultar/esquinas) despertares de 120 ms como el timer.
             let wake = {
@@ -4357,6 +4371,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         corners: macdock_dock::corners::HotCorners::new(),
         edge_last: None,
         last_edge_cursor: (i32::MIN, i32::MIN),
+        startup_compacted: false,
         light: macdock_native::registry::system_uses_light_theme(),
         window_w: width,
         window_h: height,
@@ -4465,6 +4480,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     corners: macdock_dock::corners::HotCorners::new(),
                                     edge_last: None,
                                     last_edge_cursor: (i32::MIN, i32::MIN),
+                                    startup_compacted: false,
                                     light: st.light,
                                     window_w: st.window_w,
                                     window_h: st.window_h,
