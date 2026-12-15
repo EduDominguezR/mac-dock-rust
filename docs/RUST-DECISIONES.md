@@ -43,8 +43,31 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    en REPORT.md con la causa. Lo portado pasa `cargo test` contra valores del
    original (ver REPORT.md por módulo).
 
+## rust-anything (herramienta)
+
+- Instalado `rust-anything v6.1.0` con el toolchain GNU
+  (`cargo +stable-x86_64-pc-windows-gnu install rust-anything`, 7m31s);
+  el intento MSVC falló sin `link.exe`. `rust-anything setup` ejecutado
+  (MCP/skill registrados en los agentes; con respaldo de sus configs).
+- `rust-anything analyze .` → `docs/RUST-ANYTHING-PLAN.md`: 41 ficheros,
+  0 unidades con exports bridgeables (clases `internal`/UI), por lo que
+  el lane `bridge/record/diff/gate` no se pudo aplicar a los módulos;
+  la comparación se hizo con tests Rust + aserciones de `tools/DryRun.cs`
+  (ver REPORT.md). Queda **NO VERIFICADO**.
+- `rust-anything rules --add` (en `rust/RULES.md`): (1) `ValidatePieceSizes`
+  acepta 0/1 en 0-7 y solo exige '1' en 8-9; (2) `Math.Round` de C# es
+  ties-to-even: usar `round_ties_even`.
+- `rust-anything doctor`: todo lo requerido OK (solo opcionales ausentes).
+
 ## Limpiezas de almacenamiento
 
-- Fase 0: borrados `inventory.py`/`inventory.txt` tras generar el inventario
-  (eran intermedios de esta fase). Espacio libre: ver RUST-INVENTARIO.md.
-- (Se anotará cada borrado grande con bytes recuperados.)
+- Fase 0: borrados `inventory.py`/`inventory.txt` (48.566 B) tras el inventario.
+- Al cerrar la Fase 6: borrado `%TEMP%\opencode\macdock-rust-target`
+  (284.196.115 B, compilaciones debug/release ya copiadas a `dist\` y
+  `Releases\` con SHA-256 verificado).
+- **Recuperado medido: 275.947.520 B** (libre 11.527.143.424 → 11.803.090.944).
+- Espacio libre inicial → final: 12.716.720.128 → 11.803.090.944 B.
+  El consumo neto (~0,9 GiB) es la caché de la instalación de
+  rust-anything (`C:\dev\so-target` y registro de cargo, compartidos y
+  en parte preexistentes): no se borra el registro de cargo porque
+  quedan >5 GiB libres y la regla solo lo permite bajo ese umbral.
