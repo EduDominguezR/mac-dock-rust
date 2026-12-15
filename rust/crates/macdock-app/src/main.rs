@@ -6,6 +6,9 @@
 //! arranque normal avisa y sale con código 3 (ver docs/RUST-INVENTARIO.md).
 
 mod anim_engine;
+mod battery_popup;
+mod dock_window;
+mod finder_window;
 mod island_window;
 
 use macdock_battery::pnp::scan_pnp;
@@ -174,6 +177,15 @@ fn main() {
     }
     if !args.is_empty() && args[0] == "--weather-probe" {
         exit(weather_probe(&args[1..], &data_dir));
+    }
+    if std::env::var_os("MACDOCK_TEST_DOCK_WINDOW").is_some() {
+        exit(dock_window::run_dock_test(&data_dir));
+    }
+    if std::env::var_os("MACDOCK_TEST_BATTERY_POPUP_WINDOW").is_some() {
+        exit(battery_popup::run_battery_popup_test(&data_dir));
+    }
+    if std::env::var_os("MACDOCK_TEST_FINDER_WINDOW").is_some() {
+        exit(finder_window::run_finder_test(&data_dir));
     }
     if std::env::var_os("MACDOCK_TEST_ISLA_WINDOW").is_some() {
         exit(island_window::run_island_test(&data_dir));
