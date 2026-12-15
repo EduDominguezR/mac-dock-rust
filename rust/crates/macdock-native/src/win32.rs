@@ -359,8 +359,53 @@ pub fn window_from_point(point: Point) -> Hwnd {
 pub fn monitor_from_window(hwnd: Hwnd, flags: u32) -> isize {
     unsafe { MonitorFromWindow(hwnd, flags) }
 }
+extern "system" {
+    fn FindWindowExW(parent: Hwnd, after: Hwnd, class: *const u16, title: *const u16) -> Hwnd;
+    fn SendMessageW(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> isize;
+}
+
+/// FindWindowEx (clase/título opcionales).
+pub fn find_window_ex(parent: Hwnd, after: Hwnd, class: Option<&str>, title: Option<&str>) -> Hwnd {
+    let c = class.map(wide);
+    let t = title.map(wide);
+    unsafe {
+        FindWindowExW(
+            parent,
+            after,
+            c.as_ref().map(|v| v.as_ptr()).unwrap_or(std::ptr::null()),
+            t.as_ref().map(|v| v.as_ptr()).unwrap_or(std::ptr::null()),
+        )
+    }
+}
+
+/// SendMessage síncrono.
+pub fn send_message(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> isize {
+    unsafe { SendMessageW(hwnd, msg, w, l) }
+}
+
 pub fn monitor_from_point(point: Point, flags: u32) -> isize {
     unsafe { MonitorFromPoint(point, flags) }
+}
+
+extern "system" {
+    fn SHQueryUserNotificationState(state: *mut i32) -> i32;
+    #[link_name = "SHEmptyRecycleBinW"]
+    fn SHEmptyRecycleBinW2(hwnd: Hwnd, root: *const u16, flags: u32) -> i32;
+}
+
+/// SHQueryUserNotificationState: 2=ocupado, 3/4=presentación/D3D.
+pub fn sh_query_user_notification_state() -> Option<i32> {
+    let mut state: i32 = 0;
+    if unsafe { SHQueryUserNotificationState(&mut state) } == 0 {
+        Some(state)
+    } else {
+        None
+    }
+}
+
+/// Vacía la papelera (SHEmptyRecycleBin sin flags extra).
+pub fn sh_empty_recycle_bin(hwnd: Hwnd) -> bool {
+    unsafe { SHEmptyRecycleBinW2(hwnd, std::ptr::null(), 0) == 0 }
 }
 /// Ventana con foco del hilo GUI dado (Dock lo usa para la lupa).
 pub fn gui_thread_focus_window(thread_id: u32) -> Option<Hwnd> {

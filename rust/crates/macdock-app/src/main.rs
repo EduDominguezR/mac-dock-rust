@@ -277,6 +277,9 @@ fn main() {
     if std::env::var_os("MACDOCK_TEST_IDLE").is_some() {
         exit(test_idle_window());
     }
+    if let Ok(stage) = std::env::var("MACDOCK_TEST_FLOOR") {
+        exit(test_floor_stage(&stage));
+    }
 
     let exe_name = std::env::current_exe()
         .ok()
@@ -950,6 +953,75 @@ fn test_window_cycles(cycles: usize, data_dir: &str) -> i32 {
 
 /// Proceso inactivo con ventana oculta para medir el coste base con
 /// tools/medir.ps1 (no es el reposo del Dock: NO VERIFICADO como tal).
+/// Etapas del piso de memoria (docs/RUST-MEMORIA.md): a = bucle vacío,
+/// b = +GDI+ (token + lienzo 1×1 + fuente), c = + ventana en capa del
+/// tamaño del Dock. La (d) es el runtime real con 13 iconos.
+fn test_floor_stage(stage: &str) -> i32 {
+    macdock_native::set_process_dpi_awareness_per_monitor_v2();
+    let ms: u64 = std::env::var("MACDOCK_TEST_FLOOR_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(300_000);
+    let tid = macdock_native::window::current_thread_id();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        macdock_native::window::post_quit_to_thread(tid);
+    });
+    match stage {
+        "a" => {
+            macdock_native::window::run_blocking();
+            0
+        }
+        "b" => {
+            let surf = macdock_native::LayeredSurface::create(0, 1, 1);
+            if let Some(s) = &surf {
+                if let Some(c) = macdock_render::canvas::Canvas::from_hdc(s.dc()) {
+                    c.draw_text(
+                        "Medir",
+                        macdock_render::canvas::FontKind::Regular,
+                        14.0,
+                        macdock_native::gdiplus::RectF {
+                            x: 0.0,
+                            y: 0.0,
+                            width: 100.0,
+                            height: 20.0,
+                        },
+                        0xFF000000,
+                        false,
+                    );
+                }
+            }
+            macdock_native::window::run_blocking();
+            0
+        }
+        "c" => {
+            use macdock_native::window::LayeredWindow;
+            let Some(mut window) = LayeredWindow::create(
+                "MacDockFloorTest",
+                "floor",
+                300,
+                800,
+                1302,
+                193,
+                Box::new(|_, _, _, _| None),
+            ) else {
+                return 1;
+            };
+            window.show_no_activate();
+            if let Some(dc) = window.dc() {
+                if let Some(c) = macdock_render::canvas::Canvas::from_hdc(dc) {
+                    c.clear(0, 1302, 193);
+                }
+            }
+            window.present(300, 800, 255);
+            macdock_native::window::run_blocking();
+            window.destroy();
+            0
+        }
+        _ => 2,
+    }
+}
+
 fn test_idle_window() -> i32 {
     use macdock_native::window::LayeredWindow;
     macdock_native::set_process_dpi_awareness_per_monitor_v2();

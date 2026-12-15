@@ -82,6 +82,38 @@ fuentes/pinceles/rutas en el lienzo) y liberar al cerrar (`--trim`).
 Ventana auxiliar abierta: objetivo inicial ≤16 MiB total; al cerrar debe
 volver al presupuesto de reposo (liberar superficies y cachés).
 
+## Piso de memoria (etapas, release, mediana 3×30 s salvo d)
+
+| Etapa | Private | Δ |
+|---|---:|---:|
+| (a) Vacío: solo bucle de mensajes | 1,39 MiB | — |
+| (b) + GDI+ (token + lienzo 1×1 + fuente) | 2,22 MiB | +0,83 |
+| (c) + ventana en capa 1302×193 | 2,57 MiB | +0,35 |
+| (d) Dock real con 13 iconos (reposo limpio) | 10,00 MiB | +7,43 |
+| (d) Tras abrir/cerrar vista previa y menú y barrer | ≈14,2–14,5 MiB | retención de heap |
+
+Irreducible: (a)+(b) ≈2,2 MiB de runtime+GDI+; la superficie del Dock
+es 0,96 MiB teóricos (en (c) solo se comprometen ~0,35 MiB de páginas
+tocadas). El salto (d−c) son fuentes de iconos (~0,6 MiB), cachés
+(~0,2 MiB en reposo), la colección de fuentes y, sobre todo, la
+**retención de heap** del pico de arranque (bitmapas transitorios de
+fondo/tapas, COM de iconos): tras interactuar el Private sube a
+~14,3 MiB y ni la expiración de la caché de iconos a los 10 s lo baja
+(14,29→14,22 MiB medido: las páginas de heap/GDI+ no vuelven al SO).
+
+**Veredicto ≤10 MiB agregados: NO alcanzable** con funcionalidad
+completa a 125 % y 13 iconos: piso (c) 2,57 + contenido del Dock
+≈7,4 (reposo) ≈ 10,0 ya sin MenuBar ni Isla; sumando sus cuotas
+(~0,6 + ~0,5 MiB) el total esperado es **≈11,0–11,3 MiB** en reposo
+limpio (más la retención tras interactuar). Recortar hasta 10 MiB
+exigiría bajar el contenido del Dock ~1 MiB (p. ej. fuentes de iconos
+a 96 px, con riesgo visual en la lupa a 108 px) o eliminar heap de
+arranque; se deja como palanca futura, no como recorte ahora.
+
+Cuotas revisadas (incremental sobre la base, a medir al integrar):
+MenuBar ≤0,6 MiB, Isla compacta ≤0,5 MiB, Dock ≤9,6 MiB en reposo
+limpio (hoy cumplida: 10,00−1,47=8,53 sobre la base idle).
+
 ## NO VERIFICADO / pendiente
 
 - Desglose por componente medido directamente (ETW/heap snapshot): no

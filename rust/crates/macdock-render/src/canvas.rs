@@ -7,6 +7,8 @@
 use macdock_native::gdiplus::{
     Brush, Font, FontFamily, Graphics, Pen, PrivateFontCollection, RectF, StringFormat, Token,
 };
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 static INTER_REGULAR: &[u8] = include_bytes!("../../../../src/fonts/Inter-Regular.ttf");
@@ -33,19 +35,25 @@ fn font_collection() -> Option<&'static PrivateFontCollection> {
         .as_ref()
 }
 
-fn cached_font(kind: FontKind, size_px: f32) -> Option<(FontFamily, Font)> {
-    // Sin caché de Font todavía: crear familia+fuente por llamada es
-    // correcto (el original las reutiliza; medir antes de optimizar).
-    make_font(kind, size_px)
-}
-
-fn make_font(kind: FontKind, size_px: f32) -> Option<(FontFamily, Font)> {
-    // Dock.cs:3857 F(): cubeta a cuartos con redondeo bancario (15.625 -> 15.5).
-    let size_px = if size_px <= 0.0 {
+/// Dock.cs:3857 F(): cubeta a cuartos con redondeo bancario (15.625 -> 15.5).
+fn bucket_size(size_px: f32) -> f32 {
+    if size_px <= 0.0 {
         1.0
     } else {
         ((size_px * 4.0).round_ties_even() as i32).max(1) as f32 / 4.0
-    };
+    }
+}
+
+fn kind_tag(kind: FontKind) -> u8 {
+    match kind {
+        FontKind::Regular => 0,
+        FontKind::Medium => 1,
+        FontKind::SemiBold => 2,
+    }
+}
+
+fn make_font(kind: FontKind, size_px: f32) -> Option<(FontFamily, Font)> {
+    let size_px = bucket_size(size_px);
     let names: &[&str] = match kind {
         FontKind::Regular => &["Inter", "Segoe UI"],
         FontKind::Medium => &["Inter Medium", "Inter", "Segoe UI Semibold"],
@@ -87,6 +95,7 @@ fn global_token() -> Option<&'static Token> {
 /// Lienzo GDI+ listo para dibujar.
 pub struct Canvas {
     graphics: Graphics,
+    fonts: RefCell<HashMap<(String, u32), (FontFamily, Font)>>,
 }
 
 impl Canvas {
@@ -95,10 +104,28 @@ impl Canvas {
         let graphics = Graphics::from_hdc(hdc)?;
         graphics.set_smoothing_antialias();
         graphics.set_text_rendering_antialias();
-        Some(Canvas { graphics })
+        Some(Canvas {
+            graphics,
+            fonts: RefCell::new(HashMap::new()),
+        })
     }
     pub fn graphics(&self) -> &Graphics {
         &self.graphics
+    }
+    /// Fuente cacheada por lienzo (el original reutiliza Font por tamaño):
+    /// evita crear/destruir objetos de fuente en cada texto.
+    fn with_font<R>(
+        &self,
+        key: (String, u32),
+        maker: impl FnOnce() -> Option<(FontFamily, Font)>,
+        f: impl FnOnce(&(FontFamily, Font)) -> R,
+    ) -> Option<R> {
+        let mut cache = self.fonts.borrow_mut();
+        if !cache.contains_key(&key) {
+            cache.insert(key.clone(), maker()?);
+        }
+        let entry = cache.get(&key)?;
+        Some(f(entry))
     }
     pub fn save(&self) -> usize {
         self.graphics.save()
@@ -248,26 +275,53 @@ impl Canvas {
         halign_center: bool,
         line_center: bool,
     ) {
-        let Some(family) = FontFamily::from_name(family_name) else {
-            return;
-        };
-        let Some(font) = family.font(size_px, 0) else {
-            return;
-        };
-        let Some(format) = StringFormat::generic_typographic() else {
-            return;
-        };
-        if halign_center {
-            format.set_align(1);
-        }
-        if line_center {
-            format.set_line_align(1);
-        }
-        format.set_trimming(3); // EllipsisCharacter
-        if let Some(brush) = Brush::solid(argb) {
-            self.graphics
-                .draw_string(text, &font, rect, &format, &brush);
-        }
+        self.draw_text_named_styled(
+            text,
+            family_name,
+            size_px,
+            0,
+            rect,
+            argb,
+            halign_center,
+            line_center,
+        );
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_text_named_styled(
+        &self,
+        text: &str,
+        family_name: &str,
+        size_px: f32,
+        style: i32,
+        rect: RectF,
+        argb: u32,
+        halign_center: bool,
+        line_center: bool,
+    ) {
+        let key = (format!("{family_name}#{style}"), size_px.to_bits());
+        let _ = self.with_font(
+            key,
+            || {
+                let family = FontFamily::from_name(family_name)?;
+                let font = family.font(size_px, style)?;
+                Some((family, font))
+            },
+            |(_family, font)| {
+                let Some(format) = StringFormat::generic_typographic() else {
+                    return;
+                };
+                if halign_center {
+                    format.set_align(1);
+                }
+                if line_center {
+                    format.set_line_align(1);
+                }
+                format.set_trimming(3); // EllipsisCharacter
+                if let Some(brush) = Brush::solid(argb) {
+                    self.graphics.draw_string(text, font, rect, &format, &brush);
+                }
+            },
+        );
     }
     /// Texto con formato por defecto (flags 0) y trimming: como los
     /// DrawString con StringFormat propio de Stack.cs.
@@ -283,50 +337,63 @@ impl Canvas {
         line_center: bool,
         no_wrap: bool,
     ) {
-        let Some(family) = FontFamily::from_name(family_name) else {
-            return;
-        };
-        let Some(font) = family.font(size_px.max(0.1), 0) else {
-            return;
-        };
-        let Some(format) = StringFormat::with_flags(if no_wrap { 0x1000 } else { 0 }) else {
-            return;
-        };
-        if halign_center {
-            format.set_align(1);
-        }
-        if line_center {
-            format.set_line_align(1);
-        }
-        format.set_trimming(3); // EllipsisCharacter
-        format.set_hotkey_prefix(1); // ShowAll: el '_' se dibuja
-        if let Some(brush) = Brush::solid(argb) {
-            self.graphics
-                .draw_string(text, &font, rect, &format, &brush);
-        }
+        let sz = size_px.max(0.1);
+        let key = (family_name.to_string(), sz.to_bits());
+        let _ = self.with_font(
+            key,
+            || {
+                let family = FontFamily::from_name(family_name)?;
+                let font = family.font(sz, 0)?;
+                Some((family, font))
+            },
+            |(_family, font)| {
+                let Some(format) = StringFormat::with_flags(if no_wrap { 0x1000 } else { 0 })
+                else {
+                    return;
+                };
+                if halign_center {
+                    format.set_align(1);
+                }
+                if line_center {
+                    format.set_line_align(1);
+                }
+                format.set_trimming(3); // EllipsisCharacter
+                format.set_hotkey_prefix(1); // ShowAll: el '_' se dibuja
+                if let Some(brush) = Brush::solid(argb) {
+                    self.graphics.draw_string(text, font, rect, &format, &brush);
+                }
+            },
+        );
     }
     /// Medida con formato por defecto (como Graphics.MeasureString de .NET).
     pub fn measure_text_named(&self, text: &str, family_name: &str, size_px: f32) -> (f32, f32) {
-        let Some(family) = FontFamily::from_name(family_name) else {
-            return (0.0, 0.0);
-        };
-        let Some(font) = family.font(size_px.max(0.1), 0) else {
-            return (0.0, 0.0);
-        };
-        let Some(format) = StringFormat::new() else {
-            return (0.0, 0.0);
-        };
-        self.graphics.measure_string(
-            text,
-            &font,
-            RectF {
-                x: 0.0,
-                y: 0.0,
-                width: 2000.0,
-                height: 100.0,
+        let sz = size_px.max(0.1);
+        let key = (family_name.to_string(), sz.to_bits());
+        self.with_font(
+            key,
+            || {
+                let family = FontFamily::from_name(family_name)?;
+                let font = family.font(sz, 0)?;
+                Some((family, font))
             },
-            &format,
+            |(_family, font)| {
+                let Some(format) = StringFormat::new() else {
+                    return (0.0, 0.0);
+                };
+                self.graphics.measure_string(
+                    text,
+                    font,
+                    RectF {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 2000.0,
+                        height: 100.0,
+                    },
+                    &format,
+                )
+            },
         )
+        .unwrap_or((0.0, 0.0))
     }
     /// Texto con una fuente Inter o Segoe UI; devuelve el tamaño medido.
     pub fn draw_text(
@@ -338,23 +405,30 @@ impl Canvas {
         argb: u32,
         align_center: bool,
     ) -> (f32, f32) {
-        let Some((_family, font)) = cached_font(kind, size_px) else {
-            return (0.0, 0.0);
-        };
-        let Some(format) = StringFormat::new() else {
-            return (0.0, 0.0);
-        };
-        format.set_hotkey_prefix(1); // ShowAll, como el StringFormat de .NET
-        if align_center {
-            format.set_align(1);
-            format.set_line_align(1);
-        }
-        let measured = self.graphics.measure_string(text, &font, rect, &format);
-        if let Some(brush) = Brush::solid(argb) {
-            self.graphics
-                .draw_string(text, &font, rect, &format, &brush);
-        }
-        measured
+        let key = (
+            format!("k{}", kind_tag(kind)),
+            bucket_size(size_px).to_bits(),
+        );
+        self.with_font(
+            key,
+            || make_font(kind, size_px),
+            |(_family, font)| {
+                let Some(format) = StringFormat::new() else {
+                    return (0.0, 0.0);
+                };
+                format.set_hotkey_prefix(1); // ShowAll, como el StringFormat de .NET
+                if align_center {
+                    format.set_align(1);
+                    format.set_line_align(1);
+                }
+                let measured = self.graphics.measure_string(text, font, rect, &format);
+                if let Some(brush) = Brush::solid(argb) {
+                    self.graphics.draw_string(text, font, rect, &format, &brush);
+                }
+                measured
+            },
+        )
+        .unwrap_or((0.0, 0.0))
     }
 }
 

@@ -4,6 +4,7 @@
 //! de animación sí están en `animations`. Ver docs/RUST-INVENTARIO.md.
 
 pub mod animations;
+pub mod corners;
 pub mod layout;
 pub mod window_anims;
 

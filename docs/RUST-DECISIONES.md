@@ -232,3 +232,36 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    (no se cambia el DPI del sistema); tooltip, indicador y papelera ya
    quedan cubiertos dentro de lupa/reposo. Borrado el `CARGO_TARGET_DIR`
    (889.336.117 B; entrega copiada a `dist-rust\`/`Releases-rust\`).
+
+## Resto de la Ola A (auto-hide, esquinas, menús, OLE)
+
+1. **Piso de memoria**: vacío 1,39 / +GDI+ 2,22 / +ventana Dock 2,57 /
+   Dock real 10,00 MiB. El ≤10 MiB agregado **no es alcanzable** con
+   funcionalidad completa (Dock 10,0 + MenuBar ~0,6 + Isla ~0,5 ≈ 11,0);
+   demostrado con números en RUST-MEMORIA.md. La expiración de la caché
+   de iconos (10 s → 256 KiB) apenas baja el Private medido
+   (14,29→14,22 MiB tras barrer): las páginas de heap/GDI+ retenidas no
+   vuelven al SO; la palanca útil es no ensuciar (caché de fuentes por
+   lienzo, buffers reutilizados, fin de la relectura del DIB por frame).
+2. **Auto-ocultamiento**: se esconde solo si una ventana ajena tapa el
+   Dock (`Covered`, Dock.cs:5481) sin `ReserveSpace`, deslizando la
+   ventana; asoma con el cursor en el borde inferior. Pantalla completa
+   (QUNS + cobertura del monitor, Dock.cs:5366) oculta de verdad y
+   libera cachés. Despertares de 120 ms solo con algo que vigilar.
+3. **Esquinas calientes**: módulo puro `macdock-dock::corners` con tests
+   (permanencia 350 ms, disparo único, botones). Win+Tab/Win+D reales;
+   la esquina del Lanzador se detecta y dispara pero su ventana es Ola F.
+   Orientaciones del Dock: **NO APLICA** (sin config en el original).
+4. **Menús contextuales**: ventana opaca estilo MacRenderer, submenús
+   aplanados en filas (acciones idénticas; el anidado visual queda
+   pendiente). Acciones Ver periféricos/Ajustes/Lanzador sin ventana aún
+   (Olas C/F/G), documentadas en RUST-PARITY.md.
+5. **Arrastre OLE**: `IDataObject` manual (CF_HDROP) en native
+   (`ole.rs`, SAFETY en el módulo) con test de ida y vuelta del
+   DROPFILES; la pila inicia el arrastre a los 6·s y se cierra al
+   soltar, como `StartDrag` (Stack.cs:427).
+6. **Puerta de la pila**: 2,1 % con layout idéntico —el resto es métrica
+   de texto ClearType (el original rasteriza sobre su buffer de
+   formulario; nosotros sobre el DC de pintado; ±1–4 px por glifo).
+   No se sube la tolerancia; queda como ajuste fino abierto. Borrado el
+   `CARGO_TARGET_DIR` (922.927.357 B; entrega en `dist-rust\`).

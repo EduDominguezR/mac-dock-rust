@@ -121,7 +121,10 @@ impl IconCache {
             },
         );
         self.total_bytes += bytes;
-        while self.total_bytes > ICON_CACHE_CAP_BYTES && self.entries.len() > 1 {
+        self.evict_down_to(ICON_CACHE_CAP_BYTES);
+    }
+    fn evict_down_to(&mut self, cap: usize) {
+        while self.total_bytes > cap && self.entries.len() > 1 {
             let oldest = self
                 .entries
                 .iter()
@@ -173,6 +176,19 @@ struct DockState {
     hover_since: Option<(usize, std::time::Instant)>,
     open_stack: Option<usize>,
     stack: Option<StackWin>,
+    menu: Option<MenuWin>,
+    open_menu: Option<(Option<usize>, i32, i32)>,
+    caps_scratch: Option<BitmapImage>,
+    frame_scratch: Vec<u32>,
+    last_icon_insert: Option<std::time::Instant>,
+    slide: f32,
+    slide_target: f32,
+    hidden_full: bool,
+    full_app: bool,
+    peeking: bool,
+    leave_since: Option<std::time::Instant>,
+    corners: macdock_dock::corners::HotCorners,
+    edge_last: Option<std::time::Instant>,
     light: bool,
     window_w: i32,
     window_h: i32,
@@ -577,6 +593,8 @@ fn draw_background_layered(
     canvas: &Canvas,
     window: &LayeredWindow,
     cache: &mut Option<BgColumnCache>,
+    scratch: &mut Option<BitmapImage>,
+    frame_scratch: &mut Vec<u32>,
     left: f32,
     top: f32,
     right: f32,
@@ -635,10 +653,15 @@ fn draw_background_layered(
         };
         if let Some(column) = column {
             if let Some(surface) = window.surface.as_ref() {
-                // Copia por bytes solo del cuerpo (TileColumn).
-                let mut frame = vec![0u32; (width as usize) * (height as usize)];
-                if let Some((_, _, current)) = capture::bitmap_to_argb(surface.dib_handle()) {
-                    frame = current;
+                // Copia por bytes solo del cuerpo (TileColumn). El clear
+                // del fotograma (SourceCopy) dejó el DIB a cero: no hace
+                // falta releerlo; se reutiliza el buffer entre fotogramas.
+                let mut frame = std::mem::take(frame_scratch);
+                if frame.len() != (width as usize) * (height as usize) {
+                    frame.clear();
+                    frame.resize((width as usize) * (height as usize), 0);
+                } else {
+                    frame.fill(0);
                 }
                 // TileColumn: la columna central (W/2) replicada en la banda.
                 for row in 0..height as usize {
@@ -651,11 +674,20 @@ fn draw_background_layered(
                 // RenderSurface): bytes premultiplicados a la banda.
                 let caps_left = (left - 3.0 * s).floor() as i32 - 2;
                 let caps_right = (right + 3.0 * s).ceil() as i32 + 2;
-                if let Some(caps) = BitmapImage::new_pargb_allocated(width, height) {
-                    if let Some(cg) = macdock_native::gdiplus::Graphics::from_image(&caps) {
+                let caps_opt = scratch
+                    .take()
+                    .filter(|b| b.width == width && b.height == height)
+                    .or_else(|| BitmapImage::new_pargb_allocated(width, height));
+                if let Some(caps) = caps_opt.as_ref() {
+                    if let Some(cg) = macdock_native::gdiplus::Graphics::from_image(caps) {
                         cg.set_smoothing_antialias();
                         cg.set_pixel_offset_high_quality();
                         cg.set_compositing_high_quality();
+                        cg.set_compositing_mode(1);
+                        if let Some(brush) = Brush::solid(0) {
+                            cg.fill_rectangle_f(&brush, 0.0, 0.0, width as f32, height as f32);
+                        }
+                        cg.set_compositing_mode(0);
                         for (rx, rw) in [(caps_left, x0 - caps_left), (x1, caps_right - x1)] {
                             if rw <= 0 {
                                 continue;
@@ -679,7 +711,11 @@ fn draw_background_layered(
                         }
                     }
                 }
+                if caps_opt.is_some() {
+                    *scratch = caps_opt;
+                }
                 surface.write_pixels_argb(&frame);
+                *frame_scratch = frame;
                 done = true;
             }
         }
@@ -757,6 +793,8 @@ fn draw_dock(
         canvas,
         window,
         &mut state.bg_column,
+        &mut state.caps_scratch,
+        &mut state.frame_scratch,
         left,
         top,
         right,
@@ -1101,6 +1139,7 @@ fn draw_dock(
                                     gi.set_compositing_high_quality();
                                     gi.draw_image_full(&src, (0, 0, step, step));
                                     drop(gi);
+                                    state.last_icon_insert = Some(std::time::Instant::now());
                                     state.icon_bitmaps.insert(
                                         key.clone(),
                                         dest,
@@ -1474,7 +1513,11 @@ fn preview_target(
     cursor_y: i32,
     real_cursor: bool,
 ) -> bool {
-    if !state.cfg.vista_previa || state.dragging || state.pressed.is_some() || state.stack.is_some()
+    if !state.cfg.vista_previa
+        || state.dragging
+        || state.pressed.is_some()
+        || state.stack.is_some()
+        || state.menu.is_some()
     {
         return false;
     }
@@ -1537,6 +1580,61 @@ fn find_item_windows(item: &DockEntry) -> Vec<isize> {
     out
 }
 
+struct PreviewGeom {
+    px: i32,
+    py: i32,
+    pw: i32,
+    ph: i32,
+    tiles: Vec<(i32, i32, i32, i32)>,
+    pad: i32,
+    title_h: i32,
+    image_h: i32,
+    tile_w: i32,
+    counter_w: i32,
+}
+
+/// Geometría de la vista previa (DockPreview.cs:81-112), pura para probar.
+fn preview_geometry(
+    sources: usize,
+    icon: (i32, i32, i32),
+    work: (i32, i32, i32, i32),
+    s: f32,
+) -> PreviewGeom {
+    let (wl, wt, ww, _wh) = work;
+    let (ix, iy, isize_) = icon;
+    let pad = (10.0 * s).round_ties_even() as i32;
+    let gap = (8.0 * s).round_ties_even() as i32;
+    let title_h = (27.0 * s).round_ties_even() as i32;
+    let image_h = (88.0 * s).round_ties_even() as i32;
+    let counter_w = if sources > sources.min(4) {
+        (42.0 * s).round_ties_even() as i32
+    } else {
+        0
+    };
+    let n = sources.min(4) as i32;
+    let spacing = 2 * pad + gap * (n - 1) + counter_w;
+    let tile_w = ((152.0 * s).round_ties_even() as i32).min(((ww - spacing) / n).max(1));
+    let pw = spacing + tile_w * n;
+    let ph = 2 * pad + title_h + image_h;
+    let px = wl.max((wl + ww - pw).min(ix + (isize_ - pw) / 2));
+    let py = wt.max(iy + 2 - ph);
+    let tiles: Vec<(i32, i32, i32, i32)> = (0..n)
+        .map(|i| (pad + i * (tile_w + gap), pad, tile_w, title_h + image_h))
+        .collect();
+    PreviewGeom {
+        px,
+        py,
+        pw,
+        ph,
+        tiles,
+        pad,
+        title_h,
+        image_h,
+        tile_w,
+        counter_w,
+    }
+}
+
 fn open_preview(state: &DockState, idx: usize, x: i32, y: i32) -> Option<PreviewWin> {
     let item = state.items.get(idx)?;
     let s = state.scale;
@@ -1566,27 +1664,21 @@ fn open_preview(state: &DockState, idx: usize, x: i32, y: i32) -> Option<Preview
         return None;
     }
     let sources = seen.len();
-    let (wl, wt, ww, _wh, _scale) = crate::primary_work();
-    let pad = (10.0 * s).round_ties_even() as i32;
-    let gap = (8.0 * s).round_ties_even() as i32;
-    let title_h = (27.0 * s).round_ties_even() as i32;
-    let image_h = (88.0 * s).round_ties_even() as i32;
-    let counter_w = if sources > sources.min(4) {
-        (42.0 * s).round_ties_even() as i32
-    } else {
-        0
-    };
-    let n = sources.min(4) as i32;
-    let spacing = 2 * pad + gap * (n - 1) + counter_w;
-    let tile_w = ((152.0 * s).round_ties_even() as i32).min(((ww - spacing) / n).max(1));
-    let pw = spacing + tile_w * n;
-    let ph = 2 * pad + title_h + image_h;
+    let (wl, wt, ww, wh2, _scale) = crate::primary_work();
     let (ix, iy, isize_) = preview_icon_rect(state, idx, x, y)?;
-    let px = wl.max((wl + ww - pw).min(ix + (isize_ - pw) / 2));
-    let py = wt.max(iy + 2 - ph);
-    let tiles: Vec<(i32, i32, i32, i32)> = (0..n)
-        .map(|i| (pad + i * (tile_w + gap), pad, tile_w, title_h + image_h))
-        .collect();
+    let geom = preview_geometry(sources, (ix, iy, isize_), (wl, wt, ww, wh2), s);
+    let PreviewGeom {
+        px,
+        py,
+        pw,
+        ph,
+        tiles,
+        pad,
+        title_h,
+        image_h,
+        tile_w,
+        counter_w,
+    } = geom;
     let entries: Vec<PreviewEntry> = seen
         .iter()
         .take(4)
@@ -1887,6 +1979,8 @@ struct StackState {
     bar_start_y: f32,
     bar_start_scroll: f32,
     down_idx: i32,
+    down_pt: (f32, f32),
+    dragging_out: bool,
     s: f32,
     light: bool,
     width: i32,
@@ -2570,6 +2664,8 @@ fn open_stack_window(state: &DockState, idx: usize, x: i32, y: i32) -> Option<St
         bar_start_y: 0.0,
         bar_start_scroll: 0.0,
         down_idx: -1,
+        down_pt: (0.0, 0.0),
+        dragging_out: false,
         s,
         light,
         width: pw,
@@ -2736,6 +2832,7 @@ fn open_stack_window(state: &DockState, idx: usize, x: i32, y: i32) -> Option<St
                         return Some(0);
                     }
                     st.down_idx = st.hit(px, py);
+                    st.down_pt = (px, py);
                     Some(0)
                 }
                 WM_MOUSEMOVE => {
@@ -2749,6 +2846,19 @@ fn open_stack_window(state: &DockState, idx: usize, x: i32, y: i32) -> Option<St
                             st.dirty = true;
                         }
                         return Some(0);
+                    }
+                    if st.down_idx >= 0 && (w & 0x01) != 0 && !st.dragging_out {
+                        let lim = 6.0 * st.s;
+                        if (px - st.down_pt.0).abs() > lim || (py - st.down_pt.1).abs() > lim {
+                            // Arrastrar fuera (StartDrag, Stack.cs:427).
+                            let path = st.entries[st.down_idx as usize].path.clone();
+                            st.dragging_out = true;
+                            macdock_native::ole::do_drag_drop_files(&[path]);
+                            st.closed = true;
+                            st.down_idx = -1;
+                            st.dirty = true;
+                            return Some(0);
+                        }
                     }
                     let h = st.hit(px, py);
                     if h != st.hover {
@@ -2826,6 +2936,781 @@ fn open_stack_window(state: &DockState, idx: usize, x: i32, y: i32) -> Option<St
     Some(win)
 }
 
+// ---------- Auto-ocultamiento, pantalla completa y esquinas (Dock.cs:5364-5538) ----------
+
+fn shell_window_class(c: &str) -> bool {
+    matches!(
+        c,
+        "Progman"
+            | "WorkerW"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "Windows.UI.Core.CoreWindow"
+            | "XamlExplorerHostIslandWindow"
+            | "#32768"
+            | "TopLevelWindowForOverflowXamlIsland"
+            | "MultitaskingViewFrame"
+            | "ForegroundStaging"
+            | "ApplicationManager_DesktopShellWindow"
+            | "TaskListThumbnailWnd"
+    )
+}
+
+fn screen_bounds_of(window: &LayeredWindow) -> (i32, i32, i32, i32) {
+    if let Some(r) = win32::get_window_rect(window.hwnd()) {
+        let cx = (r.left + r.right) / 2;
+        let cy = (r.top + r.bottom) / 2;
+        for m in macdock_native::monitors() {
+            let b = m.bounds;
+            if cx >= b.left && cx < b.right && cy >= b.top && cy < b.bottom {
+                return (b.left, b.top, b.right, b.bottom);
+            }
+        }
+    }
+    let (wl, wt, ww, wh, _) = crate::primary_work();
+    (wl, wt, wl + ww, wt + wh)
+}
+
+/// ¿Una ventana ajena toca la zona del dock? (Covered, Dock.cs:5481).
+fn dock_covered(state: &DockState, window: &LayeredWindow, x: i32, y: i32) -> bool {
+    let fg = win32::foreground_window();
+    if fg == 0 || fg == window.hwnd() || win32::is_iconic(fg) || !win32::is_window_visible(fg) {
+        return false;
+    }
+    let c = win32::class_name(fg);
+    if matches!(
+        c.as_str(),
+        "Progman"
+            | "WorkerW"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "Windows.UI.Core.CoreWindow"
+            | "XamlExplorerHostIslandWindow"
+            | "#32768"
+            | "TopLevelWindowForOverflowXamlIsland"
+    ) || c.starts_with("WindowsForms10")
+    {
+        return false;
+    }
+    if win32::window_process_id(fg) == std::process::id() {
+        return false;
+    }
+    let Some(r) = win32::get_window_rect(fg) else {
+        return false;
+    };
+    let Some(first) = state.placed.first() else {
+        return false;
+    };
+    let Some(last) = state.placed.last() else {
+        return false;
+    };
+    let metrics = dock_metrics(state.cfg.icon_size as f32, state.scale);
+    let left = x as f32 + first.x - metrics.pad_x;
+    let right = x as f32 + last.x + last.w + metrics.pad_x;
+    let top = y as f32 + (state.window_h as f32 - metrics.bottom_m - metrics.bar_h);
+    r.bottom as f32 > top
+        && (r.top as f32) < (y + state.window_h) as f32
+        && (r.right as f32) > left
+        && (r.left as f32) < right
+}
+
+/// Pantalla completa en primer plano (CheckFullscreen, Dock.cs:5366).
+fn compute_full_app(state: &DockState, window: &LayeredWindow) -> bool {
+    let fg = win32::foreground_window();
+    if fg == 0 || fg == window.hwnd() || win32::is_iconic(fg) || !win32::is_window_visible(fg) {
+        return false;
+    }
+    let pid = win32::window_process_id(fg);
+    if pid == std::process::id() || shell_window_class(&win32::class_name(fg)) {
+        return false;
+    }
+    let path = win32::process_path(pid).unwrap_or_default();
+    if path.to_lowercase().ends_with("\\explorer.exe") {
+        return false;
+    }
+    let quns = win32::sh_query_user_notification_state();
+    let busy = quns == Some(2);
+    let d3d = quns == Some(3) || quns == Some(4);
+    let mon = screen_bounds_of(window);
+    let Some(r) = win32::get_window_rect(fg) else {
+        return d3d;
+    };
+    let tol = (2.0 * state.scale) as i32;
+    let tol = tol.max(2);
+    let covers = r.left <= mon.0 + tol
+        && r.top <= mon.1 + tol
+        && r.right >= mon.2 - tol
+        && r.bottom >= mon.3 - tol;
+    let caption = win32::get_window_long_ptr(fg, -16) as i32 & 0x00C00000 != 0;
+    let full = covers && (!caption || busy || d3d);
+    full || d3d
+}
+
+fn show_dock(state: &Rc<RefCell<DockState>>, window: &LayeredWindow) {
+    let mut st = state.borrow_mut();
+    if st.hidden_full {
+        st.hidden_full = false;
+        st.slide = 1.0;
+        win32::show_window(window.hwnd(), 8);
+    }
+    st.slide_target = 0.0;
+    st.mag_x = -1000.0;
+}
+
+fn hide_dock(state: &Rc<RefCell<DockState>>) {
+    let mut st = state.borrow_mut();
+    st.preview = None;
+    st.peeking = false;
+    if !st.hidden_full && st.slide_target != 1.0 {
+        st.slide_target = 1.0;
+    }
+}
+
+fn hide_fullscreen(state: &Rc<RefCell<DockState>>, window: &LayeredWindow) {
+    let mut st = state.borrow_mut();
+    st.preview = None;
+    st.slide = 0.0;
+    st.slide_target = 0.0;
+    st.mag = 0.0;
+    st.hover = None;
+    st.hidden_full = true;
+    win32::show_window(window.hwnd(), 0);
+    st.icon_bitmaps.clear();
+    st.bg_column = None;
+    st.caps_scratch = None;
+    st.frame_scratch = Vec::new();
+    st.last_icon_insert = None;
+}
+
+// ---------- Menú contextual (BuildDockMenu, Dock.cs:4849) ----------
+
+#[derive(Clone)]
+enum MenuAction {
+    None,
+    Launch(usize),
+    FocusWindow(isize),
+    MinimizeAll(Vec<isize>),
+    ToggleMaximize(isize),
+    CloseWindows(Vec<isize>),
+    RemoveFromDock(usize),
+    KeepInDock(usize),
+    ActivateItem(usize),
+    EmptyTrash,
+    TogglePeripherals,
+    ToggleStack(usize),
+    ToggleDesktopIcons,
+    OpenFolder(String),
+    PressKeys(&'static [u8]),
+    OpenSettings,
+    OpenLauncher,
+    CloseMacDock,
+}
+
+#[derive(Clone)]
+struct MenuItem {
+    label: String,
+    bold: bool,
+    enabled: bool,
+    separator: bool,
+    action: MenuAction,
+}
+
+impl MenuItem {
+    fn new(label: &str, action: MenuAction) -> Self {
+        MenuItem {
+            label: label.to_string(),
+            bold: false,
+            enabled: true,
+            separator: false,
+            action,
+        }
+    }
+    fn header(label: &str) -> Self {
+        MenuItem {
+            label: label.to_string(),
+            bold: false,
+            enabled: false,
+            separator: false,
+            action: MenuAction::None,
+        }
+    }
+    fn sep() -> Self {
+        MenuItem {
+            label: String::new(),
+            bold: false,
+            enabled: false,
+            separator: true,
+            action: MenuAction::None,
+        }
+    }
+}
+
+struct MenuUi {
+    closed: bool,
+    hover: i32,
+    dirty: bool,
+    result: Option<usize>,
+}
+
+struct MenuWin {
+    window: LayeredWindow,
+    items: Vec<MenuItem>,
+    ui: Rc<RefCell<MenuUi>>,
+    rect: (i32, i32, i32, i32),
+    was_down: bool,
+}
+
+fn build_menu_items(state: &DockState, hit: Option<usize>) -> Vec<MenuItem> {
+    let mut items: Vec<MenuItem> = Vec::new();
+    if let Some(idx) = hit {
+        if let Some(item) = state.items.get(idx) {
+            match item.kind {
+                ItemKind::App => {
+                    let mut first = MenuItem::new(
+                        if item.running {
+                            "Nueva ventana"
+                        } else {
+                            "Abrir"
+                        },
+                        MenuAction::Launch(idx),
+                    );
+                    first.bold = !item.running;
+                    items.push(first);
+                    let hwnds = if item.windows.is_empty() {
+                        find_item_windows(item)
+                    } else {
+                        item.windows.clone()
+                    };
+                    if !hwnds.is_empty() {
+                        items.push(MenuItem::header("Ventanas abiertas"));
+                        for h in hwnds.iter().take(10) {
+                            let mut title = win32::window_text(*h);
+                            if title.chars().count() > 60 {
+                                title = title.chars().take(57).collect::<String>() + "...";
+                            }
+                            items.push(MenuItem::new(
+                                if title.is_empty() { &item.name } else { &title },
+                                MenuAction::FocusWindow(*h),
+                            ));
+                        }
+                    }
+                    if item.lnk_name.is_some() {
+                        items.push(MenuItem::new(
+                            "Quitar del dock",
+                            MenuAction::RemoveFromDock(idx),
+                        ));
+                    } else if !item.target.is_empty() {
+                        items.push(MenuItem::new(
+                            "Mantener en el dock",
+                            MenuAction::KeepInDock(idx),
+                        ));
+                    }
+                    if item.running && !hwnds.is_empty() {
+                        items.push(MenuItem::new(
+                            "Minimizar",
+                            MenuAction::MinimizeAll(hwnds.clone()),
+                        ));
+                        let w0 = hwnds[0];
+                        let zoomed = win32::is_zoomed(w0);
+                        items.push(MenuItem::new(
+                            if zoomed {
+                                "Restaurar tamaño"
+                            } else {
+                                "Maximizar"
+                            },
+                            MenuAction::ToggleMaximize(w0),
+                        ));
+                        items.push(MenuItem::new(
+                            if hwnds.len() > 1 {
+                                "Cerrar todas las ventanas"
+                            } else {
+                                "Cerrar"
+                            },
+                            MenuAction::CloseWindows(hwnds.clone()),
+                        ));
+                    }
+                }
+                ItemKind::Trash => {
+                    let mut open = MenuItem::new("Abrir", MenuAction::ActivateItem(idx));
+                    open.bold = true;
+                    items.push(open);
+                    items.push(MenuItem::new("Vaciar papelera...", MenuAction::EmptyTrash));
+                }
+                ItemKind::Clock => {
+                    let mut wifi = MenuItem::new(
+                        "Wi-Fi, volumen y batería",
+                        MenuAction::PressKeys(&[0x5B, 0x41]),
+                    );
+                    wifi.bold = true;
+                    items.push(wifi);
+                    items.push(MenuItem::new(
+                        "Notificaciones y calendario",
+                        MenuAction::PressKeys(&[0x5B, 0x4E]),
+                    ));
+                    items.push(MenuItem::new(
+                        "Configuración de Windows",
+                        MenuAction::OpenFolder("ms-settings:".into()),
+                    ));
+                }
+                ItemKind::Peripheral => {
+                    let mut ver = MenuItem::new("Ver periféricos", MenuAction::TogglePeripherals);
+                    ver.bold = true;
+                    items.push(ver);
+                }
+                ItemKind::Stack => {
+                    let mut ver = MenuItem::new(
+                        "Ver lo que hay en el escritorio",
+                        MenuAction::ToggleStack(idx),
+                    );
+                    ver.bold = true;
+                    items.push(ver);
+                    items.push(MenuItem::new(
+                        if desktop_icons_visible() {
+                            "Ocultar iconos del escritorio"
+                        } else {
+                            "Mostrar iconos del escritorio"
+                        },
+                        MenuAction::ToggleDesktopIcons,
+                    ));
+                    items.push(MenuItem::new(
+                        "Abrir en el Explorador",
+                        MenuAction::OpenFolder(item.target.clone()),
+                    ));
+                }
+                ItemKind::Downloads => {
+                    let mut ver = MenuItem::new("Ver descargas", MenuAction::ToggleStack(idx));
+                    ver.bold = true;
+                    items.push(ver);
+                    items.push(MenuItem::new(
+                        "Abrir en el Explorador",
+                        MenuAction::OpenFolder(item.target.clone()),
+                    ));
+                }
+                _ => {}
+            }
+        }
+    }
+    if !items.is_empty() {
+        items.push(MenuItem::sep());
+    }
+    items.push(MenuItem::new("Lanzador", MenuAction::OpenLauncher));
+    items.push(MenuItem::new(
+        "Ajustes de MacDock…",
+        MenuAction::OpenSettings,
+    ));
+    items.push(MenuItem::new("Cerrar MacDock", MenuAction::CloseMacDock));
+    items
+}
+
+fn desktop_icons_visible() -> bool {
+    let mut dv = win32::find_window_ex(
+        macdock_native::find_window(Some("Progman"), None).unwrap_or(0),
+        0,
+        Some("SHELLDLL_DefView"),
+        None,
+    );
+    if dv == 0 {
+        let mut w = 0;
+        loop {
+            w = win32::find_window_ex(0, w, Some("WorkerW"), None);
+            if w == 0 {
+                break;
+            }
+            dv = win32::find_window_ex(w, 0, Some("SHELLDLL_DefView"), None);
+            if dv != 0 {
+                break;
+            }
+        }
+    }
+    if dv == 0 {
+        return true;
+    }
+    let lv = win32::find_window_ex(dv, 0, Some("SysListView32"), None);
+    lv == 0 || win32::is_window_visible(lv)
+}
+
+fn desktop_icons_toggle() {
+    let mut dv = win32::find_window_ex(
+        macdock_native::find_window(Some("Progman"), None).unwrap_or(0),
+        0,
+        Some("SHELLDLL_DefView"),
+        None,
+    );
+    if dv == 0 {
+        let mut w = 0;
+        loop {
+            w = win32::find_window_ex(0, w, Some("WorkerW"), None);
+            if w == 0 {
+                break;
+            }
+            dv = win32::find_window_ex(w, 0, Some("SHELLDLL_DefView"), None);
+            if dv != 0 {
+                break;
+            }
+        }
+    }
+    if dv != 0 {
+        win32::send_message(dv, 0x0111, 0x7402, 0);
+    }
+}
+
+#[allow(clippy::too_many_arguments)] // espejo de OnRenderMenuItemBackground con contexto
+fn draw_menu(
+    canvas: &Canvas,
+    ui: &MenuUi,
+    items: &[MenuItem],
+    rects: &[(i32, i32, i32, i32)],
+    pw: i32,
+    ph: i32,
+    s: f32,
+    light: bool,
+) {
+    let bg = if light {
+        argb(255, 246, 246, 248)
+    } else {
+        argb(255, 40, 40, 44)
+    };
+    let fg = if light {
+        argb(255, 28, 28, 30)
+    } else {
+        argb(255, 236, 236, 240)
+    };
+    let dim = if light {
+        argb(255, 150, 150, 156)
+    } else {
+        argb(255, 120, 120, 128)
+    };
+    let sep = if light {
+        argb(255, 222, 222, 226)
+    } else {
+        argb(255, 62, 62, 68)
+    };
+    canvas.clear(0, pw, ph);
+    canvas.fill_rounded_rect(
+        bg,
+        RectF {
+            x: 0.0,
+            y: 0.0,
+            width: pw as f32,
+            height: ph as f32,
+        },
+        (8.0 * s).max(2.0),
+    );
+    canvas.stroke_rounded_rect(
+        sep,
+        1.0,
+        RectF {
+            x: 0.5,
+            y: 0.5,
+            width: (pw - 1) as f32,
+            height: (ph - 1) as f32,
+        },
+        (8.0 * s).max(2.0),
+    );
+    for (i, item) in items.iter().enumerate() {
+        let (rx, ry, rw, rh) = rects[i];
+        if item.separator {
+            if let Some(pen) = Pen::new(sep, 1.0) {
+                let mid = ry + rh / 2;
+                canvas
+                    .graphics()
+                    .draw_line_f(&pen, 10.0, mid as f32, (pw - 10) as f32, mid as f32);
+            }
+            continue;
+        }
+        let selected = ui.hover == i as i32 && item.enabled;
+        if selected {
+            canvas.fill_rounded_rect(
+                argb(255, 10, 122, 255),
+                RectF {
+                    x: (rx + 2) as f32,
+                    y: (ry + 1) as f32,
+                    width: (rw - 4) as f32,
+                    height: (rh - 2) as f32,
+                },
+                5.0,
+            );
+        }
+        let color = if !item.enabled {
+            dim
+        } else if selected {
+            argb(255, 255, 255, 255)
+        } else {
+            fg
+        };
+        canvas.draw_text_named_styled(
+            &item.label,
+            "Inter",
+            13.0 * s,
+            if item.bold { 1 } else { 0 },
+            RectF {
+                x: rx as f32 + 11.0 * s,
+                y: ry as f32,
+                width: (rw as f32 - 25.0 * s).max(1.0),
+                height: rh as f32,
+            },
+            color,
+            false,
+            true,
+        );
+    }
+}
+
+fn open_menu_window(state: &DockState, hit: Option<usize>, sx: i32, sy: i32) -> Option<MenuWin> {
+    let s = state.scale;
+    let light = state.light;
+    let items = build_menu_items(state, hit);
+    if items.is_empty() {
+        return None;
+    }
+    let measure = macdock_native::LayeredSurface::create(0, 8, 8)
+        .and_then(|surf| Canvas::from_hdc(surf.dc()).map(|c| (c, surf)));
+    let (mc, _surfkeeping) = measure?;
+    let font_h = mc.measure_text_named("Ag", "Inter", 13.0 * s).1;
+    let mut max_w = 0.0f32;
+    for it in &items {
+        if !it.separator {
+            let (w, _) = mc.measure_text_named(&it.label, "Inter", 13.0 * s);
+            max_w = max_w.max(w + if it.bold { 2.0 * s } else { 0.0 });
+        }
+    }
+    drop(mc);
+    drop(_surfkeeping);
+    let pw = (max_w + 30.0 * s) as i32;
+    let pad_v = (5.0 * s) as i32;
+    let item_h = |it: &MenuItem| -> i32 {
+        if it.separator {
+            (10.0 * s) as i32
+        } else {
+            font_h as i32 + (8.0 * s) as i32
+        }
+    };
+    let ph: i32 = items.iter().map(&item_h).sum::<i32>() + 2 * pad_v;
+    let rects: Vec<(i32, i32, i32, i32)> = {
+        let mut y = pad_v;
+        items
+            .iter()
+            .map(|it| {
+                let h = item_h(it);
+                let r = (0, y, pw, h);
+                y += h;
+                r
+            })
+            .collect()
+    };
+    let (wl, wt, ww, wh, _) = crate::primary_work();
+    let px = (wl + 8).max((wl + ww - pw - 8).min(sx));
+    let py = (wt + 8).max((wt + wh - ph - 8).min(sy));
+    let ui = Rc::new(RefCell::new(MenuUi {
+        closed: false,
+        hover: -1,
+        dirty: true,
+        result: None,
+    }));
+    let ui_handler = ui.clone();
+    let items_handler = items.clone();
+    let rects_handler = rects.clone();
+    let (pw_cap, ph_cap) = (pw, ph);
+    let window = LayeredWindow::create_opaque(
+        "MacDockMenu",
+        "",
+        px,
+        py,
+        pw,
+        ph,
+        Box::new(move |hwnd, msg, w, l| {
+            if msg == 0x000F {
+                let (dc, ps) = macdock_native::window::begin_paint(hwnd);
+                if dc != 0 {
+                    if let Some(c) = Canvas::from_hdc(dc) {
+                        let ui = ui_handler.borrow();
+                        draw_menu(
+                            &c,
+                            &ui,
+                            &items_handler,
+                            &rects_handler,
+                            pw_cap,
+                            ph_cap,
+                            s,
+                            light,
+                        );
+                    }
+                    macdock_native::window::end_paint(hwnd, &ps);
+                }
+                return Some(0);
+            }
+            if msg == 0x0014 {
+                return Some(0);
+            }
+            let Ok(mut ui) = ui_handler.try_borrow_mut() else {
+                return Some(0);
+            };
+            let px = (l & 0xFFFF) as i16 as i32;
+            let py = ((l >> 16) & 0xFFFF) as i16 as i32;
+            match msg {
+                WM_CLOSE => {
+                    ui.closed = true;
+                    Some(0)
+                }
+                0x0100 => {
+                    if w == 0x1B {
+                        ui.closed = true;
+                    }
+                    Some(0)
+                }
+                WM_MOUSEMOVE => {
+                    let hit = rects_handler
+                        .iter()
+                        .position(|(rx, ry, rw, rh)| {
+                            px >= *rx && px < rx + rw && py >= *ry && py < *ry + rh
+                        })
+                        .map(|i| i as i32)
+                        .unwrap_or(-1);
+                    if hit != ui.hover {
+                        ui.hover = hit;
+                        ui.dirty = true;
+                    }
+                    Some(0)
+                }
+                WM_LBUTTONUP => {
+                    if let Some(i) = rects_handler.iter().position(|(rx, ry, rw, rh)| {
+                        px >= *rx && px < rx + rw && py >= *ry && py < *ry + rh
+                    }) {
+                        if items_handler[i].enabled && !items_handler[i].separator {
+                            ui.result = Some(i);
+                        }
+                        ui.closed = true;
+                    }
+                    Some(0)
+                }
+                _ => None,
+            }
+        }),
+    )?;
+    window.show_no_activate();
+    macdock_native::window::invalidate(window.hwnd());
+    Some(MenuWin {
+        window,
+        items,
+        ui,
+        rect: (px, py, pw, ph),
+        was_down: false,
+    })
+}
+
+fn execute_menu_action(
+    state: &Rc<RefCell<DockState>>,
+    window: &LayeredWindow,
+    data_dir: &str,
+    items: &[MenuItem],
+    idx: usize,
+) {
+    let Some(item) = items.get(idx) else {
+        return;
+    };
+    match &item.action {
+        MenuAction::None
+        | MenuAction::OpenSettings
+        | MenuAction::OpenLauncher
+        | MenuAction::TogglePeripherals => {}
+        MenuAction::Launch(i) | MenuAction::ActivateItem(i) => {
+            activate(&state.borrow(), *i);
+        }
+        MenuAction::FocusWindow(h) => {
+            if win32::is_iconic(*h) {
+                win32::show_window(*h, 9);
+            }
+            win32::bring_window_to_top(*h);
+            win32::set_foreground_window(*h);
+        }
+        MenuAction::MinimizeAll(hs) => {
+            for h in hs {
+                win32::show_window(*h, 6);
+            }
+        }
+        MenuAction::ToggleMaximize(h) => {
+            win32::show_window(*h, if win32::is_zoomed(*h) { 9 } else { 3 });
+        }
+        MenuAction::CloseWindows(hs) => {
+            for h in hs {
+                macdock_native::post_message(*h, 0x10, 0, 0);
+            }
+        }
+        MenuAction::RemoveFromDock(i) => {
+            let (lnk_name, cfg, scale, peripherals) = {
+                let st = state.borrow();
+                (
+                    st.items.get(*i).and_then(|it| it.lnk_name.clone()),
+                    st.cfg.clone(),
+                    st.scale,
+                    st.peripherals.clone(),
+                )
+            };
+            if let Some(name) = lnk_name {
+                let _ = std::fs::remove_file(Path::new(data_dir).join("Apps").join(name));
+            }
+            let items2 = load_items(&cfg, data_dir, scale, &peripherals);
+            state.borrow_mut().items = items2;
+        }
+        MenuAction::KeepInDock(i) => {
+            let (name, target, cfg, scale, peripherals) = {
+                let st = state.borrow();
+                let it = st.items.get(*i);
+                (
+                    it.map(|x| x.name.clone()).unwrap_or_default(),
+                    it.map(|x| x.target.clone()).unwrap_or_default(),
+                    st.cfg.clone(),
+                    st.scale,
+                    st.peripherals.clone(),
+                )
+            };
+            let clean: String = name
+                .chars()
+                .map(|c| {
+                    if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                        '_'
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+            let apps_dir = Path::new(data_dir).join("Apps");
+            let _ = std::fs::create_dir_all(&apps_dir);
+            let lnk_name = format!("{clean}.lnk");
+            if macdock_native::shell_com::create_lnk(
+                &apps_dir.join(&lnk_name),
+                Path::new(&target),
+                None,
+            ) {
+                let order_path = Path::new(data_dir).join("order.txt");
+                let mut lines: Vec<String> = std::fs::read_to_string(&order_path)
+                    .map(|t| t.lines().map(|s| s.to_string()).collect())
+                    .unwrap_or_default();
+                lines.push(lnk_name);
+                let _ = std::fs::write(&order_path, format!("{}\r\n", lines.join("\r\n")));
+                let items2 = load_items(&cfg, data_dir, scale, &peripherals);
+                state.borrow_mut().items = items2;
+            }
+        }
+        MenuAction::EmptyTrash => {
+            win32::sh_empty_recycle_bin(window.hwnd());
+        }
+        MenuAction::ToggleStack(i) => {
+            state.borrow_mut().open_stack = Some(*i);
+        }
+        MenuAction::ToggleDesktopIcons => desktop_icons_toggle(),
+        MenuAction::OpenFolder(p) => {
+            macdock_native::shell_execute_open(Path::new(p));
+        }
+        MenuAction::PressKeys(keys) => {
+            win32::press_keys(keys);
+        }
+        MenuAction::CloseMacDock => {
+            window.post(WM_CLOSE, 0, 0);
+        }
+    }
+}
+
 /// Bucle del Dock: ticks solo cuando hay movimiento; bloqueante en reposo
 /// (cursor real). `duration` None = hasta WM_CLOSE (runtime).
 #[allow(clippy::too_many_arguments)]
@@ -2874,8 +3759,13 @@ fn burst_loop(
             }
         };
         let mx = (cursor.0 - x) as f32;
+        let slide_px_now = {
+            let m = dock_metrics(st.cfg.icon_size as f32, st.scale);
+            (st.slide * (m.bottom_m + m.bar_h + 8.0 * st.scale)) as i32
+        };
+        let ey = y + slide_px_now;
         let inside =
-            mx >= -100.0 && mx <= width as f32 + 100.0 && cursor.1 >= y && cursor.1 <= y + height;
+            mx >= -100.0 && mx <= width as f32 + 100.0 && cursor.1 >= ey && cursor.1 <= ey + height;
         let now = std::time::Instant::now();
         let dt = now
             .duration_since(*last_draw)
@@ -2889,6 +3779,21 @@ fn burst_loop(
             st.mag += (target - st.mag) * (1.0 - (-dt / 0.060).exp());
             if (target - st.mag).abs() < 0.01 {
                 st.mag = target;
+            }
+        }
+        let sliding = st.slide != st.slide_target;
+        if sliding {
+            st.slide += (st.slide_target - st.slide) * (1.0 - (-dt / 0.050).exp());
+            if (st.slide_target - st.slide).abs() < 0.015 {
+                st.slide = st.slide_target;
+                if st.slide == 1.0 {
+                    // Oculto por deslizamiento: liberar cachés pesadas.
+                    st.icon_bitmaps.clear();
+                    st.bg_column = None;
+                    st.caps_scratch = None;
+                    st.frame_scratch = Vec::new();
+                    st.last_icon_insert = None;
+                }
             }
         }
         if inside {
@@ -2919,16 +3824,19 @@ fn burst_loop(
         let changed = cursor != st.last_cursor
             || (st.mag - *last_mag).abs() > 0.001
             || (st.mag_x - *last_mx).abs() > 0.01
-            || st.dragging;
+            || st.dragging
+            || sliding;
         st.last_cursor = cursor;
-        let needs_draw = changed;
+        let needs_draw = changed && !st.hidden_full;
         drop(st);
         if needs_draw {
             let mut st2 = state.borrow_mut();
             draw_dock(canvas, window, &mut st2, stats);
             *last_mag = st2.mag;
             *last_mx = st2.mag_x;
-            window.present(x, y, 255);
+            let m2 = dock_metrics(st2.cfg.icon_size as f32, st2.scale);
+            let spy = (st2.slide * (m2.bottom_m + m2.bar_h + 8.0 * st2.scale)) as i32;
+            window.present(x, y + spy, 255);
         }
         // Vista previa DWM: abrir tras 400 ms de hover (Dock.cs:4393) y
         // cerrar al salir del icono/area; clic enfoca la ventana destino.
@@ -2967,7 +3875,7 @@ fn burst_loop(
                     Some(idx) => {
                         let eligible = {
                             let st = state.borrow();
-                            preview_target(&st, idx, x, y, mx, cursor.1, scripted_mouse.is_none())
+                            preview_target(&st, idx, x, ey, mx, cursor.1, scripted_mouse.is_none())
                         };
                         if eligible {
                             let since_opt = state.borrow().hover_since;
@@ -2991,6 +3899,198 @@ fn burst_loop(
                 }
             }
             state.borrow_mut().preview = pw_opt;
+        }
+        // Borde (EdgeTick, Dock.cs:5507): pantalla completa, esquinas
+        // calientes y auto-ocultamiento por ventana que tapa el dock.
+        {
+            let edge_need = {
+                let st = state.borrow();
+                (st.cfg.auto_hide && !st.cfg.reserve_space)
+                    || st.cfg.hot_corners
+                    || st.cfg.lanzador_esquina != 0
+            };
+            let edge_due = state
+                .borrow()
+                .edge_last
+                .map(|t| t.elapsed().as_millis() >= 120)
+                .unwrap_or(true);
+            if edge_need && edge_due {
+                state.borrow_mut().edge_last = Some(std::time::Instant::now());
+                let full_now = compute_full_app(&state.borrow(), window);
+                if full_now != state.borrow().full_app {
+                    state.borrow_mut().full_app = full_now;
+                    if full_now {
+                        hide_fullscreen(state, window);
+                    } else {
+                        let covered_now = {
+                            let st = state.borrow();
+                            st.cfg.auto_hide
+                                && !st.cfg.reserve_space
+                                && dock_covered(&st, window, x, y)
+                        };
+                        if !covered_now {
+                            show_dock(state, window);
+                        }
+                    }
+                }
+                if !state.borrow().full_app {
+                    let blocked = {
+                        let st = state.borrow();
+                        st.dragging
+                            || st.pressed.is_some()
+                            || st.stack.is_some()
+                            || st
+                                .preview
+                                .as_ref()
+                                .map(|pw| {
+                                    cursor.0 >= pw.rect.0
+                                        && cursor.0 < pw.rect.0 + pw.rect.2
+                                        && cursor.1 >= pw.rect.1
+                                        && cursor.1 < pw.rect.1 + pw.rect.3
+                                })
+                                .unwrap_or(false)
+                    };
+                    if !blocked {
+                        let (hot, lanz) = {
+                            let st = state.borrow();
+                            (st.cfg.hot_corners, st.cfg.lanzador_esquina)
+                        };
+                        if hot || lanz != 0 {
+                            let bounds = screen_bounds_of(window);
+                            let buttons = win32::key_down(0x01) || win32::key_down(0x02);
+                            let action = state.borrow_mut().corners.tick(
+                                cursor,
+                                bounds,
+                                false,
+                                hot,
+                                lanz,
+                                buttons,
+                                std::time::Instant::now(),
+                            );
+                            match action {
+                                Some(3) => {
+                                    // Lanzador: ventana en la Ola F.
+                                }
+                                Some(1) => {
+                                    win32::press_keys(&[0x5B, 0x09]);
+                                }
+                                Some(2) => {
+                                    win32::press_keys(&[0x5B, 0x44]);
+                                }
+                                _ => {}
+                            }
+                        }
+                        let hide_wanted = {
+                            let st = state.borrow();
+                            st.cfg.auto_hide
+                                && !st.cfg.reserve_space
+                                && dock_covered(&st, window, x, y)
+                        };
+                        let dock_shown = {
+                            let st = state.borrow();
+                            !st.hidden_full && st.slide_target == 0.0
+                        };
+                        if !hide_wanted {
+                            state.borrow_mut().peeking = false;
+                            if !dock_shown {
+                                show_dock(state, window);
+                            }
+                        } else if !dock_shown {
+                            let sb = screen_bounds_of(window);
+                            let in_x = cursor.0 >= x && cursor.0 <= x + width;
+                            if in_x && cursor.1 >= sb.3 - 2 {
+                                state.borrow_mut().peeking = true;
+                                state.borrow_mut().leave_since = None;
+                                show_dock(state, window);
+                            }
+                        } else {
+                            let (in_x, zone_top) = {
+                                let st = state.borrow();
+                                let m = dock_metrics(st.cfg.icon_size as f32, st.scale);
+                                let top = st.window_h as f32 - m.bottom_m - m.bar_h;
+                                let zone = y as f32 + top
+                                    - if st.mag > 0.05 {
+                                        m.ic * (st.cfg.magnification - 1.0)
+                                    } else {
+                                        0.0
+                                    }
+                                    - 10.0 * st.scale;
+                                (cursor.0 >= x && cursor.0 <= x + width, zone as i32)
+                            };
+                            if in_x && cursor.1 >= zone_top {
+                                state.borrow_mut().peeking = true;
+                                state.borrow_mut().leave_since = None;
+                            } else {
+                                let leave = state.borrow().leave_since;
+                                match leave {
+                                    None => {
+                                        state.borrow_mut().leave_since =
+                                            Some(std::time::Instant::now())
+                                    }
+                                    Some(t) => {
+                                        let limit_ms = if state.borrow().peeking { 600 } else { 0 };
+                                        if t.elapsed().as_millis() as i64 > limit_ms {
+                                            hide_dock(state);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Expiración de la caché de iconos: a los 10 s sin inserciones
+        // se reduce a 256 KiB (el reposo tras barrer vuelve a ~10 MiB).
+        {
+            let mut st = state.borrow_mut();
+            if let Some(t) = st.last_icon_insert {
+                if t.elapsed().as_secs() >= 10 && st.icon_bitmaps.bytes() > 256 * 1024 {
+                    st.icon_bitmaps.evict_down_to(256 * 1024);
+                    st.last_icon_insert = None;
+                }
+            }
+        }
+        // Menú contextual: apertura por bandera (clic derecho) y cierre
+        // por acción, Esc o clic fuera; la acción se ejecuta al cerrar.
+        {
+            let flag = state.borrow_mut().open_menu.take();
+            if let Some((hit, sx, sy)) = flag {
+                state.borrow_mut().preview = None;
+                let opened = open_menu_window(&state.borrow(), hit, sx, sy);
+                state.borrow_mut().menu = opened;
+            }
+            let mut mw_opt = state.borrow_mut().menu.take();
+            if mw_opt.is_some() {
+                let (closed, dirty, result, outside) = {
+                    let mw = mw_opt.as_ref().unwrap();
+                    let ui = mw.ui.borrow();
+                    let down_now = win32::key_down(0x01);
+                    let outside = down_now
+                        && !mw.was_down
+                        && !(cursor.0 >= mw.rect.0
+                            && cursor.0 < mw.rect.0 + mw.rect.2
+                            && cursor.1 >= mw.rect.1
+                            && cursor.1 < mw.rect.1 + mw.rect.3);
+                    (ui.closed, ui.dirty, ui.result, outside)
+                };
+                if closed || outside {
+                    let items_take = mw_opt.as_ref().unwrap().items.clone();
+                    mw_opt = None;
+                    if let Some(act) = result {
+                        execute_menu_action(state, window, data_dir, &items_take, act);
+                    }
+                } else {
+                    let down_now = win32::key_down(0x01);
+                    mw_opt.as_mut().unwrap().was_down = down_now;
+                    if dirty {
+                        let hwnd = mw_opt.as_ref().unwrap().window.hwnd();
+                        macdock_native::window::invalidate(hwnd);
+                        mw_opt.as_ref().unwrap().ui.borrow_mut().dirty = false;
+                    }
+                }
+            }
+            state.borrow_mut().menu = mw_opt;
         }
         // Pila abierta: toggle por bandera (`activate` en Descargas/
         // Escritorio) y cierre/dibujo por dirty de su ventana.
@@ -3027,8 +4127,19 @@ fn burst_loop(
             }
         }
         if scripted_mouse.is_none() && st_is_settled(state) {
-            // Reposo: bloquear hasta el próximo mensaje (0 % CPU).
-            if wait_for_message(None) {
+            // Reposo: bloquear hasta el próximo mensaje; con borde activo
+            // (auto-ocultar/esquinas) despertares de 120 ms como el timer.
+            let need_edge = {
+                let st = state.borrow();
+                (st.cfg.auto_hide && !st.cfg.reserve_space)
+                    || st.cfg.hot_corners
+                    || st.cfg.lanzador_esquina != 0
+            };
+            if if need_edge {
+                wait_for_message(Some(120))
+            } else {
+                wait_for_message(None)
+            } {
                 pump_for(0, &mut || {});
             }
         } else {
@@ -3156,11 +4267,25 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         hover_since: None,
         open_stack: None,
         stack: None,
+        menu: None,
+        open_menu: None,
+        caps_scratch: None,
+        frame_scratch: Vec::new(),
+        last_icon_insert: None,
+        slide: 0.0,
+        slide_target: 0.0,
+        hidden_full: false,
+        full_app: false,
+        peeking: false,
+        leave_since: None,
+        corners: macdock_dock::corners::HotCorners::new(),
+        edge_last: None,
         light: macdock_native::registry::system_uses_light_theme(),
         window_w: width,
         window_h: height,
     }));
     let handler_state = state.clone();
+    let (win_x, win_y) = (x, y);
     let msg_finder = macdock_native::register_window_message("MacDockOpenFinder");
     let msg_spot = macdock_native::register_window_message("MacDockOpenSpotlight");
     let msg_trim = macdock_native::register_window_message("MacDockTrim");
@@ -3241,6 +4366,19 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     hover_since: None,
                                     open_stack: None,
                                     stack: None,
+                                    menu: None,
+                                    open_menu: None,
+                                    caps_scratch: None,
+                                    frame_scratch: Vec::new(),
+                                    last_icon_insert: None,
+                                    slide: 0.0,
+                                    slide_target: 0.0,
+                                    hidden_full: false,
+                                    full_app: false,
+                                    peeking: false,
+                                    leave_since: None,
+                                    corners: macdock_dock::corners::HotCorners::new(),
+                                    edge_last: None,
                                     light: st.light,
                                     window_w: st.window_w,
                                     window_h: st.window_h,
@@ -3269,6 +4407,22 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                 m if m == msg_trim => {
                     st.icon_bitmaps.clear();
                     st.bg_column = None;
+                    st.caps_scratch = None;
+                    st.frame_scratch = Vec::new();
+                    st.last_icon_insert = None;
+                    Some(0)
+                }
+                0x0205 => {
+                    // WM_RBUTTONUP: menú contextual (ShowMenu, Dock.cs:4932).
+                    let py = (l >> 16) as i16 as i32 as f32;
+                    let kinds: Vec<DockItemKind> =
+                        st.items.iter().map(|it| layout_kind(&it.kind)).collect();
+                    let hit = hit_index(&st.placed, &kinds, px);
+                    st.open_menu = Some((
+                        if hit >= 0 { Some(hit as usize) } else { None },
+                        win_x + px as i32,
+                        win_y + py as i32,
+                    ));
                     Some(0)
                 }
                 _ => {
@@ -3951,5 +5105,117 @@ fn save_screen_rect(hwnd: Hwnd, dir: &Path, name: &str) -> bool {
             std::fs::write(dir.join(name), capture::encode_bmp_argb(w, h, &pixels)).is_ok()
         }
         None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bmp() -> BitmapImage {
+        BitmapImage::new_argb_allocated(4, 4).expect("bitmap de prueba")
+    }
+
+    #[test]
+    fn icon_cache_evicts_oldest_over_cap() {
+        let _token = macdock_native::gdiplus::Token::start().expect("gdi+");
+        let mut cache = IconCache::new();
+        for i in 0..6 {
+            cache.insert(format!("k{i}"), bmp(), 200 * 1024);
+        }
+        assert!(cache.bytes() <= ICON_CACHE_CAP_BYTES);
+        assert!(cache.len() < 6);
+        assert!(cache.contains("k5"));
+        assert!(!cache.contains("k0"));
+    }
+
+    #[test]
+    fn icon_cache_evict_down_to_and_clear() {
+        let _token = macdock_native::gdiplus::Token::start().expect("gdi+");
+        let mut cache = IconCache::new();
+        for k in ["a", "b", "c"] {
+            cache.insert(k.to_string(), bmp(), 100);
+        }
+        // Tocar "a" la vuelve la mas reciente; al reducir a 200 sale "b".
+        let _ = cache.get("a");
+        cache.evict_down_to(200);
+        assert_eq!(cache.bytes(), 200);
+        assert!(cache.contains("a"));
+        assert!(!cache.contains("b"));
+        assert!(cache.contains("c"));
+        cache.clear();
+        assert_eq!(cache.len(), 0);
+        assert_eq!(cache.bytes(), 0);
+    }
+
+    #[test]
+    fn preview_geometry_single_entry() {
+        let g = preview_geometry(1, (640, 900, 108), (0, 0, 1920, 1040), 1.25);
+        assert_eq!((g.pw, g.ph), (214, 168));
+        assert_eq!(g.pad, 12);
+        assert_eq!(g.title_h, 34);
+        assert_eq!(g.image_h, 110);
+        assert_eq!(g.tile_w, 190);
+        assert_eq!(g.tiles, vec![(12, 12, 190, 144)]);
+        assert_eq!(g.px, 640 + (108 - 214) / 2);
+        assert_eq!(g.py, 900 + 2 - 168);
+        assert_eq!(g.counter_w, 0);
+    }
+
+    #[test]
+    fn preview_geometry_counter_over_four() {
+        let g = preview_geometry(6, (640, 900, 108), (0, 0, 1920, 1040), 1.25);
+        assert!(g.counter_w > 0);
+        assert_eq!(g.tiles.len(), 4);
+    }
+
+    #[test]
+    fn stack_load_groups_and_arrange() {
+        let base = std::env::temp_dir().join(format!("macdock-stack-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("sub")).unwrap();
+        for name in ["b.txt", "a.png", "c.zip", "notas.md"] {
+            std::fs::write(base.join(name), b"x").unwrap();
+        }
+        std::fs::write(base.join("desktop.ini"), b"x").unwrap();
+        std::fs::write(base.join("prog.crdownload"), b"x").unwrap();
+        let entries = stack_load_entries(&[base.to_string_lossy().into_owned()], false);
+        let names: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();
+        assert_eq!(names, vec!["sub", "b.txt", "notas.md", "a.png", "c.zip"]);
+        assert_eq!(entries[0].group, "Carpetas");
+        assert_eq!(entries[1].group, "Documentos");
+        let mut st = StackState {
+            entries,
+            icons: HashMap::new(),
+            content_h: 0.0,
+            scroll: 0.0,
+            hover: -1,
+            filter: String::new(),
+            title: "Prueba".into(),
+            folders: Vec::new(),
+            by_date: false,
+            history: Vec::new(),
+            closed: false,
+            dirty: false,
+            alt_down: false,
+            dragging_bar: false,
+            bar_start_y: 0.0,
+            bar_start_scroll: 0.0,
+            down_idx: -1,
+            down_pt: (0.0, 0.0),
+            dragging_out: false,
+            s: 1.25,
+            light: true,
+            width: 755,
+            height: 400,
+            group_counts: HashMap::new(),
+            open_btn: (0.0, 0.0, 0.0, 0.0),
+            back_btn: (0.0, 0.0, 0.0, 0.0),
+        };
+        st.arrange();
+        assert_eq!(st.entries[0].rect, (17.5, 35.0, 120.0, 125.0));
+        assert_eq!(st.entries[1].rect.1, 195.0);
+        assert_eq!(st.content_h, 640.0);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

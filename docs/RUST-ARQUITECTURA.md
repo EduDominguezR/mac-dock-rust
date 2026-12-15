@@ -49,6 +49,14 @@ del Dock/Isla/Finder/popup; el resto está en crates modelo) → `app`
   formulario opaco con `DoubleBuffered`.
 - Banco continuo de fotogramas: `MACDOCK_TEST_DOCK_BENCH_MS` (barrido
   triangular guionizado). Comparativa opt s/z/3 en REPORT.md.
+- Fuentes cacheadas por lienzo (`Canvas.fonts`, misma familia+estilo+
+  tamaño reutilizados; el original reutiliza `Font` por cubeta).
+- Auto-ocultamiento por deslizamiento + pantalla completa y esquinas
+  calientes en el bucle del Dock (despertares de 120 ms solo si hay
+  algo que vigilar, como el timer `edge` del original).
+- Menú contextual y pila como ventanas opacas con `WM_PAINT` directo;
+  arrastre OLE con `IDataObject` manual en `macdock-native::ole`
+  (único `unsafe` nuevo, aislado en native con su SAFETY).
 
 ## Lagunas conocidas (Paso 0 + Ola 0)
 

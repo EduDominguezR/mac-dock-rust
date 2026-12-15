@@ -143,10 +143,25 @@ Estado tras Ola 1-7: tests **85 en verde** (ver desglose abajo),
   921.600 B en entrega); opt `3` p50 6,76/p95 11,10/máx 14,43
   (1.030.656 B). Adoptado `z` (menor binario y mejor p95 en esta muestra;
   objetivo p95 ≤16,7 ms cumplido en los tres).
-- Entrega: `build-rust.ps1` — `dist-rust\MacDock.exe` (921.600 B) SHA-256
-  `250F5DCE28EF60CF7275C501516A08CBD2CAD8225D6C642721CAE30478A42AB1`;
+- **Resto de la Ola A**: auto-ocultamiento por deslizamiento (si una
+  ventana tapa el Dock o hay pantalla completa, con peek en el borde
+  inferior), esquinas calientes puras y probadas (`macdock-dock::corners`:
+  Win+Tab/Win+D reales; la del Lanzador queda detectada y probada, su
+  ventana es Ola F), menús contextuales del Dock (clic derecho, estilo
+  MacRenderer, submenús aplanados documentados; verificado en vivo:
+  abre, Esc cierra y `--exit` sale 0) y **arrastre OLE** de archivos
+  fuera de la pila (`IDataObject` CF_HDROP manual en `native::ole`, con
+  test de ida y vuelta del DROPFILES). Orientaciones laterales: **NO
+  APLICA** (el original no tiene orientación del Dock configurable;
+  solo existe `dmDisplayOrientation` de DEVMODE). Banco ×3 por perfil
+  (n=512 c/u): medianas de p95 `z` 6,94 / `s` 6,78 / `3` 6,63 ms —
+  confirmado `z` por tamaño. Piso de memoria y veredicto ≤10 MiB en
+  RUST-MEMORIA.md (**no alcanzable**: ≈11,0 MiB esperados con
+  MenuBar+Isla; demostrado con números).
+- Entrega: `build-rust.ps1` — `dist-rust\MacDock.exe` (953.344 B) SHA-256
+  `A6D1117680921E67AE26DEAB282498F9EE75F70F1E0B782CC9923B8C96F954C4`;
   `Releases-rust\MacDock-Portable.zip` SHA-256
-  `5061F8777F4D27300364D0FB46D0526F0A491DD1CD189F87DC63F4225D422200`.
+  `C74C3F1A375357621B7B9EFE67D993923A0982AFE6368A1390FEC22FFE8A1CDE`.
 
 ## NO VERIFICADO / límites conocidos
 
