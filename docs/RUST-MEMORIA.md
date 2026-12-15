@@ -154,6 +154,11 @@ Dock ≤9,6 MiB (hoy incumplido: 12,75 total; deuda Ola P).
 widgets (Olas K–O): tope y desglose se medirán ahí; GPU aparte (hoy
 0: no se carga D3D en reposo, ver módulos arriba).
 
+**BASE medido (Ola C):** Dock + MenuBar + Isla compacta = **13,61 MiB**
+(mediana 3×60 s). Incremental MenuBar sobre (e): **+0,30 MiB** (cuota
+≤0,75 ✔). Sigue por encima del objetivo ≤10 MiB por el Dock (d);
+la MenuBar no es el problema.
+
 ## NO VERIFICADO / pendiente
 
 - Desglose por componente medido directamente (ETW/heap snapshot): no

@@ -9,6 +9,7 @@ mod battery_popup;
 mod dock_window;
 mod finder_window;
 mod island_window;
+mod menubar_window;
 
 use macdock_battery::pnp::scan_pnp;
 use macdock_core::config::Config;
@@ -360,6 +361,25 @@ fn weather_probe(rest: &[String], data_dir: &str) -> i32 {
             out("sin clima");
             1
         }
+    }
+}
+
+/// Límites completos del monitor primario (la MenuBar usa Bounds, no
+/// el área de trabajo: reserva su franja con AppBar).
+fn primary_bounds() -> (i32, i32, i32, i32) {
+    let monitors = macdock_native::monitors();
+    let m = monitors
+        .iter()
+        .find(|m| m.primary)
+        .or_else(|| monitors.first());
+    match m {
+        Some(m) => (
+            m.bounds.left,
+            m.bounds.top,
+            m.bounds.right - m.bounds.left,
+            m.bounds.bottom - m.bounds.top,
+        ),
+        None => (0, 0, 1920, 1080),
     }
 }
 

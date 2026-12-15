@@ -1132,6 +1132,7 @@ impl IslandRuntime {
 /// clic = expandir/contraer, rueda = cambiar de panel, auto-contracción
 /// según `IslaAutoContraer`. Sin pista GSMTC todavía (Ola H): el panel
 /// Música no se ofrece en runtime y Hoy/Sistema/Dispositivos son reales.
+#[allow(clippy::too_many_arguments)] // espejo de los parámetros de colocación
 pub fn create_runtime(
     cfg: &Config,
     scale: f32,
@@ -1139,10 +1140,13 @@ pub fn create_runtime(
     work: (i32, i32, i32, i32),
     peripherals: Vec<PeripheralEntry>,
     weather: Option<(i32, i32)>,
+    bar_hidden: bool,
+    bar_height_px: i32,
 ) -> Option<IslandRuntime> {
     let style = IslandStyle::from_config(cfg, light, scale);
     let rest = dimensions(&style, scale);
-    let (compact, expanded, motion) = place_bounds(&style, scale, work, false, 0, false, rest);
+    let (compact, expanded, motion) =
+        place_bounds(&style, scale, work, bar_hidden, bar_height_px, false, rest);
     let ui = Rc::new(RefCell::new(IslandUi {
         toggle: false,
         wheel: 0,
@@ -1463,7 +1467,7 @@ fn clock_parts() -> (i32, u32) {
 }
 
 /// Ms hasta el siguiente minuto (con 30 ms de margen tras el límite).
-fn ms_to_next_minute(sec: i32, ms: u32) -> u64 {
+pub(crate) fn ms_to_next_minute(sec: i32, ms: u32) -> u64 {
     let into = (sec.clamp(0, 59) as u64) * 1000 + ms as u64;
     (60_000 - into % 60_000 + 30).max(16)
 }

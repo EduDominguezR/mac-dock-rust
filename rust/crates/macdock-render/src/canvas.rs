@@ -109,6 +109,18 @@ impl Canvas {
             fonts: RefCell::new(HashMap::new()),
         })
     }
+    /// Lienzo sobre un `BitmapImage` (como `RenderSurface` del original:
+    /// la rasterización de texto difiere de la de un DC DIB).
+    pub fn from_image(image: &macdock_native::gdiplus::BitmapImage) -> Option<Canvas> {
+        global_token()?;
+        let graphics = Graphics::from_image(image)?;
+        graphics.set_smoothing_antialias();
+        graphics.set_text_rendering_antialias();
+        Some(Canvas {
+            graphics,
+            fonts: RefCell::new(HashMap::new()),
+        })
+    }
     pub fn graphics(&self) -> &Graphics {
         &self.graphics
     }
@@ -164,6 +176,12 @@ impl Canvas {
     pub fn fill_rect(&self, argb: u32, x: i32, y: i32, w: i32, h: i32) {
         if let Some(brush) = Brush::solid(argb) {
             self.graphics.fill_rectangle(&brush, x, y, w, h);
+        }
+    }
+    /// Rellena un rect REAL (logo y franjas de la MenuBar).
+    pub fn fill_rect_f(&self, argb: u32, x: f32, y: f32, w: f32, h: f32) {
+        if let Some(brush) = Brush::solid(argb) {
+            self.graphics.fill_rectangle_f(&brush, x, y, w, h);
         }
     }
     pub fn fill_ellipse(&self, argb: u32, x: i32, y: i32, w: i32, h: i32) {

@@ -186,10 +186,20 @@ Estado tras Ola 1-7: tests **85 en verde** (ver desglose abajo),
   volumen, microinteracciones, movimiento reducido). Tests: **124**.
   El estado BASE ≤10 MiB sigue incumplido (Dock solo 12,75): deuda
   explícita de recorte, sin relajar el objetivo (ver RUST-MEMORIA.md).
-- Entrega: `build-rust.ps1` — `dist-rust\MacDock.exe` (962.560 B) SHA-256
-  `9EC0181BC9BD1CB272BDA4CD301EBA87263310D4A89C88E7D50D3802AC8EEA8A`;
+- **Ola C (MenuBar integrada)**: barra superior en el runtime con
+  `MenuBar=1` (logo, app activa con FileDescription real, título,
+  reloj, CC, batería, volumen, Wi-Fi y bandeja; reserva AppBar,
+  auto-ocultación por deslizamiento, ocultación a pantalla completa y
+  `FixUnderMenuBar`). Dibujo sobre bitmap PArgb como `RenderSurface`;
+  puerta de la franja **2,45 %** (relleno/posiciones exactos, residuo
+  de bordes AA en app/título; tol ±3 sin subir). **BASE medido:
+  13,61 MiB** (Dock+MenuBar+Isla compacta, 3×60 s; MenuBar +0,30).
+  Clics reales: reloj (Win+N) y logo (Inicio); el resto espera a sus
+  olas (D/F/G). Tests: **126**.
+- Entrega: `build-rust.ps1` — `dist-rust\MacDock.exe` (979.456 B) SHA-256
+  `AD8F737B6C4284AF7E77F1AE3A5F6E6DED3BF57FC1CA43A37E58A45AA0F70DE6`;
   `Releases-rust\MacDock-Portable.zip` SHA-256
-  `CA25639A351602B6C4CEFBD3CBB918BC56389379559A43464DDC4BFC1327740F`.
+  `0BA35C0DF1B7678087BE10A9C1DE786BBF5FCBD082925731CBA0D27477238E77`.
 
 ## NO VERIFICADO / límites conocidos
 

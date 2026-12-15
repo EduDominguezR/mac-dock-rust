@@ -383,6 +383,166 @@ extern "system" {
     fn HeapCompact(heap: isize, flags: u32) -> usize;
 }
 
+/// APPBARDATA para `SHAppBarMessage` (reserva de la MenuBar, Ola C).
+#[repr(C)]
+pub struct AppBarData {
+    pub cb_size: u32,
+    pub hwnd: isize,
+    pub callback_msg: u32,
+    pub edge: u32,
+    pub rc: [i32; 4],
+    pub lparam: isize,
+}
+
+#[link(name = "shell32")]
+extern "system" {
+    fn SHAppBarMessage(msg: u32, data: *mut AppBarData) -> usize;
+}
+
+/// ABM_NEW (0): registra la ventana como appbar.
+pub fn appbar_new(hwnd: Hwnd, callback_msg: u32) {
+    let mut abd = AppBarData {
+        cb_size: std::mem::size_of::<AppBarData>() as u32,
+        hwnd,
+        callback_msg,
+        edge: 0,
+        rc: [0; 4],
+        lparam: 0,
+    };
+    unsafe {
+        SHAppBarMessage(0, &mut abd);
+    }
+}
+
+/// ABM_REMOVE (1): libera la banda reservada.
+pub fn appbar_remove(hwnd: Hwnd) {
+    let mut abd = AppBarData {
+        cb_size: std::mem::size_of::<AppBarData>() as u32,
+        hwnd,
+        callback_msg: 0,
+        edge: 0,
+        rc: [0; 4],
+        lparam: 0,
+    };
+    unsafe {
+        SHAppBarMessage(1, &mut abd);
+    }
+}
+
+/// ABM_QUERYPOS (2) + ABM_SETPOS (3) en el borde superior, como
+/// `MenuBar.SetPos` (Island.cs): pregunta, acota al alto y fija.
+pub fn appbar_set_pos_top(hwnd: Hwnd, rect: [i32; 4]) {
+    let height = rect[3] - rect[1];
+    let mut abd = AppBarData {
+        cb_size: std::mem::size_of::<AppBarData>() as u32,
+        hwnd,
+        callback_msg: 0,
+        edge: 1,
+        rc: rect,
+        lparam: 0,
+    };
+    unsafe {
+        SHAppBarMessage(2, &mut abd);
+        abd.rc[3] = abd.rc[1] + height;
+        SHAppBarMessage(3, &mut abd);
+    }
+}
+
+/// `NetworkInterface.GetIsNetworkAvailable()` (MenuBar.cs:350) vía
+/// `INetworkListManager.GetConnectivity` (el export directo
+/// `GetNetworkConnectivityState` no está en el import-lib de MinGW).
+pub fn network_available() -> bool {
+    use std::sync::{Mutex, OnceLock};
+    use windows::Win32::Networking::NetworkListManager::{
+        INetworkListManager, NetworkListManager, NLM_CONNECTIVITY_DISCONNECTED,
+    };
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    // Caché de 5 s: la barra la consulta en cada tick y el COM de red
+    // no merece una instanciación por pasada.
+    static CACHE: OnceLock<Mutex<Option<(std::time::Instant, bool)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((at, value)) = *guard {
+            if at.elapsed().as_secs() < 5 {
+                return value;
+            }
+        }
+    }
+    let value = if !crate::shell_com::ensure_com() {
+        false
+    } else {
+        match unsafe {
+            CoCreateInstance::<_, INetworkListManager>(&NetworkListManager, None, CLSCTX_ALL)
+        } {
+            Ok(mgr) => unsafe {
+                mgr.GetConnectivity()
+                    .map(|c| c != NLM_CONNECTIVITY_DISCONNECTED)
+                    .unwrap_or(false)
+            },
+            Err(_) => false,
+        }
+    };
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((std::time::Instant::now(), value));
+    }
+    value
+}
+
+#[link(name = "version")]
+extern "system" {
+    fn GetFileVersionInfoSizeW(name: *const u16, handle: *mut u32) -> u32;
+    fn GetFileVersionInfoW(name: *const u16, handle: u32, size: u32, buffer: *mut u8) -> i32;
+    fn VerQueryValueW(
+        block: *const u8,
+        sub_block: *const u16,
+        buffer: *mut *mut u8,
+        len: *mut u32,
+    ) -> i32;
+}
+
+/// FileDescription del VERSIONINFO (NiceName de MenuBar.cs:149), para
+/// el nombre amable de la app activa. None si no hay recurso.
+pub fn file_description(path: &str) -> Option<String> {
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+    let name = wide(path);
+    unsafe {
+        let size = GetFileVersionInfoSizeW(name.as_ptr(), std::ptr::null_mut());
+        if size == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; size as usize];
+        if GetFileVersionInfoW(name.as_ptr(), 0, size, buf.as_mut_ptr()) == 0 {
+            return None;
+        }
+        let mut val: *mut u8 = std::ptr::null_mut();
+        let mut len: u32 = 0;
+        let trans = wide("\\VarFileInfo\\Translation");
+        if VerQueryValueW(buf.as_ptr(), trans.as_ptr(), &mut val, &mut len) == 0 || len < 4 {
+            return None;
+        }
+        let lang = u16::from_le_bytes([*val, *val.add(1)]);
+        let cp = u16::from_le_bytes([*val.add(2), *val.add(3)]);
+        let sub = wide(&format!(
+            "\\StringFileInfo\\{lang:04x}{cp:04x}\\FileDescription"
+        ));
+        let mut desc: *mut u8 = std::ptr::null_mut();
+        let mut dlen: u32 = 0;
+        if VerQueryValueW(buf.as_ptr(), sub.as_ptr(), &mut desc, &mut dlen) == 0 || dlen == 0 {
+            return None;
+        }
+        let units = std::slice::from_raw_parts(desc as *const u16, dlen as usize);
+        let text = String::from_utf16_lossy(units);
+        let text = text.trim_end_matches('\0').to_string();
+        if text.is_empty() {
+            None
+        } else {
+            Some(text)
+        }
+    }
+}
+
 /// Compacta el heap del proceso (devuelve páginas libres al SO cuando el
 /// gestor puede; se llama al contraer la Isla para no retener buffers).
 pub fn heap_compact_process() {

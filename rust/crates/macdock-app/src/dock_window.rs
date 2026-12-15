@@ -179,6 +179,7 @@ struct DockState {
     menu: Option<MenuWin>,
     open_menu: Option<(Option<usize>, i32, i32)>,
     island: Option<crate::island_window::IslandRuntime>,
+    menubar: Option<crate::menubar_window::MenuBarWin>,
     caps_scratch: Option<BitmapImage>,
     frame_scratch: Vec<u32>,
     last_icon_insert: Option<std::time::Instant>,
@@ -3912,6 +3913,9 @@ fn burst_loop(
                 let full_now = compute_full_app(&state.borrow(), window);
                 if full_now != state.borrow().full_app {
                     state.borrow_mut().full_app = full_now;
+                    if let Some(mb) = state.borrow_mut().menubar.as_mut() {
+                        mb.set_full(full_now);
+                    }
                     if full_now {
                         hide_fullscreen(state, window);
                     } else {
@@ -4116,10 +4120,14 @@ fn burst_loop(
         }
         // Isla (Ola B): un paso por iteración; su propio trotleo de 16 ms
         // y `wake_ms` gobiernan el dibujo y los despertares en reposo.
+        // MenuBar (Ola C): app activa, auto-ocultación y repintado por clave.
         {
             let mut st = state.borrow_mut();
             if let Some(isl) = st.island.as_mut() {
                 isl.tick();
+            }
+            if let Some(mb) = st.menubar.as_mut() {
+                mb.tick(cursor);
             }
         }
         if let Some(d) = duration_ms {
@@ -4136,6 +4144,11 @@ fn burst_loop(
                 if let Some(isl) = &st.island {
                     if let Some(iw) = isl.wake_ms() {
                         w = Some(w.map_or(iw, |x| x.min(iw)));
+                    }
+                }
+                if let Some(mb) = &st.menubar {
+                    if let Some(mw) = mb.wake_ms() {
+                        w = Some(w.map_or(mw, |x| x.min(mw)));
                     }
                 }
                 if st.cfg.hot_corners || st.cfg.lanzador_esquina != 0 {
@@ -4243,14 +4256,24 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
     // visual siembra Isla=0 y no se ve afectada.
     let weather = macdock_media::weather::read_cache(&macdock_media::weather::cache_path(dir))
         .map(|(_, temp, code, _)| (temp, code));
+    let light_now = macdock_native::registry::system_uses_light_theme();
+    let bar_h = crate::menubar_window::bar_height(scale);
+    let menubar = if cfg.menu_bar {
+        let (bx, by, bw, _bh) = crate::primary_bounds();
+        crate::menubar_window::MenuBarWin::create(&cfg, scale, light_now, (bx, by, bw))
+    } else {
+        None
+    };
     let island = if cfg.isla {
         crate::island_window::create_runtime(
             &cfg,
             scale,
-            macdock_native::registry::system_uses_light_theme(),
+            light_now,
             (wl, wt, ww, wh),
             peripherals.clone(),
             weather,
+            false,
+            if cfg.menu_bar { bar_h } else { 0 },
         )
     } else {
         None
@@ -4297,6 +4320,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         menu: None,
         open_menu: None,
         island,
+        menubar,
         caps_scratch: None,
         frame_scratch: Vec::new(),
         last_icon_insert: None,
@@ -4398,6 +4422,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     menu: None,
                                     open_menu: None,
                                     island: None,
+                                    menubar: None,
                                     caps_scratch: None,
                                     frame_scratch: Vec::new(),
                                     last_icon_insert: None,
@@ -4443,6 +4468,9 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                     st.last_icon_insert = None;
                     if let Some(isl) = st.island.as_mut() {
                         isl.trim();
+                    }
+                    if let Some(mb) = st.menubar.as_mut() {
+                        mb.trim();
                     }
                     Some(0)
                 }
@@ -4874,6 +4902,9 @@ pub fn run_dock_window(data_dir: &str) -> i32 {
         None,
         data_dir,
     );
+    if let Some(mut mb) = state.borrow_mut().menubar.take() {
+        mb.destroy();
+    }
     if let Some(mut isl) = state.borrow_mut().island.take() {
         isl.destroy();
     }

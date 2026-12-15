@@ -369,3 +369,38 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    buffer reutilizado, `wake_from_parts`, alineación al minuto,
    auto-contracción, reemplazo en LRU). Borrado el `CARGO_TARGET_DIR`
    en esta limpieza (ver commits).
+
+## Ola C (MenuBar integrada)
+
+1. **Alcance**: ventana de barra en el runtime (solo con `MenuBar=1`),
+   dibujo desde `MenuBar.Redraw` (logo 2×2, app activa, título
+   atenuado, reloj `dom d/mmm HH:mm`, icono CC de dos píldoras,
+   batería con % y color por nivel/línea, volumen/Wi-Fi/tray en
+   Segoe MDL2 Assets). Reserva de espacio con AppBar
+   (`ABM_NEW/QUERYPOS/SETPOS` borde superior) y `FixUnderMenuBar`
+   (baja la ventana que asoma bajo la barra, una vez por posición).
+2. **Superficie**: se dibuja sobre bitmap **PArgb** como
+   `RenderSurface` y se compone en la ventana en capa (sobre DC DIB
+   directo el AA de los glifos dejaba la puerta en 3,98 %; así, 2,45 %).
+   `PixelOffsetMode.HighQuality` como el original. La puerta de la
+   franja queda en **2,45 %**: relleno y posiciones exactos; el
+   residuo son bordes AA de app/título (±1 nivel en ~2,4 % de los
+   píxeles de la franja). No se sube la tolerancia.
+3. **Seguimiento**: app activa por sondeo del primer plano en el bucle
+   (clases ignoradas, `Escritorio` para Progman/WorkerW, `Explorador`
+   para explorer.exe, `NiceName` con FileDescription real vía
+   VERSIONINFO en `native::file_description`). Red vía
+   `INetworkListManager` (caché 5 s). Sin timers: clave de repintado
+   como en `Redraw` y despertar único al siguiente minuto.
+4. **Auto-ocultación**: deslizamiento con la misma inercia (×0,34) y
+   plazos del original (salida 500 ms; mostrar en el borde superior).
+   Único sondeo periódico: 250 ms solo con `MenuBarAutoHide=1` (el
+   cursor en el borde no genera mensajes al Dock; documentado).
+   A pantalla completa se oculta (como `SetFull`). La Isla se coloca
+   ya bajo la barra (`place_bounds` con alto); si la barra se
+   auto-oculta después, la Isla no se recoloca (desviación menor).
+5. **Clics**: reloj = Win+N (notificaciones, como el original);
+   logo = menú Inicio (simplificación: el menú de sistema completo
+   llega con Ajustes/energía). Launcher (Ola F), bandeja ^, Wi-Fi/
+   volumen/batería y CC (Ola D) quedan sin acción, documentados en
+   RUST-PARITY.md. BASE medido: 13,61 MiB (MenuBar +0,30 sobre la Isla).
