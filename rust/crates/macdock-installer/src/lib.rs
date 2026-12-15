@@ -5,6 +5,10 @@
 //! registro**: esto solo construye el plan (etiqueta, ruta, nombre,
 //! valor original) igual que `PrepareInstallerRestore`.
 
+pub mod legacy_rules;
+pub mod setup_plan;
+pub mod windows_tuning;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
