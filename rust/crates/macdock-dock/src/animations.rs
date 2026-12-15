@@ -1,0 +1,188 @@
+//! `WindowAnimationConfig` y `AnimationShape` (`WindowAnimations.cs`):
+//! la matemática pura de los tres efectos (Scale/Genie/Scale+Fade).
+//! El motor (capturas, overlays y timers) queda pendiente.
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowAnimationConfig {
+    pub anim_ventanas: bool,
+    pub anim_abrir_scale: bool,
+    pub anim_min_genie: bool,
+    pub anim_genie_vel: i32,
+    pub anim_cerrar_scale: bool,
+    pub diagnostico: bool,
+    pub client_area_animation: bool,
+}
+
+impl Default for WindowAnimationConfig {
+    fn default() -> Self {
+        WindowAnimationConfig {
+            anim_ventanas: false,
+            anim_abrir_scale: true,
+            anim_min_genie: true,
+            anim_genie_vel: -1,
+            anim_cerrar_scale: true,
+            diagnostico: false,
+            client_area_animation: true,
+        }
+    }
+}
+
+impl WindowAnimationConfig {
+    pub fn duration_for_genie(speed: i32) -> i32 {
+        match speed {
+            0 => 500,
+            1 => 350,
+            2 => 250,
+            _ => 290,
+        }
+    }
+    pub fn genie_duration_ms(&self) -> i32 {
+        Self::duration_for_genie(self.anim_genie_vel)
+    }
+    pub fn abrir_enabled(&self) -> bool {
+        self.anim_ventanas && self.anim_abrir_scale
+    }
+    pub fn genie_enabled(&self) -> bool {
+        self.anim_ventanas && self.anim_min_genie
+    }
+    pub fn cerrar_enabled(&self) -> bool {
+        self.anim_ventanas && self.anim_cerrar_scale
+    }
+    /// Desde la config de disco (`Config` de Dock.cs).
+    pub fn from_config(cfg: &macdock_core::Config) -> Self {
+        WindowAnimationConfig {
+            anim_ventanas: cfg.anim_ventanas,
+            anim_abrir_scale: cfg.anim_abrir_scale,
+            anim_min_genie: cfg.anim_min_genie,
+            anim_genie_vel: cfg.anim_genie_vel,
+            anim_cerrar_scale: cfg.anim_cerrar_scale,
+            diagnostico: cfg.diagnostico,
+            client_area_animation: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnimKind {
+    Open,
+    Genie,
+    Close,
+}
+
+pub const OPEN_DURATION_MS: i32 = 200;
+pub const CLOSE_DURATION_MS: i32 = 160;
+const OPEN_START: f32 = 0.88;
+const CLOSE_END: f32 = 0.92;
+const OPEN_ALPHA_START: f32 = 210.0;
+
+pub fn ease_out(t: f32) -> f32 {
+    let u = 1.0 - t;
+    1.0 - u * u
+}
+
+pub fn ease_in_out(t: f32) -> f32 {
+    0.5 - 0.5 * (std::f32::consts::PI * t).cos()
+}
+
+pub fn scale_at(opening: bool, t: f32) -> f32 {
+    let ease = ease_out(t);
+    if opening {
+        OPEN_START + (1.0 - OPEN_START) * ease
+    } else {
+        1.0 - (1.0 - CLOSE_END) * ease
+    }
+}
+
+/// `(byte)` en C#: truncamiento, como `as u8` con saturación moderna.
+pub fn alpha_at(opening: bool, t: f32) -> u8 {
+    let ease = ease_out(t);
+    if opening {
+        (OPEN_ALPHA_START + (255.0 - OPEN_ALPHA_START) * ease) as i32 as u8
+    } else {
+        (255.0 * (1.0 - ease)) as i32 as u8
+    }
+}
+
+pub fn scale_rect(width: i32, height: i32, scale: f32) -> (i32, i32, i32, i32) {
+    let w = ((width as f32 * scale) as i32).max(1);
+    let h = ((height as f32 * scale) as i32).max(1);
+    ((width - w) / 2, (height - h) / 2, w, h)
+}
+
+/// Segmento Genie (RectangleF: x, y, ancho, alto).
+pub fn genie_segment(
+    width: i32,
+    height: i32,
+    target_x: i32,
+    target_y: i32,
+    index: i32,
+    count: i32,
+    progress: f32,
+) -> (f32, f32, f32, f32) {
+    const ICON_WIDTH: f32 = 60.0;
+    let height_per_strip = height as f32 / count as f32;
+    let strip_progress = (progress + (1.0 - progress) * (index as f32 / count as f32)).min(1.0);
+    let remaining = 1.0 - strip_progress;
+    let w = (width as f32 * remaining + ICON_WIDTH * strip_progress).max(1.0);
+    let y = index as f32 * height_per_strip;
+    let top = y * remaining + target_y as f32 * strip_progress;
+    let bottom = (y + height_per_strip) * remaining + target_y as f32 * strip_progress;
+    (
+        target_x as f32 - w / 2.0,
+        top,
+        w,
+        if bottom <= top { 1.0 } else { bottom - top },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_and_durations() {
+        let cfg = WindowAnimationConfig::default();
+        assert!(!cfg.abrir_enabled() && !cfg.genie_enabled() && !cfg.cerrar_enabled());
+        assert_eq!(cfg.genie_duration_ms(), 290);
+        assert_eq!(WindowAnimationConfig::duration_for_genie(0), 500);
+        assert_eq!(WindowAnimationConfig::duration_for_genie(1), 350);
+        assert_eq!(WindowAnimationConfig::duration_for_genie(2), 250);
+        assert_eq!(WindowAnimationConfig::duration_for_genie(99), 290);
+        let on = WindowAnimationConfig {
+            anim_ventanas: true,
+            ..WindowAnimationConfig::default()
+        };
+        assert!(on.abrir_enabled() && on.genie_enabled() && on.cerrar_enabled());
+    }
+
+    #[test]
+    fn shape_math() {
+        assert_eq!(ease_out(0.0), 0.0);
+        assert_eq!(ease_out(1.0), 1.0);
+        assert!((ease_in_out(0.5) - 0.5).abs() < 1e-6);
+        assert_eq!(scale_at(true, 0.0), 0.88);
+        assert_eq!(scale_at(true, 1.0), 1.0);
+        assert_eq!(scale_at(false, 0.0), 1.0);
+        assert!((scale_at(false, 1.0) - 0.92).abs() < 1e-6);
+        assert_eq!(alpha_at(true, 0.0), 210);
+        assert_eq!(alpha_at(true, 1.0), 255);
+        assert_eq!(alpha_at(false, 0.0), 255);
+        assert_eq!(alpha_at(false, 1.0), 0);
+        assert_eq!(scale_rect(200, 100, 0.5), (50, 25, 100, 50));
+        assert_eq!(scale_rect(101, 99, 1.0), (0, 0, 101, 99));
+    }
+
+    #[test]
+    fn genie_segments() {
+        // progress 0: tiras tal cual, centradas en target.X
+        assert_eq!(
+            genie_segment(1000, 100, 200, 300, 0, 2, 0.0),
+            (-300.0, 0.0, 1000.0, 50.0)
+        );
+        // progress 1: todo colapsa al destino con ancho de icono
+        assert_eq!(
+            genie_segment(1000, 100, 200, 300, 1, 2, 1.0),
+            (170.0, 300.0, 60.0, 1.0)
+        );
+    }
+}
