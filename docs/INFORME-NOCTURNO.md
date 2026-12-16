@@ -655,6 +655,16 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   y `--exit` 0; 1.060.516.006 B de temporales propios borrados.
   Clic real en el escritorio NO VERIFICADO en pruebas.
 
+## Pila: menú contextual, Espacio y activación (este commit)
+
+- La pila tiene menú contextual por entrada (Abrir, Vista rápida,
+  Explorador, Mostrar/Copiar ruta), Espacio abre Quick Look sobre
+  la entrada bajo el cursor, y la ventana se activa al abrirse y se
+  cierra al perder activación. Tests: 190. Exe 1.528.832 B
+  (5A30D5A0…6D552); zip 782.017 B (D66F43BE…5F772E432);
+  build-rust.ps1 con Defender limpio, ventana y `--exit` 0;
+  1.061.905.990 B de temporales propios borrados. Sin clic en vivo.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

@@ -1,16 +1,21 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
-Base: commit anterior + menú contextual del escritorio. Salida: **`dist-rust\`** y
+Base: commit anterior + pila con menú contextual. Salida: **`dist-rust\`** y
 **`Releases-rust\`** (nunca se mezclan con `dist\`/`Releases\` C#;
 `build-rust.ps1` se actualiza en la Ola 0 para escribir ahí).
 
-## Último paquete (menú de escritorio, en `dist-rust\`/`Releases-rust\`)
+## Último paquete (pila: menú contextual, en `dist-rust\`/`Releases-rust\`)
+
+- `MacDock.exe` (1.528.832 B, opt `z`) SHA-256 `5A30D5A00412C73F8D1229A3ED9674155F91F83C3DE4A29F45EAC97D2126D552`
+- `MacDock-Portable.zip` (782.017 B) SHA-256 `D66F43BE53A0C10C6CA135DB6E5B68658860F4225C825115F1EC4725F772E432`
+- Smoke Ola 0 superado dentro de `build-rust.ps1` (Defender limpio,
+  ventana presente a los 10 s, `--exit` salida 0); 190 tests. El
+  paquete anterior se conserva en `Releases-rust\anteriores\` (rollback).
+
+## Paquete anterior (menú de escritorio)
 
 - `MacDock.exe` (1.526.272 B, opt `z`) SHA-256 `CB2BF2412B9134613AACD05DC23EB8387D3E367757EF6B13676CBE473FAE4A2A`
 - `MacDock-Portable.zip` (780.602 B) SHA-256 `662804EE01253576317EE5D3B6BF2F3017AB55DE3E5728A988EEAEC83818CD9F`
-- Smoke Ola 0 superado dentro de `build-rust.ps1` (Defender limpio,
-  ventana presente a los 10 s, `--exit` salida 0); 189 tests. El
-  paquete anterior se conserva en `Releases-rust\anteriores\` (rollback).
 
 ## Paquete anterior (marcador gamma)
 

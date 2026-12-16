@@ -2074,6 +2074,9 @@ struct StackState {
     group_counts: HashMap<String, usize>,
     open_btn: (f32, f32, f32, f32),
     back_btn: (f32, f32, f32, f32),
+    quicklook: Option<String>,
+    ctx_request: Option<(usize, i32, i32)>,
+    ctx_open: bool,
 }
 
 const STACK_DATE_GROUPS: [&str; 5] = ["Hoy", "Ayer", "Esta semana", "Este mes", "Antes"];
@@ -2695,6 +2698,40 @@ fn draw_stack(canvas: &Canvas, st: &StackState, pw: i32, ph: i32) {
     }
 }
 
+/// Acciones del menú contextual de una entrada de la pila
+/// (OnMouseUp derecho, Stack.cs:527-537).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum StackCtxAction {
+    Open,
+    QuickLook,
+    ExplorerDir,
+    Reveal,
+    CopyPath,
+}
+
+fn stack_ctx_items(is_dir: bool) -> Vec<(crate::context_menu::CtxItem, StackCtxAction)> {
+    use crate::context_menu::CtxItem;
+    let mut rows = vec![
+        (CtxItem::new("Abrir"), StackCtxAction::Open),
+        (
+            CtxItem::new("Vista rápida (Espacio)"),
+            StackCtxAction::QuickLook,
+        ),
+    ];
+    if is_dir {
+        rows.push((
+            CtxItem::new("Abrir con el Explorador"),
+            StackCtxAction::ExplorerDir,
+        ));
+    }
+    rows.push((
+        CtxItem::new("Mostrar en el Explorador"),
+        StackCtxAction::Reveal,
+    ));
+    rows.push((CtxItem::new("Copiar ruta"), StackCtxAction::CopyPath));
+    rows
+}
+
 fn open_stack_window(state: &DockState, idx: usize, x: i32, y: i32) -> Option<StackWin> {
     let item = state.items.get(idx)?;
     let s = state.scale;
@@ -2738,6 +2775,9 @@ fn open_stack_window(state: &DockState, idx: usize, x: i32, y: i32) -> Option<St
         group_counts: HashMap::new(),
         open_btn: (0.0, 0.0, 0.0, 0.0),
         back_btn: (0.0, 0.0, 0.0, 0.0),
+        quicklook: None,
+        ctx_request: None,
+        ctx_open: false,
     };
     st0.load_level(folders, true, title.clone());
     let header_h = st0.header_h();
@@ -2754,6 +2794,7 @@ fn open_stack_window(state: &DockState, idx: usize, x: i32, y: i32) -> Option<St
     let ui = Rc::new(RefCell::new(st0));
     let ui_handler = ui.clone();
     let (pw_cap, ph_cap) = (pw, ph);
+    let (win_px, win_py) = (px, py);
     let window = LayeredWindow::create_opaque(
         "MacDockStack",
         &title,
@@ -2788,6 +2829,15 @@ fn open_stack_window(state: &DockState, idx: usize, x: i32, y: i32) -> Option<St
             let px = (l & 0xFFFF) as i16 as i32 as f32;
             let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
             match msg {
+                0x0006 => {
+                    // WM_ACTIVATE: al perder la activación se cierra
+                    // (OnDeactivate del juez), salvo durante el menú
+                    // contextual o el arrastre OLE hacia fuera.
+                    if w == 0 && !st.dragging_out && !st.ctx_open {
+                        st.closed = true;
+                    }
+                    Some(0)
+                }
                 WM_CLOSE => {
                     st.closed = true;
                     Some(0)
@@ -2846,6 +2896,17 @@ fn open_stack_window(state: &DockState, idx: usize, x: i32, y: i32) -> Option<St
                                 } else {
                                     let p = e.path.clone();
                                     macdock_native::shell_execute_open(Path::new(&p));
+                                    st.closed = true;
+                                }
+                            }
+                        }
+                        0x20 => {
+                            // VK_SPACE: vista rápida de la entrada
+                            // bajo el cursor (sin filtro, como el juez).
+                            if st.hover >= 0 && st.filter.is_empty() {
+                                if let Some(e) = st.entries.get(st.hover as usize) {
+                                    let p = e.path.clone();
+                                    st.quicklook = Some(p);
                                     st.closed = true;
                                 }
                             }
@@ -2932,6 +2993,21 @@ fn open_stack_window(state: &DockState, idx: usize, x: i32, y: i32) -> Option<St
                     }
                     Some(0)
                 }
+                0x0204 => {
+                    // WM_RBUTTONDOWN: no arrastra (downIdx = -1 en el juez).
+                    st.down_idx = -1;
+                    Some(0)
+                }
+                0x0205 => {
+                    // WM_RBUTTONUP: menú contextual de la entrada; el
+                    // bucle lo muestra (bloquear aquí dejaría el handler
+                    // dentro del menú y la pila sin cerrar al pedir QL).
+                    let i = st.hit(px, py);
+                    if i >= 0 {
+                        st.ctx_request = Some((i as usize, win_px + px as i32, win_py + py as i32));
+                    }
+                    Some(0)
+                }
                 WM_LBUTTONUP => {
                     if st.dragging_bar {
                         st.dragging_bar = false;
@@ -2977,6 +3053,7 @@ fn open_stack_window(state: &DockState, idx: usize, x: i32, y: i32) -> Option<St
         }),
     )?;
     window.show_no_activate();
+    window.activate();
     {
         let measure = macdock_native::LayeredSurface::create(0, 8, 8)
             .and_then(|surf| Canvas::from_hdc(surf.dc()).map(|c| (c, surf)));
@@ -4330,6 +4407,87 @@ fn burst_loop(
                     state.borrow_mut().stack = opened;
                 }
             }
+            // Menú contextual de la pila (clic derecho en una entrada):
+            // se muestra desde el bucle, no desde el handler.
+            let ctx_req = state
+                .borrow()
+                .stack
+                .as_ref()
+                .and_then(|sw| sw.ui.borrow_mut().ctx_request.take());
+            if let Some((entry_idx, sx, sy)) = ctx_req {
+                let (path, is_dir, light) = {
+                    let st = state.borrow();
+                    match st.stack.as_ref() {
+                        Some(sw) => {
+                            let ui = sw.ui.borrow();
+                            match ui.entries.get(entry_idx) {
+                                Some(e) => (e.path.clone(), e.dir, ui.light),
+                                None => (String::new(), false, ui.light),
+                            }
+                        }
+                        None => (String::new(), false, st.light),
+                    }
+                };
+                if !path.is_empty() {
+                    if let Some(sw) = state.borrow().stack.as_ref() {
+                        sw.ui.borrow_mut().ctx_open = true;
+                    }
+                    let rows = stack_ctx_items(is_dir);
+                    let ctx_items: Vec<crate::context_menu::CtxItem> =
+                        rows.iter().map(|(it, _)| it.clone()).collect();
+                    let picked = crate::context_menu::run_context_menu(sx, sy, &ctx_items, light);
+                    if let Some(sw) = state.borrow().stack.as_ref() {
+                        sw.ui.borrow_mut().ctx_open = false;
+                    }
+                    if let Some(choice) = picked {
+                        if let Some((_, action)) = rows.get(choice) {
+                            let mut close_after = false;
+                            match action {
+                                StackCtxAction::Open => {
+                                    if is_dir {
+                                        if let Some(sw) = state.borrow().stack.as_ref() {
+                                            sw.ui.borrow_mut().enter_folder(path.clone());
+                                        }
+                                    } else {
+                                        macdock_native::shell_execute_open(Path::new(&path));
+                                        close_after = true;
+                                    }
+                                }
+                                StackCtxAction::QuickLook => {
+                                    if let Some(sw) = state.borrow().stack.as_ref() {
+                                        sw.ui.borrow_mut().quicklook = Some(path.clone());
+                                    }
+                                    close_after = true;
+                                }
+                                StackCtxAction::ExplorerDir => {
+                                    macdock_native::shell_execute_open_args(
+                                        Path::new("explorer.exe"),
+                                        &format!("\"{path}\""),
+                                    );
+                                    close_after = true;
+                                }
+                                StackCtxAction::Reveal => {
+                                    macdock_native::shell_execute_open_args(
+                                        Path::new("explorer.exe"),
+                                        &format!("/select,\"{path}\""),
+                                    );
+                                    close_after = true;
+                                }
+                                StackCtxAction::CopyPath => {
+                                    macdock_native::ole::clipboard_set_text(&path);
+                                }
+                            }
+                            if let Some(sw) = state.borrow().stack.as_ref() {
+                                let mut ui = sw.ui.borrow_mut();
+                                if close_after {
+                                    ui.closed = true;
+                                }
+                                ui.dirty = true;
+                            }
+                        }
+                    }
+                }
+            }
             let mut close_stack = false;
             if let Some(sw) = state.borrow().stack.as_ref() {
                 let (closed, dirty) = {
@@ -4344,7 +4502,12 @@ fn burst_loop(
                 }
             }
             if close_stack {
-                state.borrow_mut().stack = None;
+                let sw = state.borrow_mut().stack.take();
+                let ql = sw.as_ref().and_then(|sw| sw.ui.borrow().quicklook.clone());
+                if let Some(path) = ql {
+                    let light = state.borrow().light;
+                    crate::finder_window::run_quicklook(&path, light);
+                }
             }
         }
         // Isla (Ola B): un paso por iteración; su propio trotleo de 16 ms
@@ -5676,6 +5839,30 @@ mod tests {
     }
 
     #[test]
+    fn stack_ctx_items_dir_and_file() {
+        let file = stack_ctx_items(false);
+        assert_eq!(
+            file.iter()
+                .map(|(it, _)| it.label.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "Abrir",
+                "Vista rápida (Espacio)",
+                "Mostrar en el Explorador",
+                "Copiar ruta"
+            ]
+        );
+        let dir = stack_ctx_items(true);
+        assert_eq!(dir.len(), 5);
+        assert_eq!(dir[2].0.label, "Abrir con el Explorador");
+        assert_eq!(dir[2].1, StackCtxAction::ExplorerDir);
+        assert_eq!(dir[0].1, StackCtxAction::Open);
+        assert_eq!(dir[1].1, StackCtxAction::QuickLook);
+        assert_eq!(dir[3].1, StackCtxAction::Reveal);
+        assert_eq!(dir[4].1, StackCtxAction::CopyPath);
+    }
+
+    #[test]
     fn pnp_due_after_five_minutes() {
         let t0 = std::time::Instant::now();
         assert!(pnp_due(None, t0));
@@ -5836,6 +6023,9 @@ mod tests {
             group_counts: HashMap::new(),
             open_btn: (0.0, 0.0, 0.0, 0.0),
             back_btn: (0.0, 0.0, 0.0, 0.0),
+            quicklook: None,
+            ctx_request: None,
+            ctx_open: false,
         };
         st.arrange();
         assert_eq!(st.entries[0].rect, (17.5, 35.0, 120.0, 125.0));

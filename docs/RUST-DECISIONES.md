@@ -1692,3 +1692,23 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   Borrados 1.060.516.006 B de `macdock-rust-target`. El clic derecho
   real sobre el escritorio NO se ejercitó en vivo (sesión de pruebas;
   el gancho solo se instala con DesktopMenu=1, apagado por defecto).
+
+## Pila: menú contextual, Espacio y activación (este commit)
+
+- Clic derecho en una entrada de la pila abre su menú contextual
+  (`stack_ctx_items`, textos del juez): Abrir, Vista rápida
+  (Espacio), Abrir con el Explorador (solo carpetas), Mostrar en el
+  Explorador (`/select`) y Copiar ruta; se muestra desde el bucle
+  del Dock para no bloquear el handler de la ventana.
+- Espacio con el cursor sobre una entrada (sin filtro) cierra la
+  pila y abre Quick Look, como el juez; el menú Vista rápida hace
+  lo mismo. La ventana de pila ahora se activa al abrirse
+  (Show+SetForeground del juez) y se cierra al perder la activación,
+  salvo durante su menú contextual o el arrastre OLE saliente.
+- **Verificado**: fmt, clippy `-D warnings`, 190 tests (nuevo
+  `stack_ctx_items_dir_and_file`), release 1.528.832 B SHA-256
+  `5A30D5A0…6D552`, zip 782.017 B `D66F43BE…5F772E432`,
+  `build-rust.ps1` con Defender limpio, ventana y `--exit` 0.
+  Borrados 1.061.905.990 B de `macdock-rust-target`. El menú y el
+  foco en vivo NO se ejercitaron (sin clics en la pila en pruebas;
+  abrir archivos QuickLook lanzaría visores).
