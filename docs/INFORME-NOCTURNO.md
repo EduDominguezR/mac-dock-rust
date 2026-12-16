@@ -627,6 +627,16 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   `--exit` 0; 1.061.207.991 B de temporales propios borrados.
   Aplicación real NO VERIFICADA (ningún test toca volumen/brillo).
 
+## Marcador gamma y restauración (este commit)
+
+- La gamma por software guarda su tabla original en `gamma.marker`
+  V2 (atómico, por pantalla) antes de aplicar, restaura al arranque,
+  al salir y si DDC vuelve a responder, y no inventa tablas con
+  marcador legacy (bloquea la sesión). Tests: 188. Exe 1.500.160 B
+  (B01BF360…9ACA); zip 769.465 B (497AEBA3…235A); build-rust.ps1 con
+  Defender limpio, ventana y `--exit` 0; 1.055.222.541 B de
+  temporales propios borrados. Rampas reales sin tocar en pruebas.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

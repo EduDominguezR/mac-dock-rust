@@ -1363,6 +1363,10 @@ fn apply_brightness_now(value: f32) {
     if let Some((min, _cur, max)) = monitor_brightness(hmon).into_iter().next() {
         let v = min + ((max - min) as f32 * value).round() as u32;
         if set_monitor_brightness(hmon, v) {
+            // Como `Apply` del juez: si había gamma, vuelve la original.
+            if gamma_active_or_marker() {
+                restore_gamma();
+            }
             return;
         }
     }
@@ -1693,17 +1697,304 @@ extern "system" {
     ) -> isize;
     fn DeleteDC(dc: isize) -> i32;
     fn SetDeviceGammaRamp(dc: isize, ramp: *const std::ffi::c_void) -> i32;
+    fn GetDeviceGammaRamp(dc: isize, ramp: *mut std::ffi::c_void) -> i32;
+    fn GetDC(hwnd: isize) -> isize;
+    fn ReleaseDC(hwnd: isize, dc: isize) -> i32;
+    fn EnumDisplayDevicesW(
+        device: *const u16,
+        num: u32,
+        display_device: *mut DisplayDeviceRaw,
+        flags: u32,
+    ) -> i32;
 }
 
-/// Respaldo gamma (`ApplyGamma` de Saver): rampa atenuada identidad
-/// factor 0.45+0.55*clamp. Solo al soltar el slider (acción del usuario).
-pub fn set_gamma_brightness(value: f32) -> bool {
-    #[repr(C)]
-    struct Ramp {
-        red: [u16; 256],
-        green: [u16; 256],
-        blue: [u16; 256],
+/// `DISPLAY_DEVICEW` del juez (Saver.cs:586): 840 bytes.
+#[repr(C)]
+struct DisplayDeviceRaw {
+    cb: u32,
+    device_name: [u16; 32],
+    device_string: [u16; 128],
+    state_flags: u32,
+    device_id: [u16; 128],
+    device_key: [u16; 128],
+}
+
+/// Rampa gamma cruda (R, G, B × 256 u16), como `RAMP` del juez.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct GammaRampRaw {
+    red: [u16; 256],
+    green: [u16; 256],
+    blue: [u16; 256],
+}
+
+/// Codifica base64 estándar (compartido con `macdock-battery`).
+pub fn base64_encode(data: &[u8]) -> String {
+    const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
+        out.push(B64[(n >> 18) as usize & 63] as char);
+        out.push(B64[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            B64[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            B64[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
+    out
+}
+
+/// Decodifica base64 estándar (errores como en `macdock-battery`).
+pub fn base64_decode(text: &str) -> Result<Vec<u8>, String> {
+    fn b64_value(c: u8) -> Option<u32> {
+        match c {
+            b'A'..=b'Z' => Some((c - b'A') as u32),
+            b'a'..=b'z' => Some((c - b'a' + 26) as u32),
+            b'0'..=b'9' => Some((c - b'0' + 52) as u32),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let clean: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if !clean.len().is_multiple_of(4) {
+        return Err("base64 de longitud inválida".to_string());
+    }
+    let mut out = Vec::with_capacity(clean.len() / 4 * 3);
+    for chunk in clean.chunks(4) {
+        let mut vals = [0u32; 4];
+        let mut pad = 0usize;
+        for (i, &c) in chunk.iter().enumerate() {
+            if c == b'=' {
+                pad += 1;
+                vals[i] = 0;
+            } else {
+                if pad > 0 {
+                    return Err("relleno base64 en medio".to_string());
+                }
+                vals[i] = b64_value(c).ok_or("carácter base64 inválido")?;
+            }
+        }
+        let n = (vals[0] << 18) | (vals[1] << 12) | (vals[2] << 6) | vals[3];
+        out.push((n >> 16) as u8);
+        if pad < 2 {
+            out.push((n >> 8) as u8);
+        }
+        if pad < 1 {
+            out.push(n as u8);
+        }
+    }
+    Ok(out)
+}
+
+fn ramp_to_bytes(ramp: &GammaRampRaw) -> [u8; 1536] {
+    let mut bytes = [0u8; 1536];
+    for i in 0..256 {
+        let o = i * 2;
+        bytes[o] = (ramp.red[i] & 0xFF) as u8;
+        bytes[o + 1] = (ramp.red[i] >> 8) as u8;
+        bytes[512 + o] = (ramp.green[i] & 0xFF) as u8;
+        bytes[512 + o + 1] = (ramp.green[i] >> 8) as u8;
+        bytes[1024 + o] = (ramp.blue[i] & 0xFF) as u8;
+        bytes[1024 + o + 1] = (ramp.blue[i] >> 8) as u8;
+    }
+    bytes
+}
+
+fn ramp_from_bytes(bytes: &[u8]) -> Option<GammaRampRaw> {
+    if bytes.len() != 1536 {
+        return None;
+    }
+    let mut ramp = GammaRampRaw {
+        red: [0; 256],
+        green: [0; 256],
+        blue: [0; 256],
+    };
+    for i in 0..256 {
+        let o = i * 2;
+        ramp.red[i] = u16::from_le_bytes([bytes[o], bytes[o + 1]]);
+        ramp.green[i] = u16::from_le_bytes([bytes[512 + o], bytes[512 + o + 1]]);
+        ramp.blue[i] = u16::from_le_bytes([bytes[1024 + o], bytes[1024 + o + 1]]);
+    }
+    Some(ramp)
+}
+
+/// `RampLooksValid` del juez: últimos > 0 en los tres canales y rojo creciente.
+fn ramp_looks_valid_raw(ramp: &GammaRampRaw) -> bool {
+    ramp.red[255] > 0 && ramp.green[255] > 0 && ramp.blue[255] > 0 && ramp.red[255] > ramp.red[0]
+}
+
+/// Contenido de `gamma.marker`: legacy (sin tabla) o entradas v2 con
+/// marca de línea mala (la restauración sigue con el resto, como el juez).
+enum GammaMarkerContent {
+    Legacy,
+    Entries(Vec<(String, GammaRampRaw)>, bool),
+}
+
+fn gamma_marker_text(entries: &[(String, GammaRampRaw)]) -> String {
+    let mut out = String::from("V2\r\n");
+    for (dev, ramp) in entries {
+        out.push_str(dev);
+        out.push('|');
+        out.push_str(&base64_encode(&ramp_to_bytes(ramp)));
+        out.push_str("\r\n");
+    }
+    out
+}
+
+fn parse_gamma_marker(text: &str) -> GammaMarkerContent {
+    let mut lines = text.lines();
+    if lines.next() != Some("V2") {
+        return GammaMarkerContent::Legacy;
+    }
+    let mut entries = Vec::new();
+    let mut bad = false;
+    for line in lines {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some(cut) = line.find('|') else {
+            bad = true;
+            continue;
+        };
+        if cut == 0 {
+            bad = true;
+            continue;
+        }
+        match base64_decode(&line[cut + 1..])
+            .ok()
+            .and_then(|b| ramp_from_bytes(&b))
+        {
+            Some(ramp) => entries.push((line[..cut].to_string(), ramp)),
+            None => bad = true,
+        }
+    }
+    GammaMarkerContent::Entries(entries, bad)
+}
+
+struct GammaState {
+    dir: Option<std::path::PathBuf>,
+    active: bool,
+    blocked: bool,
+    off: Vec<String>,
+}
+
+static GAMMA_STATE: std::sync::Mutex<GammaState> = std::sync::Mutex::new(GammaState {
+    dir: None,
+    active: false,
+    blocked: false,
+    off: Vec::new(),
+});
+static GAMMA_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn gamma_marker_path() -> Option<std::path::PathBuf> {
+    lock_unpoisoned(&GAMMA_STATE)
+        .dir
+        .as_ref()
+        .map(|d| d.join("gamma.marker"))
+}
+
+fn gamma_active_or_marker() -> bool {
+    lock_unpoisoned(&GAMMA_STATE).active || gamma_marker_path().is_some_and(|p| p.exists())
+}
+
+fn wide_z(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn wide_to_string(units: &[u16]) -> String {
+    let end = units.iter().position(|u| *u == 0).unwrap_or(units.len());
+    String::from_utf16_lossy(&units[..end])
+}
+
+/// Pantallas adjuntas (`EnumDisplayDevices` con ATTACHED_TO_DESKTOP).
+fn display_devices() -> Vec<String> {
+    let mut out = Vec::new();
+    for i in 0u32.. {
+        let mut dd: DisplayDeviceRaw = unsafe { std::mem::zeroed() };
+        dd.cb = std::mem::size_of::<DisplayDeviceRaw>() as u32;
+        let ok = unsafe {
+            EnumDisplayDevicesW(std::ptr::null(), i, &mut dd as *mut DisplayDeviceRaw, 0)
+        };
+        if ok == 0 {
+            break;
+        }
+        if dd.state_flags & 1 != 0 {
+            out.push(wide_to_string(&dd.device_name));
+        }
+    }
+    out
+}
+
+/// DC de la pantalla indicada, o del escritorio virtual si falla
+/// (`DcOf` del juez; el búfer `dev` vacío también cae al virtual).
+fn dc_of(dev: Option<&str>) -> isize {
+    match dev {
+        None => unsafe { GetDC(0) },
+        Some(name) => {
+            let w = wide_z(name);
+            let h = unsafe {
+                CreateDCW(
+                    w.as_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                )
+            };
+            if h != 0 {
+                h
+            } else {
+                unsafe { GetDC(0) }
+            }
+        }
+    }
+}
+
+fn free_dc(dev: Option<&str>, dc: isize) {
+    if dc == 0 {
+        return;
+    }
+    unsafe {
+        match dev {
+            None => {
+                ReleaseDC(0, dc);
+            }
+            Some(_) => {
+                DeleteDC(dc);
+            }
+        }
+    }
+}
+
+fn get_gamma_ramp(dc: isize) -> Option<GammaRampRaw> {
+    let mut ramp = GammaRampRaw {
+        red: [0; 256],
+        green: [0; 256],
+        blue: [0; 256],
+    };
+    let ok =
+        unsafe { GetDeviceGammaRamp(dc, &mut ramp as *mut GammaRampRaw as *mut std::ffi::c_void) };
+    (ok != 0).then_some(ramp)
+}
+
+fn set_gamma_ramp(dc: isize, ramp: &GammaRampRaw) -> bool {
+    unsafe { SetDeviceGammaRamp(dc, ramp as *const GammaRampRaw as *const std::ffi::c_void) != 0 }
+}
+
+/// Tabla identidad atenuada (`factor 0.45+0.55*clamp`, como el juez).
+fn scaled_identity(value: f32) -> GammaRampRaw {
     let factor = 0.45 + 0.55 * value.clamp(0.10, 1.0) as f64;
     let mut ch = [0u16; 256];
     for (i, v) in ch.iter_mut().enumerate() {
@@ -1711,25 +2002,133 @@ pub fn set_gamma_brightness(value: f32) -> bool {
             .round_ties_even()
             .clamp(0.0, 65535.0) as u16;
     }
-    let ramp = Ramp {
+    GammaRampRaw {
         red: ch,
         green: ch,
         blue: ch,
+    }
+}
+
+/// `DisplayBrightness.Init`: fija la carpeta de datos y restaura una
+/// gamma que un proceso anterior hubiera dejado aplicada.
+pub fn gamma_init(data_dir: &str) {
+    {
+        let mut st = lock_unpoisoned(&GAMMA_STATE);
+        st.dir = Some(std::path::PathBuf::from(data_dir));
+    }
+    restore_gamma();
+}
+
+/// Restaura la tabla original guardada en el marcador, si lo hay
+/// (los avisos del juez van a su log; aquí se conserva el marcador
+/// ante cualquier duda y nunca se inventa una tabla).
+pub fn restore_gamma() {
+    let _g = lock_unpoisoned(&GAMMA_LOCK);
+    restore_gamma_locked();
+}
+
+fn restore_gamma_locked() {
+    let Some(marker) = gamma_marker_path() else {
+        lock_unpoisoned(&GAMMA_STATE).active = false;
+        return;
     };
-    unsafe {
-        let dc = CreateDCW(
-            std::ptr::null(),
-            std::ptr::null(),
-            std::ptr::null(),
-            std::ptr::null(),
-        );
-        if dc == 0 {
+    if !marker.exists() {
+        lock_unpoisoned(&GAMMA_STATE).active = false;
+        return;
+    }
+    let Ok(text) = std::fs::read_to_string(&marker) else {
+        return;
+    };
+    match parse_gamma_marker(&text) {
+        GammaMarkerContent::Legacy => {
+            let mut st = lock_unpoisoned(&GAMMA_STATE);
+            st.active = false;
+            st.blocked = true;
+        }
+        GammaMarkerContent::Entries(entries, bad) => {
+            let mut ok = !bad;
+            for (dev, ramp) in &entries {
+                let name = (!dev.is_empty()).then_some(dev.as_str());
+                let dc = dc_of(name);
+                if dc == 0 {
+                    ok = false;
+                    continue;
+                }
+                if !set_gamma_ramp(dc, ramp) {
+                    ok = false;
+                }
+                free_dc(name, dc);
+            }
+            if ok {
+                let _ = std::fs::remove_file(&marker);
+                lock_unpoisoned(&GAMMA_STATE).active = false;
+            }
+        }
+    }
+}
+
+/// Respaldo gamma con marcador (`ApplyGamma` de Saver): restaura
+/// primero si hay marca pendiente, guarda las tablas originales por
+/// pantalla (marcador V2 atómico) y solo entonces aplica. Sin
+/// `gamma_init` previo no hay marcador posible y devuelve false.
+pub fn set_gamma_brightness(value: f32) -> bool {
+    let _g = lock_unpoisoned(&GAMMA_LOCK);
+    let Some(marker) = gamma_marker_path() else {
+        return false;
+    };
+    if marker.exists() {
+        restore_gamma_locked();
+        if marker.exists() {
             return false;
         }
-        let ok = SetDeviceGammaRamp(dc, &ramp as *const Ramp as *const std::ffi::c_void) != 0;
-        DeleteDC(dc);
-        ok
     }
+    if lock_unpoisoned(&GAMMA_STATE).blocked {
+        return false;
+    }
+    let mut entries: Vec<(String, GammaRampRaw)> = Vec::new();
+    for dev in display_devices() {
+        if lock_unpoisoned(&GAMMA_STATE).off.iter().any(|d| d == &dev) {
+            continue;
+        }
+        let name = (!dev.is_empty()).then_some(dev.as_str());
+        let dc = dc_of(name);
+        if dc == 0 {
+            lock_unpoisoned(&GAMMA_STATE).off.push(dev);
+            continue;
+        }
+        let orig = get_gamma_ramp(dc);
+        free_dc(name, dc);
+        match orig {
+            Some(r) if ramp_looks_valid_raw(&r) => entries.push((dev, r)),
+            _ => lock_unpoisoned(&GAMMA_STATE).off.push(dev),
+        }
+    }
+    if entries.is_empty() {
+        return false;
+    }
+    crate::write_marker_file(&marker, Some(&gamma_marker_text(&entries)));
+    if !marker.exists() {
+        return false;
+    }
+    let scaled = scaled_identity(value);
+    let mut ok = true;
+    for (dev, _) in &entries {
+        let name = (!dev.is_empty()).then_some(dev.as_str());
+        let dc = dc_of(name);
+        if dc == 0 {
+            ok = false;
+            continue;
+        }
+        if !set_gamma_ramp(dc, &scaled) {
+            ok = false;
+        }
+        free_dc(name, dc);
+    }
+    lock_unpoisoned(&GAMMA_STATE).active = ok;
+    if !ok {
+        let _ = std::fs::remove_file(&marker);
+    }
+    ok
 }
 
 /// Compartir en proximidad (`SysToggles.NearShare*`): DWORD
@@ -2387,6 +2786,49 @@ mod tests {
         assert!(!c.has_pending());
         assert_eq!(c.wait_ms(50), 50);
         assert_eq!(c.wait_ms(200), 0);
+    }
+
+    #[test]
+    fn gamma_marker_roundtrip_legacy_and_bad_lines() {
+        assert_eq!(std::mem::size_of::<DisplayDeviceRaw>(), 840);
+        let mut ramp = GammaRampRaw {
+            red: [0; 256],
+            green: [0; 256],
+            blue: [0; 256],
+        };
+        ramp.red[255] = 65535;
+        ramp.green[255] = 60000;
+        ramp.blue[128] = 12345;
+        let entries = vec![("\\\\.\\DISPLAY1".to_string(), ramp)];
+        let text = gamma_marker_text(&entries);
+        assert!(text.starts_with("V2\r\n"));
+        match parse_gamma_marker(&text) {
+            GammaMarkerContent::Entries(parsed, bad) => {
+                assert!(!bad);
+                assert_eq!(parsed.len(), 1);
+                assert_eq!(parsed[0].0, "\\\\.\\DISPLAY1");
+                assert_eq!(parsed[0].1.red, ramp.red);
+                assert_eq!(parsed[0].1.blue, ramp.blue);
+            }
+            GammaMarkerContent::Legacy => panic!("V2 debe parsear como entradas"),
+        }
+        // Legacy (solo fecha) y vacío: sin tabla recuperable.
+        assert!(matches!(
+            parse_gamma_marker("05/12/2026 10:00:00\r\n"),
+            GammaMarkerContent::Legacy
+        ));
+        assert!(matches!(parse_gamma_marker(""), GammaMarkerContent::Legacy));
+        // Línea mala no pierde las buenas.
+        let mut mixed = String::from("V2\r\nsin-barra\n");
+        mixed.push_str(text.trim_end());
+        mixed.push_str("\n|basura\n");
+        match parse_gamma_marker(&mixed) {
+            GammaMarkerContent::Entries(parsed, bad) => {
+                assert!(bad);
+                assert_eq!(parsed.len(), 1);
+            }
+            GammaMarkerContent::Legacy => panic!("debe ser V2"),
+        }
     }
 
     #[test]

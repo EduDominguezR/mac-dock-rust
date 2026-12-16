@@ -1626,3 +1626,32 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   `--exit` 0. Borrados 1.061.207.991 B de `macdock-rust-target`.
   Ningún test tocó volumen ni brillo reales (prohibido): la
   aplicación en vivo y el setter WMI quedan NO VERIFICADOS.
+
+## Marcador gamma v2 y restauración (este commit)
+
+- `set_gamma_brightness` pasa a `ApplyGamma` del juez: restaura antes
+  si hay marcador pendiente (y no toca nada si no pudo), captura la
+  tabla original por pantalla adjunta (`EnumDisplayDevices`, DC por
+  dispositivo con caída a escritorio virtual, validación
+  `RampLooksValid`, pantallas sin tabla fiable a la lista off),
+  escribe `gamma.marker` V2 atómico (`write_marker_file`) y solo
+  entonces aplica la identidad atenuada; si una pantalla falla,
+  borra el marcador. Sin `gamma_init` no hay gamma.
+- `restore_gamma` (público, con lock propio): sin marcador no toca
+  nada; marcador legacy (sin V2) bloquea la gamma en la sesión sin
+  inventar tabla ni borrar la marca; V2 restaura tabla a tabla y
+  solo borra si todas van bien. `gamma_init(data_dir)` al arrancar
+  (main), restauración al salir del Dock y en el hook de pánico
+  (equivalentes a Init/ProcessExit/UnhandledException del juez).
+  Si DDC responde tras haber gamma, se restaura (como `Apply`).
+- El codec base64 pasa a `macdock-native::sys` (única copia);
+  `macdock-battery::gamma` lo re-exporta. Los avisos del juez a
+  `error.log` desde el nativo se omiten (sin logger en esa capa);
+  las decisiones sí son las mismas.
+- **Verificado**: fmt, clippy `-D warnings`, 188 tests (nuevo
+  `gamma_marker_roundtrip_legacy_and_bad_lines`), release
+  1.500.160 B SHA-256 `B01BF360…9ACA`, zip 769.465 B
+  `497AEBA3…235A`, `build-rust.ps1` con Defender limpio, ventana y
+  `--exit` 0. Borrados 1.055.222.541 B de `macdock-rust-target`.
+  Ningún test leyó/escribió rampas reales: aplicación y restauración
+  en vivo NO VERIFICADAS (prohibido tocar la pantalla en pruebas).

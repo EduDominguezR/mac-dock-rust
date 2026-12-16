@@ -273,6 +273,8 @@ fn install_crash_log(data_dir: &str) {
     let dir = data_dir.to_string();
     std::panic::set_hook(Box::new(move |info| {
         log_error(&dir, &format!("panic: {info}"));
+        // Como el `UnhandledException` del juez: devolver la gamma.
+        macdock_native::sys::restore_gamma();
     }));
 }
 
@@ -504,8 +506,11 @@ fn main() {
         None => return, // ya hay una instancia, como el Mutex de Program.Main
     };
     install_crash_log(&data_dir);
+    macdock_native::sys::gamma_init(&data_dir);
     append_log(&data_dir, "arranque.log", "arranque");
-    exit(dock_window::run_dock_window(&data_dir));
+    let code = dock_window::run_dock_window(&data_dir);
+    macdock_native::sys::restore_gamma();
+    exit(code);
 }
 
 fn lyrics_probe(rest: &[String], data_dir: &str) -> i32 {
