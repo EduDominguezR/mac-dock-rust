@@ -4523,17 +4523,25 @@ fn burst_loop(
             if let Some(isl) = st.island.as_mut() {
                 isl.tick();
             }
-            let (want_centro, want_launcher) = if let Some(mb) = st.menubar.as_mut() {
+            let (want_centro, want_launcher, want_settings) = if let Some(mb) = st.menubar.as_mut()
+            {
                 mb.tick(cursor);
-                (mb.take_open_centro(), mb.take_open_launcher())
+                (
+                    mb.take_open_centro(),
+                    mb.take_open_launcher(),
+                    mb.take_open_settings(),
+                )
             } else {
-                (false, false)
+                (false, false, false)
             };
             if want_centro {
                 st.open_centro = true;
             }
             if want_launcher {
                 st.open_launcher = true;
+            }
+            if want_settings {
+                st.open_settings = true;
             }
         }
         // BatteryHub periódico (Dock.cs:2035-2086): escaneo cada 5 min

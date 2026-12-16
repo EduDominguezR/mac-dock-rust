@@ -1829,3 +1829,29 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   completa; la alerta de lupa (0,972 % > 0,95 %) queda registrada y la
   pila ya está verificada. El resto de puertas siguen pendientes de
   sesión activa (`PUERTAS-PENDIENTES.md`).
+
+## MenuBar: menú del sistema y de la app activa (este commit)
+
+- `MenuBar.SystemMenuItems` portado en `menubar_window.rs`: menú
+  completo y compacto (`barra_minima`), separadores y «Suspender»
+  deshabilitado si `sleep_supported()` es falso. Acciones: Inicio,
+  Acerca de este equipo (`ms-settings:about`), Centro de Control con
+  ancla `x+200*s`, Configuración (`ms-settings:`), Administrador de
+  tareas, Ajustes de MacDock (abre Ajustes en el Dock), y energía.
+- `MenuBar.AppMenu`: Minimizar, Maximizar/Restaurar tamaño y Cerrar
+  ventana sobre la ventana en primer plano guardada en
+  `update_active`; no se muestra en «Escritorio».
+- `power_ui.rs`: única ruta de energía en runtime sobre
+  `core::power::PowerActions` (antirrebote 1,5 s, prueba de
+  suspensión, confirmación Sí/No con No por defecto y aviso de fallo
+  con `MessageBoxW`; backend `win32::power_perform`). Las pruebas
+  nunca muestran diálogos ni ejecutan acciones reales.
+- Tests: 204 (3 nuevos de menús). Exe 1.565.696 B SHA-256
+  `24C38EB6AC8002AB3A46661D4DB312D430EAA86EDF3560DFFAB2457EC2E52B7B`;
+  zip 800.908 B `84F63884001A8D278D2EBDDCC0E01ECED6FD8454A70D46040EF51314C1DC6007`;
+  `build-rust.ps1` con Defender limpio, ventana y `--exit` 0. Sin
+  hilos ni asignaciones retenidas nuevas en reposo: BASE vigente
+  7,67 MiB (techo 7,77) no se repitió en este bloque. Tray y cajones
+  del Centro siguen pendientes; acciones de energía reales NO
+  VERIFICADAS en vivo. Borrados 1.160.473.509 B de
+  `macdock-rust-target`.

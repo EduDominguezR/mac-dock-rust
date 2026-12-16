@@ -1426,6 +1426,20 @@ pub fn message_box_error(text: &str, title: &str) {
     unsafe { MessageBoxW(0, t.as_ptr(), c.as_ptr(), 0x10) };
 }
 
+/// Aviso modal (MB_OK | MB_ICONWARNING).
+pub fn message_box_warning(text: &str, title: &str) {
+    let t = wide(text);
+    let c = wide(title);
+    unsafe { MessageBoxW(0, t.as_ptr(), c.as_ptr(), 0x30) };
+}
+
+/// Confirmación Sí/No con No por defecto (MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2).
+pub fn message_box_yes_no(text: &str, title: &str) -> bool {
+    let t = wide(text);
+    let c = wide(title);
+    unsafe { MessageBoxW(0, t.as_ptr(), c.as_ptr(), 0x4 | 0x20 | 0x100) == 6 }
+}
+
 /// `WinWatch`: un hook de eventos (sistema 0x03-0x17 y objeto 0x8000-0x8003)
 /// en hilo propio; el handler solo recibe eventos con obj/child == 0.
 pub struct WinWatch {

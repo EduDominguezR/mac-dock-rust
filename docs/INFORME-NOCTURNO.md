@@ -720,6 +720,21 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   `--exit` 0. `docs/img/rust-vs-original` actualizado con la corrida
   válida.
 
+## MenuBar: menú del sistema y de la app activa (este commit)
+
+- El clic en el logo abre el menú del sistema del juez (versión
+  completa o compacta según `BarraMinima`, con «Suspender» habilitado
+  solo si el equipo lo admite) y el clic en la app activa abre
+  Minimizar / Maximizar-Restaurar / Cerrar ventana. Centro de Control
+  usa el ancla del original y «Ajustes de MacDock...» abre Ajustes.
+- `power_ui.rs` conecta `PowerActions` con confirmación modal Sí/No
+  (No por defecto), antirrebote y aviso de fallo; nada de energía real
+  se ejecutó en pruebas.
+- Tests: 204. Exe 1.565.696 B (24C38EB6…2B7B); zip 800.908 B
+  (84F63884…6007); build-rust.ps1 con Defender limpio, ventana y
+  `--exit` 0. Sin cambios retenidos en reposo; BASE no re-medida
+  (vigente 7,67 MiB, techo 7,77). Tray y cajones siguen pendientes.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

@@ -14,6 +14,7 @@ mod finder_window;
 mod island_window;
 mod launcher_window;
 mod menubar_window;
+mod power_ui;
 mod settings_window;
 mod settings_windows;
 mod volume_popup;

@@ -5,7 +5,9 @@
 //! AppBar, se oculta a pantalla completa y puede auto-ocultarse por
 //! deslizamiento. Sin `unsafe`.
 
+use crate::context_menu::{run_context_menu, CtxItem};
 use crate::island_window::ms_to_next_minute;
+use macdock_core::power::PowerKind;
 use macdock_core::Config;
 use macdock_native::gdiplus::{Pen, RectF};
 use macdock_native::window::LayeredWindow;
@@ -76,6 +78,132 @@ fn clock_text(clock12: bool) -> String {
     format!("{dow_s} {day} {mon_s}   {time}")
 }
 
+/// Acciones del menú del sistema (`MenuBar.SystemMenuItems`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SystemAction {
+    TaskManager,
+    StartMenu,
+    About,
+    ControlCenter,
+    WindowsSettings,
+    AppSettings,
+    Power(PowerKind),
+}
+
+fn menu_item(label: &str, enabled: bool) -> CtxItem {
+    let mut it = CtxItem::new(label);
+    it.enabled = enabled;
+    it
+}
+
+/// `MenuBar.SystemMenuItems`: filas, separadores y habilitación de
+/// «Suspender» según `PowerActions.CanSuspend`.
+fn system_menu_entries(
+    minimal: bool,
+    can_suspend: bool,
+    has_settings: bool,
+) -> Vec<(Option<SystemAction>, CtxItem)> {
+    use PowerKind::*;
+    let mut v: Vec<(Option<SystemAction>, CtxItem)> = Vec::new();
+    fn push(
+        v: &mut Vec<(Option<SystemAction>, CtxItem)>,
+        action: SystemAction,
+        label: &str,
+        enabled: bool,
+    ) {
+        v.push((Some(action), menu_item(label, enabled)));
+    }
+    if minimal {
+        push(
+            &mut v,
+            SystemAction::TaskManager,
+            "Administrador de tareas",
+            true,
+        );
+        v.push((None, CtxItem::sep()));
+        if has_settings {
+            push(
+                &mut v,
+                SystemAction::AppSettings,
+                "Ajustes de MacDock...",
+                true,
+            );
+            v.push((None, CtxItem::sep()));
+        }
+    } else {
+        push(&mut v, SystemAction::StartMenu, "Menú Inicio", true);
+        push(&mut v, SystemAction::About, "Acerca de este equipo", true);
+        v.push((None, CtxItem::sep()));
+        push(
+            &mut v,
+            SystemAction::ControlCenter,
+            "Centro de Control...",
+            true,
+        );
+        push(&mut v, SystemAction::WindowsSettings, "Configuración", true);
+        push(
+            &mut v,
+            SystemAction::TaskManager,
+            "Administrador de tareas",
+            true,
+        );
+        if has_settings {
+            v.push((None, CtxItem::sep()));
+            push(
+                &mut v,
+                SystemAction::AppSettings,
+                "Ajustes de MacDock...",
+                true,
+            );
+        }
+        v.push((None, CtxItem::sep()));
+    }
+    push(
+        &mut v,
+        SystemAction::Power(Suspend),
+        "Suspender",
+        can_suspend,
+    );
+    push(&mut v, SystemAction::Power(Restart), "Reiniciar...", true);
+    push(&mut v, SystemAction::Power(Shutdown), "Apagar...", true);
+    v.push((None, CtxItem::sep()));
+    push(&mut v, SystemAction::Power(Lock), "Bloquear pantalla", true);
+    push(
+        &mut v,
+        SystemAction::Power(Logoff),
+        "Cerrar sesión...",
+        true,
+    );
+    v
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AppAction {
+    Minimize,
+    ToggleZoom,
+    Close,
+}
+
+/// `MenuBar.AppMenu`: ventana en primer plano.
+fn app_menu_entries(zoomed: bool) -> Vec<(Option<AppAction>, CtxItem)> {
+    vec![
+        (Some(AppAction::Minimize), menu_item("Minimizar", true)),
+        (
+            Some(AppAction::ToggleZoom),
+            menu_item(
+                if zoomed {
+                    "Restaurar tamaño"
+                } else {
+                    "Maximizar"
+                },
+                true,
+            ),
+        ),
+        (None, CtxItem::sep()),
+        (Some(AppAction::Close), menu_item("Cerrar ventana", true)),
+    ]
+}
+
 /// Partes y rects de hit compartidos con el handler de la ventana.
 struct BarUi {
     hover: i32,
@@ -83,6 +211,7 @@ struct BarUi {
     rects: HashMap<i32, (f32, f32, f32, f32)>,
     open_centro: bool,
     open_launcher: bool,
+    open_settings: bool,
 }
 
 impl BarUi {
@@ -124,6 +253,8 @@ pub struct MenuBarWin {
     appbar_on: bool,
     fixed_once: HashSet<String>,
     last_fix: Option<Instant>,
+    fg_wnd: isize,
+    centro_anchor_ov: Option<(i32, i32)>,
     ui: Rc<RefCell<BarUi>>,
 }
 
@@ -142,6 +273,7 @@ impl MenuBarWin {
             rects: HashMap::new(),
             open_centro: false,
             open_launcher: false,
+            open_settings: false,
         }));
         let ui_handler = ui.clone();
         let window = LayeredWindow::create(
@@ -209,6 +341,8 @@ impl MenuBarWin {
             appbar_on: false,
             fixed_once: HashSet::new(),
             last_fix: None,
+            fg_wnd: 0,
+            centro_anchor_ov: None,
             ui,
         };
         mb.window.show_no_activate();
@@ -605,6 +739,7 @@ impl MenuBarWin {
             | "NotifyIconOverflowWindow" => return,
             _ => {}
         }
+        self.fg_wnd = h;
         let (app, title) = if cls == "Progman" || cls == "WorkerW" {
             ("Escritorio".to_string(), String::new())
         } else {
@@ -793,24 +928,94 @@ impl MenuBarWin {
                 // N.PressKeys(0x5B, 0x4E): notificaciones y calendario.
                 win32::press_keys(&[0x5B, 0x4E]);
             }
-            PART_LOGO => {
-                // Simplificación documentada: el original abre su menú
-                // de sistema; aquí se invoca el menú Inicio (Ola G/Ajustes
-                // traerá el menú completo con energía y ajustes).
-                win32::press_keys(&[0x5B]);
-            }
+            PART_LOGO => self.show_system_menu(),
+            PART_APP => self.show_app_menu(),
             PART_WIFI | PART_VOLUME | PART_BATTERY | PART_CC => {
+                self.centro_anchor_ov = None;
                 self.ui.borrow_mut().open_centro = true;
             }
             PART_LAUNCHER => {
                 self.ui.borrow_mut().open_launcher = true;
             }
-            // App/Tray (bandeja del sistema): pendiente.
+            // Tray (bandeja del sistema): pendiente.
             _ => {}
         }
     }
 
-    /// ¿Se pidió abrir el Centro (clic en CC/Wi-Fi/Vol/Bat)? Lo consume el Dock.
+    fn menu_anchor(&self, part: i32) -> (i32, i32) {
+        let rx = self
+            .ui
+            .borrow()
+            .rects
+            .get(&part)
+            .map(|r| self.x + r.0 as i32)
+            .unwrap_or(self.x);
+        (rx, self.y + self.h)
+    }
+
+    fn show_system_menu(&mut self) {
+        let entries = system_menu_entries(self.minimal, crate::power_ui::can_suspend(), true);
+        let items: Vec<CtxItem> = entries.iter().map(|e| e.1.clone()).collect();
+        let (ax, ay) = self.menu_anchor(PART_LOGO);
+        if let Some(idx) = run_context_menu(ax, ay, &items, self.light) {
+            if let Some(action) = entries.get(idx).and_then(|e| e.0) {
+                self.do_system_action(action);
+            }
+        }
+    }
+
+    fn do_system_action(&mut self, action: SystemAction) {
+        match action {
+            SystemAction::TaskManager => {
+                macdock_native::shell_execute_open(std::path::Path::new("taskmgr.exe"));
+            }
+            SystemAction::StartMenu => win32::press_keys(&[0x5B]),
+            SystemAction::About => {
+                macdock_native::shell_execute_open(std::path::Path::new("ms-settings:about"));
+            }
+            SystemAction::ControlCenter => {
+                self.centro_anchor_ov = Some((
+                    self.x + (200.0 * self.s) as i32,
+                    self.y + self.h + (6.0 * self.s) as i32,
+                ));
+                self.ui.borrow_mut().open_centro = true;
+            }
+            SystemAction::WindowsSettings => {
+                macdock_native::shell_execute_open(std::path::Path::new("ms-settings:"));
+            }
+            SystemAction::AppSettings => self.ui.borrow_mut().open_settings = true,
+            SystemAction::Power(kind) => {
+                crate::power_ui::request(kind);
+            }
+        }
+    }
+
+    fn show_app_menu(&mut self) {
+        let h = self.fg_wnd;
+        if h == 0 || self.app_name == "Escritorio" {
+            return;
+        }
+        let zoomed = win32::is_zoomed(h);
+        let entries = app_menu_entries(zoomed);
+        let items: Vec<CtxItem> = entries.iter().map(|e| e.1.clone()).collect();
+        let (ax, ay) = self.menu_anchor(PART_APP);
+        if let Some(idx) = run_context_menu(ax, ay, &items, self.light) {
+            match entries.get(idx).and_then(|e| e.0) {
+                Some(AppAction::Minimize) => {
+                    win32::show_window(h, 6);
+                }
+                Some(AppAction::ToggleZoom) => {
+                    win32::show_window(h, if zoomed { 9 } else { 3 });
+                }
+                Some(AppAction::Close) => {
+                    macdock_native::post_message(h, 0x10, 0, 0);
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// ¿Se pidió abrir el Centro (clic en CC/Wi-Fi/Vol/Bat o menú)? Lo consume el Dock.
     pub fn take_open_centro(&mut self) -> bool {
         let mut u = self.ui.borrow_mut();
         let v = u.open_centro;
@@ -826,8 +1031,19 @@ impl MenuBarWin {
         v
     }
 
+    /// ¿Se pidió abrir Ajustes desde el menú del sistema?
+    pub fn take_open_settings(&mut self) -> bool {
+        let mut u = self.ui.borrow_mut();
+        let v = u.open_settings;
+        u.open_settings = false;
+        v
+    }
+
     /// Ancla del Centro desde la MenuBar (MenuBar.cs:551).
     pub fn centro_anchor(&self) -> (i32, i32) {
+        if let Some(a) = self.centro_anchor_ov {
+            return a;
+        }
         (
             self.x + self.w - (12.0 * self.s) as i32,
             self.y + self.h + (6.0 * self.s) as i32,
@@ -931,5 +1147,87 @@ mod tests {
         // Math.Round de .NET es bancario: 32,5 → 32 (como el original).
         assert_eq!(bar_height(1.25), 32);
         assert_eq!(bar_height(1.0), 26);
+    }
+
+    fn labels<T>(entries: &[(Option<T>, CtxItem)]) -> Vec<&str> {
+        entries.iter().map(|e| e.1.label.as_str()).collect()
+    }
+
+    #[test]
+    fn system_menu_full_matches_judge() {
+        let e = system_menu_entries(false, true, true);
+        assert_eq!(
+            labels(&e),
+            vec![
+                "Menú Inicio",
+                "Acerca de este equipo",
+                "",
+                "Centro de Control...",
+                "Configuración",
+                "Administrador de tareas",
+                "",
+                "Ajustes de MacDock...",
+                "",
+                "Suspender",
+                "Reiniciar...",
+                "Apagar...",
+                "",
+                "Bloquear pantalla",
+                "Cerrar sesión...",
+            ]
+        );
+        let idx = e.iter().position(|x| x.1.label == "Suspender").unwrap();
+        assert!(e[idx].1.enabled);
+        assert_eq!(e[idx].0, Some(SystemAction::Power(PowerKind::Suspend)));
+        let no_susp = system_menu_entries(false, false, true);
+        assert!(!no_susp[idx].1.enabled);
+        let no_set = system_menu_entries(false, true, false);
+        assert!(!labels(&no_set).contains(&"Ajustes de MacDock..."));
+    }
+
+    #[test]
+    fn system_menu_compact_matches_judge() {
+        let e = system_menu_entries(true, true, true);
+        assert_eq!(
+            labels(&e),
+            vec![
+                "Administrador de tareas",
+                "",
+                "Ajustes de MacDock...",
+                "",
+                "Suspender",
+                "Reiniciar...",
+                "Apagar...",
+                "",
+                "Bloquear pantalla",
+                "Cerrar sesión...",
+            ]
+        );
+        let sin = system_menu_entries(true, true, false);
+        assert_eq!(
+            labels(&sin),
+            vec![
+                "Administrador de tareas",
+                "",
+                "Suspender",
+                "Reiniciar...",
+                "Apagar...",
+                "",
+                "Bloquear pantalla",
+                "Cerrar sesión...",
+            ]
+        );
+    }
+
+    #[test]
+    fn app_menu_zoom_label() {
+        let e = app_menu_entries(false);
+        assert_eq!(
+            labels(&e),
+            vec!["Minimizar", "Maximizar", "", "Cerrar ventana"]
+        );
+        let z = app_menu_entries(true);
+        assert_eq!(z[1].1.label, "Restaurar tamaño");
+        assert_eq!(z[1].0, Some(AppAction::ToggleZoom));
     }
 }
