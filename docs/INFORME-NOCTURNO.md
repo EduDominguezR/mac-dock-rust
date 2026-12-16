@@ -770,3 +770,15 @@ puertas numéricas pendientes.
   `--exit` 0. Sin retencion nueva; BASE no re-medida (7,67 MiB, techo
   7,77). Ocultar/restaurar la barra real sin verificar en captura.
   Siguiente: bandeja (`ShowTray`) y cajones del Centro.
+
+## Bandeja del sistema: ShowTray (este commit)
+
+- El clic en la bandeja de la MenuBar ya llama a `ShowTray` del Dock:
+  Win+B, barra invisible en capa mientras el cuadro esta abierto,
+  deteccion del flyout por WinEvent SHOW o `FindOverflow`, posicion bajo
+  el ancla con reajuste a 80 ms, cierre por HIDE, cambio de foco o plazo
+  de 2 s, y restauracion de foco/estilos/barra al cerrar.
+- Tests: 209. Exe 1.585.664 B (417E7823…0776); zip 811.617 B
+  (C0AB8FF9…4A83); build-rust.ps1 con Defender limpio, ventana y
+  `--exit` 0. Sin retencion nueva; BASE no re-medida (7,67 MiB, techo
+  7,77). Bandeja real sin probar en vivo. Siguiente: cajones del Centro.

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 const GWL_EXSTYLE: i32 = -20;
+const WS_EX_LAYERED: isize = 0x0008_0000;
 const EVENT_OBJECT_SHOW: u32 = 0x8002;
 const EVENT_OBJECT_HIDE: u32 = 0x8003;
 const SW_HIDE: i32 = 0;
@@ -196,6 +197,93 @@ pub fn is_taskbar_window(hwnd: isize) -> bool {
     )
 }
 
+fn is_shell_window(class: &str) -> bool {
+    matches!(
+        class,
+        "Progman"
+            | "WorkerW"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "Windows.UI.Core.CoreWindow"
+            | "XamlExplorerHostIslandWindow"
+            | "#32768"
+            | "TopLevelWindowForOverflowXamlIsland"
+            | "MultitaskingViewFrame"
+            | "ForegroundStaging"
+            | "ApplicationManager_DesktopShellWindow"
+            | "TaskListThumbnailWnd"
+    )
+}
+
+fn is_cloaked(hwnd: isize) -> bool {
+    macdock_native::dwm::dwm_get_window_attribute_i32(hwnd, 14).unwrap_or(0) != 0
+}
+
+/// `FindOverflow`: isla XAML o ventana clásica de iconos ocultos, no oculta por DWM.
+fn find_overflow(visible_only: bool) -> Option<isize> {
+    for class in [
+        "TopLevelWindowForOverflowXamlIsland",
+        "NotifyIconOverflowWindow",
+    ] {
+        let Some(h) = macdock_native::find_window(Some(class), None) else {
+            continue;
+        };
+        if is_cloaked(h) || (visible_only && !win32::is_window_visible(h)) {
+            continue;
+        }
+        return Some(h);
+    }
+    None
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayWaitStep {
+    Wait,
+    SendEnter,
+    Show(isize),
+    Timeout,
+}
+
+/// Decisión de cada tick del temporizador de 170/1500 ms (`OnTrayWait`).
+pub fn tray_wait_step(enter_sent: bool, tray_shown: bool, overflow: Option<isize>) -> TrayWaitStep {
+    if tray_shown {
+        TrayWaitStep::Wait
+    } else if !enter_sent {
+        TrayWaitStep::SendEnter
+    } else {
+        match overflow {
+            Some(h) => TrayWaitStep::Show(h),
+            None => TrayWaitStep::Timeout,
+        }
+    }
+}
+
+/// `PositionTray`: cuadro centrado bajo el ancla, dentro del área de trabajo.
+pub fn tray_position(
+    rect: (i32, i32, i32, i32),
+    dpi: u32,
+    work: (i32, i32, i32, i32),
+    anchor: (i32, i32),
+) -> Option<(i32, i32)> {
+    let (left, top, right, bottom) = rect;
+    let w = right - left;
+    let hh = bottom - top;
+    if w <= 0 || hh <= 0 {
+        return None;
+    }
+    let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+    let gap = (4.0 * scale) as i32;
+    let (wl, wt, ww, wh) = work;
+    let (wr, wb) = (wl + ww, wt + wh);
+    let mut x = anchor.0 - w / 2;
+    let mut y = anchor.1 + gap;
+    x = (wl + 4).max((wr - w - 4).min(x));
+    if y + hh > wb {
+        y = wt.max(anchor.1 - hh - gap);
+    }
+    Some((x, y))
+}
+
 pub struct TaskbarRuntime {
     active: bool,
     data_dir: PathBuf,
@@ -210,6 +298,15 @@ pub struct TaskbarRuntime {
     sightings: Vec<(isize, Instant, String)>,
     restored: bool,
     event_hook: isize,
+    tray_wnd: isize,
+    tray_anchor: (i32, i32),
+    tray_prev_fg: isize,
+    tray_enter_sent: bool,
+    tray_wait_until: Option<Instant>,
+    tray_wait_enter_at: Option<Instant>,
+    tray_wait_check_at: Option<Instant>,
+    tray_pos_at: Option<Instant>,
+    tray_event: String,
 }
 
 impl TaskbarRuntime {
@@ -228,6 +325,15 @@ impl TaskbarRuntime {
             sightings: Vec::new(),
             restored: false,
             event_hook: 0,
+            tray_wnd: 0,
+            tray_anchor: (0, 0),
+            tray_prev_fg: 0,
+            tray_enter_sent: false,
+            tray_wait_until: None,
+            tray_wait_enter_at: None,
+            tray_wait_check_at: None,
+            tray_pos_at: None,
+            tray_event: String::new(),
         }
     }
 
@@ -418,6 +524,35 @@ impl TaskbarRuntime {
         }
     }
 
+    /// Antes de Win+B: barra en capa con alfa 0 mientras el cuadro está abierto.
+    fn begin_tray_invisible(&mut self, hide_taskbar: bool) {
+        if !hide_taskbar {
+            return;
+        }
+        let trays = self.trays();
+        for tray in trays {
+            let ex = win32::get_window_long_ptr(tray, GWL_EXSTYLE);
+            let added_layered = (ex & WS_EX_LAYERED) == 0;
+            let (cr_key, alpha, flags) = if added_layered {
+                (0, 0, 0)
+            } else {
+                win32::layered_attributes(tray).unwrap_or((0, 0, 0))
+            };
+            self.styles.push(TrayStyle {
+                hwnd: tray,
+                device: win32::monitor_device_of(tray),
+                ex,
+                added_layered,
+                cr_key,
+                alpha,
+                flags,
+            });
+            self.write_marker();
+            win32::set_window_long_ptr(tray, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+            win32::set_layered_window_attributes(tray, 0, 0, 2);
+        }
+    }
+
     /// Restaura exactamente lo guardado; idempotente.
     fn restore_tray_hiding(&mut self) {
         if self.styles.is_empty() {
@@ -476,7 +611,7 @@ impl TaskbarRuntime {
         if !self.active || !hide_taskbar || self.restored {
             return;
         }
-        let mut blocked = full_app;
+        let mut blocked = full_app || self.tray_wnd != 0 || self.tray_wait_until.is_some();
         let mut focus_checked = false;
         let trays = self.trays();
         for tray in trays {
@@ -594,6 +729,274 @@ impl TaskbarRuntime {
         }
     }
 
+    // ---- Bandeja del sistema (`ShowTray` de `Dock.cs:1371-1607`) ----
+
+    pub fn tray_flow_active(&self) -> bool {
+        self.tray_wnd != 0 || self.tray_wait_until.is_some()
+    }
+
+    /// Próximo desperdicio de los temporizadores de la bandeja (170/1500/80 ms).
+    pub fn next_tray_wake_ms(&self, now: Instant) -> Option<u64> {
+        let mut best: Option<u64> = None;
+        for at in [
+            self.tray_wait_enter_at,
+            self.tray_wait_check_at,
+            self.tray_pos_at,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let remain = at.saturating_duration_since(now).as_millis() as u64;
+            let remain = remain.max(16);
+            best = Some(best.map_or(remain, |x| x.min(remain)));
+        }
+        best
+    }
+
+    fn log_tray(&self, text: &str, diag: bool) {
+        if diag {
+            self.log(text);
+        }
+    }
+
+    fn stop_tray_watch(&mut self) {
+        self.tray_wait_until = None;
+        self.tray_wait_enter_at = None;
+        self.tray_wait_check_at = None;
+    }
+
+    fn stop_tray_end(&mut self) {
+        self.tray_pos_at = None;
+    }
+
+    fn save_tray_foreground(&mut self) {
+        self.tray_prev_fg = 0;
+        let fg = win32::foreground_window();
+        if fg == 0 {
+            return;
+        }
+        if win32::window_process_id(fg) == std::process::id() {
+            return;
+        }
+        if is_shell_window(&win32::class_name(fg)) {
+            return;
+        }
+        self.tray_prev_fg = fg;
+    }
+
+    fn restore_tray_focus(&self) {
+        let fg = win32::foreground_window();
+        if fg != 0 && !is_tray_focus_class(&win32::class_name(fg)) {
+            return;
+        }
+        if self.tray_prev_fg != 0
+            && win32::is_window(self.tray_prev_fg)
+            && win32::is_window_visible(self.tray_prev_fg)
+        {
+            win32::set_foreground_window(self.tray_prev_fg);
+            return;
+        }
+        if let Some(desk) = macdock_native::find_window(Some("Progman"), None) {
+            win32::set_foreground_window(desk);
+        }
+    }
+
+    fn position_tray(&self, h: isize) {
+        let Some(r) = win32::get_window_rect(h) else {
+            return;
+        };
+        let (wl, wt, ww, wh, _) = crate::primary_work();
+        let dpi = macdock_native::dpi_for_window(h);
+        let Some((x, y)) = tray_position(
+            (r.left, r.top, r.right, r.bottom),
+            dpi,
+            (wl, wt, ww, wh),
+            self.tray_anchor,
+        ) else {
+            return;
+        };
+        win32::set_window_pos(h, 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    pub fn show_tray(
+        &mut self,
+        anchor: (i32, i32),
+        hide_taskbar: bool,
+        diag: bool,
+        full_app: bool,
+    ) {
+        if !self.active || self.restored || full_app {
+            return;
+        }
+        self.log_tray(&format!("Tray: solicitud anchor={anchor:?}"), diag);
+        if let Some(open) = find_overflow(true) {
+            win32::set_foreground_window(open);
+            win32::press_keys(&[0x1B]);
+            self.end_tray(true, hide_taskbar, diag, full_app);
+            return;
+        }
+        let Some(tray) = macdock_native::find_window(Some("Shell_TrayWnd"), None) else {
+            return;
+        };
+        self.tray_anchor = anchor;
+        if diag {
+            self.tray_event = "Win+B".into();
+        }
+        self.stop_tray_watch();
+        self.stop_tray_end();
+        self.tray_wnd = 0;
+        self.tray_enter_sent = false;
+        let now = Instant::now();
+        self.tray_wait_until = Some(now + std::time::Duration::from_secs(2));
+        self.save_tray_foreground();
+        self.restore_tray_hiding();
+        self.begin_tray_invisible(hide_taskbar);
+        self.tray_wait_enter_at = Some(now + std::time::Duration::from_millis(170));
+        win32::show_window(tray, SW_SHOW);
+        win32::set_foreground_window(tray);
+        win32::press_keys(&[0x5B, 0x42]);
+    }
+
+    fn tray_shown(&mut self, h: isize, diag: bool) {
+        if self.tray_wait_until.is_none()
+            || self.tray_wnd != 0
+            || h == 0
+            || !win32::is_window_visible(h)
+        {
+            return;
+        }
+        self.tray_wnd = h;
+        self.log_tray(&format!("Tray: flyout detectado hwnd={h}"), diag);
+        self.stop_tray_watch();
+        self.position_tray(h);
+        self.tray_pos_at = Some(Instant::now() + std::time::Duration::from_millis(80));
+    }
+
+    fn end_tray(&mut self, refocus: bool, hide_taskbar: bool, diag: bool, full_app: bool) {
+        self.stop_tray_end();
+        self.stop_tray_watch();
+        self.tray_wnd = 0;
+        if refocus {
+            self.restore_tray_focus();
+        }
+        if hide_taskbar && !full_app && !self.restored {
+            let trays = self.trays();
+            for tray in trays {
+                self.hide_tray(tray, diag);
+            }
+        }
+        self.restore_tray_hiding();
+        self.log_tray("Tray: barra restaurada/ocultada", diag);
+        self.tray_prev_fg = 0;
+    }
+
+    /// Eventos WinEvent de cola para la bandeja (SHOW de overflow / HIDE del flyout).
+    pub fn tray_visibility_event(
+        &mut self,
+        ev: u32,
+        hwnd: isize,
+        hide_taskbar: bool,
+        diag: bool,
+        full_app: bool,
+    ) {
+        if !self.active || self.restored || !self.tray_flow_active() {
+            return;
+        }
+        if ev == EVENT_OBJECT_SHOW && hwnd != 0 && is_overflow_class(&win32::class_name(hwnd)) {
+            self.tray_shown(hwnd, diag);
+        } else if ev == EVENT_OBJECT_HIDE && hwnd != 0 && hwnd == self.tray_wnd {
+            self.end_tray(true, hide_taskbar, diag, full_app);
+        }
+    }
+
+    /// Temporizadores 170/1500/80 ms de la bandeja.
+    pub fn tray_timers(&mut self, now: Instant, hide_taskbar: bool, diag: bool, full_app: bool) {
+        if !self.active || self.restored || !self.tray_flow_active() {
+            return;
+        }
+        if let Some(at) = self.tray_wait_enter_at {
+            if now >= at {
+                self.tray_wait_enter_at = None;
+                match tray_wait_step(self.tray_enter_sent, self.tray_wnd != 0, None) {
+                    TrayWaitStep::Wait => {}
+                    TrayWaitStep::SendEnter => {
+                        self.tray_enter_sent = true;
+                        self.tray_wait_check_at =
+                            Some(now + std::time::Duration::from_millis(1500));
+                        win32::press_keys(&[0x0D]);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Some(at) = self.tray_wait_check_at {
+            if now >= at {
+                self.tray_wait_check_at = None;
+                if self.tray_wnd == 0 {
+                    let overflow = find_overflow(true);
+                    match tray_wait_step(self.tray_enter_sent, false, overflow) {
+                        TrayWaitStep::Wait | TrayWaitStep::SendEnter => {}
+                        TrayWaitStep::Show(h) => {
+                            self.tray_shown(h, diag);
+                        }
+                        TrayWaitStep::Timeout => {
+                            self.log_tray("Tray: timeout sin flyout, restaurando barra", diag);
+                            self.stop_tray_watch();
+                            self.end_tray(true, hide_taskbar, diag, full_app);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(at) = self.tray_pos_at {
+            if now >= at {
+                self.tray_pos_at = None;
+                if self.tray_wnd != 0 {
+                    self.position_tray(self.tray_wnd);
+                }
+            }
+        }
+    }
+
+    /// `CheckTrayFlow` del SlowTick: plazo de espera y salida por cambio de foco.
+    pub fn check_tray_flow(
+        &mut self,
+        now: Instant,
+        hide_taskbar: bool,
+        diag: bool,
+        full_app: bool,
+    ) {
+        if !self.active || self.restored {
+            return;
+        }
+        let waiting = self.tray_wait_until.is_some();
+        if !waiting && self.tray_wnd == 0 {
+            return;
+        }
+        if let Some(until) = self.tray_wait_until {
+            if now >= until {
+                self.log_tray("Tray: límite de espera Win+B", diag);
+                self.end_tray(true, hide_taskbar, diag, full_app);
+                return;
+            }
+        }
+        let fg = win32::foreground_window();
+        let cls = if fg != 0 {
+            win32::class_name(fg)
+        } else {
+            String::new()
+        };
+        let focus_left = fg != 0
+            && fg != self.tray_wnd
+            && !is_taskbar_window(fg)
+            && !is_tray_foreground(fg, &cls);
+        let wnd_gone = self.tray_wnd != 0
+            && (!win32::is_window(self.tray_wnd) || !win32::is_window_visible(self.tray_wnd));
+        if focus_left || wnd_gone {
+            self.end_tray(false, hide_taskbar, diag, full_app);
+        }
+    }
+
     /// Arranque del runtime real (`SetupTaskbar` + `WinWatch.Add`).
     pub fn setup(&mut self, hide_taskbar: bool, diag: bool) {
         if !self.active {
@@ -601,9 +1004,7 @@ impl TaskbarRuntime {
         }
         self.restore_stale();
         self.apply_policy(hide_taskbar, diag, false);
-        if hide_taskbar {
-            self.event_hook = win32::set_win_event_queue_hook(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE);
-        }
+        self.event_hook = win32::set_win_event_queue_hook(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE);
     }
 
     /// Cierre normal (`SafeRestore`: estilos, política y hook).
@@ -612,6 +1013,12 @@ impl TaskbarRuntime {
             return;
         }
         self.restored = true;
+        self.tray_wnd = 0;
+        self.tray_wait_until = None;
+        self.tray_wait_enter_at = None;
+        self.tray_wait_check_at = None;
+        self.tray_pos_at = None;
+        self.tray_prev_fg = 0;
         self.restore_tray_hiding();
         self.restore_taskbar_policy();
         if self.event_hook != 0 {
@@ -716,5 +1123,53 @@ mod tests {
         assert!(is_tray_focus_class("XamlExplorerHostIslandWindow"));
         assert!(!is_tray_focus_class("Progman"));
         assert!(!is_taskbar_window(0));
+        assert!(is_shell_window("Progman"));
+        assert!(is_shell_window("Shell_TrayWnd"));
+        assert!(!is_shell_window("Chrome_WidgetWin_1"));
+    }
+
+    #[test]
+    fn tray_wait_phases() {
+        assert_eq!(tray_wait_step(false, true, None), TrayWaitStep::Wait);
+        assert_eq!(
+            tray_wait_step(false, false, Some(7)),
+            TrayWaitStep::SendEnter
+        );
+        assert_eq!(tray_wait_step(true, false, Some(7)), TrayWaitStep::Show(7));
+        assert_eq!(tray_wait_step(true, false, None), TrayWaitStep::Timeout);
+    }
+
+    #[test]
+    fn tray_positioning() {
+        let work = (0, 0, 1920, 1040);
+        assert_eq!(
+            tray_position((0, 0, 300, 200), 96, work, (960, 40)),
+            Some((810, 44))
+        );
+        assert_eq!(
+            tray_position((0, 0, 300, 200), 96, work, (1900, 40)),
+            Some((1616, 44))
+        );
+        assert_eq!(
+            tray_position((0, 0, 300, 200), 96, work, (100, 40)),
+            Some((4, 44))
+        );
+        assert_eq!(
+            tray_position((0, 0, 300, 200), 96, work, (500, 950)),
+            Some((350, 746))
+        );
+        assert_eq!(
+            tray_position((0, 0, 300, 200), 144, work, (960, 40)),
+            Some((810, 46))
+        );
+        assert_eq!(
+            tray_position((0, 0, 300, 200), 0, work, (960, 40)),
+            Some((810, 44))
+        );
+        assert_eq!(tray_position((0, 0, 0, 200), 96, work, (0, 0)), None);
+        assert_eq!(
+            tray_position((0, 0, 300, 200), 96, (1920, -100, 1920, 1040), (1905, 10)),
+            Some((1924, 14))
+        );
     }
 }

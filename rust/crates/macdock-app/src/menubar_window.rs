@@ -212,6 +212,7 @@ struct BarUi {
     open_centro: bool,
     open_launcher: bool,
     open_settings: bool,
+    open_tray: Option<(i32, i32)>,
 }
 
 impl BarUi {
@@ -275,6 +276,7 @@ impl MenuBarWin {
             open_centro: false,
             open_launcher: false,
             open_settings: false,
+            open_tray: None,
         }));
         let ui_handler = ui.clone();
         let window = LayeredWindow::create(
@@ -939,7 +941,18 @@ impl MenuBarWin {
             PART_LAUNCHER => {
                 self.ui.borrow_mut().open_launcher = true;
             }
-            // Tray (bandeja del sistema): pendiente.
+            PART_TRAY => {
+                // Ancla del juez: (X + (int)(rTray.Left + rTray.Width / 2), Y + H).
+                let anchor = self
+                    .ui
+                    .borrow()
+                    .rects
+                    .get(&PART_TRAY)
+                    .map(|r| (self.x + (r.0 + r.2 / 2.0) as i32, self.y + self.h));
+                if let Some(a) = anchor {
+                    self.ui.borrow_mut().open_tray = Some(a);
+                }
+            }
             _ => {}
         }
     }
@@ -1049,6 +1062,11 @@ impl MenuBarWin {
         let v = u.open_launcher;
         u.open_launcher = false;
         v
+    }
+
+    /// Ancla del clic en la bandeja (`ShowTray` del juez); la consume el Dock.
+    pub fn take_tray_anchor(&mut self) -> Option<(i32, i32)> {
+        self.ui.borrow_mut().open_tray.take()
     }
 
     /// ¿Se pidió abrir Ajustes desde el menú del sistema?

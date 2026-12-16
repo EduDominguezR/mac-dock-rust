@@ -4572,17 +4572,18 @@ fn burst_loop(
             if let Some(isl) = st.island.as_mut() {
                 isl.tick();
             }
-            let (want_centro, want_launcher, want_settings) = if let Some(mb) = st.menubar.as_mut()
-            {
-                mb.tick(cursor);
-                (
-                    mb.take_open_centro(),
-                    mb.take_open_launcher(),
-                    mb.take_open_settings(),
-                )
-            } else {
-                (false, false, false)
-            };
+            let (want_centro, want_launcher, want_settings, want_tray) =
+                if let Some(mb) = st.menubar.as_mut() {
+                    mb.tick(cursor);
+                    (
+                        mb.take_open_centro(),
+                        mb.take_open_launcher(),
+                        mb.take_open_settings(),
+                        mb.take_tray_anchor(),
+                    )
+                } else {
+                    (false, false, false, None)
+                };
             if want_centro {
                 st.open_centro = true;
             }
@@ -4592,9 +4593,15 @@ fn burst_loop(
             if want_settings {
                 st.open_settings = true;
             }
+            if let Some(anchor) = want_tray {
+                let hide = st.cfg.hide_taskbar;
+                let diag = st.cfg.diagnostico;
+                let full = st.full_app;
+                st.taskbar.show_tray(anchor, hide, diag, full);
+            }
         }
-        // Barra de tareas (`HideTaskbar`: UpdateTrayPolicy/TaskbarCreated/
-        // WinEvent del juez): eventos en cola y repaso de 1 s.
+        // Barra de tareas y bandeja (`HideTaskbar`/`ShowTray` del juez):
+        // eventos WinEvent en cola, temporizadores de la bandeja y repaso de 1 s.
         {
             let events = win32::drain_win_events();
             let mut st = state.borrow_mut();
@@ -4606,20 +4613,24 @@ fn burst_loop(
                     st.taskbar_created = false;
                     st.taskbar.on_taskbar_created(hide, diag, full);
                 }
-                if hide {
-                    for (ev, hwnd) in events {
-                        if crate::taskbar::is_taskbar_window(hwnd) {
-                            st.taskbar.visibility_event(ev, hwnd, hide, diag, full);
-                        }
+                for (ev, hwnd) in events {
+                    if hide && crate::taskbar::is_taskbar_window(hwnd) {
+                        st.taskbar.visibility_event(ev, hwnd, hide, diag, full);
                     }
-                    let due = match st.last_taskbar_poll {
-                        None => true,
-                        Some(t) => t.elapsed().as_millis() >= 1000,
-                    };
-                    if due {
-                        st.last_taskbar_poll = Some(std::time::Instant::now());
+                    st.taskbar.tray_visibility_event(ev, hwnd, hide, diag, full);
+                }
+                let now = std::time::Instant::now();
+                st.taskbar.tray_timers(now, hide, diag, full);
+                let due = match st.last_taskbar_poll {
+                    None => true,
+                    Some(t) => t.elapsed().as_millis() >= 1000,
+                };
+                if due {
+                    st.last_taskbar_poll = Some(now);
+                    if hide {
                         st.taskbar.update_policy(hide, diag, full);
                     }
+                    st.taskbar.check_tray_flow(now, hide, diag, full);
                 }
             } else {
                 st.taskbar_created = false;
@@ -4761,13 +4772,17 @@ fn burst_loop(
                     let remain = remain.max(16);
                     w = Some(w.map_or(remain, |x| x.min(remain)));
                 }
-                if st.taskbar.is_active() && st.cfg.hide_taskbar {
+                if st.taskbar.is_active() && (st.cfg.hide_taskbar || st.taskbar.tray_flow_active())
+                {
                     let remain = match st.last_taskbar_poll {
                         Some(t) => (1000u128.saturating_sub(t.elapsed().as_millis())) as u64,
                         None => 16,
                     };
                     let remain = remain.max(16);
                     w = Some(w.map_or(remain, |x| x.min(remain)));
+                    if let Some(tw) = st.taskbar.next_tray_wake_ms(std::time::Instant::now()) {
+                        w = Some(w.map_or(tw, |x| x.min(tw)));
+                    }
                 }
                 w
             };

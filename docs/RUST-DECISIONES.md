@@ -1919,3 +1919,42 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   7,77). `ShowTray` y cajones del Centro siguen pendientes; ocultar y
   restaurar la barra real NO VERIFICADO en captura visual. Borrados
   1.168.065.323 B de `macdock-rust-target`.
+
+## Bandeja del sistema: ShowTray desde MenuBar con Win+B y cuadro nativo (este commit)
+
+- `PART_TRAY` de `menubar_window.rs` deja de estar pendiente: al pulsarlo
+  calcula el ancla del juez `(X + (int)(rTray.Left + rTray.Width / 2), Y + H)`
+  y la entrega al Dock (`take_tray_anchor`), que llama a
+  `TaskbarRuntime::show_tray`. Solo runtime real (`active`); los arneses no
+  tocan la bandeja.
+- `ShowTray` (`Dock.cs:1408-1607`) portado en `taskbar.rs`: con app en
+  pantalla completa no hace nada; si el overflow ya esta visible lo enfoca,
+  manda Esc y cierra; si no, guarda el primer plano previo
+  (`save_tray_foreground`, ignora ventanas propias o del shell), restaura
+  estilos previos, pone las barras invisibles en capa (`begin_tray_invisible`
+  con `taskbar.marker` escrito antes de tocar), muestra `Shell_TrayWnd`, lo
+  enfoca y manda Win+B. El temporizador de 170 ms manda Enter y pasa a
+  1500 ms; el flyout se detecta por `EVENT_OBJECT_SHOW` de
+  `TopLevelWindowForOverflowXamlIsland`/`NotifyIconOverflowWindow` no cloaked
+  o por `FindOverflow` al vencer, y se coloca bajo el ancla con
+  `PositionTray` mas reajuste de 80 ms. `CheckTrayFlow` (repaso de 1 s)
+  cierra por plazo de 2 s, cambio de foco fuera de la bandeja u ocultacion
+  del flyout; `EndTray` devuelve el foco previo, oculta la barra si
+  corresponde y restaura los estilos.
+- Logica pura con tests: `tray_position` (clamp al area de trabajo primaria
+  con gap 4*dpi y volteo arriba si desborda abajo) y `tray_wait_step`
+  (fases del temporizador 170/1500 ms).
+- Eventos: se reutiliza un unico hook WinEvent en cola SHOW/HIDE (instalado
+  en `setup` aunque `HideTaskbar=0`, porque la bandeja lo necesita) en vez
+  de los dos hooks `trayShowHook`/`trayHideHook` del juez; el filtrado por
+  clase overflow o `hwnd == trayWnd` se hace al vaciar la cola.
+  `HideTaskbarIfShown` bloquea el ocultado mientras la bandeja esta
+  abierta/esperando y `restore` limpia el estado de bandeja.
+- Tests: 209 (+2 nuevos). Exe 1.585.664 B SHA-256
+  `417E7823495DE297A79F20445756351BDED596960EFCB5239359A05000B00776`;
+  zip 811.617 B
+  `C0AB8FF9A5D32AA9532C6B33FE1BDC06A00A1FB107B22A7DB3B0C95945734A83`;
+  `build-rust.ps1` con Defender limpio, ventana y `--exit` 0. Sin retencion
+  nueva en reposo; BASE no re-medida (vigente 7,67 MiB, techo 7,77). Clic en
+  bandeja/Win+B/flyout NO VERIFICADO en vivo; cajones del Centro siguen
+  pendientes. Borrados 1.170.031.795 B de `macdock-rust-target`.
