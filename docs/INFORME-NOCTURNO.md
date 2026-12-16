@@ -434,6 +434,13 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   la sesión actual; ver `PUERTAS-PENDIENTES.md`. Tests: 157.
   Exe 1.394.688 B (A33499FB…ECAE); zip CFF20D82…F91360.
 
+## Apertura con un clic en el Lanzador (este commit)
+
+- Un clic en una celda de la cuadrícula/resultados/lista selecciona y
+  abre (`pending_open`), como `Activate` del juez; sin manejador de doble
+  clic. No verificado en vivo (lanzaría apps del usuario). Tests: 157.
+  Exe 1.394.688 B (3F11A58D…AD44); zip B4C94A67…C684.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

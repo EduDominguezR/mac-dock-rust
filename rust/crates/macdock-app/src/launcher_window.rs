@@ -15,7 +15,6 @@ use std::rc::Rc;
 
 const WM_CLOSE: u32 = 0x0010;
 const WM_LBUTTONDOWN: u32 = 0x0201;
-const WM_LBUTTONDBLCLK: u32 = 0x0203;
 const WM_RBUTTONUP: u32 = 0x0205;
 const WM_MOUSEWHEEL: u32 = 0x020A;
 const WM_KEYDOWN: u32 = 0x0100;
@@ -1831,16 +1830,8 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                     }
                     if let Some(vi) = cell_at(&st) {
                         st.selected = vi;
-                    }
-                    Some(0)
-                }
-                WM_LBUTTONDBLCLK => {
-                    st.dirty = true;
-                    if st.confirm.is_some() || py >= height as f32 - FOOTER_H * scale {
-                        return Some(0);
-                    }
-                    if let Some(vi) = cell_at(&st) {
-                        st.selected = vi;
+                        // Un clic abre, como `Activate` al soltar en
+                        // `LauncherSurface.cs`.
                         let app = vi < st.filtered.len();
                         st.pending_open = st.open_target(vi).map(|p| (p, app));
                     }

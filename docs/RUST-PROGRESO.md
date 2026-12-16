@@ -29,7 +29,7 @@ del turno nocturno: 10.404.405.248 B.
 
 Puertas vigentes: Dock reposo 0,320 % / lupa 0,868 % / vista 0,448 % /
 pila 0,838 % (todas OK, tol ±3; corrida final). Isla compacta 0,0 % en cápsula.
-MenuBar 2,45 % (residuo AA). Centro clásico 3,082 % / Cápsulas 70,7 % (ver PUERTAS-PENDIENTES.md). Lanzador con índice alfabético y cabeceras de grupo (tests; captura en vivo bloqueada por BMP negro). Tests: 157. Exe: 1.394.688 B (C# 1.066.496 B).
+MenuBar 2,45 % (residuo AA). Centro clásico 3,082 % / Cápsulas 70,7 % (ver PUERTAS-PENDIENTES.md). Lanzador con índice alfabético y cabeceras de grupo (tests; captura en vivo bloqueada por BMP negro) y apertura con un clic (sin verificar en vivo). Tests: 157. Exe: 1.394.688 B (C# 1.066.496 B).
 
 Memoria BASE (Dock+MenuBar+Isla compacta, 3×60 s): **10,23 MiB** con
 K0 (techo anti-regresión vigente: 11,15 MiB; ver RUST-MEMORIA.md).

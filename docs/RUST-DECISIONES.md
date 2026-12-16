@@ -1211,3 +1211,16 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    columnas). Captura en vivo bloqueada: la sesión devolvió
    BMP negro (0 píxeles no negros), registrado en
    `PUERTAS-PENDIENTES.md`. Tests: 157.
+
+## Apertura con un clic en el Lanzador
+
+1. Como `LauncherSurface.OnMouseUp` → `Activate`, un clic en una
+   celda de la cuadrícula, resultados o lista selecciona y abre
+   (`pending_open` con `open_target`), registrando recientes solo
+   si es app. Se eliminó el manejador de doble clic
+   (`WM_LBUTTONDBLCLK`), ya redundante; Enter y Espacio siguen
+   abriendo la selección.
+2. **No verificado en vivo**: un clic en una celda lanzaría una
+   app del usuario, prohibido en pruebas. Verificado por
+   compilación, `clippy -D warnings`, 157 tests y smoke de
+   `build-rust.ps1` (Defender limpio, ventana y `--exit` 0).
