@@ -15,6 +15,7 @@ use std::rc::Rc;
 const WM_CLOSE: u32 = 0x0010;
 const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONDBLCLK: u32 = 0x0203;
+const WM_RBUTTONUP: u32 = 0x0205;
 const WM_MOUSEWHEEL: u32 = 0x020A;
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_CHAR: u32 = 0x0102;
@@ -63,10 +64,10 @@ fn launcher_app_path(path: &str) -> bool {
     low.ends_with(".lnk") || low.ends_with(".exe") || low.ends_with(".appref-ms")
 }
 
-/// Lee `lanzador-recientes.txt` (rutas válidas, sin duplicar,
-/// máx. 24) como el juez.
-fn read_recent_paths(data_dir: &str) -> Vec<String> {
-    let file = Path::new(data_dir).join("lanzador-recientes.txt");
+/// Lee una lista de rutas del Lanzador (recientes/anclados):
+/// válidas, sin duplicar, con límite; BOM consumida.
+fn read_path_list(data_dir: &str, name: &str, limit: usize) -> Vec<String> {
+    let file = Path::new(data_dir).join(name);
     let Ok(text) = std::fs::read_to_string(&file) else {
         return Vec::new();
     };
@@ -76,12 +77,28 @@ fn read_recent_paths(data_dir: &str) -> Vec<String> {
         let row = line.trim().trim_start_matches('\u{FEFF}');
         if launcher_app_path(row) && !out.iter().any(|p| p.eq_ignore_ascii_case(row)) {
             out.push(row.to_string());
-            if out.len() >= 24 {
+            if out.len() >= limit {
                 break;
             }
         }
     }
     out
+}
+
+/// Escribe una lista de rutas (temporal + reemplazo, como
+/// `LauncherData.Write`).
+fn write_path_list(data_dir: &str, name: &str, rows: &[String]) {
+    let _ = std::fs::create_dir_all(data_dir);
+    let file = Path::new(data_dir).join(name);
+    let tmp = file.with_extension("txt.tmp");
+    if std::fs::write(&tmp, rows.join("\n")).is_ok() {
+        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::rename(&tmp, &file);
+    }
+}
+
+fn read_recent_paths(data_dir: &str) -> Vec<String> {
+    read_path_list(data_dir, "lanzador-recientes.txt", 24)
 }
 
 /// Registra una apertura al frente del historial (dedup sin
@@ -94,12 +111,48 @@ fn record_recent(data_dir: &str, path: &str) {
     rows.retain(|p| !p.eq_ignore_ascii_case(path));
     rows.insert(0, path.to_string());
     rows.truncate(24);
-    let file = Path::new(data_dir).join("lanzador-recientes.txt");
-    let _ = std::fs::create_dir_all(data_dir);
-    let tmp = file.with_extension("txt.tmp");
-    if std::fs::write(&tmp, rows.join("\n")).is_ok() {
-        let _ = std::fs::remove_file(&file);
-        let _ = std::fs::rename(&tmp, &file);
+    write_path_list(data_dir, "lanzador-recientes.txt", &rows);
+}
+
+/// Siembra inicial de anclados (`SeedPins` del juez): primera
+/// app del catálogo por cada nombre preferido (Explorador,
+/// Configuración, navegador por defecto, Terminal,
+/// Calculadora, Bloc de notas), solo rutas de app.
+fn seed_pins(entries: &[(String, String, String)]) -> Vec<String> {
+    let browser =
+        macdock_native::shell_com::assoc_friendly_app_name_for("https", 0x1000).unwrap_or_default();
+    let preferred: [&[&str]; 6] = [
+        &["Explorador de archivos", "File Explorer"],
+        &["Configuración", "Settings"],
+        &[browser.as_str()],
+        &["Terminal", "Windows Terminal"],
+        &["Calculadora", "Calculator"],
+        &["Bloc de notas", "Notepad"],
+    ];
+    let mut pins: Vec<String> = Vec::new();
+    for names in preferred {
+        if let Some((_, path, _)) = entries.iter().find(|(n, p, _)| {
+            names.iter().any(|w| n.eq_ignore_ascii_case(w)) && launcher_app_path(p)
+        }) {
+            if !pins.iter().any(|p| p.eq_ignore_ascii_case(path)) {
+                pins.push(path.clone());
+            }
+        }
+    }
+    pins
+}
+
+/// Ancla/desancla una ruta en la lista (límite 96). Devuelve
+/// true si la lista cambió (`ChangePin` del juez).
+fn toggle_pin(pins: &mut Vec<String>, path: &str) -> bool {
+    if let Some(i) = pins.iter().position(|p| p.eq_ignore_ascii_case(path)) {
+        pins.remove(i);
+        true
+    } else if pins.len() < 96 {
+        pins.push(path.to_string());
+        true
+    } else {
+        false
     }
 }
 
@@ -193,6 +246,9 @@ struct LauncherState {
     /// Recientes resueltos (nombre, ruta) para las píldoras.
     recent: Vec<(String, String)>,
     hidden_recent: bool,
+    /// Rutas ancladas (Favoritos), en orden guardado.
+    pins: Vec<String>,
+    show_all_pins: bool,
 }
 
 impl LauncherState {
@@ -240,6 +296,24 @@ impl LauncherState {
     fn recent_visible(&self) -> bool {
         self.query.trim().is_empty() && !self.hidden_recent && !self.recent.is_empty()
     }
+
+    /// Anclados resueltos contra el catálogo (nombre, ruta).
+    fn fav_entries(&self) -> Vec<(String, String)> {
+        self.pins
+            .iter()
+            .filter_map(|p| {
+                self.entries
+                    .iter()
+                    .find(|(_, ep, _)| ep.eq_ignore_ascii_case(p))
+                    .map(|(n, ep, _)| (n.clone(), ep.clone()))
+            })
+            .collect()
+    }
+
+    /// Sección Favoritos visible: solo explorando (sin búsqueda).
+    fn fav_visible(&self) -> bool {
+        self.query.trim().is_empty()
+    }
 }
 
 /// Rectángulo de chip: (chip, x, y, ancho, alto) en px de ventana.
@@ -283,6 +357,63 @@ fn chip_rects(st: &LauncherState, width: i32, s: f32) -> (Vec<ChipRect>, f32) {
     (out, total)
 }
 
+/// Rectángulos de tiles de Favoritos (ruta, x, y, ancho, alto):
+/// los anclados resueltos, recortados a 2 filas salvo
+/// "Ver todos" (`limit = 2 * Columns(width)` del juez).
+fn fav_tile_rects(st: &LauncherState, width: i32, s: f32) -> Vec<PillRect> {
+    let mut out = Vec::new();
+    if !st.fav_visible() {
+        return out;
+    }
+    let cols = grid_cols(width, s);
+    let favs = st.fav_entries();
+    let shown = if st.show_all_pins {
+        favs.len()
+    } else {
+        favs.len().min(2 * cols)
+    };
+    let top = 66.0 * s + chip_rects(st, width, s).1 + 36.0 * s;
+    for (i, (_, path)) in favs.iter().take(shown).enumerate() {
+        let x = 24.0 * s + (i % cols) as f32 * 110.0 * s;
+        let y = top + (i / cols) as f32 * 108.0 * s;
+        out.push((path.clone(), x, y, 110.0 * s - 4.0 * s, 108.0 * s - 3.0 * s));
+    }
+    out
+}
+
+/// Botón «Ver todos/menos» de Favoritos si sobran anclados.
+fn fav_more_rect(st: &LauncherState, width: i32, s: f32) -> Option<(f32, f32, f32, f32)> {
+    if !st.fav_visible() {
+        return None;
+    }
+    let cols = grid_cols(width, s);
+    if st.fav_entries().len() > 2 * cols {
+        let top = 66.0 * s + chip_rects(st, width, s).1;
+        Some((
+            width as f32 - 24.0 * s - 102.0 * s,
+            top + 2.0 * s,
+            102.0 * s,
+            32.0 * s,
+        ))
+    } else {
+        None
+    }
+}
+
+fn fav_block_h(st: &LauncherState, width: i32, s: f32) -> f32 {
+    if !st.fav_visible() {
+        return 0.0;
+    }
+    let tiles = fav_tile_rects(st, width, s);
+    if tiles.is_empty() {
+        // Encabezado + leyenda «Ancla apps con clic derecho».
+        36.0 * s + 27.0 * s
+    } else {
+        let bottom = tiles.iter().map(|t| t.2 + t.4).fold(0.0f32, f32::max);
+        bottom - (66.0 * s + chip_rects(st, width, s).1)
+    }
+}
+
 /// Rectángulos de píldoras de Recientes (máx. 4): (ruta, x, y,
 /// ancho, alto). Columnas como `Style.Pill` del juez.
 type PillRect = (String, f32, f32, f32, f32);
@@ -295,7 +426,7 @@ fn recent_pill_rects(st: &LauncherState, width: i32, s: f32) -> Vec<PillRect> {
     let content_w = width as f32 - 48.0 * s;
     let cols = (((content_w / (146.0 * s)) as usize).clamp(1, 4)).max(1);
     let cell_w = content_w / cols as f32;
-    let top = 66.0 * s + chip_rects(st, width, s).1 + 42.0 * s;
+    let top = 66.0 * s + chip_rects(st, width, s).1 + fav_block_h(st, width, s) + 42.0 * s;
     for (i, (_, path)) in st.recent.iter().take(4).enumerate() {
         let x = 24.0 * s + (i % cols) as f32 * cell_w;
         let y = top + (i / cols) as f32 * 44.0 * s;
@@ -310,11 +441,11 @@ fn recent_block_h(st: &LauncherState, width: i32, s: f32) -> f32 {
         return 0.0;
     }
     let bottom = pills.iter().map(|p| p.2 + p.4).fold(0.0f32, f32::max);
-    bottom - (66.0 * s + chip_rects(st, width, s).1)
+    bottom - (66.0 * s + chip_rects(st, width, s).1 + fav_block_h(st, width, s))
 }
 
 fn grid_top(st: &LauncherState, width: i32, s: f32) -> f32 {
-    66.0 * s + chip_rects(st, width, s).1 + recent_block_h(st, width, s)
+    66.0 * s + chip_rects(st, width, s).1 + fav_block_h(st, width, s) + recent_block_h(st, width, s)
 }
 
 fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
@@ -472,9 +603,116 @@ fn draw_launcher(
             true,
         );
     }
+    // Sección Favoritos: encabezado, tiles anclados y leyenda
+    // si no hay ninguno (solo explorando, sin búsqueda).
+    if st.fav_visible() {
+        let base = 66.0 * s + chip_rects(st, width, s).1;
+        canvas.draw_text(
+            "Favoritos",
+            FontKind::SemiBold,
+            13.5 * s,
+            RectF {
+                x: 24.0 * s,
+                y: base + 6.0 * s,
+                width: width as f32 - 48.0 * s,
+                height: 20.0 * s,
+            },
+            fg,
+            false,
+        );
+        if let Some((mx, my, mw, mh)) = fav_more_rect(st, width, s) {
+            canvas.fill_rounded_rect(
+                box_bg,
+                RectF {
+                    x: mx,
+                    y: my,
+                    width: mw,
+                    height: mh,
+                },
+                8.0 * s,
+            );
+            canvas.draw_text(
+                if st.show_all_pins {
+                    "Ver menos"
+                } else {
+                    "Ver todos"
+                },
+                FontKind::Regular,
+                12.0 * s,
+                RectF {
+                    x: mx,
+                    y: my + 7.0 * s,
+                    width: mw,
+                    height: 18.0 * s,
+                },
+                fg,
+                true,
+            );
+        }
+        let tiles = fav_tile_rects(st, width, s);
+        if tiles.is_empty() {
+            canvas.draw_text(
+                "Ancla apps con clic derecho",
+                FontKind::Regular,
+                12.5 * s,
+                RectF {
+                    x: 24.0 * s,
+                    y: base + 36.0 * s,
+                    width: width as f32 - 48.0 * s,
+                    height: 20.0 * s,
+                },
+                sub,
+                false,
+            );
+        }
+        let favs_now = st.fav_entries();
+        let name_of = |path: &str| -> String {
+            favs_now
+                .iter()
+                .find(|(_, p)| p == path)
+                .map(|(n, _)| n.clone())
+                .unwrap_or_default()
+        };
+        for (path, tx0, ty0, tw0, _th0) in tiles {
+            if !st.icons.contains_key(&path) {
+                if let Some((iw, ih, px)) = macdock_native::shell_com::shell_icon(&path, 48, 4) {
+                    if let Some(img) = BitmapImage::from_argb_pixels(iw, ih, &px) {
+                        st.icons.insert(path.clone(), img);
+                    }
+                }
+            }
+            let isz = 48.0 * s;
+            if let Some(img) = st.icons.get(&path) {
+                canvas.graphics().draw_image_full(
+                    img,
+                    (
+                        (tx0 + (tw0 - isz) / 2.0) as i32,
+                        (ty0 + 10.0 * s) as i32,
+                        isz as i32,
+                        isz as i32,
+                    ),
+                );
+            }
+            canvas.draw_text_named_default(
+                &name_of(&path),
+                "Inter",
+                11.5 * s,
+                RectF {
+                    x: tx0 + 6.0 * s,
+                    y: ty0 + 64.0 * s,
+                    width: tw0 - 12.0 * s,
+                    height: 34.0 * s,
+                },
+                fg,
+                true,
+                false,
+                false,
+            );
+        }
+    }
     // Sección Recientes: encabezado + píldoras (máx. 4).
     if st.recent_visible() {
-        let hy = 66.0 * s + chip_rects(st, width, s).1 + 6.0 * s;
+        let hy = 66.0 * s + chip_rects(st, width, s).1 + fav_block_h(st, width, s) + 6.0 * s;
         canvas.draw_text(
             "Recientes",
             FontKind::SemiBold,
@@ -727,6 +965,16 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
     let hidden_recent = Path::new(data_dir)
         .join("lanzador-ocultar-recientes.txt")
         .exists();
+    // Anclados: siembra única si el juez la tenía activa y aún
+    // no hay archivo; si no, lectura del guardado.
+    let pins_file = Path::new(data_dir).join("lanzador-anclados.txt");
+    let pins = if cfg.lanzador_anclados_iniciales && !pins_file.exists() {
+        let seeded = seed_pins(&entries);
+        write_path_list(data_dir, "lanzador-anclados.txt", &seeded);
+        seeded
+    } else {
+        read_path_list(data_dir, "lanzador-anclados.txt", 96)
+    };
     let show_categories = cfg.lanzador_categorias;
     let mut state = LauncherState {
         entries,
@@ -746,10 +994,13 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
         web: None,
         recent,
         hidden_recent,
+        pins,
+        show_all_pins: false,
     };
     state.refilter();
     let state = Rc::new(RefCell::new(state));
     let state_handler = state.clone();
+    let data_dir_h = data_dir.to_string();
     let cols0 = grid_cols(width, scale);
     let Some(mut window) = LayeredWindow::create(
         "MacDockLauncher",
@@ -807,6 +1058,19 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                             return Some(0);
                         }
                     }
+                    // Favoritos: «Ver todos» y tiles (un clic abre).
+                    if let Some((mx, my, mw, mh)) = fav_more_rect(&st, width, scale) {
+                        if px >= mx && px < mx + mw && py >= my && py < my + mh {
+                            st.show_all_pins = !st.show_all_pins;
+                            return Some(0);
+                        }
+                    }
+                    for (path, tx0, ty0, tw0, th0) in fav_tile_rects(&st, width, scale) {
+                        if px >= tx0 && px < tx0 + tw0 && py >= ty0 && py < ty0 + th0 {
+                            st.pending_open = Some(path);
+                            return Some(0);
+                        }
+                    }
                     if let Some(vi) = cell_at(&st) {
                         st.selected = vi;
                     }
@@ -817,6 +1081,29 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                     if let Some(vi) = cell_at(&st) {
                         st.selected = vi;
                         st.pending_open = st.open_target(vi);
+                    }
+                    Some(0)
+                }
+                WM_RBUTTONUP => {
+                    // Clic derecho ancla/desancla (en el juez, desde
+                    // el menú contextual de la celda).
+                    st.dirty = true;
+                    let mut target: Option<String> = None;
+                    for (path, tx0, ty0, tw0, th0) in fav_tile_rects(&st, width, scale) {
+                        if px >= tx0 && px < tx0 + tw0 && py >= ty0 && py < ty0 + th0 {
+                            target = Some(path);
+                            break;
+                        }
+                    }
+                    if target.is_none() {
+                        if let Some(vi) = cell_at(&st) {
+                            target = st.open_target(vi).filter(|_| vi < st.filtered.len());
+                        }
+                    }
+                    if let Some(path) = target {
+                        if toggle_pin(&mut st.pins, &path) {
+                            write_path_list(&data_dir_h, "lanzador-anclados.txt", &st.pins);
+                        }
                     }
                     Some(0)
                 }
@@ -1041,6 +1328,8 @@ mod tests {
             web: None,
             recent: Vec::new(),
             hidden_recent: false,
+            pins: Vec::new(),
+            show_all_pins: false,
         };
         st.refilter();
         assert_eq!(st.result_count(), 2);
@@ -1101,5 +1390,43 @@ mod tests {
             vec!["C:\\Apps\\bom.lnk", "C:\\Apps\\otra.lnk"]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn seed_and_toggle_pins() {
+        let entries = vec![
+            ("Terminal".into(), "C:\\Apps\\wt.exe".into(), String::new()),
+            (
+                "Bloc de notas".into(),
+                "C:\\Apps\\notepad.exe".into(),
+                String::new(),
+            ),
+            (
+                "Calculadora".into(),
+                "C:\\Apps\\calc.txt".into(),
+                String::new(),
+            ),
+            (
+                "Terminal".into(),
+                "C:\\Apps\\otra.exe".into(),
+                String::new(),
+            ),
+        ];
+        let pins = seed_pins(&entries);
+        // Sin navegador real en el entorno de test, solo entran
+        // los preferidos presentes con ruta de app, sin duplicar.
+        assert!(pins.contains(&"C:\\Apps\\wt.exe".to_string()));
+        assert!(pins.contains(&"C:\\Apps\\notepad.exe".to_string()));
+        assert!(!pins.contains(&"C:\\Apps\\calc.txt".to_string()));
+        assert_eq!(pins.iter().filter(|p| *p == "C:\\Apps\\wt.exe").count(), 1);
+        let mut list: Vec<String> = Vec::new();
+        assert!(toggle_pin(&mut list, "C:\\Apps\\wt.exe"));
+        assert!(toggle_pin(&mut list, "c:\\apps\\WT.exe"));
+        assert!(list.is_empty());
+        for i in 0..96 {
+            assert!(toggle_pin(&mut list, &format!("C:\\Apps\\p{i}.lnk")));
+        }
+        assert!(!toggle_pin(&mut list, "C:\\Apps\\extra.lnk"));
+        assert_eq!(list.len(), 96);
     }
 }

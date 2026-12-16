@@ -1088,3 +1088,22 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 4. **Verificado en vivo** con historial sembrado (Brave +
    Epic): encabezado, dos píldoras y chip; la BOM cazó un
    fallo real en la primera corrida y quedó test.
+
+## Anclados del Lanzador (Favoritos)
+
+1. **Persistencia** `lanzador-anclados.txt` (mismo formato
+   que recientes, límite 96). Siembra única solo si
+   `LanzadorAncladosIniciales=1` y no hay archivo:
+   Explorador, Configuración, navegador por defecto vía
+   `AssocQueryString(https)`, Terminal, Calculadora y Bloc
+   de notas (primer match del catálogo con ruta de app).
+2. **Sección Favoritos** explorando (sin búsqueda), entre
+   chips y Recientes: tiles de los anclados resueltos
+   (máx. 2 filas salvo «Ver todos»/«Ver menos» a la derecha
+   del encabezado, como el juez); sin anclados, la leyenda
+   «Ancla apps con clic derecho». Un clic en tile abre.
+3. **Anclar/desanclar** con clic derecho directo sobre tile
+   o celda (el juez lo ofrece en el menú contextual de la
+   celda; aquí sin menú). Desanclar verificado en vivo
+   (disco 2->1 y tile retirado); anclar desde cuadrícula
+   cubierto por test de la misma ruta `toggle_pin`.

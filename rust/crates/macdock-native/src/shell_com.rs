@@ -91,15 +91,14 @@ extern "system" {
     ) -> i32;
 }
 
-/// Nombre amigable de la app asociada a la extensión de la ruta
-/// (`AssocQueryString` ASSOCSTR_FRIENDLYAPPNAME como en
-/// `QuickLook.AppName` del juez). None si no hay asociación.
-pub fn assoc_friendly_app_name(path: &str) -> Option<String> {
-    let ext = Path::new(path).extension()?.to_string_lossy();
-    if ext.is_empty() {
+/// Nombre amigable de la app asociada a una cadena de asociación
+/// (extensión ".txt" o protocolo "https", como en el juez).
+/// None si no hay asociación.
+pub fn assoc_friendly_app_name_for(assoc: &str, flags: u32) -> Option<String> {
+    if assoc.is_empty() {
         return None;
     }
-    let assoc_w = format!(".{ext}")
+    let assoc_w = assoc
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect::<Vec<_>>();
@@ -107,7 +106,7 @@ pub fn assoc_friendly_app_name(path: &str) -> Option<String> {
     let mut len = buf.len() as u32;
     let hr = unsafe {
         AssocQueryStringW(
-            0x40,
+            flags,
             4,
             assoc_w.as_ptr(),
             std::ptr::null(),
@@ -126,6 +125,16 @@ pub fn assoc_friendly_app_name(path: &str) -> Option<String> {
     } else {
         Some(text.to_string())
     }
+}
+
+/// Nombre amigable de la app asociada a la extensión de la ruta
+/// (`QuickLook.AppName` del juez).
+pub fn assoc_friendly_app_name(path: &str) -> Option<String> {
+    let ext = Path::new(path).extension()?.to_string_lossy();
+    if ext.is_empty() {
+        return None;
+    }
+    assoc_friendly_app_name_for(&format!(".{ext}"), 0x40)
 }
 
 /// `Shell.GetIcon`: píxeles ARGB del icono del elemento (32bpp).

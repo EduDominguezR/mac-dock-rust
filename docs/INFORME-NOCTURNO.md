@@ -382,6 +382,16 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   corrida. Tests: 149. Exe 1.365.504 B (49E24A0D…628B);
   zip 6F5DD50A…15ED0.
 
+## Anclados del Lanzador (este commit)
+
+- Favoritos persistidos en `lanzador-anclados.txt` con
+  siembra inicial opcional (SeedPins del juez), sección de
+  tiles con «Ver todos/menos» y clic derecho para
+  anclar/desanclar al instante.
+- Verificado en vivo: dos tiles sembrados visibles y
+  desanclado con clic derecho (disco 2->1). Tests: 150.
+  Exe 1.373.184 B (12D71975…7192); zip 5812A100…B4DF.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,
