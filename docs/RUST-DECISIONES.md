@@ -1655,3 +1655,15 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   `--exit` 0. Borrados 1.055.222.541 B de `macdock-rust-target`.
   Ningún test leyó/escribió rampas reales: aplicación y restauración
   en vivo NO VERIFICADAS (prohibido tocar la pantalla en pruebas).
+
+## Medición BASE vigente (16/12/2026, sin cambio de código)
+
+- Protocolo oficial (`tools/medir.ps1`, 3×60 s = 3 ventanas de
+  12 muestras cada 5 s, `--datos` temporal, cerrada con `--exit`):
+  exe `B01BF360…9ACA` de `dist-rust`. Con `Isla=1` sembrada
+  (Dock+MenuBar+Isla compacta): medianas por ventana 7,73 / 7,67 /
+  7,67 → **BASE 7,67 MiB**, handles 365–367, GDI 48, CPU mediana 0 %
+  (un transitorio de ventana 3 hasta 9,86 MiB en muestras sueltas).
+  Sin Isla (config por defecto): 7,82 MiB. Objetivo ≤10 MiB
+  cumplido; techo anti-regresión vigente: **7,77 MiB** (antes 9,58).
+  Detalle en `RUST-MEMORIA.md`.

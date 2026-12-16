@@ -637,6 +637,13 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   Defender limpio, ventana y `--exit` 0; 1.055.222.541 B de
   temporales propios borrados. Rampas reales sin tocar en pruebas.
 
+## Medición BASE vigente (16/12/2026)
+
+- BASE oficial (Dock+MenuBar+Isla compacta, 3×60 s): **7,67 MiB**
+  (antes 9,48); handles ~366 planos, GDI 48, CPU 0 %. Sin Isla:
+  7,82 MiB. Objetivo ≤10 MiB cumplido; techo anti-regresión nuevo:
+  7,77 MiB. Detalle en `RUST-MEMORIA.md`. Sin cambio de código.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

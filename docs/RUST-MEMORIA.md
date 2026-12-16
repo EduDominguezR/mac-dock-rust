@@ -286,6 +286,16 @@ precarga de iconos)**: medianas 9,90 / 9,48 / 9,41 → **9,48 MiB**
 vigente para tareas futuras: **9,58 MiB**. La puerta del Dock
 tras el cambio: OK (0,320/0,868/0,448/0,838 %).
 
+**BASE vigente (16/12/2026, exe `B01BF360…9ACA`, Dock+MenuBar+Isla
+compacta con `Isla=1` sembrada, `--datos` temporal, 3×60 s con
+`tools/medir.ps1`)**: medianas por ventana 7,73 / 7,67 / 7,67 →
+**7,67 MiB** (handles 365–367 planos, GDI 48, CPU mediana 0 % en las
+tres ventanas; la tercera tuvo un transitorio de hasta 9,86 MiB en
+muestras sueltas sin mover la mediana). Sin Isla (config por
+defecto): 7,82 MiB con el mismo protocolo. Objetivo **≤10 MiB**
+cumplido con margen; techo anti-regresión vigente para tareas
+futuras: **7,77 MiB** (sustituye al de 9,58 MiB).
+
 Puerta visual tras T0: repetida con la sesión activa — **OK**
 (reposo 0,331 %, lupa 0,879 %, vista 0,487 %, pila 0,868 %); la
 primera repetición dio lupa 1,006 % por fondo cambiante entre
@@ -297,8 +307,7 @@ capturas. Las palancas no cambian píxeles (mismos buffers).
   hecho; la tabla superior mezcla medidas A/B con tamaños teóricos.
 - Efecto de `--trim` (vaciar cachés) sobre Private: se medirá con el
   runtime de la Ola 0.
-- Repo completo (Dock+MenuBar+Isla+servicios) en reposo: la Isla ya está
-  integrada (Ola B; (e) arriba incluye retención tras expandir, no es el
-  reposo limpio); la MenuBar sigue pendiente y el ≤10 MiB agregado rige
-  desde el cierre de la Ola C.
+- Repo completo (Dock+MenuBar+Isla+servicios) en reposo: medido como
+  agregado en el proceso único (arriba, 16/12/2026); sigue sin
+  desglose por componente (ETW/heap snapshot).
 - Windows 10, multimonitor y DPI mixto: NO VERIFICADO.

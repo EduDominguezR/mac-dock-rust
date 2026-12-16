@@ -33,4 +33,4 @@ MenuBar 2,45 % (residuo AA). Centro clásico 3,082 % / Cápsulas 70,7 % (ver PUE
 
 Memoria BASE (Dock+MenuBar+Isla compacta, 3×60 s): **10,23 MiB** con
 K0 (techo anti-regresión vigente: 11,15 MiB; ver RUST-MEMORIA.md).
-GPU en reposo: 0 (sin dispositivo D3D creado). BASE final: **9,48 MiB** (3×60 s, HeapCompact tras la precarga) — objetivo ≤10 MiB alcanzado; techo anti-regresión vigente 9,58 MiB.
+GPU en reposo: 0 (sin dispositivo D3D creado). BASE vigente (16/12/2026, exe B01BF360…9ACA): **7,67 MiB** (3×60 s, Dock+MenuBar+Isla compacta) — objetivo ≤10 MiB cumplido; techo anti-regresión vigente 7,77 MiB (ver RUST-MEMORIA.md).
