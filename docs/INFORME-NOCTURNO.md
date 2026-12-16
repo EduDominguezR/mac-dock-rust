@@ -480,6 +480,21 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   temporales propios borrados (`macdock-rust-target` 1.053.244.819 B
   y `finder-test-datos` 13.119.808 B).
 
+## Barra de filtros y búsqueda avanzada del Finder (este commit)
+
+- `filterBar` de 36·s (Ctrl+Mayús+F y «Búsqueda avanzada» del menú de
+  orden) con chips de tipo/fecha/alcance, `Buscar`/`Cancelar`, menús
+  de opción con marca y colores del juez; desplaza lateral y contenido.
+- Búsqueda en segundo plano con nombre, tipo, fecha (incluido «Este
+  año» local), alcance (subcarpetas o solo carpeta), lotes de 64,
+  progreso, estado final con carpetas sin acceso y cancelación que
+  conserva resultados. Test nuevo
+  `search_worker_filters_type_and_scope`; sin captura en vivo (BMP
+  negro). Tests: 161. Exe 1.432.576 B (E9608C16…9A202); zip
+  657FA03D…C88F; arnés Finder salida 0; 1.098.400.375 B de
+  temporales propios borrados (`macdock-rust-target` 1.085.280.567 B
+  y `finder-test-datos` 13.119.808 B).
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

@@ -1319,3 +1319,35 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    `MACDOCK_TEST_FINDER_WINDOW=1` con `--datos` temporal salida 0
    (capturas BMP generadas; sesión sin captura visual, puerta numérica
    pendiente en `PUERTAS-PENDIENTES.md`).
+
+## Barra de filtros y búsqueda avanzada del Finder
+
+1. `filterBar` de 36·s bajo la barra superior (Ctrl+Mayús+F o
+   «Búsqueda avanzada» del `SortMenu`, con marca según `filters_shown`):
+   fondo `side`, línea inferior y chips de tipo/fecha/alcance con los
+   textos del juez (`TypeLabels`/`DateLabels`/`ScopeLabels`), colores
+   activo/inactivo por tema y `Buscar`/`Cancelar` a la derecha con el
+   cálculo de ancho/reserva del juez (`ChipWidth`, `ChipRight`). Al
+   mostrarse, la barra lateral y el contenido bajan 36·s, como el dock
+   de WinForms. `Hit::Filter(0..4)` abre el menú del chip (con marca de
+   la opción actual vía `run_context_menu`) o lanza/cancela la búsqueda.
+2. Búsqueda en segundo plano (`walk_search` + `SearchMsg` y
+   `poll_search`, equivalente a `WalkSearch`/`PostRows`/`PostProgress`/
+   `PostDone`): filtros de nombre, tipo (`type_matches`), fecha
+   (`date_threshold_ms` con umbral local para «Este año» y
+   `civil_days`/`local_epoch_ms` con test) y alcance («Solo esta
+   carpeta» no apila subcarpetas; se omiten `node_modules` y puntos de
+   reanálisis, y se cuentan carpetas sin acceso); lotes de 64 filas,
+   estado «Buscando.», «N resultados — buscando.» y final «N resultados
+   en Carpeta y subcarpetas • K carpetas sin acceso»; cancelación con
+   «Cancelar»/Esc conserva lo encontrado con «(búsqueda cancelada)».
+   Como el juez, iniciar búsqueda desde columnas vuelve a lista y
+   navegar/recargar cancela una búsqueda en curso.
+3. **Verificado**: fmt, clippy `-D warnings`, 161 tests (nuevo
+   `search_worker_filters_type_and_scope`, más aserciones de
+   `content_top`/fechas en `finder_window_metrics_and_crumbs`), release
+   1.432.576 B SHA-256 `E9608C16…9A202`, zip 734.241 B
+   `657FA03D…C88F`, `build-rust.ps1` con Defender limpio, ventana y
+   `--exit` 0; arnés `MACDOCK_TEST_FINDER_WINDOW=1` con `--datos`
+   temporal salida 0 (capturas BMP; sesión sin captura visual, puerta
+   numérica pendiente en `PUERTAS-PENDIENTES.md`).

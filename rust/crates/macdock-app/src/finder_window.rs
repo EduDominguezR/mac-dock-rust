@@ -53,7 +53,14 @@ const FOF_NOCONFIRMMKDIR: u16 = 0x0200;
 const TOP_H: f32 = 50.0;
 const SIDE_W: f32 = 196.0;
 const PATH_H: f32 = 28.0;
+const FILTER_H: f32 = 36.0;
 const LIST_COL_W: [f32; 5] = [340.0, 160.0, 140.0, 90.0, 132.0];
+
+/// Origen vertical del contenido y de la barra lateral: bajo la barra
+/// superior y, si está visible, bajo la barra de filtros (36·s).
+fn content_top(filters_shown: bool, scale: f32) -> f32 {
+    TOP_H * scale + if filters_shown { FILTER_H * scale } else { 0.0 }
+}
 
 /// Tamaño de ventana del juez: `min(max(1, wa-80), 1060·s × 660·s)`.
 fn finder_window_metrics(wa_w: i32, wa_h: i32, scale: f32) -> (i32, i32) {
@@ -266,6 +273,23 @@ fn finder_image(path: &str, size: i32) -> Option<PixelImage> {
     macdock_native::shell_com::shell_icon(path, size.min(128), 4)
 }
 
+type Rect4 = (f32, f32, f32, f32);
+
+#[derive(Clone, Copy, Default)]
+struct FilterPills {
+    type_rect: Option<Rect4>,
+    date_rect: Option<Rect4>,
+    scope_rect: Option<Rect4>,
+    run_rect: Option<Rect4>,
+    cancel_rect: Option<Rect4>,
+}
+
+enum SearchMsg {
+    Rows(Vec<EntryInfo>),
+    Progress,
+    Done { skipped: usize },
+}
+
 struct FinderState {
     current: String,
     entries: Vec<EntryInfo>,
@@ -279,6 +303,15 @@ struct FinderState {
     pending: Vec<FinderAction>,
     drag_src: Option<(i32, i32)>,
     search_focus: bool,
+    filters_shown: bool,
+    type_index: i32,
+    date_index: i32,
+    scope_index: i32,
+    searching: bool,
+    search_rx: Option<std::sync::mpsc::Receiver<SearchMsg>>,
+    search_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    filter_pills: FilterPills,
+    pending_filter: Option<(usize, i32, i32)>,
     view: FinderView,
     columns: Vec<ColumnView>,
     active_col: usize,
@@ -497,9 +530,6 @@ fn stat_entry(path: &str) -> Option<EntryInfo> {
 fn sidebar_row_h(scale: f32) -> f32 {
     32.0 * scale
 }
-fn sidebar_top(scale: f32) -> f32 {
-    TOP_H * scale
-}
 
 /// Zona pulsada en la ventana (espejo del layout de `draw_finder`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -513,6 +543,7 @@ enum Hit {
     ViewList,
     SearchBox,
     Crumb(usize),
+    Filter(u8),
     Side(usize),
     Item(usize),
     SortCol(usize),
@@ -581,6 +612,24 @@ fn finder_hit(px: f32, py: f32, width: i32, height: i32, scale: f32, st: &Finder
         }
         return Hit::None;
     }
+    if st.filters_shown && py < top_h + FILTER_H * scale {
+        let p = &st.filter_pills;
+        let checks: [(u8, Option<Rect4>); 5] = [
+            (0, p.type_rect),
+            (1, p.date_rect),
+            (2, p.scope_rect),
+            (3, p.run_rect),
+            (4, p.cancel_rect),
+        ];
+        for (id, r) in checks {
+            if let Some((rx, ry, rw, rh)) = r {
+                if in_rect(px, py, rx, ry, rw, rh) {
+                    return Hit::Filter(id);
+                }
+            }
+        }
+        return Hit::None;
+    }
     let bottom = height as f32 - PATH_H * scale;
     if py >= bottom {
         for (i, (cx, cw, _)) in st.crumb_hits.iter().enumerate() {
@@ -590,8 +639,8 @@ fn finder_hit(px: f32, py: f32, width: i32, height: i32, scale: f32, st: &Finder
         }
         return Hit::None;
     }
+    let top = content_top(st.filters_shown, scale);
     if px < side_width {
-        let top = sidebar_top(scale);
         if py >= top {
             let idx = ((py - top) / sidebar_row_h(scale)) as usize;
             if idx < st.sidebar.len() {
@@ -607,7 +656,7 @@ fn finder_hit(px: f32, py: f32, width: i32, height: i32, scale: f32, st: &Finder
         0.0
     };
     let content_w = (width as f32 - content_x - gallery_w).max(0.0);
-    let top = top_h;
+    let top = content_top(st.filters_shown, scale);
     let visible_len = st.visible.len();
     if st.view == FinderView::Columns {
         let col_w = 220.0 * scale;
@@ -726,24 +775,78 @@ fn load_entries(folder: &str, show_hidden: bool) -> Vec<EntryInfo> {
     out
 }
 
-fn walk_search(root: &str, query: &str, ty: i32, show_hidden: bool) -> Vec<EntryInfo> {
-    let mut out = Vec::new();
-    let mut stack = vec![root.to_string()];
+fn system_now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// Días desde 1970-01-01 para una fecha civil (algoritmo civil_from_days).
+fn civil_days(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn local_epoch_ms(y: i64, mo: i64, d: i64, hh: i64, mm: i64, ss: i64) -> i64 {
+    civil_days(y, mo, d) * 86_400_000 + (hh * 3600 + mm * 60 + ss) * 1000
+}
+
+/// Umbral de `SearchMatch` para el índice de fecha (1..4) en hora local.
+fn date_from_now(date_index: i32) -> Option<i64> {
+    if date_index == 0 {
+        return None;
+    }
+    let now_ms = system_now_ms();
+    if date_index == 4 {
+        let (y, mo, d, _, hh, mm, ss) = macdock_native::win32::local_time();
+        let local_now = local_epoch_ms(
+            y as i64, mo as i64, d as i64, hh as i64, mm as i64, ss as i64,
+        );
+        let offset = local_now - (now_ms / 1000) * 1000;
+        Some(local_epoch_ms(y as i64, 1, 1, 0, 0, 0) - offset)
+    } else {
+        date_threshold_ms(date_index, now_ms, 0)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk_search(
+    root: String,
+    query: String,
+    ty: i32,
+    from_ms: Option<i64>,
+    scoped: bool,
+    show_hidden: bool,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    tx: std::sync::mpsc::Sender<SearchMsg>,
+) {
+    use std::sync::atomic::Ordering;
+    let mut pending: Vec<EntryInfo> = Vec::new();
+    let mut stack = vec![root];
+    let mut skipped = 0usize;
+    let mut folders = 0usize;
     while let Some(dir) = stack.pop() {
-        if out.len() > 5000 {
-            break;
+        if cancel.load(Ordering::Relaxed) {
+            return;
         }
         let Ok(rd) = std::fs::read_dir(&dir) else {
+            skipped += 1;
             continue;
         };
+        folders += 1;
         for entry in rd.flatten() {
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
             let Ok(meta) = entry.metadata() else { continue };
-            let is_link = entry.file_type().is_ok_and(|t| t.is_symlink());
-            if meta.is_dir() && !is_link && name != "node_modules" {
-                stack.push(path.to_string_lossy().into_owned());
-            }
             let attrs = {
                 use std::os::windows::fs::MetadataExt;
                 meta.file_attributes()
@@ -754,32 +857,55 @@ fn walk_search(root: &str, query: &str, ty: i32, show_hidden: bool) -> Vec<Entry
             if !show_hidden && (attrs & ATTR_HIDDEN != 0 || name.starts_with('.')) {
                 continue;
             }
+            let is_dir = meta.is_dir();
+            if is_dir && !scoped && name != "node_modules" && attrs & 0x400 == 0 {
+                stack.push(path.to_string_lossy().into_owned());
+            }
             let modified = meta
                 .modified()
                 .ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |d| d.as_millis() as i64);
-            if search_match(&name, meta.is_dir(), modified, query, ty, None) {
-                out.push(EntryInfo {
-                    type_name: if meta.is_dir() {
+            if search_match(&name, is_dir, modified, &query, ty, from_ms) {
+                let ext = extension_of(&name).to_uppercase();
+                pending.push(EntryInfo {
+                    type_name: if is_dir {
                         "Carpeta".into()
-                    } else {
+                    } else if ext.is_empty() {
                         "Archivo".into()
+                    } else {
+                        ext.trim_start_matches('.').to_string()
                     },
                     path: path.to_string_lossy().into_owned(),
                     name,
-                    is_dir: meta.is_dir(),
+                    is_dir,
                     modified_ms: modified,
-                    size: if meta.is_dir() { -1 } else { meta.len() as i64 },
+                    size: if is_dir { -1 } else { meta.len() as i64 },
                 });
+                if pending.len() >= 64
+                    && tx
+                        .send(SearchMsg::Rows(std::mem::take(&mut pending)))
+                        .is_err()
+                {
+                    return;
+                }
             }
         }
+        if folders.is_multiple_of(32) && tx.send(SearchMsg::Progress).is_err() {
+            return;
+        }
     }
-    out
+    if !pending.is_empty() && tx.send(SearchMsg::Rows(pending)).is_err() {
+        return;
+    }
+    let _ = tx.send(SearchMsg::Done { skipped });
 }
 
 impl FinderState {
     fn reload(&mut self) {
+        if self.searching {
+            self.cancel_search();
+        }
         if self.view == FinderView::Columns {
             self.reload_columns();
             return;
@@ -957,6 +1083,9 @@ impl FinderState {
         if path.eq_ignore_ascii_case(&self.current) {
             return;
         }
+        if self.searching {
+            self.cancel_search();
+        }
         self.back.push(self.current.clone());
         self.fwd.clear();
         self.current = path.to_string();
@@ -972,6 +1101,9 @@ impl FinderState {
     }
     fn go_back(&mut self) {
         if let Some(prev) = self.back.pop() {
+            if self.searching {
+                self.cancel_search();
+            }
             self.fwd.push(self.current.clone());
             self.current = prev;
             self.search_mode = false;
@@ -986,6 +1118,9 @@ impl FinderState {
     }
     fn go_fwd(&mut self) {
         if let Some(next) = self.fwd.pop() {
+            if self.searching {
+                self.cancel_search();
+            }
             self.back.push(self.current.clone());
             self.current = next;
             self.search_mode = false;
@@ -1131,17 +1266,147 @@ impl FinderState {
         }
     }
     fn start_search(&mut self) {
-        let q = self.query.trim().to_string();
-        if q.is_empty() && !self.search_mode {
+        if self.current.is_empty() {
             return;
         }
+        let q = self.query.trim().to_string();
+        if q.is_empty() && self.type_index == 0 && self.date_index == 0 {
+            return;
+        }
+        if self.view == FinderView::Columns {
+            self.columns.clear();
+            self.view = FinderView::List;
+        }
+        if let Some(c) = self.search_cancel.take() {
+            c.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.search_rx = None;
+        self.tag_filter = None;
         self.search_mode = true;
-        self.entries = ordered(
-            &walk_search(&self.current, &q, 0, self.show_hidden),
-            self.sort,
-        );
-        self.visible = (0..self.entries.len()).collect();
+        self.searching = true;
+        self.entries.clear();
+        self.visible.clear();
+        self.multi.clear();
         self.selected = 0;
+        self.rename_buf = None;
+        self.gallery_loaded = None;
+        self.gallery_thumb = None;
+        self.status_cache = "Buscando.".to_string();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let c2 = cancel.clone();
+        let root = self.current.clone();
+        let from_ms = date_from_now(self.date_index);
+        let scoped = self.scope_index == 1;
+        let show_hidden = self.show_hidden;
+        let ty = self.type_index;
+        std::thread::spawn(move || walk_search(root, q, ty, from_ms, scoped, show_hidden, c2, tx));
+        self.search_rx = Some(rx);
+        self.search_cancel = Some(cancel);
+        self.dirty = true;
+    }
+    /// Drena los mensajes del hilo de búsqueda (equivalente a
+    /// PostRows/PostProgress/PostDone del juez).
+    fn poll_search(&mut self) -> bool {
+        let Some(rx) = self.search_rx.take() else {
+            return false;
+        };
+        let mut changed = false;
+        let mut restore = true;
+        loop {
+            match rx.try_recv() {
+                Ok(SearchMsg::Rows(rows)) => {
+                    self.entries.extend(rows);
+                    self.visible = (0..self.entries.len()).collect();
+                    self.status_cache =
+                        format!("{} \u{2014} buscando.", results_text(self.entries.len()));
+                    changed = true;
+                }
+                Ok(SearchMsg::Progress) => {
+                    self.status_cache =
+                        format!("{} \u{2014} buscando.", results_text(self.entries.len()));
+                    changed = true;
+                }
+                Ok(SearchMsg::Done { skipped }) => {
+                    self.searching = false;
+                    self.search_cancel = None;
+                    let scope = if self.scope_index == 0 {
+                        " y subcarpetas"
+                    } else {
+                        ""
+                    };
+                    let skip = if skipped > 0 {
+                        format!(
+                            "   \u{2022}   {skipped} {}",
+                            if skipped == 1 {
+                                "carpeta sin acceso"
+                            } else {
+                                "carpetas sin acceso"
+                            }
+                        )
+                    } else {
+                        String::new()
+                    };
+                    self.status_cache = format!(
+                        "{} en {}{}{}",
+                        results_text(self.entries.len()),
+                        folder_title(&self.current, "", "", ""),
+                        scope,
+                        skip
+                    );
+                    changed = true;
+                    restore = false;
+                    break;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    if self.searching {
+                        self.searching = false;
+                        self.search_cancel = None;
+                        changed = true;
+                    }
+                    restore = false;
+                    break;
+                }
+            }
+        }
+        if restore {
+            self.search_rx = Some(rx);
+        }
+        if changed {
+            self.dirty = true;
+        }
+        changed
+    }
+    fn cancel_search(&mut self) {
+        if let Some(c) = self.search_cancel.take() {
+            c.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.search_rx = None;
+        if !self.searching {
+            return;
+        }
+        self.searching = false;
+        self.status_cache = format!(
+            "{} (b\u{00fa}squeda cancelada)",
+            results_text(self.entries.len())
+        );
+        self.dirty = true;
+    }
+    fn apply_filters(&mut self) {
+        if self.search_mode || self.searching {
+            self.start_search();
+        }
+        self.dirty = true;
+    }
+    fn toggle_filters(&mut self) {
+        self.filters_shown = !self.filters_shown;
+        if !self.filters_shown {
+            self.cancel_search();
+        } else {
+            self.search_focus = true;
+        }
+        self.dirty = true;
     }
     fn icon_pixels(&mut self, path: &str) -> Option<(i32, i32, Vec<u32>)> {
         if let Some(hit) = self.icons.get(path) {
@@ -1188,10 +1453,51 @@ fn build_sort_items(st: &FinderState) -> (Vec<crate::context_menu::CtxItem>, Vec
     acts.push(SortAct::ToggleGallery);
     items.push(CI::check("Vista Galería", st.view == FinderView::Gallery));
     acts.push(SortAct::ToggleFilters);
-    items.push(CI::check("Búsqueda avanzada", false));
+    items.push(CI::check("Búsqueda avanzada", st.filters_shown));
     (items, acts)
 }
 
+fn paint_chip(
+    canvas: &Canvas,
+    text: &str,
+    r: Rect4,
+    active: bool,
+    light: bool,
+    fg: u32,
+    scale: f32,
+) {
+    let bg = if active {
+        if light {
+            argb(255, 210, 224, 246)
+        } else {
+            argb(255, 58, 74, 104)
+        }
+    } else if light {
+        argb(255, 232, 232, 236)
+    } else {
+        argb(255, 48, 48, 54)
+    };
+    canvas.fill_rounded_rect(
+        bg,
+        RectF {
+            x: r.0,
+            y: r.1,
+            width: r.2,
+            height: r.3,
+        },
+        6.0 * scale,
+    );
+    canvas.draw_text_named_point(
+        text,
+        "Inter",
+        11.67 * scale,
+        r.0 + 9.0 * scale,
+        r.1 + 4.0 * scale,
+        fg,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_finder(
     canvas: &Canvas,
     state: &mut FinderState,
@@ -1249,7 +1555,7 @@ fn draw_finder(
         0.0
     };
     let content_w = (width as f32 - content_x - gallery_w).max(0.0);
-    let top = top_h;
+    let top = content_top(state.filters_shown, scale);
     canvas.fill_rect(
         bg,
         content_x as i32,
@@ -1486,9 +1792,67 @@ fn draw_finder(
         false,
     );
     canvas.fill_rect(line, 0, top_h as i32 - 1, width, 1);
+    // Barra de filtros (36·s, Ctrl+Mayús+F): chips de tipo/fecha/alcance
+    // y botones Buscar/Cancelar, con línea inferior como el juez.
+    if state.filters_shown {
+        let fh = FILTER_H * scale;
+        let fcy = top_h + fh / 2.0;
+        let small = 11.67 * scale;
+        let chip_w = |t: &str| canvas.measure_text_named(t, "Inter", small).0 + 18.0 * scale;
+        let right0 = width as f32 - 14.0 * scale;
+        let reserved = chip_w("Buscar")
+            + if state.searching {
+                chip_w("Cancelar") + 8.0 * scale
+            } else {
+                0.0
+            }
+            + 6.0 * scale;
+        let limit = right0 - reserved;
+        let mut fx = sw + 14.0 * scale;
+        let mut pills = FilterPills::default();
+        let chip_left = |text: &str, active: bool, fx: &mut f32| -> Option<Rect4> {
+            let w = chip_w(text);
+            if *fx + w > limit {
+                return None;
+            }
+            let (_, th) = canvas.measure_text_named(text, "Inter", small);
+            let r = (*fx, fcy - th / 2.0 - 4.0 * scale, w, th + 8.0 * scale);
+            paint_chip(canvas, text, r, active, light, fg, scale);
+            *fx = r.0 + r.2 + 8.0 * scale;
+            Some(r)
+        };
+        let ti = state.type_index.clamp(0, TYPE_LABELS.len() as i32 - 1) as usize;
+        let di = state.date_index.clamp(0, DATE_LABELS.len() as i32 - 1) as usize;
+        let si = state.scope_index.clamp(0, SCOPE_LABELS.len() as i32 - 1) as usize;
+        pills.type_rect = chip_left(TYPE_LABELS[ti], state.type_index > 0, &mut fx);
+        pills.date_rect = chip_left(DATE_LABELS[di], state.date_index > 0, &mut fx);
+        pills.scope_rect = chip_left(SCOPE_LABELS[si], state.scope_index == 1, &mut fx);
+        let mut right = right0;
+        if state.searching {
+            let text = "Cancelar";
+            let w = chip_w(text);
+            let (_, th) = canvas.measure_text_named(text, "Inter", small);
+            let r = (right - w, fcy - th / 2.0 - 4.0 * scale, w, th + 8.0 * scale);
+            paint_chip(canvas, text, r, true, light, fg, scale);
+            right = r.0 - 8.0 * scale;
+            pills.cancel_rect = Some(r);
+        }
+        {
+            let text = "Buscar";
+            let w = chip_w(text);
+            let (_, th) = canvas.measure_text_named(text, "Inter", small);
+            let r = (right - w, fcy - th / 2.0 - 4.0 * scale, w, th + 8.0 * scale);
+            paint_chip(canvas, text, r, false, light, fg, scale);
+            pills.run_rect = Some(r);
+        }
+        canvas.fill_rect(line, 0, (top_h + fh) as i32 - 1, width, 1);
+        state.filter_pills = pills;
+    } else {
+        state.filter_pills = FilterPills::default();
+    }
     // Barra lateral (196·s): encabezados y favoritos/ubicaciones.
     {
-        let mut sy = sidebar_top(scale);
+        let mut sy = top;
         let rh = sidebar_row_h(scale);
         let header_col = if light { argb(255, 96, 96, 104) } else { sub };
         for item in &state.sidebar {
@@ -2650,6 +3014,15 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         pending: Vec::new(),
         drag_src: None,
         search_focus: false,
+        filters_shown: false,
+        type_index: 0,
+        date_index: 0,
+        scope_index: 0,
+        searching: false,
+        search_rx: None,
+        search_cancel: None,
+        filter_pills: FilterPills::default(),
+        pending_filter: None,
         view: view_from_default(cfg.finder_default_view),
         columns: Vec::new(),
         active_col: 0,
@@ -2790,6 +3163,17 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         st.query = "interno".into();
         st.start_search();
         st.sort = SortState { col: 3, desc: true };
+    }
+    loop {
+        let done = {
+            let mut st = state.borrow_mut();
+            st.poll_search();
+            !st.searching
+        };
+        if done {
+            break;
+        }
+        pump_for(10, &mut || {});
     }
     draw_once(&mut state.borrow_mut(), &canvas, &mut bitmaps);
     window.present(x, y, 255);
@@ -3014,6 +3398,15 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
         pending: Vec::new(),
         drag_src: None,
         search_focus: false,
+        filters_shown: false,
+        type_index: 0,
+        date_index: 0,
+        scope_index: 0,
+        searching: false,
+        search_rx: None,
+        search_cancel: None,
+        filter_pills: FilterPills::default(),
+        pending_filter: None,
         view: view_from_default(cfg.finder_default_view),
         columns: Vec::new(),
         active_col: 0,
@@ -3115,6 +3508,14 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                                 st.navigate(&p);
                             }
                         }
+                        Hit::Filter(id) => match id {
+                            0..=2 => {
+                                st.pending_filter =
+                                    Some((id as usize, x + px as i32, y + py as i32));
+                            }
+                            3 => st.start_search(),
+                            _ => st.cancel_search(),
+                        },
                         Hit::SearchBox => st.search_focus = true,
                         Hit::Side(i) => {
                             st.search_focus = false;
@@ -3239,6 +3640,8 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                             }
                             _ => {}
                         }
+                    } else if ctrl && shift && w == 0x46 {
+                        st.toggle_filters();
                     } else if st.view == FinderView::Columns {
                         let col_count = st.columns.len();
                         match w {
@@ -3345,7 +3748,9 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                             0x33 if ctrl => st.set_view(FinderView::Columns),
                             0x34 if ctrl => st.set_view(FinderView::Gallery),
                             VK_ESCAPE => {
-                                if st.search_mode || !st.query.is_empty() {
+                                if st.searching {
+                                    st.cancel_search();
+                                } else if st.search_mode || !st.query.is_empty() {
                                     st.query.clear();
                                     st.search_mode = false;
                                     st.tag_filter = None;
@@ -3534,6 +3939,7 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
     state.borrow_mut().dirty = false;
     window.present(x, y, 255);
     loop {
+        state.borrow_mut().poll_search();
         // Menú de orden (SortMenu): se construye y ejecuta con la
         // guarda suelta, igual que el menú contextual.
         let pending_sort = state.borrow_mut().pending_sort.take();
@@ -3572,11 +3978,45 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                             };
                             st.set_view(v);
                         }
-                        // La barra de filtros llega en el siguiente bloque.
-                        SortAct::ToggleFilters => {}
+                        SortAct::ToggleFilters => {
+                            st.toggle_filters();
+                        }
                     }
                     st.dirty = true;
                 }
+            }
+            continue;
+        }
+        // Menú de los chips de filtro (tipo, fecha, alcance).
+        let pending_filter = state.borrow_mut().pending_filter.take();
+        if let Some((which, sx, sy)) = pending_filter {
+            let items = {
+                let st = state.borrow();
+                let labels: &[&str] = match which {
+                    0 => &TYPE_LABELS,
+                    1 => &DATE_LABELS,
+                    _ => &SCOPE_LABELS,
+                };
+                let cur = match which {
+                    0 => st.type_index,
+                    1 => st.date_index,
+                    _ => st.scope_index,
+                };
+                labels
+                    .iter()
+                    .enumerate()
+                    .map(|(i, l)| crate::context_menu::CtxItem::check(l, i as i32 == cur))
+                    .collect::<Vec<_>>()
+            };
+            let light_m = state.borrow().light;
+            if let Some(sel) = crate::context_menu::run_context_menu(sx, sy, &items, light_m) {
+                let mut st = state.borrow_mut();
+                match which {
+                    0 => st.type_index = sel as i32,
+                    1 => st.date_index = sel as i32,
+                    _ => st.scope_index = sel as i32,
+                }
+                st.apply_filters();
             }
             continue;
         }
@@ -3862,7 +4302,8 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                 continue;
             }
         }
-        if macdock_native::window::wait_for_message(Some(250)) {
+        let timeout = if state.borrow().searching { 40 } else { 250 };
+        if macdock_native::window::wait_for_message(Some(timeout)) {
             pump_for(0, &mut || {});
         }
     }
@@ -3879,8 +4320,9 @@ fn save_named(window: &LayeredWindow, dir: &Path, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        column_layout, crumb_label, finder_window_metrics, gallery_width, path_parts,
-        view_from_default, FinderView, QuickLookText, LIST_COL_W, PATH_H, SIDE_W, TOP_H,
+        civil_days, column_layout, content_top, crumb_label, date_from_now, finder_window_metrics,
+        gallery_width, local_epoch_ms, path_parts, view_from_default, FinderView, QuickLookText,
+        FILTER_H, LIST_COL_W, PATH_H, SIDE_W, TOP_H,
     };
 
     #[test]
@@ -3898,6 +4340,55 @@ mod tests {
         assert_eq!(path_parts(r"C:\"), vec![r"C:\"]);
         assert_eq!(crumb_label(r"C:\"), "C:");
         assert_eq!(crumb_label(r"C:\Users\x"), "x");
+        assert_eq!(content_top(false, 1.0), 50.0);
+        assert_eq!(content_top(true, 1.0), 86.0);
+        assert_eq!((FILTER_H, content_top(true, 1.5)), (36.0, 129.0));
+        assert_eq!(civil_days(1970, 1, 1), 0);
+        assert_eq!(civil_days(2026, 1, 1), 20454);
+        assert_eq!(local_epoch_ms(1970, 1, 1, 0, 0, 0), 0);
+        assert_eq!(date_from_now(0), None);
+    }
+
+    #[test]
+    fn search_worker_filters_type_and_scope() {
+        use super::{walk_search, SearchMsg};
+        let root = std::env::temp_dir().join(format!("macdock-search-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let sub = root.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(root.join("a.txt"), "a").unwrap();
+        std::fs::write(root.join("b.png"), "b").unwrap();
+        std::fs::write(sub.join("c.txt"), "c").unwrap();
+        let run = |ty: i32, scoped: bool| -> Vec<String> {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            walk_search(
+                root.to_string_lossy().into_owned(),
+                String::new(),
+                ty,
+                None,
+                scoped,
+                false,
+                cancel,
+                tx,
+            );
+            let mut names = Vec::new();
+            while let Ok(msg) = rx.recv_timeout(std::time::Duration::from_secs(5)) {
+                match msg {
+                    SearchMsg::Rows(rows) => {
+                        names.extend(rows.into_iter().map(|e| e.name));
+                    }
+                    SearchMsg::Progress => {}
+                    SearchMsg::Done { .. } => break,
+                }
+            }
+            names.sort();
+            names
+        };
+        assert_eq!(run(2, false), vec!["b.png"]);
+        assert_eq!(run(3, false), vec!["a.txt", "c.txt"]);
+        assert_eq!(run(3, true), vec!["a.txt"]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
