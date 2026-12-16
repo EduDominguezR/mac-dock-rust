@@ -607,6 +607,15 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   con Defender limpio, ventana y `--exit` 0; 1.049.663.779 B de
   temporales propios borrados. Sin captura en vivo (sin audio de prueba).
 
+## Isla: letras compactas PresentLyrics (este commit)
+
+- La pastilla muestra las letras de la pista (3 líneas deslizantes,
+  palabra karaoke en acento) por delante de la música, parando el
+  ecualizador compacto mientras haya letras. Sin captura en vivo.
+  Tests: 186. Exe 1.486.336 B (97323F1C…F3CC6); zip 762.089 B
+  (59976DE6…B0EF); build-rust.ps1 con Defender limpio, ventana y
+  `--exit` 0; 1.050.091.253 B de temporales propios borrados.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

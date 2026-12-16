@@ -1583,3 +1583,23 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   Borrados 1.049.663.779 B de `macdock-rust-target`. Sin captura en
   vivo de la pastilla con música (sin sesión de captura ni audio de
   prueba; geometría y glow verificados por tests puros).
+
+## Isla: letras compactas PresentLyrics (este commit)
+
+- `draw_compact_lyrics` replica `PresentLyrics` (Island.cs:1868):
+  tres líneas (anterior y siguiente atenuadas) con desplazamiento de
+  entrada de 0,24 s al cambiar de línea, palabra karaoke en acento
+  (claro 148,94,0 / oscuro 255,194,75) medida por prefijos y
+  recortada al viewport, fuente SemiBold a 0,26·h. Prioridad en
+  pastilla: letras > música > reloj/ojos; el ecualizador compacto se
+  para mientras haya letras de la pista (como el temporizador del juez).
+- Helpers puros: posición estimada de la pista, búsqueda binaria de
+  línea (`partition_point`), palabra vigente, índice UTF-16→byte y
+  desplazamiento. Sin la caché de fotogramas del juez (`paintedLyric`):
+  la pastilla se redibuja en el ritmo habitual del tick.
+- **Verificado**: fmt, clippy `-D warnings`, 186 tests (nuevo
+  `lyric_word_slide_and_utf16_helpers`), release 1.486.336 B
+  SHA-256 `97323F1C…F3CC6`, zip 762.089 B `59976DE6…B0EF`,
+  `build-rust.ps1` con Defender limpio, ventana y `--exit` 0.
+  Borrados 1.050.091.253 B de `macdock-rust-target`. Sin captura en
+  vivo con música/letras (prohibido lanzar audio en pruebas).

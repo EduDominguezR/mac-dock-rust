@@ -453,6 +453,37 @@ fn lyric_at(lines: &[macdock_media::lyrics::Line], pos: f64) -> Option<&str> {
         .map(|l| l.text.as_str())
 }
 
+/// Palabra karaoke vigente: la última con `at <= pos` (Island.cs:1881).
+fn lyric_word_at(words: &[macdock_media::lyrics::LyricWord], pos: f64) -> Option<usize> {
+    words.iter().rposition(|w| w.at <= pos)
+}
+
+/// Índice UTF-16 (como en C#) a índice de byte en `text`; un índice
+/// dentro de un par sustituto cae al final del carácter.
+fn utf16_to_byte(text: &str, utf16_index: usize) -> usize {
+    let mut units = 0usize;
+    for (byte, ch) in text.char_indices() {
+        if units >= utf16_index {
+            return byte;
+        }
+        units += ch.len_utf16();
+        if units > utf16_index {
+            return byte + ch.len_utf8();
+        }
+    }
+    text.len()
+}
+
+/// Desplazamiento vertical de la línea activa al cambiar (Island.cs:1885):
+/// entra desde abajo durante 0,24 s, solo animando y desde la segunda línea.
+fn lyric_slide(animations: i32, index: usize, pos: f64, active_at: f64, h: f32) -> f32 {
+    if animations != 0 && index > 1 {
+        ((1.0 - (pos - active_at) / 0.24).max(0.0) as f32) * h * 0.38
+    } else {
+        0.0
+    }
+}
+
 /// Color de resplandor de la carátula (Island.cs:1944): media
 /// ponderada por saturación sobre una rejilla de hasta 8×8, alfa 45.
 fn cover_glow_color(pixels: &[u32], width: usize, height: usize) -> u32 {
@@ -561,7 +592,9 @@ impl IslandRuntime {
         self.canvas.clear(0, self.motion.2, self.motion.3);
         draw_capsule(&self.canvas, boxr, self.radius, &self.style);
         if !self.expanded_flag {
-            if self.compact_media_visible() {
+            if self.compact_lyrics_visible() {
+                self.draw_compact_lyrics(boxr);
+            } else if self.compact_media_visible() {
                 self.draw_compact_music(boxr);
             } else if self.style.clock {
                 let (_, _, _, _, hh, mm, _) = win32::local_time();
@@ -606,11 +639,13 @@ impl IslandRuntime {
                     &self.blink.eyes,
                 );
             }
-            if let Some((temp, code)) = if self.compact_media_visible() {
-                None
-            } else {
-                self.weather
-            } {
+            if let Some((temp, code)) =
+                if self.compact_media_visible() || self.compact_lyrics_visible() {
+                    None
+                } else {
+                    self.weather
+                }
+            {
                 let h = boxr.height;
                 draw_weather_glyph(
                     &self.canvas,
@@ -1231,23 +1266,36 @@ impl IslandRuntime {
         self.style.media && !self.track_title.is_empty()
     }
 
-    /// Línea de letra vigente según la posición estimada.
-    fn lyric_now(&self) -> String {
-        let pos = if self.track_playing && self.track_poll_ms > 0 {
+    /// Posición estimada de la pista (reloj de la línea de letra).
+    fn lyric_pos(&self) -> f64 {
+        if self.track_playing && self.track_poll_ms > 0 {
             self.track_pos_at + ((now_ms() - self.track_poll_ms).max(0) as f64) / 1000.0
         } else {
             self.track_pos_at
-        };
-        lyric_at(&self.lyric_lines, pos)
+        }
+    }
+
+    /// Línea de letra vigente según la posición estimada.
+    fn lyric_now(&self) -> String {
+        lyric_at(&self.lyric_lines, self.lyric_pos())
             .unwrap_or_default()
             .to_string()
     }
 
+    /// Línea vigente no vacía (frente compacto de letras del juez).
+    fn lyric_line_now(&self) -> Option<&str> {
+        lyric_at(&self.lyric_lines, self.lyric_pos()).filter(|t| !t.is_empty())
+    }
+
+    /// ¿Se muestran las letras compactas? (`PresentLyrics`, Island.cs:1868).
+    fn compact_lyrics_visible(&self) -> bool {
+        self.has_music() && self.lyric_line_now().is_some()
+    }
+
     /// ¿Se muestra la pastilla compacta con música? (juez:
-    /// `HasMusic && track` sin letras al frente; `PresentLyrics`
-    /// compacta no está portada y cede el modo a reloj/ojos).
+    /// `HasMusic && track` sin letras al frente).
     fn compact_media_visible(&self) -> bool {
-        self.has_music() && self.lyric_now().is_empty()
+        self.has_music() && self.lyric_line_now().is_none()
     }
 
     /// Sondeo GSMTC en hilo corto (como el ThreadPool del juez):
@@ -1404,7 +1452,8 @@ impl IslandRuntime {
         let in_view = if self.expanded_flag {
             self.nav.current == IslandPanel::Music
         } else {
-            self.compact_media_visible()
+            // Juez: sin temporizador de letras activo (`inView` compacto).
+            self.compact_media_visible() && self.lyric_lines.is_empty()
         };
         let animate = self.style.media
             && self.has_music()
@@ -1452,6 +1501,124 @@ impl IslandRuntime {
                 bar as i32,
             );
         }
+    }
+
+    /// Letras compactas (`PresentLyrics`, Island.cs:1868): línea
+    /// anterior y siguiente atenuadas, activa con desplazamiento de
+    /// entrada y palabra karaoke en acento (medida por prefijos; el
+    /// juez usa rangos de caracteres de GDI).
+    fn draw_compact_lyrics(&mut self, boxr: RectF) {
+        let pos = self.lyric_pos();
+        let index = self.lyric_lines.partition_point(|l| l.at <= pos);
+        if index == 0 {
+            return;
+        }
+        let Some(active) = self.lyric_lines.get(index - 1) else {
+            return;
+        };
+        if active.text.is_empty() {
+            return;
+        }
+        let active_text = active.text.clone();
+        let active_words = active.words.clone();
+        let active_at = active.at;
+        let prev_text = if index > 1 {
+            self.lyric_lines.get(index - 2).map(|l| l.text.clone())
+        } else {
+            None
+        };
+        let next_text = self.lyric_lines.get(index).map(|l| l.text.clone());
+        let h = boxr.height;
+        let x = boxr.x + h * 0.35;
+        let width = (boxr.width - 2.0 * h * 0.35).max(1.0);
+        let slide = lyric_slide(self.style.animations, index, pos, active_at, h);
+        let pal = palette(&self.style);
+        let size = h * 0.26;
+        let line_h = h * 0.38;
+        let viewport = RectF {
+            x,
+            y: boxr.y + h * 0.10,
+            width,
+            height: h * 0.8,
+        };
+        let Some(clip) = self.canvas.rounded_rect_path(viewport, 0.0) else {
+            return;
+        };
+        let state = self.canvas.save();
+        self.canvas.clip_path_intersect(&clip);
+        let draw_line = |canvas: &Canvas, text: &str, y: f32, color: u32| {
+            canvas.draw_text_named_styled(
+                text,
+                "Inter SemiBold",
+                size,
+                0,
+                RectF {
+                    x,
+                    y,
+                    width,
+                    height: line_h,
+                },
+                color,
+                false,
+                false,
+            );
+        };
+        let line_y = boxr.y + h * 0.13 + slide;
+        if slide > 0.0 {
+            if let Some(prev) = &prev_text {
+                draw_line(
+                    &self.canvas,
+                    prev,
+                    boxr.y + h * 0.13 + slide - line_h,
+                    pal.muted,
+                );
+            }
+        }
+        draw_line(&self.canvas, &active_text, line_y, pal.text);
+        if let Some(words) = &active_words {
+            if let Some(w) = lyric_word_at(words, pos) {
+                let start_b = utf16_to_byte(&active_text, words[w].start);
+                let stop_u16 = if w + 1 < words.len() {
+                    words[w + 1].start
+                } else {
+                    active_text.encode_utf16().count()
+                };
+                let stop_b = utf16_to_byte(&active_text, stop_u16);
+                if stop_b > start_b {
+                    let (w0, _) = self.canvas.measure_text_named(
+                        &active_text[..start_b],
+                        "Inter SemiBold",
+                        size,
+                    );
+                    let (w1, _) = self.canvas.measure_text_named(
+                        &active_text[..stop_b],
+                        "Inter SemiBold",
+                        size,
+                    );
+                    let accent = if self.style.light {
+                        argb(255, 148, 94, 0)
+                    } else {
+                        argb(255, 255, 194, 75)
+                    };
+                    if let Some(hl) = self.canvas.rounded_rect_path(
+                        RectF {
+                            x: x + w0,
+                            y: line_y,
+                            width: (w1 - w0).max(0.0),
+                            height: line_h,
+                        },
+                        0.0,
+                    ) {
+                        self.canvas.clip_path_intersect(&hl);
+                        draw_line(&self.canvas, &active_text, line_y, accent);
+                    }
+                }
+            }
+        }
+        if let Some(next) = &next_text {
+            draw_line(&self.canvas, next, boxr.y + h * 0.51 + slide, pal.muted);
+        }
+        self.canvas.restore(state);
     }
 
     /// Pastilla compacta con música (`DrawCompactMusic`,
@@ -2237,6 +2404,34 @@ mod tests {
         assert_eq!(lyric_at(&lines, 0.0), Some("uno"));
         assert_eq!(lyric_at(&lines, 15.0), Some("dos"));
         assert_eq!(lyric_at(&[], 5.0), None);
+    }
+
+    #[test]
+    fn lyric_word_slide_and_utf16_helpers() {
+        let words = vec![
+            macdock_media::lyrics::LyricWord { at: 1.0, start: 0 },
+            macdock_media::lyrics::LyricWord { at: 2.0, start: 4 },
+            macdock_media::lyrics::LyricWord { at: 3.0, start: 9 },
+        ];
+        assert_eq!(lyric_word_at(&words, 0.5), None);
+        assert_eq!(lyric_word_at(&words, 1.0), Some(0));
+        assert_eq!(lyric_word_at(&words, 2.5), Some(1));
+        assert_eq!(lyric_word_at(&words, 99.0), Some(2));
+
+        let text = "a\u{1F600}b";
+        assert_eq!(utf16_to_byte(text, 0), 0);
+        assert_eq!(utf16_to_byte(text, 1), 1);
+        assert_eq!(utf16_to_byte(text, 2), 5);
+        assert_eq!(utf16_to_byte(text, 3), 5);
+        assert_eq!(utf16_to_byte(text, 4), 6);
+        assert_eq!(utf16_to_byte(text, 99), 6);
+
+        assert_eq!(lyric_slide(0, 3, 10.0, 10.0, 40.0), 0.0);
+        assert_eq!(lyric_slide(1, 1, 10.0, 10.0, 40.0), 0.0);
+        assert!((lyric_slide(1, 3, 10.0, 10.0, 40.0) - 15.2).abs() < 1e-4);
+        assert!((lyric_slide(1, 3, 10.12, 10.0, 40.0) - 7.6).abs() < 1e-3);
+        assert_eq!(lyric_slide(1, 3, 10.24, 10.0, 40.0), 0.0);
+        assert_eq!(lyric_slide(1, 3, 11.0, 10.0, 40.0), 0.0);
     }
 
     #[test]
