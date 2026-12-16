@@ -6,8 +6,10 @@
 //! Dock en caliente) llegan con la integración final: aquí se
 //! persiste y el Dock relee la configuración al cerrar Ajustes.
 
+use crate::settings_windows::{self, WindowsHit, WindowsUi};
 use macdock_core::config::Config;
 use macdock_core::power::{confirm_text, confirm_title, needs_confirm, PowerKind};
+use macdock_installer::windows_tuning::OPTIONS;
 use macdock_native::gdiplus::RectF;
 use macdock_native::window::{activate_window, pump_for, LayeredWindow};
 use macdock_render::canvas::{Canvas, FontKind};
@@ -285,14 +287,7 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
         ),
         (
             "Windows y energía".into(),
-            vec![
-                Info(
-                    "Los ajustes de Windows (registro) no se aplican desde aquí: \
-                     el plan en seco vive en el instalador (respaldo antes de escribir)."
-                        .into(),
-                ),
-                Button("Abrir ajustes de Windows", Act::OpenWindowsSettings),
-            ],
+            vec![Button("Abrir ajustes de Windows", Act::OpenWindowsSettings)],
         ),
         (
             "Avanzado".into(),
@@ -390,6 +385,7 @@ struct SettingsState {
     pending_power: Option<PowerKind>,
     query: String,
     search_focus: bool,
+    windows: WindowsUi,
 }
 
 impl SettingsState {
@@ -718,6 +714,163 @@ fn radio_hit(ry: f32, rh: f32, n: usize, s: f32, py: f32) -> Option<usize> {
     }
 }
 
+/// Diálogo de confirmación (energía o restaurar ajuste de Windows):
+/// caja 400×190·s centrada, título, texto envuelto y Cancelar/Sí.
+fn draw_confirm_dialog(
+    canvas: &Canvas,
+    width: i32,
+    height: i32,
+    s: f32,
+    light: bool,
+    heading: &str,
+    body: &str,
+) {
+    let fg = if light {
+        argb(255, 28, 28, 30)
+    } else {
+        argb(255, 236, 236, 240)
+    };
+    let box_bg = if light {
+        argb(255, 226, 226, 232)
+    } else {
+        argb(255, 56, 56, 62)
+    };
+    let border = if light {
+        argb(255, 216, 216, 222)
+    } else {
+        argb(255, 70, 70, 78)
+    };
+    let accent = argb(255, 10, 132, 255);
+    let pw = 400.0 * s;
+    let ph = 190.0 * s;
+    let px0 = (width as f32 - pw) / 2.0;
+    let py0 = (height as f32 - ph) / 2.0;
+    canvas.fill_rounded_rect(
+        if light {
+            argb(255, 255, 255, 255)
+        } else {
+            argb(255, 56, 56, 62)
+        },
+        RectF {
+            x: px0,
+            y: py0,
+            width: pw,
+            height: ph,
+        },
+        12.0 * s,
+    );
+    canvas.stroke_rounded_rect(
+        border,
+        1.0,
+        RectF {
+            x: px0,
+            y: py0,
+            width: pw,
+            height: ph,
+        },
+        12.0 * s,
+    );
+    canvas.draw_text(
+        heading,
+        FontKind::SemiBold,
+        15.0 * s,
+        RectF {
+            x: px0 + 20.0 * s,
+            y: py0 + 16.0 * s,
+            width: pw - 40.0 * s,
+            height: 24.0 * s,
+        },
+        fg,
+        true,
+    );
+    // Texto con ajuste manual de línea (sin medir -> ~52 car./línea).
+    let mut wrapped: Vec<String> = Vec::new();
+    for para in body.lines() {
+        if para.is_empty() {
+            wrapped.push(String::new());
+            continue;
+        }
+        let mut cur = String::new();
+        for word in para.split_whitespace() {
+            if cur.len() + word.len() + 1 > 52 && !cur.is_empty() {
+                wrapped.push(std::mem::take(&mut cur));
+            }
+            if !cur.is_empty() {
+                cur.push(' ');
+            }
+            cur.push_str(word);
+        }
+        if !cur.is_empty() {
+            wrapped.push(cur);
+        }
+    }
+    for (i, line) in wrapped.iter().enumerate() {
+        if line.is_empty() {
+            continue;
+        }
+        canvas.draw_text(
+            line,
+            FontKind::Regular,
+            12.0 * s,
+            RectF {
+                x: px0 + 20.0 * s,
+                y: py0 + 52.0 * s + i as f32 * 18.0 * s,
+                width: pw - 40.0 * s,
+                height: 18.0 * s,
+            },
+            fg,
+            true,
+        );
+    }
+    for (label, bx) in [("Cancelar", px0 + 30.0 * s), ("Sí", px0 + pw - 130.0 * s)] {
+        canvas.fill_rounded_rect(
+            if label == "Sí" { accent } else { box_bg },
+            RectF {
+                x: bx,
+                y: py0 + ph - 48.0 * s,
+                width: 100.0 * s,
+                height: 32.0 * s,
+            },
+            8.0 * s,
+        );
+        canvas.draw_text(
+            label,
+            FontKind::SemiBold,
+            13.0 * s,
+            RectF {
+                x: bx,
+                y: py0 + ph - 42.0 * s,
+                width: 100.0 * s,
+                height: 20.0 * s,
+            },
+            if label == "Sí" {
+                argb(255, 255, 255, 255)
+            } else {
+                fg
+            },
+            true,
+        );
+    }
+}
+
+/// Botón pulsado en el diálogo de confirmación: `Some(true)` = Sí,
+/// `Some(false)` = Cancelar, `None` = fuera de los botones.
+fn confirm_button_hit(px: f32, py: f32, width: i32, height: i32, s: f32) -> Option<bool> {
+    let pw = 400.0 * s;
+    let ph = 190.0 * s;
+    let px0 = (width as f32 - pw) / 2.0;
+    let py0 = (height as f32 - ph) / 2.0;
+    let by = py0 + ph - 48.0 * s;
+    let in_btn = |bx: f32| px >= bx && px < bx + 100.0 * s && py >= by && py < by + 32.0 * s;
+    if in_btn(px0 + 30.0 * s) {
+        Some(false)
+    } else if in_btn(px0 + pw - 130.0 * s) {
+        Some(true)
+    } else {
+        None
+    }
+}
+
 fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s: f32) {
     let (bg, fg, sub, side_bg, box_bg, border) = if st.light {
         (
@@ -874,7 +1027,12 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
     );
     canvas.fill_rect(border, cx as i32, (44.0 * s) as i32, cw as i32, 1);
     // Filas visibles (de la sección o de Resultados).
-    let display = st.display_rows();
+    let display = if !st.filtering() && st.section == settings_windows::SECTION_INDEX {
+        settings_windows::draw(canvas, &st.windows, cx, cw, height, s, st.light);
+        Vec::new()
+    } else {
+        st.display_rows()
+    };
     let ctrl_x = width as f32 - 24.0 * s;
     let visible = layout_rows(&display, st.scroll, height, s);
     for (ri, row, ry, rh) in visible {
@@ -1138,118 +1296,29 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
             canvas.fill_rect(border, cx as i32, (ry + rh) as i32, cw as i32, 1);
         }
     }
-    // Confirmación de energía (overlay).
+    // Confirmaciones (overlay): energía o restaurar ajuste de Windows.
     if let Some(kind) = st.confirm {
-        let pw = 400.0 * s;
-        let ph = 190.0 * s;
-        let px0 = (width as f32 - pw) / 2.0;
-        let py0 = (height as f32 - ph) / 2.0;
-        canvas.fill_rounded_rect(
-            if st.light {
-                argb(255, 255, 255, 255)
-            } else {
-                argb(255, 56, 56, 62)
-            },
-            RectF {
-                x: px0,
-                y: py0,
-                width: pw,
-                height: ph,
-            },
-            12.0 * s,
-        );
-        canvas.stroke_rounded_rect(
-            border,
-            1.0,
-            RectF {
-                x: px0,
-                y: py0,
-                width: pw,
-                height: ph,
-            },
-            12.0 * s,
-        );
-        canvas.draw_text(
+        draw_confirm_dialog(
+            canvas,
+            width,
+            height,
+            s,
+            st.light,
             confirm_title(kind),
-            FontKind::SemiBold,
-            15.0 * s,
-            RectF {
-                x: px0 + 20.0 * s,
-                y: py0 + 16.0 * s,
-                width: pw - 40.0 * s,
-                height: 24.0 * s,
-            },
-            fg,
-            true,
+            confirm_text(kind),
         );
-        // Texto con ajuste manual de línea (sin medir -> ~55 car./línea).
-        let mut wrapped: Vec<String> = Vec::new();
-        for para in confirm_text(kind).lines() {
-            if para.is_empty() {
-                wrapped.push(String::new());
-                continue;
-            }
-            let mut cur = String::new();
-            for word in para.split_whitespace() {
-                if cur.len() + word.len() + 1 > 52 && !cur.is_empty() {
-                    wrapped.push(std::mem::take(&mut cur));
-                }
-                if !cur.is_empty() {
-                    cur.push(' ');
-                }
-                cur.push_str(word);
-            }
-            if !cur.is_empty() {
-                wrapped.push(cur);
-            }
-        }
-        for (i, line) in wrapped.iter().enumerate() {
-            if line.is_empty() {
-                continue;
-            }
-            canvas.draw_text(
-                line,
-                FontKind::Regular,
-                12.0 * s,
-                RectF {
-                    x: px0 + 20.0 * s,
-                    y: py0 + 52.0 * s + i as f32 * 18.0 * s,
-                    width: pw - 40.0 * s,
-                    height: 18.0 * s,
-                },
-                fg,
-                true,
-            );
-        }
-        for (label, bx) in [("Cancelar", px0 + 30.0 * s), ("Sí", px0 + pw - 130.0 * s)] {
-            canvas.fill_rounded_rect(
-                if label == "Sí" { accent } else { box_bg },
-                RectF {
-                    x: bx,
-                    y: py0 + ph - 48.0 * s,
-                    width: 100.0 * s,
-                    height: 32.0 * s,
-                },
-                8.0 * s,
-            );
-            canvas.draw_text(
-                label,
-                FontKind::SemiBold,
-                13.0 * s,
-                RectF {
-                    x: bx,
-                    y: py0 + ph - 42.0 * s,
-                    width: 100.0 * s,
-                    height: 20.0 * s,
-                },
-                if label == "Sí" {
-                    argb(255, 255, 255, 255)
-                } else {
-                    fg
-                },
-                true,
-            );
-        }
+    }
+    if let Some(id) = st.windows.confirm_restore {
+        let title = OPTIONS.get(id).map(|o| o.title).unwrap_or("");
+        draw_confirm_dialog(
+            canvas,
+            width,
+            height,
+            s,
+            st.light,
+            "MacDock",
+            &format!("¿Restaurar el valor original de «{title}»?"),
+        );
     }
 }
 
@@ -1276,6 +1345,7 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
         pending_power: None,
         query: String::new(),
         search_focus: false,
+        windows: WindowsUi::new(data_dir),
     }));
     let state_handler = state.clone();
     let Some(mut window) = LayeredWindow::create(
@@ -1299,22 +1369,23 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
                     activate_window(hwnd);
                     // Confirmación abierta: solo Sí/No.
                     if let Some(kind) = st.confirm {
-                        let pw = 400.0 * scale;
-                        let ph = 190.0 * scale;
-                        let px0 = (width as f32 - pw) / 2.0;
-                        let py0 = (height as f32 - ph) / 2.0;
-                        let by = py0 + ph - 48.0 * scale;
-                        let in_btn = |bx: f32| {
-                            px >= bx
-                                && px < bx + 100.0 * scale
-                                && py >= by
-                                && py < by + 32.0 * scale
-                        };
-                        if in_btn(px0 + 30.0 * scale) {
-                            st.confirm = None;
-                        } else if in_btn(px0 + pw - 130.0 * scale) {
-                            st.confirm = None;
-                            st.pending_power = Some(kind);
+                        match confirm_button_hit(px, py, width, height, scale) {
+                            Some(false) => st.confirm = None,
+                            Some(true) => {
+                                st.confirm = None;
+                                st.pending_power = Some(kind);
+                            }
+                            None => {}
+                        }
+                        return Some(0);
+                    }
+                    if st.windows.confirm_restore.is_some() {
+                        if let Some(yes) = confirm_button_hit(px, py, width, height, scale) {
+                            if yes {
+                                st.windows.confirm_restore_pending(true);
+                            } else {
+                                st.windows.confirm_restore = None;
+                            }
                         }
                         return Some(0);
                     }
@@ -1347,6 +1418,10 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
                             let was_filtering = st.filtering();
                             st.section = visible[idx as usize];
                             st.scroll = 0;
+                            st.windows.scroll = 0.0;
+                            if st.section == settings_windows::SECTION_INDEX {
+                                st.windows.refresh();
+                            }
                             if was_filtering {
                                 st.query.clear();
                             }
@@ -1356,6 +1431,28 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
                     st.search_focus = false;
                     let display = st.display_rows();
                     if py < TOP * scale {
+                        return Some(0);
+                    }
+                    if !st.filtering() && st.section == settings_windows::SECTION_INDEX {
+                        if let Some(hit) = settings_windows::hit_test(
+                            &st.windows,
+                            px,
+                            py,
+                            sw,
+                            width as f32 - sw,
+                            height,
+                            scale,
+                        ) {
+                            if let WindowsHit::Link(idx) = hit {
+                                let mut launch =
+                                    |uri: &str| macdock_native::shell_execute_open(Path::new(uri));
+                                st.windows.click_link(idx, &mut launch);
+                            } else {
+                                st.windows.click(hit);
+                            }
+                        } else {
+                            st.windows.commit_edit();
+                        }
                         return Some(0);
                     }
                     let layout = layout_rows(&display, st.scroll, height, scale);
@@ -1424,19 +1521,53 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
                 }
                 WM_MOUSEWHEEL => {
                     let d = ((w >> 16) & 0xFFFF) as i16 as i32;
-                    let display = st.display_rows();
-                    let max_scroll = max_scroll_for(&display, height, scale);
-                    if d > 0 {
-                        st.scroll = st.scroll.saturating_sub(1);
+                    if !st.filtering() && st.section == settings_windows::SECTION_INDEX {
+                        let step = 48.0 * scale;
+                        let cw = width as f32 - SIDE_W * scale;
+                        let max = settings_windows::max_scroll(&st.windows, cw, height, scale);
+                        st.windows.scroll = if d > 0 {
+                            (st.windows.scroll - step).max(0.0)
+                        } else {
+                            (st.windows.scroll + step).min(max)
+                        };
                     } else {
-                        st.scroll = (st.scroll + 1).min(max_scroll);
+                        let display = st.display_rows();
+                        let max_scroll = max_scroll_for(&display, height, scale);
+                        if d > 0 {
+                            st.scroll = st.scroll.saturating_sub(1);
+                        } else {
+                            st.scroll = (st.scroll + 1).min(max_scroll);
+                        }
+                        st.scroll = st.scroll.min(max_scroll);
                     }
-                    st.scroll = st.scroll.min(max_scroll);
                     st.dirty = true;
                     Some(0)
                 }
                 WM_KEYDOWN => {
                     st.dirty = true;
+                    // Escape cancela el diálogo de restaurar Windows.
+                    if w == 0x1B && st.windows.confirm_restore.is_some() {
+                        st.windows.confirm_restore = None;
+                        return Some(0);
+                    }
+                    // Edición numérica de Windows y energía.
+                    if !st.filtering()
+                        && st.section == settings_windows::SECTION_INDEX
+                        && st.windows.focus.is_some()
+                    {
+                        match w {
+                            0x08 => st.windows.backspace(),
+                            0x0D => st.windows.commit_edit(),
+                            0x26 => st.windows.step_focused(1),
+                            0x28 => st.windows.step_focused(-1),
+                            0x1B => {
+                                st.windows.focus = None;
+                                st.windows.edit_text.clear();
+                            }
+                            _ => {}
+                        }
+                        return Some(0);
+                    }
                     // Ctrl+F enfoca el buscador (Ajustes.cs:1898).
                     if w == 0x46 && macdock_native::win32::key_down(0x11) {
                         st.search_focus = true;
@@ -1463,7 +1594,17 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
                     Some(0)
                 }
                 WM_CHAR => {
-                    if st.search_focus {
+                    if !st.filtering()
+                        && st.section == settings_windows::SECTION_INDEX
+                        && st.windows.focus.is_some()
+                    {
+                        if let Some(c) = char::from_u32(w as u32) {
+                            if !c.is_control() {
+                                st.windows.type_char(c);
+                                st.dirty = true;
+                            }
+                        }
+                    } else if st.search_focus {
                         if let Some(c) = char::from_u32(w as u32) {
                             if !c.is_control() {
                                 st.query.push(c);
@@ -1506,6 +1647,18 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
             // Tras bloquear/suspender la ventana sigue ahí al volver.
         }
         {
+            let need_load = {
+                let st = state.borrow();
+                !st.filtering()
+                    && st.section == settings_windows::SECTION_INDEX
+                    && !st.windows.loaded
+            };
+            if need_load {
+                state.borrow_mut().windows.refresh();
+                state.borrow_mut().dirty = true;
+            }
+        }
+        {
             let st = state.borrow();
             if st.closed {
                 break;
@@ -1544,6 +1697,7 @@ mod tests {
             pending_power: None,
             query: String::new(),
             search_focus: false,
+            windows: WindowsUi::new(&std::env::temp_dir().to_string_lossy()),
         }
     }
 

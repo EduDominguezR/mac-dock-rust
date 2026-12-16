@@ -535,6 +535,22 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   build-rust.ps1 con Defender limpio, ventana y `--exit` 0;
   1.030.880.324 B de temporales propios borrados.
 
+## Windows y energía en Ajustes (este commit)
+
+- Sección «Windows y energía» integrada con `WindowsTuning`: plan activo
+  (`PowerReadFriendlyName`, fallback GUID), radios segmentados
+  Batería/Corriente, siete ajustes (Procesador máximo, Al cerrar la tapa,
+  Umbral de ahorro, Atenuar pantalla, Apagar pantalla, Suspender,
+  Mostrar extensiones), editor numérico -/+/teclado, elecciones para
+  tapa/extensiones, Aplicar con respaldo atómico y rollback, Restaurar
+  con confirmación modal y 12 enlaces a Preferencias de Windows en 3
+  grupos con fallback `ms-settings:`. Motor probado con backend falso;
+  lecturas nativas reales solo de consulta. Sin captura en vivo (sesión
+  sin captura) ni escrituras reales (prohibidas en pruebas). Tests: 172.
+  Exe 1.478.656 B (C5DD08D7…6AF78); zip 757.163 B (0F8E8B86…40B00);
+  build-rust.ps1 con Defender limpio, ventana y `--exit` 0;
+  1.068.172.208 B + 316 B de temporales propios borrados.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

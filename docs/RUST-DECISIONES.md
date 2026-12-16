@@ -1431,3 +1431,37 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    `MACDOCK_TEST_FINDER_WINDOW=1` con `--datos` temporal salida 0
    (capturas BMP; sesión sin captura visual, puerta numérica pendiente
    en `PUERTAS-PENDIENTES.md`).
+
+## Windows y energía en Ajustes (este commit)
+
+- Motor `WindowsTuning` en `macdock-installer` (trait `TuningBackend`,
+  `State`, `WindowsTuning`): `read_states`, `change` con respaldo TSV
+  atómico y rollback, `restore_backup` y límites de 64 KiB; pruebas con
+  backend en memoria (lectura/disponibilidad, cambio y confirmación,
+  rechazo de plan/valor cambiado, rollback, respaldo inválido/duplicado,
+  restauración). Nada de esto toca el registro ni el plan real en tests.
+- Nativos añadidos en `macdock-native` (SAFETY en cada `unsafe`):
+  `PowerReadPossibleValue`, `GetPwrCapabilities` (76 B, campos 2/10/20/30),
+  `PowerReadFriendlyName`, `SHChangeNotify`, lectura estricta de DWORD
+  HKCU (`read_hkcu_dword_checked`), escritura/creación de DWORD y borrado
+  de valor (`HideFileExt`).
+- `settings_windows.rs`: tarjeta de plan activo/estado y radios
+  segmentados Batería/Corriente, siete ajustes con columnas 59/41
+  (Aplicar primario; Restaurar discreto si `CanRestore`, confirmación
+  modal «¿Restaurar el valor original de «…»?», Esc cancela), editor
+  numérico con -/+/tecleo/Enter/flechas, elección cíclica para tapa y
+  extensiones, notas de indisponibilidad y de acción actual/ausencia de
+  valor; tres grupos de 12 enlaces «Abrir» con lista blanca y fallback a
+  `ms-settings:`.
+- **Verificado**: fmt, clippy `-D warnings`, 172 tests (nuevos
+  `read_states_availability_and_can_restore`, `change_saves_backup_confirms_and_restores`,
+  `change_rejects_changed_plan_value_and_invalid_inputs`,
+  `change_rolls_back_and_preserves_backup`,
+  `backup_limits_and_restore_backup_errors`,
+  `preference_whitelist_and_fallback` y 3 de `settings_windows`),
+  release 1.478.656 B SHA-256 `C5DD08D7…6AF78`, zip 757.163 B
+  `0F8E8B86…40B00`, `build-rust.ps1` con Defender limpio, ventana y
+  `--exit` 0. Las escrituras reales de energía/registro y la captura
+  visual de la sección NO se ejecutaron (prohibido en pruebas; sesión
+  sin captura). Temporales propios borrados: 1.068.172.208 B de
+  `macdock-rust-target` y 316 B de directorios `macdock-sw-*`/`macdock-wt-*`.

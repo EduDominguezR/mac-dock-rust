@@ -34,6 +34,18 @@ extern "system" {
         data: *const u8,
         size: u32,
     ) -> i32;
+    fn RegCreateKeyExW(
+        key: isize,
+        subkey: *const u16,
+        reserved: u32,
+        class: *const u16,
+        options: u32,
+        access: u32,
+        security: *const std::ffi::c_void,
+        result: *mut isize,
+        disposition: *mut u32,
+    ) -> i32;
+    fn RegDeleteValueW(key: isize, name: *const u16) -> i32;
 }
 
 /// DWORD de HKCU\<subkey>\<name>, o None si no existe/no es DWORD.
@@ -110,6 +122,103 @@ pub fn read_hkcu_string(subkey: &str, name: &str) -> Option<String> {
             .take_while(|w| *w != 0)
             .collect();
         Some(String::from_utf16_lossy(&words))
+    }
+}
+
+/// DWORD de HKCU para `HideFileExt`: distingue ausencia de tipo incorrecto.
+pub fn read_hkcu_dword_checked(subkey: &str, name: &str) -> Result<Option<u32>, String> {
+    const ERROR_FILE_NOT_FOUND: i32 = 2;
+    const ERROR_MORE_DATA: i32 = 234;
+    unsafe {
+        // SAFETY: cadenas anchas vivas; handle cerrado en todos los caminos.
+        let sub = wide(subkey);
+        let mut handle: isize = 0;
+        if RegOpenKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, KEY_READ, &mut handle) != ERROR_SUCCESS
+        {
+            return Ok(None);
+        }
+        let value_name = wide(name);
+        let mut kind: u32 = 0;
+        let mut data = [0u8; 4];
+        let mut size = 4u32;
+        let rc = RegQueryValueExW(
+            handle,
+            value_name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut kind,
+            data.as_mut_ptr(),
+            &mut size,
+        );
+        RegCloseKey(handle);
+        if rc == ERROR_FILE_NOT_FOUND {
+            return Ok(None);
+        }
+        if rc != ERROR_SUCCESS && rc != ERROR_MORE_DATA {
+            return Err(format!(
+                "No se pudo leer el valor de extensiones de Windows (error {rc})."
+            ));
+        }
+        if rc != ERROR_SUCCESS || kind != REG_DWORD || size != 4 {
+            return Err("El valor de extensiones no es un DWORD de Windows.".to_string());
+        }
+        Ok(Some(u32::from_le_bytes(data)))
+    }
+}
+
+/// Crea la clave si falta y escribe un DWORD (HideFileExt).
+pub fn write_hkcu_dword_create(subkey: &str, name: &str, value: i32) -> bool {
+    const KEY_SET_VALUE: u32 = 0x0002;
+    unsafe {
+        // SAFETY: cadenas anchas vivas; handle cerrado antes de salir.
+        let sub = wide(subkey);
+        let mut handle: isize = 0;
+        if RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            sub.as_ptr(),
+            0,
+            std::ptr::null(),
+            0,
+            KEY_SET_VALUE,
+            std::ptr::null(),
+            &mut handle,
+            std::ptr::null_mut(),
+        ) != ERROR_SUCCESS
+        {
+            return false;
+        }
+        let value_name = wide(name);
+        let data = value.to_le_bytes();
+        let rc = RegSetValueExW(handle, value_name.as_ptr(), 0, REG_DWORD, data.as_ptr(), 4);
+        RegCloseKey(handle);
+        rc == ERROR_SUCCESS
+    }
+}
+
+/// Borra un valor de HKCU si existe (`DeleteValue(name, false)`).
+pub fn delete_hkcu_value(subkey: &str, name: &str) -> bool {
+    const ERROR_FILE_NOT_FOUND: i32 = 2;
+    const KEY_SET_VALUE: u32 = 0x0002;
+    unsafe {
+        // SAFETY: cadenas anchas vivas; handle cerrado antes de salir.
+        let sub = wide(subkey);
+        let mut handle: isize = 0;
+        let open_rc = RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            sub.as_ptr(),
+            0,
+            KEY_SET_VALUE,
+            &mut handle,
+        );
+        if open_rc == ERROR_FILE_NOT_FOUND {
+            return true;
+        }
+        if open_rc != ERROR_SUCCESS {
+            return false;
+        }
+        let value_name = wide(name);
+        let rc = RegDeleteValueW(handle, value_name.as_ptr());
+        RegCloseKey(handle);
+        rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND
     }
 }
 

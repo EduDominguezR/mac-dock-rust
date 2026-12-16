@@ -1,16 +1,21 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
-Base: commit `a7c7bfc` + vista previa de tema de la isla en Ajustes. Salida: **`dist-rust\`** y
+Base: commit anterior + sección «Windows y energía» en Ajustes. Salida: **`dist-rust\`** y
 **`Releases-rust\`** (nunca se mezclan con `dist\`/`Releases\` C#;
 `build-rust.ps1` se actualiza en la Ola 0 para escribir ahí).
 
-## Último paquete (Ajustes: vista previa de tema de la isla, en `dist-rust\`/`Releases-rust\`)
+## Último paquete (Ajustes: Windows y energía, en `dist-rust\`/`Releases-rust\`)
+
+- `MacDock.exe` (1.478.656 B, opt `z`) SHA-256 `C5DD08D7E31851674B540E76DC7B6B33DB4CBE851DC1DA663080D681A2A6AF78`
+- `MacDock-Portable.zip` (757.163 B) SHA-256 `0F8E8B860F9EB6D0FF311F9464198154C99B7558E37BDA4EBF5DA293BF740B00`
+- Smoke Ola 0 superado dentro de `build-rust.ps1` (Defender limpio,
+  ventana presente a los 10 s, `--exit` salida 0); 172 tests. El
+  paquete anterior se conserva en `Releases-rust\anteriores\` (rollback).
+
+## Paquete anterior (Ajustes: vista previa de tema de la isla)
 
 - `MacDock.exe` (1.442.304 B, opt `z`) SHA-256 `D0CD0F398BE54804219D698642509E3A78EE8BCE9F977EE96109E7958024E0E6`
 - `MacDock-Portable.zip` (740.125 B) SHA-256 `295099A2B91B9559619DA4BD4DBAB69B978AA71E4D192E9454F5015891FEED9D`
-- Smoke Ola 0 superado dentro de `build-rust.ps1` (Defender limpio,
-  ventana presente a los 10 s, `--exit` salida 0); 163 tests. El
-  paquete anterior se conserva en `Releases-rust\anteriores\` (rollback).
 
 ## Paquete anterior (Ajustes: radios verticales)
 

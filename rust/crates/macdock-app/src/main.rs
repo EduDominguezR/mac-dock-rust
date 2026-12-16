@@ -14,7 +14,9 @@ mod island_window;
 mod launcher_window;
 mod menubar_window;
 mod settings_window;
+mod settings_windows;
 mod volume_popup;
+mod windows_tuning_backend;
 
 use macdock_battery::pnp::scan_pnp;
 use macdock_core::config::Config;

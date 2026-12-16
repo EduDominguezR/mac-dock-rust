@@ -47,6 +47,24 @@ extern "system" {
     ) -> u32;
     fn IsPwrSuspendAllowed() -> u8;
     fn IsPwrHibernateAllowed() -> u8;
+    fn PowerReadPossibleValue(
+        root: *const std::ffi::c_void,
+        group: *const Guid,
+        setting: *const Guid,
+        kind: *mut u32,
+        index: u32,
+        value: *mut u32,
+        size: *mut u32,
+    ) -> u32;
+    fn PowerReadFriendlyName(
+        root: *const std::ffi::c_void,
+        scheme: *const Guid,
+        subgroup: *const Guid,
+        setting: *const Guid,
+        buffer: *mut u8,
+        size: *mut u32,
+    ) -> u32;
+    fn SHChangeNotify(event_id: u32, flags: u32, item1: *const u8, item2: *const u8);
     fn LocalFree(memory: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
 }
 
@@ -105,10 +123,137 @@ pub fn power_write_index(
 }
 
 pub fn power_suspend_allowed() -> bool {
-    unsafe { IsPwrSuspendAllowed() != 0 }
+    unsafe {
+        // SAFETY: consulta pura de powrprof sin parámetros ni memoria prestada.
+        IsPwrSuspendAllowed() != 0
+    }
 }
 pub fn power_hibernate_allowed() -> bool {
-    unsafe { IsPwrHibernateAllowed() != 0 }
+    unsafe {
+        // SAFETY: consulta pura de powrprof sin parámetros ni memoria prestada.
+        IsPwrHibernateAllowed() != 0
+    }
+}
+
+/// Campos de `SYSTEM_POWER_CAPABILITIES` que usa WindowsPreferences.cs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PowerCapabilities {
+    pub lid_present: bool,
+    pub video_dim_present: bool,
+    pub aoac: bool,
+    pub system_batteries_present: bool,
+}
+
+/// `GetPwrCapabilities` (nivel 4 de CallNtPowerInformation).
+pub fn power_capabilities() -> Option<PowerCapabilities> {
+    let mut buffer = [0u8; 76];
+    // SAFETY: el buffer tiene el tamaño exacto de SYSTEM_POWER_CAPABILITIES.
+    let rc = unsafe {
+        CallNtPowerInformation(
+            4,
+            std::ptr::null(),
+            0,
+            buffer.as_mut_ptr(),
+            buffer.len() as u32,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    Some(PowerCapabilities {
+        lid_present: buffer[2] != 0,
+        video_dim_present: buffer[10] != 0,
+        aoac: buffer[20] != 0,
+        system_batteries_present: buffer[30] != 0,
+    })
+}
+
+/// Máscara de valores posibles (0..3) de un ajuste de energía (`PowerReadPossibleValue`).
+pub fn power_possible_value_mask(group: &str, setting: &str) -> i32 {
+    let (Some(g), Some(st)) = (guid(group), guid(setting)) else {
+        return 0;
+    };
+    let mut mask = 0i32;
+    for index in 0..16u32 {
+        let mut kind: u32 = 0;
+        let mut value: u32 = 0;
+        let mut size: u32 = 4;
+        // SAFETY: punteros válidos a locales; powrprof solo escribe en kind/value/size.
+        let rc = unsafe {
+            PowerReadPossibleValue(
+                std::ptr::null(),
+                &g,
+                &st,
+                &mut kind,
+                index,
+                &mut value,
+                &mut size,
+            )
+        };
+        if rc != 0 {
+            break;
+        }
+        if kind == 4 && size == 4 && value <= 3 {
+            mask |= 1 << value;
+        }
+    }
+    mask
+}
+
+/// Nombre localizado del plan de energía (`PowerReadFriendlyName`).
+pub fn power_friendly_name(scheme: &str) -> Option<String> {
+    let g = guid(scheme)?;
+    let mut size: u32 = 0;
+    // SAFETY: primera llamada de sondeo con buffer nulo; solo escribe el tamaño.
+    let rc = unsafe {
+        PowerReadFriendlyName(
+            std::ptr::null(),
+            &g,
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            &mut size,
+        )
+    };
+    if (rc != 0 && rc != 234) || !(2..=4096).contains(&size) {
+        return None;
+    }
+    let mut bytes = vec![0u8; size as usize];
+    // SAFETY: el buffer tiene el tamaño pedido por la primera llamada.
+    let rc = unsafe {
+        PowerReadFriendlyName(
+            std::ptr::null(),
+            &g,
+            std::ptr::null(),
+            std::ptr::null(),
+            bytes.as_mut_ptr(),
+            &mut size,
+        )
+    };
+    if rc != 0 || size as usize > bytes.len() {
+        return None;
+    }
+    let words: Vec<u16> = bytes[..size as usize]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .collect();
+    let name: String = String::from_utf16_lossy(&words);
+    let name = name.trim_end_matches('\0').to_string();
+    if name.is_empty() {
+        None
+    } else {
+        Some(name)
+    }
+}
+
+/// `SHChangeNotify(SHCNE_ASSOCCHANGED)`: refresca iconos/asociaciones del shell.
+pub fn sh_change_notify_associations() {
+    // SAFETY: notificación global sin punteros ni memoria prestada.
+    unsafe {
+        SHChangeNotify(0x0800_0000, 0, std::ptr::null(), std::ptr::null());
+    }
 }
 
 // ---------- dxva2 (brillo) ----------
