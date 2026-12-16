@@ -495,6 +495,20 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   temporales propios borrados (`macdock-rust-target` 1.085.280.567 B
   y `finder-test-datos` 13.119.808 B).
 
+## Menú de barra lateral y favoritos del Finder (este commit)
+
+- Menú contextual de la barra lateral (`SideMenu`: Abrir en el
+  Explorador, Añadir/Quitar de Favoritos, Mover arriba/abajo) y
+  `favoritos.txt` con reemplazo atómico compartido con el menú de
+  fondo. Arrastre interno de favoritos con auto-desplazamiento,
+  clic para abrir al soltar y desplazamiento de la barra lateral
+  (rueda y tope visible). Test nuevo
+  `favorites_sidebar_menu_and_reorder`; sin captura en vivo (BMP
+  negro). Tests: 162. Exe 1.437.696 B (845CEF59…C64AD); zip
+  4500EBA6…D8A59; arnés Finder salida 0; 1.095.084.493 B de
+  temporales propios borrados (`macdock-rust-target` 1.081.964.685 B
+  y `finder-test-datos` 13.119.808 B).
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

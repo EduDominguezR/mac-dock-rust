@@ -1,17 +1,17 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
-Base: commit `182debf` + barra de filtros y búsqueda avanzada del Finder. Salida: **`dist-rust\`** y
+Base: commit `eb912ed` + menú de barra lateral y favoritos del Finder. Salida: **`dist-rust\`** y
 **`Releases-rust\`** (nunca se mezclan con `dist\`/`Releases\` C#;
 `build-rust.ps1` se actualiza en la Ola 0 para escribir ahí).
 
-## Último paquete (Finder: barra de filtros y búsqueda avanzada, en `dist-rust\`/`Releases-rust\`)
+## Último paquete (Finder: menú de barra lateral y favoritos, en `dist-rust\`/`Releases-rust\`)
 
-- `MacDock.exe` (1.432.576 B, opt `z`) SHA-256 `E9608C169D2B5B36A22E3C1027758CA4A42841170B9B4D47F1E4465A23C9A202`
-- `MacDock-Portable.zip` SHA-256 `657FA03D2F977DBE8FEB7CC2D265C9CBF48BFC144CFF23F98C346F659C54C88F`
+- `MacDock.exe` (1.437.696 B, opt `z`) SHA-256 `845CEF599D963369DDAEA4B8031E07B9AA035FD9BEEAD9DFABFE8F19BCCC64AD`
+- `MacDock-Portable.zip` SHA-256 `4500EBA6E18B82960E09598B7454072F231711B16B273D50D992AE00977D8A59`
 - Smoke Ola 0 superado dentro de `build-rust.ps1` (Defender limpio,
   ventana presente a los 10 s, `--exit` salida 0) y arnés
   `MACDOCK_TEST_FINDER_WINDOW=1` con `--datos` temporal salida 0
-  (161 tests). El paquete anterior se conserva en
+  (162 tests). El paquete anterior se conserva en
   `Releases-rust\anteriores\` (rollback).
 
 ## Checklist por release

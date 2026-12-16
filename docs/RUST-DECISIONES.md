@@ -1351,3 +1351,36 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    `--exit` 0; arnés `MACDOCK_TEST_FINDER_WINDOW=1` con `--datos`
    temporal salida 0 (capturas BMP; sesión sin captura visual, puerta
    numérica pendiente en `PUERTAS-PENDIENTES.md`).
+
+## Menú de barra lateral y favoritos del Finder
+
+1. `SideMenu` al pulsar con el botón derecho una fila con ruta de la
+   barra lateral: `Abrir en el Explorador` y, si `CanAddFavorite`,
+   `Añadir a Favoritos` cuando la fila no falta; en favoritos
+   `Quitar de Favoritos`, `Mover arriba` (índice > 1) y `Mover abajo`
+   (siguiente favorito). Cabeceras y fondo de la barra o de la barra de
+   filtros no abren el menú de fondo. `CanAddFavorite` normaliza con
+   `favorite_path`, limita a 30 favoritos y evita duplicados sin
+   distinguir mayúsculas; el alta inserta tras el último favorito con
+   título basado en el nombre y glifo de carpeta.
+2. Persistencia compartida (`add_favorite_list`/`remove_favorite_list`/
+   `move_favorite_list` + `save_favorites`): `favoritos.txt` con líneas
+   CRLF, temporal y reemplazo atómico; si falla la escritura no se
+   modifica la barra lateral. `Mover` replica el `RemoveAt`+`Insert`
+   del juez. El menú de fondo «Añadir esta carpeta a Favoritos» usa la
+   misma ruta y comprobación.
+3. Arrastre interno de favoritos: pulsación en favorito, umbral de
+   movimiento de 6·s, arrastre con destino sobre otro favorito al
+   soltar, auto-desplazamiento al borde superior/inferior (125 ms entre
+   pasos). El clic sin arrastre abre la fila al soltar. La barra
+   lateral admite desplazamiento (rueda sobre ella y tope visible),
+   usado también por el dibujo y el hit-testing; los favoritos
+   ausentes siguen mostrando `(no disponible)`.
+4. **Verificado**: fmt, clippy `-D warnings`, 162 tests (nuevo
+   `favorites_sidebar_menu_and_reorder` y aserciones de filas visibles
+   en `finder_window_metrics_and_crumbs`), release 1.437.696 B
+   SHA-256 `845CEF59…C64AD`, zip 737.141 B `4500EBA6…D8A59`,
+   `build-rust.ps1` con Defender limpio, ventana y `--exit` 0; arnés
+   `MACDOCK_TEST_FINDER_WINDOW=1` con `--datos` temporal salida 0
+   (capturas BMP; sesión sin captura visual, puerta numérica pendiente
+   en `PUERTAS-PENDIENTES.md`).

@@ -212,6 +212,21 @@ enum FinderAction {
     Drop(Vec<String>, String, bool, bool),
 }
 
+fn open_side(st: &mut FinderState, index: usize) {
+    st.search_focus = false;
+    let Some(item) = st.sidebar.get(index).cloned() else {
+        return;
+    };
+    if item.path.is_empty() || item.missing {
+        return;
+    }
+    if item.path == "shell:RecycleBinFolder" {
+        st.pending.push(FinderAction::RecycleBin);
+    } else {
+        st.pending.push(FinderAction::Navigate(item.path.clone()));
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum FinderView {
     Icons,
@@ -300,6 +315,11 @@ struct FinderState {
     fwd: Vec<String>,
     rename_buf: Option<String>,
     sidebar: Vec<SideItem>,
+    sidebar_scroll: usize,
+    side_press: Option<(usize, i32, i32)>,
+    drag_favorite: Option<usize>,
+    next_drag_scroll_ms: i64,
+    pending_side: Option<(usize, i32, i32)>,
     pending: Vec<FinderAction>,
     drag_src: Option<(i32, i32)>,
     search_focus: bool,
@@ -431,6 +451,135 @@ pub fn build_sidebar(data_dir: &str) -> Vec<SideItem> {
     items
 }
 
+fn can_add_favorite_in(items: &[SideItem], path: &str) -> bool {
+    let Some(p) = favorite_path(path) else {
+        return false;
+    };
+    items.iter().filter(|i| i.favorite).count() < FAVORITE_LIMIT
+        && !items
+            .iter()
+            .any(|i| i.favorite && i.path.eq_ignore_ascii_case(&p))
+}
+
+fn can_add_favorite(st: &FinderState, path: &str) -> bool {
+    can_add_favorite_in(&st.sidebar, path)
+}
+
+/// Guarda las rutas favoritas como `SaveFavorites`: líneas CRLF y
+/// reemplazo atómico mediante archivo temporal.
+fn save_favorites(data_dir: &str, items: &[SideItem]) -> bool {
+    let dir = Path::new(data_dir);
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let mut text = String::new();
+    for item in items.iter().filter(|i| i.favorite) {
+        text.push_str(&item.path);
+        text.push_str("\r\n");
+    }
+    let file = dir.join("favoritos.txt");
+    let tmp = dir.join(format!("favoritos.txt.{}.tmp", std::process::id()));
+    if std::fs::write(&tmp, text).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    if std::fs::rename(&tmp, &file).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    true
+}
+
+fn add_favorite_list(items: &mut Vec<SideItem>, path: &str, data_dir: &str) -> bool {
+    if !can_add_favorite_in(items, path) {
+        return false;
+    }
+    let Some(p) = favorite_path(path) else {
+        return false;
+    };
+    let name = Path::new(&p)
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let title = if name.is_empty() { p.clone() } else { name };
+    let count = items.iter().filter(|i| i.favorite).count();
+    let pos = (1 + count).min(items.len());
+    let mut next = items.clone();
+    next.insert(
+        pos,
+        SideItem {
+            title,
+            path: p,
+            glyph: GLYPH_FOLDER.to_string(),
+            favorite: true,
+            missing: false,
+        },
+    );
+    if !save_favorites(data_dir, &next) {
+        return false;
+    }
+    *items = next;
+    true
+}
+
+fn remove_favorite_list(items: &mut Vec<SideItem>, index: usize, data_dir: &str) -> bool {
+    if !items.get(index).is_some_and(|i| i.favorite) {
+        return false;
+    }
+    let mut next = items.clone();
+    next.remove(index);
+    if !save_favorites(data_dir, &next) {
+        return false;
+    }
+    *items = next;
+    true
+}
+
+fn move_favorite_list(items: &mut Vec<SideItem>, from: usize, to: usize, data_dir: &str) -> bool {
+    if from == 0
+        || from == to
+        || to == 0
+        || from >= items.len()
+        || to >= items.len()
+        || !items[from].favorite
+        || !items[to].favorite
+    {
+        return false;
+    }
+    let mut next = items.clone();
+    let item = next.remove(from);
+    next.insert(to, item);
+    if !save_favorites(data_dir, &next) {
+        return false;
+    }
+    *items = next;
+    true
+}
+
+fn add_favorite(data_dir: &str, st: &mut FinderState, path: &str) -> bool {
+    let ok = add_favorite_list(&mut st.sidebar, path, data_dir);
+    if ok {
+        st.dirty = true;
+    }
+    ok
+}
+
+fn remove_favorite(data_dir: &str, st: &mut FinderState, index: usize) -> bool {
+    let ok = remove_favorite_list(&mut st.sidebar, index, data_dir);
+    if ok {
+        st.dirty = true;
+    }
+    ok
+}
+
+fn move_favorite(data_dir: &str, st: &mut FinderState, from: usize, to: usize) -> bool {
+    let ok = move_favorite_list(&mut st.sidebar, from, to, data_dir);
+    if ok {
+        st.dirty = true;
+    }
+    ok
+}
+
 /// Etiquetas del juez (`TagNames`): 5 colores con máscara en
 /// `tags.txt` ("mascara\tpath" por línea, rutas normalizadas).
 pub const TAG_NAMES: [&str; 5] = ["Roja", "Naranja", "Verde", "Azul", "Violeta"];
@@ -529,6 +678,27 @@ fn stat_entry(path: &str) -> Option<EntryInfo> {
 
 fn sidebar_row_h(scale: f32) -> f32 {
     32.0 * scale
+}
+
+/// Filas de la barra lateral que caben entre las barras superior/filtros
+/// y la barra de ruta.
+fn sidebar_visible_rows(height: i32, scale: f32, filters_shown: bool) -> usize {
+    let top = content_top(filters_shown, scale);
+    let bottom = height as f32 - PATH_H * scale;
+    (((bottom - top) / sidebar_row_h(scale)).floor().max(1.0)) as usize
+}
+
+/// Índice superior visible acotado al contenido de la barra lateral
+/// (equivale al `TopIndex` del ListBox del juez).
+fn sidebar_top_clamped(
+    len: usize,
+    scroll: usize,
+    height: i32,
+    scale: f32,
+    filters_shown: bool,
+) -> usize {
+    let rows = sidebar_visible_rows(height, scale, filters_shown);
+    scroll.min(len.saturating_sub(rows))
 }
 
 /// Zona pulsada en la ventana (espejo del layout de `draw_finder`).
@@ -639,10 +809,17 @@ fn finder_hit(px: f32, py: f32, width: i32, height: i32, scale: f32, st: &Finder
         }
         return Hit::None;
     }
+    let start = sidebar_top_clamped(
+        st.sidebar.len(),
+        st.sidebar_scroll,
+        height,
+        scale,
+        st.filters_shown,
+    );
     let top = content_top(st.filters_shown, scale);
     if px < side_width {
         if py >= top {
-            let idx = ((py - top) / sidebar_row_h(scale)) as usize;
+            let idx = start + ((py - top) / sidebar_row_h(scale)) as usize;
             if idx < st.sidebar.len() {
                 return Hit::Side(idx);
             }
@@ -1855,7 +2032,14 @@ fn draw_finder(
         let mut sy = top;
         let rh = sidebar_row_h(scale);
         let header_col = if light { argb(255, 96, 96, 104) } else { sub };
-        for item in &state.sidebar {
+        let start = sidebar_top_clamped(
+            state.sidebar.len(),
+            state.sidebar_scroll,
+            height,
+            scale,
+            state.filters_shown,
+        );
+        for item in state.sidebar.iter().skip(start) {
             if sy + rh > bottom + 0.5 * scale {
                 break;
             }
@@ -3011,6 +3195,11 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         fwd: Vec::new(),
         rename_buf: None,
         sidebar: Vec::new(),
+        sidebar_scroll: 0,
+        side_press: None,
+        drag_favorite: None,
+        next_drag_scroll_ms: 0,
+        pending_side: None,
         pending: Vec::new(),
         drag_src: None,
         search_focus: false,
@@ -3226,6 +3415,63 @@ enum CtxAct {
     OpenCmd(String),
 }
 
+/// Acción del menú de la barra lateral (`SideMenu`).
+enum SideAct {
+    OpenExplorer(String),
+    AddFavorite(String),
+    RemoveFavorite(usize),
+    MoveFavorite(usize, usize),
+}
+
+fn build_side_items(
+    st: &FinderState,
+    index: usize,
+) -> (Vec<crate::context_menu::CtxItem>, Vec<SideAct>) {
+    use crate::context_menu::CtxItem as CI;
+    let mut items: Vec<CI> = Vec::new();
+    let mut acts: Vec<SideAct> = Vec::new();
+    let Some(it) = st.sidebar.get(index) else {
+        return (items, acts);
+    };
+    macro_rules! push {
+        ($it:expr, $a:expr) => {{
+            items.push($it);
+            acts.push($a);
+        }};
+    }
+    if !it.missing {
+        push!(
+            CI::new("Abrir en el Explorador"),
+            SideAct::OpenExplorer(it.path.clone())
+        );
+        if can_add_favorite(st, &it.path) {
+            push!(
+                CI::new("Añadir a Favoritos"),
+                SideAct::AddFavorite(it.path.clone())
+            );
+        }
+    }
+    if it.favorite {
+        push!(
+            CI::new("Quitar de Favoritos"),
+            SideAct::RemoveFavorite(index)
+        );
+        if index > 1 {
+            push!(
+                CI::new("Mover arriba"),
+                SideAct::MoveFavorite(index, index - 1)
+            );
+        }
+        if index + 1 < st.sidebar.len() && st.sidebar[index + 1].favorite {
+            push!(
+                CI::new("Mover abajo"),
+                SideAct::MoveFavorite(index, index + 1)
+            );
+        }
+    }
+    (items, acts)
+}
+
 /// Items del menú contextual (ShowContext del juez: sobre ítem o
 /// sobre el fondo). Sin submenú de etiquetas en esta pasada.
 fn build_ctx_items(
@@ -3294,13 +3540,7 @@ fn build_ctx_items(
         }
     } else {
         push!(CI::new("Nueva carpeta"), CtxAct::NewFolder);
-        let b = st.current.as_bytes();
-        let local = b.len() >= 3 && b[1] == b':' && b[2] == b'\\';
-        let already = st
-            .sidebar
-            .iter()
-            .any(|i| i.favorite && i.path.eq_ignore_ascii_case(&st.current));
-        if local && !already {
+        if can_add_favorite(st, &st.current) {
             push!(
                 CI::new("Añadir esta carpeta a Favoritos"),
                 CtxAct::AddFavorite(st.current.clone())
@@ -3395,6 +3635,11 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
         fwd: Vec::new(),
         rename_buf: None,
         sidebar: Vec::new(),
+        sidebar_scroll: 0,
+        side_press: None,
+        drag_favorite: None,
+        next_drag_scroll_ms: 0,
+        pending_side: None,
         pending: Vec::new(),
         drag_src: None,
         search_focus: false,
@@ -3445,6 +3690,7 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
             let _ = st.icon_pixels(pth);
         }
     }
+    let data_dir_owned = data_dir.to_string();
     let state_handler = state.clone();
     let Some(mut window) = LayeredWindow::create(
         "MacDockFinder",
@@ -3454,6 +3700,7 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
         width,
         height,
         Box::new(move |hwnd, msg, w, l| {
+            let data_dir = data_dir_owned.as_str();
             let mut st = state_handler.borrow_mut();
             let px = (l & 0xFFFF) as i16 as i32 as f32;
             let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
@@ -3464,18 +3711,33 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                     Some(0)
                 }
                 0x0205 => {
-                    // WM_RBUTTONUP: menú contextual (ShowContext).
+                    // WM_RBUTTONUP: menú contextual (ShowContext/SideMenu).
                     st.dirty = true;
                     activate_window(hwnd);
-                    let hit_idx = match hit(&st) {
-                        Hit::Item(vi) => Some(CtxTarget::List(vi)),
-                        Hit::ColumnItem(ci, vi) => {
-                            st.column_select(ci, vi);
-                            Some(CtxTarget::Column(ci, vi))
+                    let hit_now = hit(&st);
+                    if let Hit::Side(i) = hit_now {
+                        if st.sidebar.get(i).is_some_and(|it| !it.path.is_empty()) {
+                            st.pending_side = Some((i, x + px as i32, y + py as i32));
                         }
-                        _ => None,
-                    };
-                    st.pending_ctx = Some((hit_idx, x + px as i32, y + py as i32));
+                    } else {
+                        let top = content_top(st.filters_shown, scale);
+                        let bottom = height as f32 - PATH_H * scale;
+                        let over_side = px < st.side_width && py >= top && py < bottom;
+                        let over_filter = st.filters_shown
+                            && py >= TOP_H * scale
+                            && py < content_top(true, scale);
+                        if !over_side && !over_filter {
+                            let hit_idx = match hit_now {
+                                Hit::Item(vi) => Some(CtxTarget::List(vi)),
+                                Hit::ColumnItem(ci, vi) => {
+                                    st.column_select(ci, vi);
+                                    Some(CtxTarget::Column(ci, vi))
+                                }
+                                _ => None,
+                            };
+                            st.pending_ctx = Some((hit_idx, x + px as i32, y + py as i32));
+                        }
+                    }
                     Some(0)
                 }
                 WM_LBUTTONDOWN => {
@@ -3519,12 +3781,15 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                         Hit::SearchBox => st.search_focus = true,
                         Hit::Side(i) => {
                             st.search_focus = false;
-                            if let Some(item) = st.sidebar.get(i).cloned() {
-                                if item.path == "shell:RecycleBinFolder" {
-                                    st.pending.push(FinderAction::RecycleBin);
-                                } else if !item.path.is_empty() && !item.missing {
-                                    st.pending.push(FinderAction::Navigate(item.path.clone()));
-                                }
+                            let favorite = st
+                                .sidebar
+                                .get(i)
+                                .is_some_and(|it| it.favorite && !it.path.is_empty());
+                            if favorite {
+                                st.side_press = Some((i, px as i32, py as i32));
+                                st.drag_favorite = None;
+                            } else {
+                                open_side(&mut st, i);
                             }
                         }
                         Hit::SortCol(c) => {
@@ -3554,6 +3819,55 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                     Some(0)
                 }
                 WM_MOUSEMOVE => {
+                    if let Some((src, x0, y0)) = st.side_press {
+                        let dx = px - x0 as f32;
+                        let dy = py - y0 as f32;
+                        let thr = 6.0 * scale;
+                        if dx * dx + dy * dy > thr * thr {
+                            st.side_press = None;
+                            st.drag_favorite = Some(src);
+                            st.next_drag_scroll_ms = 0;
+                        }
+                    }
+                    if st.drag_favorite.is_some() {
+                        let top = content_top(st.filters_shown, scale);
+                        let bottom = height as f32 - PATH_H * scale;
+                        let edge = sidebar_row_h(scale) / 2.0;
+                        if px < st.side_width && py >= top && py < bottom {
+                            let dir = if py < top + edge {
+                                -1
+                            } else if py >= bottom - edge {
+                                1
+                            } else {
+                                0
+                            };
+                            if dir != 0 {
+                                let now = system_now_ms();
+                                if now >= st.next_drag_scroll_ms {
+                                    let rows =
+                                        sidebar_visible_rows(height, scale, st.filters_shown);
+                                    let max_top = st.sidebar.len().saturating_sub(rows);
+                                    let cur = sidebar_top_clamped(
+                                        st.sidebar.len(),
+                                        st.sidebar_scroll,
+                                        height,
+                                        scale,
+                                        st.filters_shown,
+                                    );
+                                    let next = if dir < 0 {
+                                        cur.saturating_sub(1)
+                                    } else {
+                                        (cur + 1).min(max_top)
+                                    };
+                                    if next != cur {
+                                        st.sidebar_scroll = next;
+                                        st.dirty = true;
+                                    }
+                                    st.next_drag_scroll_ms = now + 125;
+                                }
+                            }
+                        }
+                    }
                     if let Some((x0, y0)) = st.drag_src {
                         let dx = px - x0 as f32;
                         let dy = py - y0 as f32;
@@ -3569,7 +3883,18 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                     Some(0)
                 }
                 WM_LBUTTONUP => {
+                    let drag_fav = st.drag_favorite.take();
+                    let press = st.side_press.take();
                     st.drag_src = None;
+                    if let Some(src) = drag_fav {
+                        if let Hit::Side(dst) = hit(&st) {
+                            if dst != src && st.sidebar.get(dst).is_some_and(|it| it.favorite) {
+                                move_favorite(data_dir, &mut st, src, dst);
+                            }
+                        }
+                    } else if let Some((idx, _, _)) = press {
+                        open_side(&mut st, idx);
+                    }
                     st.dirty = true;
                     Some(0)
                 }
@@ -3602,7 +3927,9 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                         Hit::Side(i) => st
                             .sidebar
                             .get(i)
-                            .filter(|it| !it.path.is_empty() && it.path != "shell:RecycleBinFolder")
+                            .filter(|it| {
+                                !it.path.is_empty() && !it.path.starts_with("shell:") && !it.missing
+                            })
                             .map(|it| it.path.clone())
                             .unwrap_or_else(|| st.current.clone()),
                         Hit::Item(vi) => st
@@ -3908,6 +4235,37 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                     }
                     Some(0)
                 }
+                WM_MOUSEWHEEL => {
+                    let delta = ((w >> 16) & 0xFFFF) as i16 as i32;
+                    let spx = (l & 0xFFFF) as i16 as i32;
+                    let spy = ((l >> 16) & 0xFFFF) as i16 as i32;
+                    let mcx = (spx - x) as f32;
+                    let mcy = (spy - y) as f32;
+                    let top = content_top(st.filters_shown, scale);
+                    let bottom = height as f32 - PATH_H * scale;
+                    if delta != 0 && mcx >= 0.0 && mcx < st.side_width && mcy >= top && mcy < bottom
+                    {
+                        let rows = sidebar_visible_rows(height, scale, st.filters_shown);
+                        let max_top = st.sidebar.len().saturating_sub(rows);
+                        let cur = sidebar_top_clamped(
+                            st.sidebar.len(),
+                            st.sidebar_scroll,
+                            height,
+                            scale,
+                            st.filters_shown,
+                        );
+                        let next = if delta > 0 {
+                            cur.saturating_sub(3)
+                        } else {
+                            (cur + 3).min(max_top)
+                        };
+                        if next != cur {
+                            st.sidebar_scroll = next;
+                            st.dirty = true;
+                        }
+                    }
+                    Some(0)
+                }
                 _ => None,
             }
         }),
@@ -4020,6 +4378,42 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
             }
             continue;
         }
+        // Menú de la barra lateral (SideMenu).
+        let pending_side = state.borrow_mut().pending_side.take();
+        if let Some((idx, sx, sy)) = pending_side {
+            let (items, acts) = {
+                let st = state.borrow();
+                build_side_items(&st, idx)
+            };
+            if !items.is_empty() {
+                let light_m = state.borrow().light;
+                if let Some(sel) = crate::context_menu::run_context_menu(sx, sy, &items, light_m) {
+                    if let Some(act) = acts.get(sel) {
+                        match act {
+                            SideAct::OpenExplorer(p) => {
+                                macdock_native::shell_execute_open_args(
+                                    Path::new("explorer.exe"),
+                                    &format!("\"{p}\""),
+                                );
+                            }
+                            SideAct::AddFavorite(p) => {
+                                let mut st = state.borrow_mut();
+                                add_favorite(data_dir, &mut st, p);
+                            }
+                            SideAct::RemoveFavorite(i) => {
+                                let mut st = state.borrow_mut();
+                                remove_favorite(data_dir, &mut st, *i);
+                            }
+                            SideAct::MoveFavorite(from, to) => {
+                                let mut st = state.borrow_mut();
+                                move_favorite(data_dir, &mut st, *from, *to);
+                            }
+                        }
+                    }
+                }
+            }
+            continue;
+        }
         // Menú contextual (ShowContext): se construye y ejecuta
         // aquí, con la guarda suelta.
         let pending_ctx = state.borrow_mut().pending_ctx.take();
@@ -4101,16 +4495,8 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                         }
                         CtxAct::NewFolder => state.borrow_mut().new_folder(),
                         CtxAct::AddFavorite(path) => {
-                            let file = Path::new(data_dir).join("favoritos.txt");
-                            let mut lines: Vec<String> = std::fs::read_to_string(&file)
-                                .map(|x| x.lines().map(|l| l.to_string()).collect())
-                                .unwrap_or_default();
-                            if !lines.iter().any(|l| l.eq_ignore_ascii_case(path)) {
-                                lines.push(path.clone());
-                                let _ = std::fs::write(&file, lines.join("\n"));
-                            }
-                            state.borrow_mut().sidebar = build_sidebar(data_dir);
-                            state.borrow_mut().dirty = true;
+                            let mut st = state.borrow_mut();
+                            add_favorite(data_dir, &mut st, path);
                         }
                         CtxAct::SortCol(col, desc) => {
                             let mut st = state.borrow_mut();
@@ -4320,10 +4706,13 @@ fn save_named(window: &LayeredWindow, dir: &Path, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        civil_days, column_layout, content_top, crumb_label, date_from_now, finder_window_metrics,
-        gallery_width, local_epoch_ms, path_parts, view_from_default, FinderView, QuickLookText,
-        FILTER_H, LIST_COL_W, PATH_H, SIDE_W, TOP_H,
+        add_favorite_list, can_add_favorite_in, civil_days, column_layout, content_top,
+        crumb_label, date_from_now, finder_window_metrics, gallery_width, local_epoch_ms,
+        move_favorite_list, path_parts, remove_favorite_list, sidebar_top_clamped,
+        sidebar_visible_rows, view_from_default, FinderView, QuickLookText, FILTER_H, LIST_COL_W,
+        PATH_H, SIDE_W, TOP_H,
     };
+    use macdock_finder::model::{SideItem, FAVORITE_LIMIT};
 
     #[test]
     fn finder_window_metrics_and_crumbs() {
@@ -4347,6 +4736,83 @@ mod tests {
         assert_eq!(civil_days(2026, 1, 1), 20454);
         assert_eq!(local_epoch_ms(1970, 1, 1, 0, 0, 0), 0);
         assert_eq!(date_from_now(0), None);
+        assert_eq!(sidebar_visible_rows(660, 1.0, false), 18);
+        assert_eq!(sidebar_visible_rows(660, 1.0, true), 17);
+        assert_eq!(sidebar_top_clamped(40, 99, 660, 1.0, false), 22);
+        assert_eq!(sidebar_top_clamped(4, 99, 660, 1.0, false), 0);
+    }
+
+    #[test]
+    fn favorites_sidebar_menu_and_reorder() {
+        let mk = |title: &str, path: &str, favorite: bool| SideItem {
+            title: title.into(),
+            path: path.into(),
+            glyph: String::new(),
+            favorite,
+            missing: false,
+        };
+        let dir = std::env::temp_dir().join(format!("macdock-fav-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let data_dir = dir.to_string_lossy().into_owned();
+        let mut list = vec![
+            mk("Favoritos", "", false),
+            mk("a", r"C:\a", true),
+            mk("b", r"C:\b", true),
+            mk("Ubicaciones", "", false),
+        ];
+        assert!(!can_add_favorite_in(&list, r"C:\a"));
+        assert!(!can_add_favorite_in(&list, r"c:\A"));
+        assert!(!can_add_favorite_in(&list, "relativa\\x"));
+        assert!(add_favorite_list(&mut list, "C:/c", &data_dir));
+        assert_eq!(list.len(), 5);
+        assert_eq!(list[3].title, "c");
+        assert_eq!(list[3].path, r"C:\c");
+        assert!(list[3].favorite);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("favoritos.txt")).unwrap(),
+            "C:\\a\r\nC:\\b\r\nC:\\c\r\n"
+        );
+        assert!(!add_favorite_list(&mut list, r"C:\c", &data_dir));
+        assert!(!can_add_favorite_in(&list, r"C:\c"));
+        assert!(move_favorite_list(&mut list, 1, 3, &data_dir));
+        let favs: Vec<&str> = list
+            .iter()
+            .filter(|i| i.favorite)
+            .map(|i| i.path.as_str())
+            .collect();
+        assert_eq!(favs, vec![r"C:\b", r"C:\c", r"C:\a"]);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("favoritos.txt")).unwrap(),
+            "C:\\b\r\nC:\\c\r\nC:\\a\r\n"
+        );
+        assert!(!move_favorite_list(&mut list, 1, 4, &data_dir));
+        assert!(!move_favorite_list(&mut list, 1, 1, &data_dir));
+        assert!(!move_favorite_list(&mut list, 0, 1, &data_dir));
+        assert!(remove_favorite_list(&mut list, 2, &data_dir));
+        let favs: Vec<&str> = list
+            .iter()
+            .filter(|i| i.favorite)
+            .map(|i| i.path.as_str())
+            .collect();
+        assert_eq!(favs, vec![r"C:\b", r"C:\a"]);
+        assert!(!remove_favorite_list(&mut list, 0, &data_dir));
+        let mut full = vec![mk("Favoritos", "", false)];
+        for i in 0..FAVORITE_LIMIT {
+            full.push(mk(&format!("f{i}"), &format!("C:\\f{i}"), true));
+        }
+        full.push(mk("Ubicaciones", "", false));
+        assert!(!can_add_favorite_in(&full, r"C:\otra"));
+        assert!(!add_favorite_list(&mut full, r"C:\otra", &data_dir));
+        assert!(remove_favorite_list(&mut full, 1, &data_dir));
+        assert!(can_add_favorite_in(&full, r"C:\otra"));
+        assert!(add_favorite_list(&mut full, r"C:\otra", &data_dir));
+        assert!(std::fs::read_dir(&dir).unwrap().all(|e| !e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".tmp")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
