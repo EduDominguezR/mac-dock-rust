@@ -1,16 +1,21 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
-Base: commit anterior + refresco periódico de BatteryHub. Salida: **`dist-rust\`** y
+Base: commit anterior + debounce de reconexión de BatteryHub. Salida: **`dist-rust\`** y
 **`Releases-rust\`** (nunca se mezclan con `dist\`/`Releases\` C#;
 `build-rust.ps1` se actualiza en la Ola 0 para escribir ahí).
 
-## Último paquete (BatteryHub periódico, en `dist-rust\`/`Releases-rust\`)
+## Último paquete (BatteryHub: reconexión, en `dist-rust\`/`Releases-rust\`)
+
+- `MacDock.exe` (1.479.680 B, opt `z`) SHA-256 `7803B46866E6F665C49A3AFB54D2F1CDE2877ABF31E5F1EAFDC96AE0964B01D3`
+- `MacDock-Portable.zip` (758.338 B) SHA-256 `6457908E3B28134E65E423CCA69E6DF314628A7160744CDD78ACC93E51A7CEE4`
+- Smoke Ola 0 superado dentro de `build-rust.ps1` (Defender limpio,
+  ventana presente a los 10 s, `--exit` salida 0); 178 tests. El
+  paquete anterior se conserva en `Releases-rust\anteriores\` (rollback).
+
+## Paquete anterior (BatteryHub periódico)
 
 - `MacDock.exe` (1.479.680 B, opt `z`) SHA-256 `FAA3605ABEF25168ABB6161A4CF1AF65E1A68F8AE288984AFD17F5F316586D70`
 - `MacDock-Portable.zip` (758.347 B) SHA-256 `EAF8DD6F3093D015EE1B88EBAC9C5FC63AB80F5366550BA66B2FCF6A7FB76479`
-- Smoke Ola 0 superado dentro de `build-rust.ps1` (Defender limpio,
-  ventana presente a los 10 s, `--exit` salida 0); 177 tests. El
-  paquete anterior se conserva en `Releases-rust\anteriores\` (rollback).
 
 ## Paquete anterior (dedup de Program.Log)
 

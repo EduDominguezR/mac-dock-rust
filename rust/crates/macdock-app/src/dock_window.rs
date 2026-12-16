@@ -169,6 +169,7 @@ struct DockState {
     peripherals: Vec<PeripheralEntry>,
     pstate: macdock_battery::PeripheralState,
     last_pnp_scan: Option<std::time::Instant>,
+    battery_reconnect_at: Option<std::time::Instant>,
     icon_bitmaps: IconCache,
     bg_column: Option<BgColumnCache>,
     closed: bool,
@@ -636,6 +637,17 @@ fn pnp_due(last: Option<std::time::Instant>, now: std::time::Instant) -> bool {
     match last {
         None => true,
         Some(t) => now.duration_since(t).as_millis() >= BATTERY_REFRESH_MS,
+    }
+}
+
+/// Debounce de reconexión de BatteryHub: 1,5 s desde el último
+/// WM_DEVICECHANGE (QueueBatteryReconnect, Dock.cs:2148).
+const BATTERY_RECONNECT_MS: u128 = 1500;
+
+fn reconnect_due(at: Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    match at {
+        None => false,
+        Some(t) => now.duration_since(t).as_millis() >= BATTERY_RECONNECT_MS,
     }
 }
 
@@ -4317,7 +4329,9 @@ fn burst_loop(
         {
             let due = {
                 let st = state.borrow();
-                battery_wanted(&st.cfg) && pnp_due(st.last_pnp_scan, std::time::Instant::now())
+                let now = std::time::Instant::now();
+                (battery_wanted(&st.cfg) && pnp_due(st.last_pnp_scan, now))
+                    || (st.cfg.battery_hub && reconnect_due(st.battery_reconnect_at, now))
             };
             if due {
                 let mut errors = Vec::new();
@@ -4326,6 +4340,7 @@ fn burst_loop(
                 let now_ms = crate::anim_engine::now_ms();
                 let mut st = state.borrow_mut();
                 st.last_pnp_scan = Some(std::time::Instant::now());
+                st.battery_reconnect_at = None;
                 st.pstate.apply(&readings, now_ms);
                 let new_entries = st.pstate.entries.clone();
                 let changed =
@@ -4419,6 +4434,14 @@ fn burst_loop(
                     if let Some(last) = st.last_pnp_scan {
                         let remain =
                             (BATTERY_REFRESH_MS.saturating_sub(last.elapsed().as_millis())) as u64;
+                        let remain = remain.max(16);
+                        w = Some(w.map_or(remain, |x| x.min(remain)));
+                    }
+                }
+                if st.cfg.battery_hub {
+                    if let Some(at) = st.battery_reconnect_at {
+                        let remain =
+                            (BATTERY_RECONNECT_MS.saturating_sub(at.elapsed().as_millis())) as u64;
                         let remain = remain.max(16);
                         w = Some(w.map_or(remain, |x| x.min(remain)));
                     }
@@ -4590,6 +4613,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         peripherals,
         pstate,
         last_pnp_scan: Some(std::time::Instant::now()),
+        battery_reconnect_at: None,
         icon_bitmaps: IconCache::new(),
         bg_column: None,
         closed: false,
@@ -4720,6 +4744,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     peripherals: st.peripherals.clone(),
                                     pstate: macdock_battery::PeripheralState::default(),
                                     last_pnp_scan: None,
+                                    battery_reconnect_at: None,
                                     icon_bitmaps: IconCache::new(),
                                     bg_column: None,
                                     closed: false,
@@ -4799,6 +4824,15 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                     }
                     if let Some(mb) = st.menubar.as_mut() {
                         mb.trim();
+                    }
+                    Some(0)
+                }
+                0x0219 if matches!(w, 0x0000 | 0x0007 | 0x8000 | 0x8004) => {
+                    // WM_DEVICECHANGE: debounce de reconexión de
+                    // BatteryHub (QueueBatteryReconnect, Dock.cs:2143).
+                    // Cada evento reinicia el plazo de 1,5 s.
+                    if st.cfg.battery_hub {
+                        st.battery_reconnect_at = Some(std::time::Instant::now());
                     }
                     Some(0)
                 }
@@ -5592,6 +5626,20 @@ mod tests {
             isla_bateria: true,
             ..base()
         }));
+    }
+
+    #[test]
+    fn reconnect_due_after_debounce() {
+        let t0 = std::time::Instant::now();
+        assert!(!reconnect_due(None, t0));
+        assert!(!reconnect_due(
+            Some(t0),
+            t0 + std::time::Duration::from_millis(1499)
+        ));
+        assert!(reconnect_due(
+            Some(t0),
+            t0 + std::time::Duration::from_millis(1500)
+        ));
     }
 
     #[test]

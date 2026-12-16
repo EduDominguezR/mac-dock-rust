@@ -574,6 +574,16 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   build-rust.ps1 con Defender limpio, ventana y `--exit` 0;
   1.047.202.738 B de temporales propios borrados.
 
+## BatteryHub: debounce de reconexión (este commit)
+
+- `WM_DEVICECHANGE` (wParam 0/7/0x8000/0x8004) reinicia un plazo de
+  1,5 s en el Dock; al vencer, el tick reescanea PnP (con BatteryHub
+  activo) aunque nada muestre periféricos. Sin escaneo en hilo aparte
+  (síncrono acotado a 2 s). Tests: 178. Exe 1.479.680 B
+  (7803B468…64B01D3); zip 758.338 B (6457908E…A7CEE4); build-rust.ps1
+  con Defender limpio, ventana y `--exit` 0; 1.047.276.944 B de
+  temporales propios borrados. Llegada real de dispositivo no ejercitada.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

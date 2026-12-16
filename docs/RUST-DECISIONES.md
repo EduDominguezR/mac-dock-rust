@@ -1512,3 +1512,22 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   `--battery-probe` con `--datos` temporal terminó en 136 ms sin
   colgarse (sin salida observable por el subsistema GUI). Borrados
   1.047.202.738 B de `macdock-rust-target`.
+
+## BatteryHub: debounce de reconexión ante WM_DEVICECHANGE (este commit)
+
+- El handler del Dock trata `WM_DEVICECHANGE` (0x0219) con wParam
+  0/0x0007/0x8000/0x8004, como `WndProc` del juez (Dock.cs:5542), y
+  reinicia el plazo de 1,5 s (`battery_reconnect_at`) si BatteryHub
+  está activo; cada evento pospone el escaneo (debounce de
+  `QueueBatteryReconnect`). El tick escanea al vencer el plazo aunque
+  nada muestre periféricos (con BatteryHub activo), limpia la marca y
+  el cálculo de despertar tiene en cuenta ambos plazos (5 min y 1,5 s).
+- Sigue sin portar el escaneo en hilo aparte: el barrido síncrono del
+  tick queda acotado por el plazo interno de 2 s del proveedor PnP.
+- **Verificado**: fmt, clippy `-D warnings`, 178 tests (nuevo
+  `reconnect_due_after_debounce`), release 1.479.680 B SHA-256
+  `7803B468…64B01D3`, zip 758.338 B `6457908E…A7CEE4`,
+  `build-rust.ps1` con Defender limpio, ventana y `--exit` 0.
+  Borrados 1.047.276.944 B de `macdock-rust-target`. El mensaje real
+  de llegada de dispositivo NO se ejercitó en vivo (sin hardware BT
+  nuevo que conectar; puerto verificado por test puro del plazo).
