@@ -1488,3 +1488,27 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   `build-rust.ps1` con Defender limpio, ventana y `--exit` 0.
   Borrados 1.046.872.143 B de `macdock-rust-target` (los tests limpian
   sus propios directorios temporales).
+
+## BatteryHub: refresco periódico de periféricos (este commit)
+
+- El tick del Dock relee los periféricos PnP cada 5 min (temporizador
+  del juez, Dock.cs:2047) solo si `battery_wanted` (BatteryHub activo
+  y Dock, Isla, Centro o batería en Isla encendidos,
+  `SyncBatteryRefresh`); sustituye al reescaneo BH1 de 2 s y a la
+  puerta «ítem visible en el Dock». Al cambiar la firma se actualizan
+  Dock, popup e Isla (`IslandRuntime::set_peripherals`); el Centro
+  recibe el conteo al abrir.
+- `scan_pnp` aplica el plazo de 2 s dentro del barrido, entre
+  dispositivos, y devuelve lecturas parciales; el reloj del hub en el
+  Dock queda a 0 porque el proveedor ya se autolimita (materializado).
+- Sin portar: debounce de reconexión de 1,5 s ante WM_DEVICECHANGE
+  (Dock.cs:5543) y escaneo en hilo aparte (el síncrono del tick queda
+  acotado por el plazo interno).
+- **Verificado**: fmt, clippy `-D warnings`, 177 tests (nuevos
+  `pnp_due_after_five_minutes`, `battery_wanted_gates_periodic_refresh`
+  y `scan_deadline_boundary`), release 1.479.680 B SHA-256
+  `FAA3605A…586D70`, zip 758.347 B `EAF8DD6F…A7FB76479`,
+  `build-rust.ps1` con Defender limpio, ventana y `--exit` 0; sonda
+  `--battery-probe` con `--datos` temporal terminó en 136 ms sin
+  colgarse (sin salida observable por el subsistema GUI). Borrados
+  1.047.202.738 B de `macdock-rust-target`.

@@ -1176,6 +1176,12 @@ impl IslandRuntime {
         self.fade_buf.shrink_to_fit();
     }
 
+    /// Actualiza los periféricos del panel (`Isla.SetPeripherals` del
+    /// juez, al cambiar el snapshot de BatteryHub).
+    pub fn set_peripherals(&mut self, entries: Vec<PeripheralEntry>) {
+        self.peripherals = entries;
+    }
+
     pub fn destroy(&mut self) {
         self.window.destroy();
     }

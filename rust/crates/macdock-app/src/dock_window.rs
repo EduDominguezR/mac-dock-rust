@@ -617,11 +617,25 @@ fn peripheral_signature(
         .collect()
 }
 
-/// Plazo BH1: toca reescanear si han pasado 2 s desde el último escaneo.
+/// Intervalo del temporizador de BatteryHub del juez: 5 min
+/// (Dock.cs:2047).
+const BATTERY_REFRESH_MS: u128 = 300_000;
+
+/// `SyncBatteryRefresh` (Dock.cs:2083): la batería de periféricos solo
+/// se relee si algo la muestra (Dock, Isla, Centro o batería en Isla).
+fn battery_wanted(cfg: &Config) -> bool {
+    cfg.battery_hub
+        && (cfg.perifericos_dock
+            || cfg.perifericos_isla
+            || cfg.perifericos_centro
+            || cfg.isla_bateria)
+}
+
+/// Toca reescanear si han pasado 5 min desde el último escaneo.
 fn pnp_due(last: Option<std::time::Instant>, now: std::time::Instant) -> bool {
     match last {
         None => true,
-        Some(t) => now.duration_since(t).as_millis() >= 2000,
+        Some(t) => now.duration_since(t).as_millis() >= BATTERY_REFRESH_MS,
     }
 }
 
@@ -4297,14 +4311,13 @@ fn burst_loop(
                 st.open_launcher = true;
             }
         }
-        // BH1/T1: refresco PnP con plazo único de 2 s solo mientras el
-        // anillo de periféricos es visible (sin trabajo si no se ve).
+        // BatteryHub periódico (Dock.cs:2035-2086): escaneo cada 5 min
+        // solo si algo muestra los periféricos; el plazo de 2 s lo
+        // aplica el proveedor dentro del barrido PnP.
         {
             let due = {
                 let st = state.borrow();
-                st.cfg.perifericos_dock
-                    && st.items.iter().any(|it| it.kind == ItemKind::Peripheral)
-                    && pnp_due(st.last_pnp_scan, std::time::Instant::now())
+                battery_wanted(&st.cfg) && pnp_due(st.last_pnp_scan, std::time::Instant::now())
             };
             if due {
                 let mut errors = Vec::new();
@@ -4318,7 +4331,10 @@ fn burst_loop(
                 let changed =
                     peripheral_signature(&new_entries) != peripheral_signature(&st.peripherals);
                 if changed {
-                    st.peripherals = new_entries;
+                    st.peripherals = new_entries.clone();
+                    if let Some(isl) = st.island.as_mut() {
+                        isl.set_peripherals(new_entries);
+                    }
                     drop(st);
                     let mut st2 = state.borrow_mut();
                     draw_dock(canvas, window, &mut st2, stats);
@@ -4399,11 +4415,10 @@ fn burst_loop(
                         w = Some(w.map_or(cm, |x| x.min(cm)));
                     }
                 }
-                if st.cfg.perifericos_dock
-                    && st.items.iter().any(|it| it.kind == ItemKind::Peripheral)
-                {
+                if battery_wanted(&st.cfg) {
                     if let Some(last) = st.last_pnp_scan {
-                        let remain = (2000u128.saturating_sub(last.elapsed().as_millis())) as u64;
+                        let remain =
+                            (BATTERY_REFRESH_MS.saturating_sub(last.elapsed().as_millis())) as u64;
                         let remain = remain.max(16);
                         w = Some(w.map_or(remain, |x| x.min(remain)));
                     }
@@ -5543,17 +5558,40 @@ mod tests {
     }
 
     #[test]
-    fn pnp_due_after_two_seconds() {
+    fn pnp_due_after_five_minutes() {
         let t0 = std::time::Instant::now();
         assert!(pnp_due(None, t0));
         assert!(!pnp_due(
             Some(t0),
-            t0 + std::time::Duration::from_millis(1999)
+            t0 + std::time::Duration::from_millis(299_999)
         ));
         assert!(pnp_due(
             Some(t0),
-            t0 + std::time::Duration::from_millis(2000)
+            t0 + std::time::Duration::from_millis(300_000)
         ));
+    }
+
+    #[test]
+    fn battery_wanted_gates_periodic_refresh() {
+        let base = || Config {
+            battery_hub: true,
+            perifericos_dock: false,
+            perifericos_isla: false,
+            perifericos_centro: false,
+            isla_bateria: false,
+            ..Default::default()
+        };
+        assert!(!battery_wanted(&base()));
+        assert!(battery_wanted(&Config {
+            perifericos_centro: true,
+            ..base()
+        }));
+        assert!(!battery_wanted(&Config {
+            battery_hub: false,
+            perifericos_centro: true,
+            isla_bateria: true,
+            ..base()
+        }));
     }
 
     #[test]

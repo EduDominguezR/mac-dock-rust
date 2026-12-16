@@ -1,9 +1,8 @@
 //! `PnpBatteryProvider.cs`: lectura de baterías Bluetooth presentes vía
 //! cfgmgr32 (a través de `macdock-native`). A diferencia del original
-//! (iterador perezoso con `yield`), aquí se materializa la lista:
-//! el plazo de 2 s del hub se comprueba entonces entre proveedores.
-//! Un proveedor bloqueante debe limitar su propia espera, como ya
-//! advertía el comentario original.
+//! (iterador perezoso con `yield`), aquí se materializa la lista; el
+//! plazo de 2 s se aplica dentro del barrido, entre dispositivos, y
+//! devuelve las lecturas parciales recogidas hasta el límite.
 
 use super::{device_kind, BatteryProvider, DeviceBattery};
 use macdock_native::{present_bt_ids, Guid, GuidWithPid};
@@ -64,13 +63,30 @@ fn stable_id(node: u32, id: &str, data: &mut [u8]) -> String {
     format!("pnp:{id}")
 }
 
+fn deadline_exceeded(
+    start: std::time::Instant,
+    now: std::time::Instant,
+    limit: std::time::Duration,
+) -> bool {
+    now.duration_since(start) >= limit
+}
+
 // `PnpBatteryProvider.Scan()` materializado: primero los dispositivos
-// raíz (`DEV_`), luego el resto con lectura de batería.
+// raíz (`DEV_`), luego el resto con lectura de batería. El barrido se
+// corta a los 2 s del hub (`SCAN_TIMEOUT_MS`), entre dispositivos.
 pub fn scan_pnp() -> Result<Vec<DeviceBattery>, String> {
+    scan_pnp_within(std::time::Duration::from_millis(super::SCAN_TIMEOUT_MS))
+}
+
+fn scan_pnp_within(limit: std::time::Duration) -> Result<Vec<DeviceBattery>, String> {
+    let started = std::time::Instant::now();
     let mut roots: Vec<(String, String)> = Vec::new();
     let mut readings: Vec<DeviceBattery> = Vec::new();
     let mut data = [0u8; 512];
     for id in present_bt_ids()? {
+        if deadline_exceeded(started, std::time::Instant::now(), limit) {
+            break;
+        }
         let upper = id.to_uppercase();
         if !upper.starts_with("BTHENUM\\")
             && !upper.starts_with("BTHLE\\")
@@ -154,5 +170,26 @@ impl BatteryProvider for PnpBatteryProvider {
             Ok(readings) => Box::new(readings.into_iter()),
             Err(_) => Box::new(std::iter::empty()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scan_deadline_boundary() {
+        let t0 = std::time::Instant::now();
+        let limit = std::time::Duration::from_millis(2000);
+        assert!(!deadline_exceeded(
+            t0,
+            t0 + std::time::Duration::from_millis(1999),
+            limit
+        ));
+        assert!(deadline_exceeded(
+            t0,
+            t0 + std::time::Duration::from_millis(2000),
+            limit
+        ));
     }
 }

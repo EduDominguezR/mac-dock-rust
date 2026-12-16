@@ -562,6 +562,18 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   build-rust.ps1 con Defender limpio, ventana y `--exit` 0;
   1.046.872.143 B de temporales propios borrados.
 
+## BatteryHub: refresco periódico de periféricos (este commit)
+
+- El tick del Dock reescanea PnP cada 5 min solo si algo muestra
+  periféricos (Dock/Isla/Centro/batería en Isla con BatteryHub activo),
+  con plazo interno de 2 s en el barrido y lecturas parciales; al
+  cambiar la firma se propagan Dock, popup e Isla. Sustituye al
+  reescaneo de 2 s y a la puerta de ítem visible. Sin debounce de
+  reconexión (WM_DEVICECHANGE) ni hilo aparte. Tests: 177. Exe
+  1.479.680 B (FAA3605A…586D70); zip 758.347 B (EAF8DD6F…A7FB76479);
+  build-rust.ps1 con Defender limpio, ventana y `--exit` 0;
+  1.047.202.738 B de temporales propios borrados.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,
