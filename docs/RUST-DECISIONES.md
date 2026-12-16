@@ -1376,6 +1376,29 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    batería, `sys::AppNap`); el frenado real en batería sigue NO
    VERIFICADO por estar en AC.
 
+## Tema de la isla con vista previa en Ajustes
+
+1. Nueva fila «Tema de la isla» (`isla_tema`, enlazada a
+   `Config.isla_tema` con `cfg_int`/`set_cfg_int` y rango 0–2) en la
+   sección «Isla dinámica». Se pinta como el juez: tarjeta de 116·s
+   con el título arriba y tres baldosas horizontales de 25·s de
+   etiqueta (Claro, Oscuro, Automático) con vista previa de ventana,
+   barra lateral, acento y dos tarjetas (`PaintScheme` del juez).
+   Automático parte la vista previa por la mitad (izquierda clara,
+   derecha oscura); la baldosa activa lleva borde de acento.
+2. El orden visible y el valor de config se mapean con
+   `theme_tile_index`/`theme_tile_value` (`ThemeTile`: 0 Oscuro ↔
+   baldosa 1, 1 Claro ↔ 0, 2 Automático ↔ 2). El clic elige la
+   baldosa con `theme_tile_at` y guarda `config.ini`; el orden de la
+   sección «Isla dinámica» incluye la fila nueva.
+3. **Verificado**: fmt, clippy `-D warnings`, 163 tests (aserciones
+   de altura 116·s, mapeo de baldosas y geometría en
+   `choice_rows_render_as_vertical_radios`), release 1.442.304 B
+   SHA-256 `D0CD0F39…E0E6`, zip 740.125 B `295099A2…D9D`,
+   `build-rust.ps1` con Defender limpio, ventana y `--exit` 0;
+   1.030.880.324 B de temporales propios borrados
+   (`macdock-rust-target`). Captura visual de Ajustes pendiente.
+
 ## Menú de barra lateral y favoritos del Finder
 
 1. `SideMenu` al pulsar con el botón derecho una fila con ruta de la

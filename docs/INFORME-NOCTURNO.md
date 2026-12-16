@@ -523,6 +523,18 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   `--exit` 0; 1.078.720.325 B de temporales propios borrados
   (`macdock-rust-target`).
 
+## Vista previa de tema de la isla en Ajustes (este commit)
+
+- Fila «Tema de la isla» en «Isla dinámica»: tarjeta de 116·s con
+  tres baldosas (Claro, Oscuro, Automático) y vista previa de
+  ventana/barra/tarjetas; Automático parte clara/oscura; borde de
+  acento en la activa; clic persistido en `config.ini` vía
+  `isla_tema` (mapeo `ThemeTile`). Aserciones nuevas en el test de
+  radios. Sin captura en vivo (BMP negro). Tests: 163. Exe
+  1.442.304 B (D0CD0F39…E0E6); zip 740.125 B (295099A2…D9D);
+  build-rust.ps1 con Defender limpio, ventana y `--exit` 0;
+  1.030.880.324 B de temporales propios borrados.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

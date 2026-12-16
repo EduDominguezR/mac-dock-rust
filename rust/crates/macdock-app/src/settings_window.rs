@@ -146,6 +146,7 @@ fn cfg_int(cfg: &Config, field: &str) -> i32 {
         "finder_default_view" => cfg.finder_default_view,
         "lanzador_atajo" => cfg.lanzador_atajo,
         "lanzador_buscador_web" => cfg.lanzador_buscador_web,
+        "isla_tema" => cfg.isla_tema,
         _ => 0,
     }
 }
@@ -155,6 +156,7 @@ fn set_cfg_int(cfg: &mut Config, field: &str, v: i32) {
         "finder_default_view" => cfg.finder_default_view = v,
         "lanzador_atajo" => cfg.lanzador_atajo = v,
         "lanzador_buscador_web" => cfg.lanzador_buscador_web = v,
+        "isla_tema" => cfg.isla_tema = v.clamp(0, 2),
         _ => {}
     }
 }
@@ -229,6 +231,11 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
             "Isla dinámica".into(),
             vec![
                 Toggle("Mostrar Isla dinámica", "isla"),
+                Choice(
+                    "Tema de la isla",
+                    "isla_tema",
+                    &["Claro", "Oscuro", "Automático"],
+                ),
                 Toggle("Música", "isla_media"),
                 Toggle("Batería", "isla_bateria"),
                 Toggle("Parpadeo", "isla_parpadeo"),
@@ -458,10 +465,197 @@ const RADIO_ITEM_H: f32 = 26.0;
 fn row_height(row: &Row, s: f32) -> f32 {
     let base = ROW_H * s;
     match row {
+        Row::Choice(_, "isla_tema", _) => base.max(116.0 * s),
         Row::Choice(_, _, options) if (2..=4).contains(&options.len()) => {
             base.max((10.0 + RADIO_ITEM_H * options.len() as f32) * s)
         }
         _ => base,
+    }
+}
+
+/// Índice de la baldosa de tema visible para el valor de config
+/// (`ThemeTile` del juez: 0 Oscuro → 1, 1 Claro → 0, 2 Auto → 2).
+fn theme_tile_index(cfg_value: i32) -> usize {
+    match cfg_value {
+        1 => 0,
+        2 => 2,
+        _ => 1,
+    }
+}
+
+fn theme_tile_value(index: usize) -> i32 {
+    match index {
+        0 => 1,
+        1 => 0,
+        _ => 2,
+    }
+}
+
+/// Baldosa de tema (0..3) bajo `x`; las tres ocupan el ancho del
+/// contenido con 14·s de margen a cada lado y 4·s por celda.
+fn theme_tile_at(x: f32, cx: f32, cw: f32, s: f32) -> Option<usize> {
+    let left = cx + 18.0 * s;
+    let total = cw - 36.0 * s;
+    if total <= 0.0 || x < left || x > left + total {
+        return None;
+    }
+    let cell = total / 3.0;
+    Some((((x - left) / cell).floor() as usize).min(2))
+}
+
+fn paint_theme_scheme(canvas: &Canvas, x: f32, y: f32, w: f32, h: f32, light: bool) {
+    let window = if light {
+        argb(255, 247, 247, 249)
+    } else {
+        argb(255, 40, 40, 43)
+    };
+    let sidebar = if light {
+        argb(255, 220, 222, 228)
+    } else {
+        argb(255, 28, 28, 30)
+    };
+    let tile = if light {
+        argb(255, 255, 255, 255)
+    } else {
+        argb(255, 75, 75, 81)
+    };
+    let accent = argb(255, 0, 103, 209);
+    canvas.fill_rect_f(window, x, y, w, h);
+    let side = w / 4.0;
+    let line = (h / 6.0).max(1.0);
+    canvas.fill_rect_f(sidebar, x, y, side, h);
+    canvas.fill_rect_f(
+        accent,
+        x + line / 2.0,
+        y + line * 2.0,
+        (side - line).max(1.0),
+        (line / 2.0).max(1.0),
+    );
+    let tx = x + side + line;
+    let tw = (x + w - tx - line).max(1.0);
+    for i in 0..2 {
+        let ty = y + line * (i as f32 * 2.0 + 1.0);
+        let card = RectF {
+            x: tx,
+            y: ty,
+            width: tw,
+            height: line * 1.5,
+        };
+        let rad = (line / 3.0).max(1.0);
+        canvas.fill_rounded_rect(tile, card, rad);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_theme_tiles(
+    canvas: &Canvas,
+    cx: f32,
+    cw: f32,
+    ry: f32,
+    rh: f32,
+    s: f32,
+    st: &SettingsState,
+    label: &str,
+    field: &str,
+    options: &[&str],
+    fg: u32,
+    border: u32,
+) {
+    let light_theme = st.light;
+    let choice_fill = if light_theme {
+        argb(255, 239, 239, 244)
+    } else {
+        argb(255, 58, 58, 63)
+    };
+    let accent = argb(255, 10, 132, 255);
+    canvas.draw_text(
+        label,
+        FontKind::Regular,
+        13.0 * s,
+        RectF {
+            x: cx + 14.0 * s,
+            y: ry + 4.0 * s,
+            width: cw - 28.0 * s,
+            height: 26.0 * s,
+        },
+        fg,
+        false,
+    );
+    let idx = theme_tile_index(cfg_int(&st.cfg, field));
+    let n = options.len().max(1);
+    let left = cx + 18.0 * s;
+    let total = cw - 36.0 * s;
+    let cell = total / n as f32;
+    let ty = ry + 29.0 * s;
+    let th = (rh - 31.0 * s).max(1.0);
+    for (i, opt) in options.iter().enumerate() {
+        let tx = left + i as f32 * cell;
+        let tw = (cell - 8.0 * s).max(1.0);
+        let selected = i == idx;
+        let frame = RectF {
+            x: tx,
+            y: ty,
+            width: tw,
+            height: th,
+        };
+        canvas.fill_rounded_rect(choice_fill, frame, 7.0 * s);
+        let preview_h = th - 25.0 * s;
+        let rad = 7.0 * s;
+        if let Some(path) = canvas.rounded_rect_path(
+            RectF {
+                x: tx + 2.0 * s,
+                y: ty + 2.0 * s,
+                width: (tw - 4.0 * s).max(1.0),
+                height: (preview_h - 4.0 * s).max(1.0),
+            },
+            rad,
+        ) {
+            let state = canvas.save();
+            canvas.clip_path_intersect(&path);
+            let area_x = tx + 2.0 * s;
+            let area_y = ty + 2.0 * s;
+            let area_w = (tw - 4.0 * s).max(1.0);
+            let area_h = (preview_h - 4.0 * s).max(1.0);
+            // "Claro" solo claro; "Oscuro" solo oscuro; "Automático"
+            // mitad izquierda clara y derecha oscura (PaintPreview).
+            if *opt != "Oscuro" {
+                paint_theme_scheme(canvas, area_x, area_y, area_w, area_h, true);
+            }
+            if *opt != "Claro" {
+                let half = area_w / 2.0;
+                let ox = if *opt == "Automático" {
+                    area_x + half
+                } else {
+                    area_x
+                };
+                let ow = if *opt == "Automático" { half } else { area_w };
+                paint_theme_scheme(canvas, ox, area_y, ow, area_h, false);
+            }
+            canvas.restore(state);
+        }
+        canvas.stroke_rounded_rect(
+            if selected { accent } else { border },
+            if selected { 1.5 } else { 1.0 },
+            frame,
+            7.0 * s,
+        );
+        canvas.draw_text(
+            opt,
+            if selected {
+                FontKind::SemiBold
+            } else {
+                FontKind::Regular
+            },
+            12.5 * s,
+            RectF {
+                x: tx,
+                y: ty + preview_h,
+                width: tw,
+                height: 25.0 * s,
+            },
+            fg,
+            true,
+        );
     }
 }
 
@@ -706,6 +900,18 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
                 continue;
             }
         };
+        // El tema de la isla ocupa la tarjeta con tres baldosas.
+        if let Row::Choice(_, field, options) = &row {
+            if *field == "isla_tema" {
+                draw_theme_tiles(
+                    canvas, cx, cw, ry, rh, s, st, label, field, options, fg, border,
+                );
+                if ri + 1 < display.len() && ry + rh < height as f32 - 16.0 * s {
+                    canvas.fill_rect(border, cx as i32, (ry + rh) as i32, cw as i32, 1);
+                }
+                continue;
+            }
+        }
         // Al filtrar, la etiqueta lleva su sección detrás
         // (el juez la antepone como nota de la fila).
         let label_text = if st.filtering() {
@@ -1175,9 +1381,16 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
                         }
                         Row::Choice(_, field, options) => {
                             let n = options.len();
+                            let cx = sw;
                             let cw = width as f32 - sw;
-                            let rx = sw + cw * 0.64;
-                            if (2..=4).contains(&n) && px >= rx && px <= width as f32 - 14.0 * scale
+                            if field == "isla_tema" {
+                                if let Some(idx) = theme_tile_at(px, cx, cw, scale) {
+                                    set_cfg_int(&mut st.cfg, field, theme_tile_value(idx));
+                                    st.save();
+                                }
+                            } else if (2..=4).contains(&n)
+                                && px >= cx + cw * 0.64
+                                && px <= width as f32 - 14.0 * scale
                             {
                                 if let Some(idx) = radio_hit(ry, rh, n, scale, py) {
                                     set_cfg_int(&mut st.cfg, field, idx as i32);
@@ -1401,5 +1614,25 @@ mod tests {
         assert_eq!(scrolled.first().unwrap().0, 7);
         let last = scrolled.last().unwrap();
         assert!(last.2 + last.3 <= 600.0);
+        // Tema de la isla: fila de 116·s con tres baldosas y el mapeo
+        // del juez (0 Oscuro, 1 Claro, 2 Automático).
+        let tema = Row::Choice(
+            "Tema de la isla",
+            "isla_tema",
+            &["Claro", "Oscuro", "Automático"],
+        );
+        assert_eq!(row_height(&tema, 1.0), 116.0);
+        assert_eq!(row_height(&tema, 1.25), 145.0);
+        assert_eq!(theme_tile_index(0), 1);
+        assert_eq!(theme_tile_index(1), 0);
+        assert_eq!(theme_tile_index(2), 2);
+        for v in 0..3 {
+            assert_eq!(theme_tile_value(theme_tile_index(v)), v);
+        }
+        assert_eq!(theme_tile_at(228.0, 210.0, 670.0, 1.0), Some(0));
+        assert_eq!(theme_tile_at(500.0, 210.0, 670.0, 1.0), Some(1));
+        assert_eq!(theme_tile_at(700.0, 210.0, 670.0, 1.0), Some(2));
+        assert_eq!(theme_tile_at(227.0, 210.0, 670.0, 1.0), None);
+        assert_eq!(theme_tile_at(862.1, 210.0, 670.0, 1.0), None);
     }
 }
