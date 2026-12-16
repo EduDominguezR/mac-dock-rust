@@ -219,7 +219,7 @@ fn read_state(
         .map(|d| d.name);
     // Volumen / brillo / batería / DND / plan
     let (volume, muted) = macdock_native::sys::master_volume().unwrap_or((0.45, false));
-    let hmon = win32::monitor_from_point(macdock_native::Point { x: 960, y: 540 }, 2);
+    let hmon = win32::monitor_from_point(macdock_native::cursor_pos(), 2);
     let bright_read = macdock_native::sys::panel_brightness()
         .or_else(macdock_native::sys::lcd_brightness)
         .or_else(|| {

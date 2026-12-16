@@ -675,6 +675,16 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   `--exit` 0; 1.059.099.671 B de temporales propios borrados.
   Panel real sin tocar en pruebas (NO VERIFICADO en vivo).
 
+## Brillo DDC completo (este commit)
+
+- El brillo DDC/CI se fija en todos los monitores físicos del que
+  está bajo el cursor, cada uno con su rango min/max; la lectura
+  inicial del Centro también usa ese monitor. Tests: 192. Exe
+  1.529.856 B (D22ABD3F…9909C); zip 782.454 B (C443D42F…9BD6);
+  build-rust.ps1 con Defender limpio, ventana y `--exit` 0;
+  1.062.200.987 B de temporales propios borrados. Sin escrituras
+  DDC en pruebas.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

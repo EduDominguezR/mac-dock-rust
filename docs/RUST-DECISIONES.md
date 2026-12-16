@@ -1731,3 +1731,18 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   Borrados 1.059.099.671 B de `macdock-rust-target`. Ningún test
   abrió el panel LCD: lectura/escritura en vivo NO VERIFICADAS
   (prohibido cambiar el brillo en pruebas).
+
+## Brillo DDC completo (monitores físicos) (este commit)
+
+- `set_monitors_brightness(hmonitor, value)` sustituye al setter de
+  un solo monitor: enumera los físicos del HMONITOR, lee su
+  min/max (respaldo 0/100 del juez si falla) y fija cada uno con su
+  propio objetivo (`ddc_target` puro: clamp 0,10..=1, redondeo al
+  par). La cadena clásica y la lectura inicial del Centro usan el
+  monitor bajo el cursor, no un punto fijo.
+- **Verificado**: fmt, clippy `-D warnings`, 192 tests (nuevo
+  `ddc_target_scales_like_judge`), release 1.529.856 B SHA-256
+  `D22ABD3F…9909C`, zip 782.454 B `C443D42F…9BD6`,
+  `build-rust.ps1` con Defender limpio, ventana y `--exit` 0.
+  Borrados 1.062.200.987 B de `macdock-rust-target`. Sin escrituras
+  DDC en pruebas (prohibido tocar el brillo).

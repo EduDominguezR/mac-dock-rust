@@ -307,7 +307,18 @@ pub fn monitor_brightness(hmonitor: isize) -> Vec<(u32, u32, u32)> {
     }
 }
 
-pub fn set_monitor_brightness(hmonitor: isize, brightness: u32) -> bool {
+/// Objetivo DDC para un monitor (`TrySetHardware` del juez): escala
+/// `value` (clamp 0,10..=1) entre min/max; rango inválido → 0..100.
+pub fn ddc_target(min: u32, max: u32, value: f32) -> u32 {
+    let (min, max) = if max <= min { (0, 100) } else { (min, max) };
+    let v = value.clamp(0.10, 1.0) as f64;
+    (min as f64 + (max - min) as f64 * v).round_ties_even() as u32
+}
+
+/// Fija el brillo DDC/CI en TODOS los monitores físicos del HMONITOR,
+/// cada uno con su propio min/max (`TrySetHardware` del juez);
+/// true si alguno respondió.
+pub fn set_monitors_brightness(hmonitor: isize, value: f32) -> bool {
     unsafe {
         let mut count: u32 = 0;
         if GetNumberOfPhysicalMonitorsFromHMONITOR(hmonitor, &mut count) == 0 || count == 0 {
@@ -323,7 +334,15 @@ pub fn set_monitor_brightness(hmonitor: isize, brightness: u32) -> bool {
         if GetPhysicalMonitorsFromHMONITOR(hmonitor, count, mons.as_mut_ptr()) == 0 {
             return false;
         }
-        let ok = SetMonitorBrightness(mons[0].handle, brightness) != 0;
+        let mut ok = false;
+        for mon in &mons {
+            let (mut min, mut cur, mut max) = (0u32, 50u32, 100u32);
+            let _ = GetMonitorBrightness(mon.handle, &mut min, &mut cur, &mut max);
+            let target = ddc_target(min, max, value);
+            if SetMonitorBrightness(mon.handle, target) != 0 {
+                ok = true;
+            }
+        }
         DestroyPhysicalMonitors(count, mons.as_ptr());
         ok
     }
@@ -1366,16 +1385,13 @@ fn apply_brightness_now(value: f32) {
         }
         return;
     }
-    let hmon = crate::win32::monitor_from_point(crate::Point { x: 960, y: 540 }, 2);
-    if let Some((min, _cur, max)) = monitor_brightness(hmon).into_iter().next() {
-        let v = min + ((max - min) as f32 * value).round() as u32;
-        if set_monitor_brightness(hmon, v) {
-            // Como `Apply` del juez: si había gamma, vuelve la original.
-            if gamma_active_or_marker() {
-                restore_gamma();
-            }
-            return;
+    let hmon = crate::win32::monitor_from_point(crate::cursor_pos(), 2);
+    if hmon != 0 && set_monitors_brightness(hmon, value) {
+        // Como `Apply` del juez: si había gamma, vuelve la original.
+        if gamma_active_or_marker() {
+            restore_gamma();
         }
+        return;
     }
     set_gamma_brightness(value);
 }
@@ -2895,6 +2911,15 @@ mod tests {
         assert!(!c.has_pending());
         assert_eq!(c.wait_ms(50), 50);
         assert_eq!(c.wait_ms(200), 0);
+    }
+
+    #[test]
+    fn ddc_target_scales_like_judge() {
+        assert_eq!(ddc_target(0, 100, 0.5), 50);
+        assert_eq!(ddc_target(10, 90, 1.0), 90);
+        assert_eq!(ddc_target(10, 90, 0.0), 18);
+        assert_eq!(ddc_target(50, 50, 0.5), 50);
+        assert_eq!(ddc_target(0, 5, 0.5), 2);
     }
 
     #[test]
