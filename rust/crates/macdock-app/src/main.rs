@@ -17,6 +17,7 @@ mod menubar_window;
 mod power_ui;
 mod settings_window;
 mod settings_windows;
+mod taskbar;
 mod volume_popup;
 mod windows_tuning_backend;
 

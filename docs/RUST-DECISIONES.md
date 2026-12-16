@@ -1878,3 +1878,44 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   retención nueva en reposo; BASE no re-medida (vigente 7,67 MiB,
   techo 7,77). Icono del Dock con `BarraMinima=1` NO VERIFICADO en
   captura visual. Borrados 1.158.973.186 B de `macdock-rust-target`.
+
+## Barra de tareas: HideTaskbar con marcador v3 y vigia WinEvent (este commit)
+
+- Nuevo `app/taskbar.rs`, activo solo en el runtime real
+  (`seed_demo=false`; los arneses no tocan la barra): `TaskbarRuntime`
+  equivale a `SetupTaskbar` (restaurar marcador pendiente y
+  `ApplyTaskbarPolicy`), guarda `savedAutoHide` y la visibilidad
+  original, activa auto-ocultar con `ABM_SETSTATE` (bit 0), escribe
+  `taskbar.marker` v3 (`A|1` y `B|<equipo>|ex|layered|cr|alfa|flags`)
+  solo cuando MacDock activa auto-ocultar y oculta con
+  `ShowWindow(SW_HIDE)` salvo app en pantalla completa o foco en la
+  barra/overflow.
+- Restauracion de marcador (`RestoreStaleTaskbar`): entiende v3 y los
+  formatos antiguos `1`, `S|...` y `R|...`; devuelve estilos en capa
+  (`SetLayeredWindowAttributes` solo si no los agrego), posiciones,
+  `ShowWindow(SW_SHOW)` y el bit de auto-ocultar si consta; borra el
+  marcador solo si todo salio bien y, si no, lo conserva y registra en
+  `error.log`.
+- Eventos: hook WinEvent en cola (`SetWinEventHook` SHOW/HIDE
+  0x8002/0x8003, `WINEVENT_OUTOFCONTEXT` en el hilo del UI, vaciado en
+  `burst_loop`), mensaje registrado `TaskbarCreated`
+  (`DiscardTrayState` + restaurar/aplicar) y repaso cada 1 s como
+  `UpdateTrayPolicy`. Al salir (`restore`) restaura estilos,
+  visibilidad original y auto-ocultar y quita el hook.
+- Nativos anadidos en `macdock-native`: `monitor_device_of`
+  (`MonitorFromWindow` + `GetMonitorInfoW`), `layered_attributes`,
+  `set_layered_window_attributes`, `appbar_state` (ABM_GETSTATE=4),
+  `appbar_set_state` (ABM_SETSTATE=10),
+  `set_win_event_queue_hook`/`unhook_win_event`/`drain_win_events`.
+- Tests: 207 (+3 en `taskbar.rs`: marcador v3 ida y vuelta, formatos
+  legados/malformados y clases de bandeja). El smoke de `build-rust.ps1`
+  ejecuta el runtime real con `--datos` temporal: la barra real se
+  oculta y se restaura en el `--exit` 0 (sin captura). Exe 1.579.008 B
+  SHA-256 `0B98159907384372361A5CD09C265129225833C44CA7A6CBC42CD14C7A9E497E`;
+  zip 808.170 B
+  `33C981631658B4B9DD55D28E99C1AAD516E9323831AFFA859D5743845F2F3C19`;
+  `build-rust.ps1` con Defender limpio, ventana y `--exit` 0. Sin
+  retencion nueva en reposo; BASE no re-medida (vigente 7,67 MiB, techo
+  7,77). `ShowTray` y cajones del Centro siguen pendientes; ocultar y
+  restaurar la barra real NO VERIFICADO en captura visual. Borrados
+  1.168.065.323 B de `macdock-rust-target`.

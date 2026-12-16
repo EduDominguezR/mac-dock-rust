@@ -757,3 +757,16 @@ expandida, cristal Live del Dock, letras verificadas en vivo,
 menús contextuales del Finder y el trabajo de memoria cerrado
 (9,48 MiB ≤10). Siguiente acción: cristal Live del Dock y
 puertas numéricas pendientes.
+
+## Barra de tareas: HideTaskbar (este commit)
+
+- Portada la politica de la barra de tareas: auto-ocultar, ocultado,
+  restauracion con `taskbar.marker` v3 y formatos legados, hook WinEvent
+  SHOW/HIDE, `TaskbarCreated`, repaso de 1 s y restauracion al salir.
+- Solo se activa en el runtime real; los arneses de prueba no tocan la
+  barra de Windows.
+- Tests: 207. Exe 1.579.008 B (0B981599…97E); zip 808.170 B
+  (33C98163…F3C19); build-rust.ps1 con Defender limpio, ventana y
+  `--exit` 0. Sin retencion nueva; BASE no re-medida (7,67 MiB, techo
+  7,77). Ocultar/restaurar la barra real sin verificar en captura.
+  Siguiente: bandeja (`ShowTray`) y cajones del Centro.

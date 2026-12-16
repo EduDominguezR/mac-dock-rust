@@ -212,6 +212,9 @@ struct DockState {
     light: bool,
     window_w: i32,
     window_h: i32,
+    taskbar: crate::taskbar::TaskbarRuntime,
+    taskbar_created: bool,
+    last_taskbar_poll: Option<std::time::Instant>,
 }
 
 impl Drop for DockState {
@@ -4590,6 +4593,38 @@ fn burst_loop(
                 st.open_settings = true;
             }
         }
+        // Barra de tareas (`HideTaskbar`: UpdateTrayPolicy/TaskbarCreated/
+        // WinEvent del juez): eventos en cola y repaso de 1 s.
+        {
+            let events = win32::drain_win_events();
+            let mut st = state.borrow_mut();
+            if st.taskbar.is_active() {
+                let hide = st.cfg.hide_taskbar;
+                let diag = st.cfg.diagnostico;
+                let full = st.full_app;
+                if st.taskbar_created {
+                    st.taskbar_created = false;
+                    st.taskbar.on_taskbar_created(hide, diag, full);
+                }
+                if hide {
+                    for (ev, hwnd) in events {
+                        if crate::taskbar::is_taskbar_window(hwnd) {
+                            st.taskbar.visibility_event(ev, hwnd, hide, diag, full);
+                        }
+                    }
+                    let due = match st.last_taskbar_poll {
+                        None => true,
+                        Some(t) => t.elapsed().as_millis() >= 1000,
+                    };
+                    if due {
+                        st.last_taskbar_poll = Some(std::time::Instant::now());
+                        st.taskbar.update_policy(hide, diag, full);
+                    }
+                }
+            } else {
+                st.taskbar_created = false;
+            }
+        }
         // BatteryHub periódico (Dock.cs:2035-2086): escaneo cada 5 min
         // solo si algo muestra los periféricos; el plazo de 2 s lo
         // aplica el proveedor dentro del barrido PnP.
@@ -4721,6 +4756,14 @@ fn burst_loop(
                 if st.cfg.app_nap || st.nap.count() > 0 {
                     let remain = match st.last_nap {
                         Some(t) => (3000u128.saturating_sub(t.elapsed().as_millis())) as u64,
+                        None => 16,
+                    };
+                    let remain = remain.max(16);
+                    w = Some(w.map_or(remain, |x| x.min(remain)));
+                }
+                if st.taskbar.is_active() && st.cfg.hide_taskbar {
+                    let remain = match st.last_taskbar_poll {
+                        Some(t) => (1000u128.saturating_sub(t.elapsed().as_millis())) as u64,
                         None => 16,
                     };
                     let remain = remain.max(16);
@@ -4887,6 +4930,9 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
     let y = wt + wh - height;
     let state = Rc::new(RefCell::new(DockState {
         cfg: cfg.clone(),
+        taskbar: crate::taskbar::TaskbarRuntime::new(data_dir, !seed_demo),
+        taskbar_created: false,
+        last_taskbar_poll: None,
         scale,
         items,
         placed: Vec::new(),
@@ -4953,6 +4999,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
     let msg_launcher = macdock_native::register_window_message("MacDockOpenLauncher");
     let msg_settings = macdock_native::register_window_message("MacDockOpenSettings");
     let msg_desktop_menu = macdock_native::register_window_message("MacDockDesktopMenu");
+    let msg_taskbar_created = macdock_native::register_window_message("TaskbarCreated");
     let Some(window) = LayeredWindow::create(
         class_name,
         "MacDockWindow",
@@ -5093,6 +5140,9 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     light: st.light,
                                     window_w: st.window_w,
                                     window_h: st.window_h,
+                                    taskbar: crate::taskbar::TaskbarRuntime::new("", false),
+                                    taskbar_created: false,
+                                    last_taskbar_poll: None,
                                 };
                                 drop(st);
                                 activate(&snapshot, idx);
@@ -5144,6 +5194,10 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                     st.open_desktop_menu = Some((w as i32, l as i32));
                     Some(0)
                 }
+                m if m == msg_taskbar_created => {
+                    st.taskbar_created = true;
+                    Some(0)
+                }
                 0x0219 if matches!(w, 0x0000 | 0x0007 | 0x8000 | 0x8004) => {
                     // WM_DEVICECHANGE: debounce de reconexión de
                     // BatteryHub (QueueBatteryReconnect, Dock.cs:2143).
@@ -5188,6 +5242,13 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
     if state.borrow().cfg.desktop_menu {
         let hook = install_desktop_hook(window.hwnd(), msg_desktop_menu);
         state.borrow_mut().desktop_hook = hook;
+    }
+    if !seed_demo {
+        let (hide, diag) = {
+            let st = state.borrow();
+            (st.cfg.hide_taskbar, st.cfg.diagnostico)
+        };
+        state.borrow_mut().taskbar.setup(hide, diag);
     }
     Some(DockSetup {
         state,
@@ -5599,6 +5660,7 @@ pub fn run_dock_window(data_dir: &str) -> i32 {
     if let Some(mut isl) = state.borrow_mut().island.take() {
         isl.destroy();
     }
+    state.borrow_mut().taskbar.restore();
     window.destroy();
     0
 }

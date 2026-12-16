@@ -360,6 +360,95 @@ pub fn window_from_point(point: Point) -> Hwnd {
 pub fn monitor_from_window(hwnd: Hwnd, flags: u32) -> isize {
     unsafe { MonitorFromWindow(hwnd, flags) }
 }
+
+#[repr(C)]
+struct LocalMonitorInfoExW {
+    cb_size: u32,
+    rc_monitor: Rect,
+    rc_work: Rect,
+    dw_flags: u32,
+    sz_device: [u16; 32],
+}
+
+extern "system" {
+    fn GetMonitorInfoW(monitor: isize, info: *mut LocalMonitorInfoExW) -> i32;
+    fn GetLayeredWindowAttributes(
+        hwnd: Hwnd,
+        cr_key: *mut u32,
+        alpha: *mut u8,
+        flags: *mut u32,
+    ) -> i32;
+    fn SetLayeredWindowAttributes(hwnd: Hwnd, cr_key: u32, alpha: u8, flags: u32) -> i32;
+}
+
+/// `\\.\DISPLAYn` del monitor de la ventana (`MonitorDeviceOf` del juez).
+pub fn monitor_device_of(hwnd: Hwnd) -> Option<String> {
+    let monitor = unsafe { MonitorFromWindow(hwnd, 2) };
+    if monitor == 0 {
+        return None;
+    }
+    let mut info = LocalMonitorInfoExW {
+        cb_size: std::mem::size_of::<LocalMonitorInfoExW>() as u32,
+        rc_monitor: Rect::default(),
+        rc_work: Rect::default(),
+        dw_flags: 0,
+        sz_device: [0; 32],
+    };
+    if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
+        return None;
+    }
+    let len = info
+        .sz_device
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(info.sz_device.len());
+    if len == 0 {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&info.sz_device[..len]))
+}
+
+/// Atributos actuales de una ventana en capa (`GetLayeredWindowAttributes`).
+pub fn layered_attributes(hwnd: Hwnd) -> Option<(u32, u8, u32)> {
+    let (mut cr_key, mut alpha, mut flags) = (0u32, 0u8, 0u32);
+    if unsafe { GetLayeredWindowAttributes(hwnd, &mut cr_key, &mut alpha, &mut flags) } != 0 {
+        Some((cr_key, alpha, flags))
+    } else {
+        None
+    }
+}
+
+pub fn set_layered_window_attributes(hwnd: Hwnd, cr_key: u32, alpha: u8, flags: u32) -> bool {
+    unsafe { SetLayeredWindowAttributes(hwnd, cr_key, alpha, flags) != 0 }
+}
+
+/// ABM_GETSTATE (4): estado de auto-ocultar de la barra (bit 0).
+pub fn appbar_state(hwnd: Hwnd) -> isize {
+    let mut abd = AppBarData {
+        cb_size: std::mem::size_of::<AppBarData>() as u32,
+        hwnd,
+        callback_msg: 0,
+        edge: 0,
+        rc: [0; 4],
+        lparam: 0,
+    };
+    unsafe { SHAppBarMessage(4, &mut abd) as isize }
+}
+
+/// ABM_SETSTATE (10).
+pub fn appbar_set_state(hwnd: Hwnd, state: isize) {
+    let mut abd = AppBarData {
+        cb_size: std::mem::size_of::<AppBarData>() as u32,
+        hwnd,
+        callback_msg: 0,
+        edge: 0,
+        rc: [0; 4],
+        lparam: state,
+    };
+    unsafe {
+        SHAppBarMessage(10, &mut abd);
+    }
+}
 extern "system" {
     fn FindWindowExW(parent: Hwnd, after: Hwnd, class: *const u16, title: *const u16) -> Hwnd;
     fn SendMessageW(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> isize;
@@ -1491,6 +1580,58 @@ impl WinWatch {
         } else {
             None
         }
+    }
+}
+
+/// Hook de eventos WinEvent en cola, instalado en el hilo que lo llama
+/// (el bombeo de mensajes del Dock entrega los eventos de forma implícita).
+pub fn set_win_event_queue_hook(min_event: u32, max_event: u32) -> isize {
+    unsafe {
+        SetWinEventHook(
+            min_event,
+            max_event,
+            0,
+            queued_win_event_proc as *const std::ffi::c_void,
+            0,
+            0,
+            0,
+        )
+    }
+}
+
+pub fn unhook_win_event(hook: isize) {
+    if hook != 0 {
+        unsafe {
+            UnhookWinEvent(hook);
+        }
+    }
+}
+
+static QUEUED_EVENTS: std::sync::Mutex<Vec<(u32, Hwnd)>> = std::sync::Mutex::new(Vec::new());
+
+unsafe extern "system" fn queued_win_event_proc(
+    _hook: isize,
+    event: u32,
+    hwnd: Hwnd,
+    object_id: i32,
+    child_id: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if object_id == 0 && child_id == 0 && hwnd != 0 {
+        if let Ok(mut queue) = QUEUED_EVENTS.lock() {
+            if queue.len() < 256 {
+                queue.push((event, hwnd));
+            }
+        }
+    }
+}
+
+/// Vacía la cola de eventos del hook de cola.
+pub fn drain_win_events() -> Vec<(u32, Hwnd)> {
+    match QUEUED_EVENTS.lock() {
+        Ok(mut queue) => std::mem::take(&mut *queue),
+        Err(_) => Vec::new(),
     }
 }
 

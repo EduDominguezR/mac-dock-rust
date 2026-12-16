@@ -33,3 +33,4 @@ powershell -ExecutionPolicy Bypass -File tools\visual-diff.ps1
 | Quick Look (T7/Ola F) | Captura física contra el portable | Verificado funcionalmente en vivo (texto, imagen, PDF por visor COM); sin puerta numérica. |
 | Ajustes (T8/Ola G) | Captura física contra el portable | Verificada funcionalmente en vivo (secciones, persistencia medida en disco, confirmación de energía); sin puerta numérica contra el formulario WinForms todavía. |
 | Ajustes — Windows y energía (este commit) | Captura física contra el portable con `--datos` temporal y backend falso/mock para escrituras | Sesión sin captura: solo tests puros/mock de layout, hit-test, Aplicar/Restaurar y enlaces; escrituras reales prohibidas en pruebas. Sin puerta numérica. |
+| Barra de tareas (`HideTaskbar`, este commit) | Smoke de `build-rust.ps1` + captura de escritorio con y sin barra | Ocultado/restaurado real durante el smoke (ventana y `--exit` 0) sin captura ni comparacion visual; sin puerta numerica. |
