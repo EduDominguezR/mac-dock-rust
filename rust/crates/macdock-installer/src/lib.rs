@@ -5,6 +5,7 @@
 //! registro**: esto solo construye el plan (etiqueta, ruta, nombre,
 //! valor original) igual que `PrepareInstallerRestore`.
 
+pub mod admin_restart;
 pub mod legacy_rules;
 pub mod setup_plan;
 pub mod windows_tuning;

@@ -37,6 +37,7 @@ enum Act {
     OpenDataDir,
     OpenWindowsSettings,
     Power(u8),
+    AdminRestart,
 }
 
 fn cfg_bool(cfg: &Config, field: &str) -> bool {
@@ -199,6 +200,8 @@ fn data_size_text(data_dir: &str) -> String {
 
 fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
     use Row::*;
+    let admin = macdock_native::sys::is_elevated();
+    let admin_same = macdock_native::sys::same_user();
     vec![
         (
             "General".into(),
@@ -300,6 +303,13 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
             vec![
                 Toggle("Diagnóstico (banco de fotogramas)", "diagnostico"),
                 Toggle("Ocultar la barra de tareas de Windows", "hide_taskbar"),
+                Info(macdock_installer::admin_restart::status_title(admin).to_string()),
+                Info(macdock_installer::admin_restart::status_note(admin).to_string()),
+                Button(
+                    macdock_installer::admin_restart::restart_title(admin),
+                    Act::AdminRestart,
+                ),
+                Info(macdock_installer::admin_restart::restart_note(admin, admin_same).to_string()),
             ],
         ),
         (
@@ -391,6 +401,11 @@ struct SettingsState {
     pending_power: Option<PowerKind>,
     query: String,
     search_focus: bool,
+    admin_elevated: bool,
+    admin_same: bool,
+    confirm_admin: Option<bool>,
+    admin_notice: Option<String>,
+    exit_code: i32,
     windows: WindowsUi,
 }
 
@@ -1326,6 +1341,60 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
             &format!("¿Restaurar el valor original de «{title}»?"),
         );
     }
+    if let Some(to_admin) = st.confirm_admin {
+        draw_confirm_dialog(
+            canvas,
+            width,
+            height,
+            s,
+            st.light,
+            "MacDock",
+            macdock_installer::admin_restart::confirm_text(to_admin),
+        );
+    }
+    if let Some(notice) = &st.admin_notice {
+        draw_confirm_dialog(canvas, width, height, s, st.light, "MacDock", notice);
+    }
+}
+
+/// `AdminRestart.RequestRestart`: valida la ruta, lanza la instancia
+/// nueva (elevada con UAC, o estándar vía el Explorador) y espera a
+/// que arranque; el error lleva el texto del juez.
+fn request_admin_restart(to_admin: bool, data_dir: &str) -> Result<(), String> {
+    use macdock_installer::admin_restart as ar;
+    let exe = std::env::current_exe().map_err(|e| ar::launch_error(None, &e.to_string()))?;
+    let exe_s = exe.to_string_lossy().into_owned();
+    if !ar::valid_path(&exe_s, |p| Path::new(p).exists()) {
+        return Err(ar::ERR_INVALID_PATH.to_string());
+    }
+    let args = ar::arguments(std::process::id(), data_dir, &crate::real_data_dir());
+    if to_admin {
+        match macdock_native::sys::launch_elevated(&exe_s, &args) {
+            Ok(handle) => {
+                if handle == 0 || macdock_native::sys::wait_process_exit(handle, 1500) {
+                    Err(ar::ERR_CHILD_EXITED.to_string())
+                } else {
+                    Ok(())
+                }
+            }
+            Err(code) => Err(ar::launch_error(
+                Some(code),
+                &macdock_native::sys::win32_error_text(code as u32),
+            )),
+        }
+    } else {
+        macdock_native::sys::launch_via_explorer(&exe_s, &args);
+        let start = std::time::Instant::now();
+        loop {
+            if macdock_native::sys::other_instance_running() {
+                return Ok(());
+            }
+            if start.elapsed().as_millis() >= 2500 {
+                return Err(ar::ERR_SHELL_NO_START.to_string());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
 }
 
 /// Ventana de Ajustes del runtime (Ola G).
@@ -1351,6 +1420,11 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
         pending_power: None,
         query: String::new(),
         search_focus: false,
+        admin_elevated: macdock_native::sys::is_elevated(),
+        admin_same: macdock_native::sys::same_user(),
+        confirm_admin: None,
+        admin_notice: None,
+        exit_code: 0,
         windows: WindowsUi::new(data_dir),
     }));
     let state_handler = state.clone();
@@ -1392,6 +1466,30 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
                             } else {
                                 st.windows.confirm_restore = None;
                             }
+                        }
+                        return Some(0);
+                    }
+                    if st.admin_notice.is_some() {
+                        if confirm_button_hit(px, py, width, height, scale).is_some() {
+                            st.admin_notice = None;
+                        }
+                        return Some(0);
+                    }
+                    if let Some(to_admin) = st.confirm_admin {
+                        match confirm_button_hit(px, py, width, height, scale) {
+                            Some(true) => {
+                                st.confirm_admin = None;
+                                match request_admin_restart(to_admin, &st.data_dir) {
+                                    Ok(()) => {
+                                        // 77: reinicio lanzado; el Dock se cierra al volver.
+                                        st.exit_code = 77;
+                                        st.closed = true;
+                                    }
+                                    Err(e) => st.admin_notice = Some(e),
+                                }
+                            }
+                            Some(false) => st.confirm_admin = None,
+                            None => {}
                         }
                         return Some(0);
                     }
@@ -1521,6 +1619,19 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
                                 st.pending_power = Some(kind);
                             }
                         }
+                        Row::Button(_, Act::AdminRestart) => {
+                            if st.admin_same {
+                                st.confirm_admin = Some(!st.admin_elevated);
+                            } else {
+                                st.admin_notice = Some(
+                                    macdock_installer::admin_restart::restart_note(
+                                        st.admin_elevated,
+                                        false,
+                                    )
+                                    .to_string(),
+                                );
+                            }
+                        }
                         Row::Info(_) => {}
                     }
                     Some(0)
@@ -1554,6 +1665,14 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
                     // Escape cancela el diálogo de restaurar Windows.
                     if w == 0x1B && st.windows.confirm_restore.is_some() {
                         st.windows.confirm_restore = None;
+                        return Some(0);
+                    }
+                    if w == 0x1B && st.admin_notice.is_some() {
+                        st.admin_notice = None;
+                        return Some(0);
+                    }
+                    if w == 0x1B && st.confirm_admin.is_some() {
+                        st.confirm_admin = None;
                         return Some(0);
                     }
                     // Edición numérica de Windows y energía.
@@ -1682,7 +1801,8 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
         }
     }
     window.destroy();
-    0
+    let code = state.borrow().exit_code;
+    code
 }
 
 #[cfg(test)]
@@ -1703,6 +1823,11 @@ mod tests {
             pending_power: None,
             query: String::new(),
             search_focus: false,
+            admin_elevated: false,
+            admin_same: true,
+            confirm_admin: None,
+            admin_notice: None,
+            exit_code: 0,
             windows: WindowsUi::new(&std::env::temp_dir().to_string_lossy()),
         }
     }

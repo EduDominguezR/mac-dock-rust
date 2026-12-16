@@ -1412,6 +1412,217 @@ pub fn queue_brightness(value: f32, panel_only: bool) {
     );
 }
 
+extern "system" {
+    fn OpenProcessToken(process: isize, access: u32, token: *mut isize) -> i32;
+    fn GetTokenInformation(
+        token: isize,
+        class: u32,
+        buffer: *mut std::ffi::c_void,
+        len: u32,
+        needed: *mut u32,
+    ) -> i32;
+    fn GetCurrentProcess() -> isize;
+    fn GetCurrentProcessId() -> u32;
+    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
+    fn GetShellWindow() -> isize;
+    fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
+    fn WaitForSingleObject(handle: isize, timeout_ms: u32) -> u32;
+    fn FormatMessageW(
+        flags: u32,
+        source: *const std::ffi::c_void,
+        message_id: u32,
+        language_id: u32,
+        buffer: *mut u16,
+        size: u32,
+        args: *mut std::ffi::c_void,
+    ) -> u32;
+}
+
+const TOKEN_QUERY: u32 = 0x0008;
+
+/// ¿El proceso actual está elevado? (`AdminRestart.Elevated`).
+pub fn is_elevated() -> bool {
+    unsafe {
+        let mut token: isize = 0;
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return false;
+        }
+        let mut elevation = 0i32;
+        let mut needed = 0u32;
+        let ok = GetTokenInformation(
+            token,
+            20, // TokenElevation
+            &mut elevation as *mut i32 as *mut std::ffi::c_void,
+            std::mem::size_of::<i32>() as u32,
+            &mut needed,
+        );
+        CloseHandle(token);
+        ok != 0 && elevation != 0
+    }
+}
+
+/// SID binario → texto `S-<rev>-<autoridad>-<sub...>`.
+pub fn sid_bytes_to_string(sid: &[u8]) -> Option<String> {
+    if sid.len() < 8 {
+        return None;
+    }
+    let revision = sid[0];
+    let authority = u64::from_be_bytes([0, 0, sid[2], sid[3], sid[4], sid[5], sid[6], sid[7]]);
+    let count = sid[1] as usize;
+    if sid.len() < 8 + 4 * count {
+        return None;
+    }
+    let mut out = format!("S-{revision}-{authority}");
+    for i in 0..count {
+        let o = 8 + 4 * i;
+        let v = u32::from_le_bytes([sid[o], sid[o + 1], sid[o + 2], sid[o + 3]]);
+        out.push_str(&format!("-{v}"));
+    }
+    Some(out)
+}
+
+fn token_sid_string(token: isize) -> Option<String> {
+    unsafe {
+        let mut needed = 0u32;
+        let _ = GetTokenInformation(token, 1, std::ptr::null_mut(), 0, &mut needed);
+        if needed == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; needed as usize];
+        if GetTokenInformation(
+            token,
+            1,
+            buf.as_mut_ptr() as *mut std::ffi::c_void,
+            needed,
+            &mut needed,
+        ) == 0
+        {
+            return None;
+        }
+        // TokenUser: SID_AND_ATTRIBUTES { PSID, DWORD } — el SID va
+        // primero y apunta dentro del propio búfer.
+        let sid_ptr = *(buf.as_ptr() as *const *const u8);
+        if sid_ptr.is_null() {
+            return None;
+        }
+        let mut header = [0u8; 8];
+        std::ptr::copy_nonoverlapping(sid_ptr, header.as_mut_ptr(), 8);
+        let total = 8 + 4 * header[1] as usize;
+        let mut sid = vec![0u8; total];
+        std::ptr::copy_nonoverlapping(sid_ptr, sid.as_mut_ptr(), total);
+        sid_bytes_to_string(&sid)
+    }
+}
+
+/// ¿El token actual es de la misma cuenta que el shell de la sesión?
+/// Cualquier fallo cuenta como "sí" (como el juez).
+pub fn same_user() -> bool {
+    unsafe {
+        let mut mine_token: isize = 0;
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut mine_token) == 0 {
+            return true;
+        }
+        let mine = token_sid_string(mine_token);
+        CloseHandle(mine_token);
+        let Some(mine) = mine else {
+            return true;
+        };
+        let shell = GetShellWindow();
+        if shell == 0 {
+            return true;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(shell, &mut pid);
+        if pid == 0 || pid == GetCurrentProcessId() {
+            return true;
+        }
+        let process = OpenProcess(0x1000, 0, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+        if process == 0 {
+            return true;
+        }
+        let mut token: isize = 0;
+        if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
+            CloseHandle(process);
+            return true;
+        }
+        let theirs = token_sid_string(token);
+        CloseHandle(token);
+        CloseHandle(process);
+        match theirs {
+            None => true,
+            Some(t) => mine.eq_ignore_ascii_case(&t),
+        }
+    }
+}
+
+/// Espera a que el proceso `pid` termine (hasta `timeout_ms`);
+/// si no existe o no abre, vuelve enseguida (como el juez).
+pub fn wait_for_parent(pid: u32, timeout_ms: u32) {
+    unsafe {
+        let h = OpenProcess(0x0010_0000, 0, pid); // SYNCHRONIZE
+        if h == 0 {
+            return;
+        }
+        WaitForSingleObject(h, timeout_ms);
+        CloseHandle(h);
+    }
+}
+
+/// Espera hasta `timeout_ms` la salida del proceso `handle` y lo
+/// cierra siempre; true si terminó dentro del plazo.
+pub fn wait_process_exit(handle: isize, timeout_ms: u32) -> bool {
+    if handle == 0 {
+        return true;
+    }
+    let exited = unsafe { WaitForSingleObject(handle, timeout_ms) } == 0;
+    unsafe { CloseHandle(handle) };
+    exited
+}
+
+/// Lanza `exe` elevado con el verbo "runas" (UAC lo muestra Windows).
+/// Devuelve el handle del proceso (sin cerrar) o el código Win32.
+pub fn launch_elevated(exe: &str, args: &str) -> Result<isize, i32> {
+    crate::fileops::launch_elevated(exe, args)
+}
+
+/// Lanza vía el Explorador (copia estándar cuando ésta está elevada).
+pub fn launch_via_explorer(exe: &str, args: &str) -> bool {
+    crate::shell_execute_open_args(
+        std::path::Path::new("explorer.exe"),
+        &format!("\"{exe}\" {args}"),
+    )
+}
+
+/// ¿Hay otra instancia de MacDock.exe en curso? (sondeo de procesos).
+pub fn other_instance_running() -> bool {
+    let me = unsafe { GetCurrentProcessId() };
+    crate::win32::process_list()
+        .iter()
+        .any(|(pid, name)| *pid != me && name.eq_ignore_ascii_case("MacDock.exe"))
+}
+
+/// Texto del sistema para un código Win32 (FormatMessage).
+pub fn win32_error_text(code: u32) -> String {
+    let mut buf = vec![0u16; 512];
+    let n = unsafe {
+        FormatMessageW(
+            0x1000 | 0x200, // FROM_SYSTEM | IGNORE_INSERTS
+            std::ptr::null(),
+            code,
+            0,
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    if n == 0 {
+        return format!("error {code}");
+    }
+    String::from_utf16_lossy(&buf[..n as usize])
+        .trim()
+        .to_string()
+}
+
 /// `IAudioMeterInformation` del endpoint de reproducción por defecto
 /// (`AudioSessions.PeakMeter` del juez): vivo mientras se muestrea el
 /// pico en bucle; `None` si no hay endpoint utilizable.
@@ -2914,6 +3125,19 @@ mod tests {
     }
 
     #[test]
+    fn sid_bytes_to_string_parses() {
+        let sid: [u8; 24] = [
+            1, 4, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 100, 0, 0, 0, 200, 0, 0, 0, 232, 3, 0, 0,
+        ];
+        assert_eq!(
+            sid_bytes_to_string(&sid),
+            Some("S-1-5-21-100-200-1000".to_string())
+        );
+        assert_eq!(sid_bytes_to_string(&sid[..10]), None);
+        assert_eq!(sid_bytes_to_string(&[]), None);
+    }
+
+    #[test]
     fn ddc_target_scales_like_judge() {
         assert_eq!(ddc_target(0, 100, 0.5), 50);
         assert_eq!(ddc_target(10, 90, 1.0), 90);
@@ -2979,6 +3203,8 @@ mod tests {
     fn read_only_queries_do_not_crash() {
         let _ = power_active_scheme();
         let _ = power_suspend_allowed();
+        let _ = is_elevated();
+        let _ = same_user();
         let _ = display_frequency(None);
         // No molestar solo se lee en tests (nunca se escribe: ver set_dnd).
         let _ = get_dnd();

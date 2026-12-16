@@ -308,6 +308,20 @@ fn main() {
         Err(_) => exit(2),
     };
 
+    // La instancia nueva espera a que la actual cierre antes de tomar
+    // el único puesto (AdminRestart.WaitForParent del juez).
+    let args: Vec<String> =
+        if args.len() >= 2 && args[0] == macdock_installer::admin_restart::ARGUMENT {
+            if let Some(pid) =
+                macdock_installer::admin_restart::parse_wait_parent(args.get(1).map(|s| s.as_str()))
+            {
+                macdock_native::sys::wait_for_parent(pid, 15_000);
+            }
+            Vec::new()
+        } else {
+            args
+        };
+
     // Las variables del arnés (MACDOCK_TEST_*) se conservan: están
     // aceptadas y no cambian el comportamiento sin la GUI instrumentada.
     let _test_arnes = std::env::vars().any(|(k, _)| k.starts_with("MACDOCK_TEST_"));

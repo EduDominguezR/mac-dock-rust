@@ -685,6 +685,16 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   1.062.200.987 B de temporales propios borrados. Sin escrituras
   DDC en pruebas.
 
+## AdminRestart: reinicio elevado solo-sesión (este commit)
+
+- Ajustes ▸ Avanzado permite reiniciar MacDock como administrador
+  (UAC) o volver a estándar, solo esta sesión, con confirmación y
+  bloqueo si la cuenta no coincide con el perfil; `--admin <pid>`
+  espera a la instancia saliente. Tests: 193. Exe 1.536.000 B
+  (6B5C8113…6A99); zip 785.831 B (A0E3A87E…68DCF); build-rust.ps1
+  con Defender limpio, ventana y `--exit` 0; 1.129.073.308 B de
+  temporales propios borrados. Elevación real NO VERIFICADA.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

@@ -1746,3 +1746,28 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   `build-rust.ps1` con Defender limpio, ventana y `--exit` 0.
   Borrados 1.062.200.987 B de `macdock-rust-target`. Sin escrituras
   DDC en pruebas (prohibido tocar el brillo).
+
+## AdminRestart: reinicio elevado solo-sesión (este commit)
+
+- `macdock-installer::admin_restart` (puro): `valid_path`,
+  `arguments` (`--admin <pid>` + `--datos` si no es el real),
+  `parse_wait_parent` y todos los textos del juez (confirmación,
+  estado, errores con el 1223 del UAC).
+- Nativo en `sys`/`fileops`: `is_elevated` (TokenElevation),
+  `same_user` (SID del token propio vs el del shell; la conversión
+  SID→texto es pura porque el import de MinGW no trae
+  `ConvertStringSidToStringW`), `launch_elevated` (verbo `runas`),
+  `launch_via_explorer`, espera al hijo/padre y sondeo de instancia.
+- Aplicación: `--admin <pid>` al arrancar espera al padre (15 s)
+  antes del puesto único; Ajustes ▸ Avanzado muestra estado y
+  botón de reinicio con confirmación (deshabilitado si la cuenta
+  elevada no coincide con el perfil). Al lanzarse, Ajustes devuelve
+  77 y el Dock se cierra para que tome el puesto la instancia nueva.
+- **Verificado**: fmt, clippy `-D warnings`, 193 tests (3 nuevos de
+  `admin_restart` + `sid_bytes_to_string_parses`; `is_elevated`/
+  `same_user` solo se leen en el test de consultas),
+  release 1.536.000 B SHA-256 `6B5C8113…6A99`, zip 785.831 B
+  `A0E3A87E…68DCF`, `build-rust.ps1` con Defender limpio, ventana y
+  `--exit` 0. Borrados 1.129.073.308 B de `macdock-rust-target`.
+  Ningún test elevó privilegios ni lanzó instancias: el reinicio
+  real queda NO VERIFICADO.

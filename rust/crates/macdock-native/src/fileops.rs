@@ -49,6 +49,7 @@ extern "system" {
     fn SHFileOperationW(op: *mut ShFileOpStruct) -> i32;
     fn ShellExecuteExW(info: *mut ShellExecuteInfo) -> i32;
     fn SHOpenWithDialog(owner: Hwnd, info: *const OpenAsInfo) -> i32;
+    fn GetLastError() -> u32;
 }
 
 pub const FO_MOVE: u32 = 1;
@@ -120,6 +121,39 @@ pub fn show_properties(path: &str) -> bool {
         process: 0,
     };
     unsafe { ShellExecuteExW(&mut info) != 0 }
+}
+
+/// Lanza `exe` elevado con el verbo "runas" y SEE_MASK_NOCLOSEPROCESS:
+/// devuelve el handle del proceso nuevo o el código Win32 (1223 si
+/// el usuario cancela el UAC). Solo ante acción explícita del
+/// usuario en Ajustes; nunca en pruebas.
+pub fn launch_elevated(exe: &str, args: &str) -> Result<isize, i32> {
+    let verb = wide("runas");
+    let file = wide(exe);
+    let params = wide(args);
+    let mut info = ShellExecuteInfo {
+        cb_size: std::mem::size_of::<ShellExecuteInfo>() as u32,
+        f_mask: 0x40,
+        hwnd: 0,
+        verb: verb.as_ptr(),
+        file: file.as_ptr(),
+        parameters: params.as_ptr(),
+        directory: std::ptr::null(),
+        n_show: 1,
+        inst_app: 0,
+        id_list: std::ptr::null(),
+        class_name: std::ptr::null(),
+        key_class: 0,
+        hot_key: 0,
+        _pad: 0,
+        icon: 0,
+        process: 0,
+    };
+    if unsafe { ShellExecuteExW(&mut info) } != 0 {
+        Ok(info.process)
+    } else {
+        Err(unsafe { GetLastError() } as i32)
+    }
 }
 
 /// `FileOps.OpenWith`: Flags=5 (OAIF_ALLOW_REGISTRATION|OAIF_REGISTER_EXT).
