@@ -596,6 +596,17 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   Defender limpio, ventana y `--exit` 0; 1.062.340.148 B de
   temporales propios borrados.
 
+## Isla: pastilla compacta con música (este commit)
+
+- La pastilla compacta muestra música como el juez (`PresentMedia`):
+  barras del ecualizador, reloj u ojos felices, carátula redondeada
+  con resplandor de color dominante a la derecha; el ecualizador
+  también se activa en compacta. Sin letras compactas (`PresentLyrics`)
+  ni cruce animado de carátula. Tests: 185. Exe 1.483.776 B
+  (187E273A…D9600); zip 760.751 B (9B69ED4D…9A5276); build-rust.ps1
+  con Defender limpio, ventana y `--exit` 0; 1.049.663.779 B de
+  temporales propios borrados. Sin captura en vivo (sin audio de prueba).
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

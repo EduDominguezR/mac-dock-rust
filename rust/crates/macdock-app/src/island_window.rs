@@ -275,6 +275,7 @@ pub struct IslandRuntime {
     lyric_rx: Option<std::sync::mpsc::Receiver<(String, Vec<macdock_media::lyrics::Line>)>>,
     data_dir: String,
     track_art: Option<macdock_native::gdiplus::BitmapImage>,
+    cover_glow: u32,
     media_rx: Option<MediaRx>,
     media_due_ms: i64,
     vol_level: f32,
@@ -430,6 +431,67 @@ fn advance_bars_state(bars: &mut [f32; 5], vel: &mut [f32; 5], level: f32, dt: f
     }
 }
 
+/// Rect de la carátula compacta (`DrawCompactMusic`, Island.cs:2046):
+/// lado 0,70·h junto al borde derecho, con 0,58·h de margen.
+fn compact_cover_rect(boxr: RectF) -> RectF {
+    let h = boxr.height;
+    let cover = h * 0.70;
+    RectF {
+        x: boxr.x + boxr.width - h * 0.58 - cover,
+        y: boxr.y + (h - cover) / 2.0,
+        width: cover,
+        height: cover,
+    }
+}
+
+/// Línea LRC vigente para una posición (la última con `at <= pos`).
+fn lyric_at(lines: &[macdock_media::lyrics::Line], pos: f64) -> Option<&str> {
+    lines
+        .iter()
+        .rev()
+        .find(|l| l.at <= pos)
+        .map(|l| l.text.as_str())
+}
+
+/// Color de resplandor de la carátula (Island.cs:1944): media
+/// ponderada por saturación sobre una rejilla de hasta 8×8, alfa 45.
+fn cover_glow_color(pixels: &[u32], width: usize, height: usize) -> u32 {
+    if width == 0 || height == 0 || pixels.len() < width * height {
+        return 0;
+    }
+    let (mut r, mut g, mut b, mut total) = (0u64, 0u64, 0u64, 0u64);
+    let step_x = (width / 8).max(1);
+    let step_y = (height / 8).max(1);
+    let mut y = step_y / 2;
+    while y < height {
+        let mut x = step_x / 2;
+        while x < width {
+            let c = pixels[y * width + x];
+            let a = ((c >> 24) & 0xFF) as u64;
+            let cr = ((c >> 16) & 0xFF) as u64;
+            let cg = ((c >> 8) & 0xFF) as u64;
+            let cb = (c & 0xFF) as u64;
+            let hi = cr.max(cg).max(cb);
+            let lo = cr.min(cg).min(cb);
+            let weight = a * (32 + hi - lo);
+            r += cr * weight;
+            g += cg * weight;
+            b += cb * weight;
+            total += weight;
+            x += step_x;
+        }
+        y += step_y;
+    }
+    match (
+        r.checked_div(total),
+        g.checked_div(total),
+        b.checked_div(total),
+    ) {
+        (Some(rr), Some(gg), Some(bb)) => argb(45, rr as u8, gg as u8, bb as u8),
+        _ => 0,
+    }
+}
+
 impl IslandRuntime {
     fn target_rect(&self) -> (f32, f32, f32, f32, f32) {
         if self.expanded_flag {
@@ -499,7 +561,9 @@ impl IslandRuntime {
         self.canvas.clear(0, self.motion.2, self.motion.3);
         draw_capsule(&self.canvas, boxr, self.radius, &self.style);
         if !self.expanded_flag {
-            if self.style.clock {
+            if self.compact_media_visible() {
+                self.draw_compact_music(boxr);
+            } else if self.style.clock {
                 let (_, _, _, _, hh, mm, _) = win32::local_time();
                 let time = format!("{hh:02}:{mm:02}");
                 self.canvas.draw_text(
@@ -542,7 +606,11 @@ impl IslandRuntime {
                     &self.blink.eyes,
                 );
             }
-            if let Some((temp, code)) = self.weather {
+            if let Some((temp, code)) = if self.compact_media_visible() {
+                None
+            } else {
+                self.weather
+            } {
                 let h = boxr.height;
                 draw_weather_glyph(
                     &self.canvas,
@@ -832,19 +900,7 @@ impl IslandRuntime {
             false,
             false,
         );
-        let lyric_now = {
-            let pos = if self.track_playing && self.track_poll_ms > 0 {
-                self.track_pos_at + ((now_ms() - self.track_poll_ms).max(0) as f64) / 1000.0
-            } else {
-                self.track_pos_at
-            };
-            self.lyric_lines
-                .iter()
-                .rev()
-                .find(|l| l.at <= pos)
-                .map(|l| l.text.clone())
-                .unwrap_or_default()
-        };
+        let lyric_now = self.lyric_now();
         let artist_shown = if !lyric_now.is_empty() {
             lyric_now
         } else {
@@ -1175,6 +1231,25 @@ impl IslandRuntime {
         self.style.media && !self.track_title.is_empty()
     }
 
+    /// Línea de letra vigente según la posición estimada.
+    fn lyric_now(&self) -> String {
+        let pos = if self.track_playing && self.track_poll_ms > 0 {
+            self.track_pos_at + ((now_ms() - self.track_poll_ms).max(0) as f64) / 1000.0
+        } else {
+            self.track_pos_at
+        };
+        lyric_at(&self.lyric_lines, pos)
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    /// ¿Se muestra la pastilla compacta con música? (juez:
+    /// `HasMusic && track` sin letras al frente; `PresentLyrics`
+    /// compacta no está portada y cede el modo a reloj/ojos).
+    fn compact_media_visible(&self) -> bool {
+        self.has_music() && self.lyric_now().is_empty()
+    }
+
     /// Sondeo GSMTC en hilo corto (como el ThreadPool del juez):
     /// al vencer el plazo lanza una lectura y recoge la anterior.
     /// Intervalo: 2 s reproduciendo, 5 s en pausa/sin pista.
@@ -1206,6 +1281,18 @@ impl IslandRuntime {
                                 .thumb
                                 .as_deref()
                                 .and_then(macdock_native::gdiplus::BitmapImage::from_image_bytes);
+                            self.cover_glow = self
+                                .track_art
+                                .as_ref()
+                                .and_then(|art| {
+                                    let px = art.read_argb_pixels()?;
+                                    Some(cover_glow_color(
+                                        &px,
+                                        art.width.max(0) as usize,
+                                        art.height.max(0) as usize,
+                                    ))
+                                })
+                                .unwrap_or(0);
                         }
                         self.track_title = np.title.clone();
                         self.track_artist = np.artist.clone();
@@ -1310,16 +1397,19 @@ impl IslandRuntime {
         self.peripherals = entries;
     }
 
-    /// `SyncPlayback` del juez (Island.cs:1773), reducido al panel
-    /// expandido: con música reproduciendo arranca el PeakMeter y
-    /// avanza las barras; al salir para y limpia. El modo compacto
-    /// con música (`PresentMedia`) no está portado.
+    /// `SyncPlayback` del juez (Island.cs:1773): en el panel Música
+    /// expandido o en la pastilla compacta con música, reproduciendo,
+    /// arranca el PeakMeter y avanza las barras; al salir para y limpia.
     fn sync_equalizer(&mut self, now: i64) {
+        let in_view = if self.expanded_flag {
+            self.nav.current == IslandPanel::Music
+        } else {
+            self.compact_media_visible()
+        };
         let animate = self.style.media
             && self.has_music()
             && self.track_playing
-            && self.expanded_flag
-            && self.nav.current == IslandPanel::Music
+            && in_view
             && self.style.animations != 0;
         if animate {
             if self.meter.is_none() {
@@ -1361,6 +1451,65 @@ impl IslandRuntime {
                 (2.7 * s) as i32,
                 bar as i32,
             );
+        }
+    }
+
+    /// Pastilla compacta con música (`DrawCompactMusic`,
+    /// Island.cs:2046): barras, reloj u ojos felices y carátula con
+    /// resplandor a la derecha. Sin el cruce animado de carátula.
+    fn draw_compact_music(&mut self, boxr: RectF) {
+        let h = boxr.height;
+        self.draw_bars(boxr.x + h * 0.65, boxr.y + h / 2.0, h / 40.0);
+        if self.style.clock {
+            let (_, _, _, _, hh, mm, _) = win32::local_time();
+            let time = format!("{hh:02}:{mm:02}");
+            self.canvas.draw_text(
+                &time,
+                FontKind::SemiBold,
+                h * 0.37,
+                boxr,
+                palette(&self.style).text,
+                true,
+            );
+        } else if self.style.animations == 2 {
+            draw_eyes(
+                &self.canvas,
+                (boxr.x, boxr.y, boxr.width, boxr.height),
+                &self.style,
+                &IslandEyes {
+                    happy: true,
+                    ..Default::default()
+                },
+            );
+        }
+        if let Some(art) = &self.track_art {
+            let cover = compact_cover_rect(boxr);
+            let corner = h * 0.14;
+            if !self.style.no_cover_glow && self.cover_glow != 0 {
+                let g = self.cover_glow;
+                self.canvas.fill_ellipse(
+                    g,
+                    (cover.x - corner * 1.6) as i32,
+                    (cover.y - corner) as i32,
+                    (cover.width + corner * 3.2) as i32,
+                    (cover.height + corner * 2.0) as i32,
+                );
+                self.canvas.fill_ellipse(
+                    g,
+                    (cover.x - corner * 0.85) as i32,
+                    (cover.y - corner * 0.55) as i32,
+                    (cover.width + corner * 1.7) as i32,
+                    (cover.height + corner * 1.1) as i32,
+                );
+            }
+            if let Some(path) = self.canvas.rounded_rect_path(cover, corner) {
+                let state = self.canvas.save();
+                self.canvas.clip_path_intersect(&path);
+                self.canvas.draw_image_rect_f(art, cover);
+                self.canvas.restore(state);
+            } else {
+                self.canvas.draw_image_rect_f(art, cover);
+            }
         }
     }
 
@@ -1649,6 +1798,7 @@ pub fn create_runtime(
         lyric_rx: None,
         data_dir: data_dir.to_string(),
         track_art: None,
+        cover_glow: 0,
         media_rx: None,
         media_due_ms: 0,
         vol_level: 0.0,
@@ -1777,6 +1927,7 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         lyric_rx: None,
         data_dir: data_dir.to_string(),
         track_art: None,
+        cover_glow: 0,
         media_rx: None,
         media_due_ms: 0,
         vol_level: 0.0,
@@ -2053,5 +2204,49 @@ mod tests {
         assert!((0.0..=1.0).contains(&p), "pico fuera de rango: {p}");
         meter.stop();
         assert_eq!(meter.peak(), 0.0);
+    }
+
+    #[test]
+    fn compact_cover_rect_matches_judge() {
+        let r = compact_cover_rect(RectF {
+            x: 10.0,
+            y: 20.0,
+            width: 200.0,
+            height: 40.0,
+        });
+        assert!((r.width - 28.0).abs() < 1e-4 && (r.height - 28.0).abs() < 1e-4);
+        assert!((r.x - (10.0 + 200.0 - 40.0 * 0.58 - 28.0)).abs() < 1e-4);
+        assert!((r.y - 26.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn lyric_at_picks_current_line() {
+        let lines = vec![
+            macdock_media::lyrics::Line {
+                at: 0.0,
+                text: "uno".into(),
+                words: None,
+            },
+            macdock_media::lyrics::Line {
+                at: 10.0,
+                text: "dos".into(),
+                words: None,
+            },
+        ];
+        assert_eq!(lyric_at(&lines, -1.0), None);
+        assert_eq!(lyric_at(&lines, 0.0), Some("uno"));
+        assert_eq!(lyric_at(&lines, 15.0), Some("dos"));
+        assert_eq!(lyric_at(&[], 5.0), None);
+    }
+
+    #[test]
+    fn cover_glow_color_weights_saturation() {
+        let mut px = vec![argb(255, 200, 0, 0); 32];
+        px.extend(vec![argb(255, 128, 128, 128); 32]);
+        let c = cover_glow_color(&px, 8, 8);
+        assert_eq!(c >> 24, 45);
+        assert!(((c >> 16) & 0xFF) > (c & 0xFF));
+        assert_eq!(cover_glow_color(&[], 0, 0), 0);
+        assert_eq!(cover_glow_color(&[argb(0, 255, 0, 0)], 1, 1), 0);
     }
 }

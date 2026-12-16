@@ -1560,3 +1560,26 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   de `macdock-rust-target`. Las barras con música real NO se
   ejercitaron en vivo (prohibido lanzar apps de audio en pruebas; el
   pico y el trabajador sí se ejercen en tests de solo lectura).
+
+## Isla: pastilla compacta con música (este commit)
+
+- `draw_compact_music` replica `PresentMedia`/`DrawCompactMusic`
+  (Island.cs:2046): barras a la izquierda (geometría del juez),
+  reloj si `style.clock` o ojos felices si `Animations==2`, y
+  carátula redondeada a la derecha con resplandor calculado de los
+  píxeles al cambiar de pista (media ponderada por saturación,
+  alfa 45; el juez muestrea la reducida 8×8, Rust una rejilla
+  equivalente). Sin el cruce animado de carátula ni el modo de
+  letras compactas (`PresentLyrics`): con letra vigente la pastilla
+  cede a reloj/ojos, como el juez cede el meter.
+- `sync_equalizer` cubre ahora también la vista compacta; el clima
+  compacto se oculta en modo música. `lyric_now`/`lyric_at` extraen
+  la selección de línea que ya usaba el panel expandido.
+- **Verificado**: fmt, clippy `-D warnings`, 185 tests (nuevos
+  `compact_cover_rect_matches_judge`, `lyric_at_picks_current_line`,
+  `cover_glow_color_weights_saturation`), release 1.483.776 B
+  SHA-256 `187E273A…D9600`, zip 760.751 B `9B69ED4D…9A5276`,
+  `build-rust.ps1` con Defender limpio, ventana y `--exit` 0.
+  Borrados 1.049.663.779 B de `macdock-rust-target`. Sin captura en
+  vivo de la pastilla con música (sin sesión de captura ni audio de
+  prueba; geometría y glow verificados por tests puros).
