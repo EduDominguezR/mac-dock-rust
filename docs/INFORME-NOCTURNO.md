@@ -339,6 +339,17 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   General + Isla dinámica) y restauración con Esc. Tests:
   141. Exe 1.346.048 B (6F95407A…9EE); zip 448C6B66…82A.
 
+## Categorías del Lanzador (este commit)
+
+- `collect_shortcuts` conserva la carpeta de primer nivel de
+  cada acceso y el Lanzador muestra los chips del juez:
+  Todas, hasta 5 grupos (carpetas con >=3 apps, etiqueta de
+  `CategoryLabel`) y Otras con la semántica exacta de
+  `FindIndex >= 5`. Filtrado combinado con la búsqueda.
+- Verificado en vivo: clic en Accesorios deja 5 aplicaciones
+  y el chip activo marcado. Tests: 144. Exe 1.356.288 B
+  (067B47CA…CE17); zip A4F9F31A…6154.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

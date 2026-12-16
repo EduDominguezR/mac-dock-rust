@@ -1010,3 +1010,24 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 3. **Verificado en vivo**: teclear «isla» filtra a General +
    Isla dinámica y muestra 6 resultados; Esc restaura la
    lista completa. 2 tests nuevos de las funciones puras.
+
+## Categorías del Lanzador
+
+1. **Carpeta por entrada**: `collect_shortcuts` devuelve
+   también la carpeta de primer nivel bajo la raíz (menú
+   Inicio recursivo; "" en la raíz), espejo de `FirstFolder`
+   del juez. Spotlight la ignora por ahora.
+2. **Chips** como `AddChips`: si `LanzadorCategorias=1`, fila
+   envolvente bajo el buscador con «Todas», hasta 5 grupos
+   (carpetas con >=3 apps, ordenadas sin mayúsculas, etiqueta
+   de `CategoryLabel`) y «Otras» si hay más de 5. «Otras» solo
+   incluye grupos más allá del quinto (índice -1 no cuenta,
+   como `FindIndex >= CategoryLimit`). El filtrado se combina
+   con la búsqueda; clic y dibujo comparten la misma lista de
+   rectángulos. Sin categorías, la cuadrícula no se mueve.
+3. **Verificado en vivo**: chips Todas/Accesibilidad/
+   Accesorios/Herramientas administrativas/Equalizer APO/Git/
+   Otras; clic en Accesorios deja 5 aplicaciones. 3 tests
+   nuevos de grupos, etiquetas y semántica de «Otras».
+   Anclados, recientes, UWP, buscador web y energía siguen
+   pendientes.

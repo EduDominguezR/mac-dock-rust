@@ -1,11 +1,12 @@
-//! Ventana del Lanzador (Ola F, mínimo): panel centrado con
-//! buscador y cuadrícula de aplicaciones (accesos del menú Inicio
-//! y el Escritorio). Categorías, anclados, apps empaquetadas y
-//! menú de energía del juez quedan para una ola posterior.
+//! Ventana del Lanzador (Ola F): panel centrado con buscador,
+//! chips de categorías (`LanzadorCategorias`) y cuadrícula de
+//! aplicaciones (accesos del menú Inicio y el Escritorio).
+//! Anclados, apps empaquetadas y menú de energía del juez
+//! quedan para una ola posterior.
 
 use macdock_native::gdiplus::{BitmapImage, RectF};
 use macdock_native::window::{activate_window, pump_for, LayeredWindow};
-use macdock_render::canvas::Canvas;
+use macdock_render::canvas::{Canvas, FontKind};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -17,8 +18,75 @@ const WM_MOUSEWHEEL: u32 = 0x020A;
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_CHAR: u32 = 0x0102;
 
+/// Chip de categoría activo (`AddChips` del juez).
+#[derive(Clone, PartialEq)]
+enum Chip {
+    All,
+    Group(String),
+    Other,
+}
+
+/// Máximo de grupos con chip propio (`CategoryLimit`).
+const CATEGORY_LIMIT: usize = 5;
+
+/// Carpetas con al menos 3 aplicaciones, ordenadas por nombre
+/// (`foldersWithApps` del juez, sin distinguir mayúsculas).
+fn launcher_groups(entries: &[(String, String, String)]) -> Vec<String> {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for (_, _, folder) in entries {
+        if folder.is_empty() {
+            continue;
+        }
+        if let Some((_, n)) = counts
+            .iter_mut()
+            .find(|(f, _)| f.eq_ignore_ascii_case(folder))
+        {
+            *n += 1;
+        } else {
+            counts.push((folder.clone(), 1));
+        }
+    }
+    let mut groups: Vec<String> = counts
+        .into_iter()
+        .filter(|(_, n)| *n >= 3)
+        .map(|(f, _)| f)
+        .collect();
+    groups.sort_by_key(|f| f.to_lowercase());
+    groups
+}
+
+/// Nombre visible de una carpeta (`CategoryLabel` del juez).
+fn category_label(folder: &str) -> String {
+    match folder.to_uppercase().as_str() {
+        "ACCESSIBILITY" | "WINDOWS EASE OF ACCESS" => "Accesibilidad".into(),
+        "ACCESSORIES" | "WINDOWS ACCESSORIES" => "Accesorios".into(),
+        "ADMINISTRATIVE TOOLS" | "WINDOWS ADMINISTRATIVE TOOLS" => {
+            "Herramientas administrativas".into()
+        }
+        "SYSTEM TOOLS" | "WINDOWS SYSTEM" => "Sistema".into(),
+        "WINDOWS POWERSHELL" => "PowerShell".into(),
+        "GAMES" => "Juegos".into(),
+        "UTILITIES" => "Utilidades".into(),
+        _ => folder.to_string(),
+    }
+}
+
+/// ¿La carpeta de una entrada pasa el chip activo? En "Otras"
+/// solo entran los grupos más allá del límite (índice ausente
+/// no cuenta, como `FindIndex >= CategoryLimit` del juez).
+fn chip_matches(chip: &Chip, folder: &str, groups: &[String]) -> bool {
+    match chip {
+        Chip::All => true,
+        Chip::Group(g) => folder.eq_ignore_ascii_case(g),
+        Chip::Other => groups
+            .iter()
+            .position(|g| g.eq_ignore_ascii_case(folder))
+            .is_some_and(|i| i >= CATEGORY_LIMIT),
+    }
+}
+
 struct LauncherState {
-    entries: Vec<(String, String)>,
+    entries: Vec<(String, String, String)>,
     filtered: Vec<usize>,
     query: String,
     selected: usize,
@@ -28,21 +96,70 @@ struct LauncherState {
     closed: bool,
     dirty: bool,
     pending_open: Option<String>,
+    groups: Vec<String>,
+    show_categories: bool,
+    chip: Chip,
 }
 
 impl LauncherState {
     fn refilter(&mut self) {
         let q = self.query.to_lowercase();
+        let groups = self.groups.clone();
         self.filtered = self
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, (t, _))| q.is_empty() || t.to_lowercase().contains(&q))
+            .filter(|(_, (t, _, folder))| {
+                (q.is_empty() || t.to_lowercase().contains(&q))
+                    && chip_matches(&self.chip, folder, &groups)
+            })
             .map(|(i, _)| i)
             .collect();
         self.selected = 0;
         self.scroll_row = 0;
     }
+}
+
+/// Rectángulo de chip: (chip, x, y, ancho, alto) en px de ventana.
+type ChipRect = (Chip, f32, f32, f32, f32);
+
+/// Rectángulos de chips y alto total que ocupan. Estimación
+/// determinista del ancho por carácter, compartida entre dibujo
+/// y clics.
+fn chip_rects(st: &LauncherState, width: i32, s: f32) -> (Vec<ChipRect>, f32) {
+    let mut out: Vec<ChipRect> = Vec::new();
+    if !st.show_categories || (st.groups.is_empty()) {
+        return (out, 0.0);
+    }
+    let content_w = width as f32 - 48.0 * s;
+    let (h, gap) = (30.0 * s, 6.0 * s);
+    let mut chips: Vec<(Chip, String)> = vec![(Chip::All, "Todas".into())];
+    for g in st.groups.iter().take(CATEGORY_LIMIT) {
+        chips.push((Chip::Group(g.clone()), category_label(g)));
+    }
+    if st.groups.len() > CATEGORY_LIMIT {
+        chips.push((Chip::Other, "Otras".into()));
+    }
+    let (mut x, mut y) = (24.0 * s, 56.0 * s);
+    for (chip, label) in chips {
+        let w = ((label.chars().count() as f32 * 7.4 + 24.0) * s).min(content_w);
+        if x > 24.0 * s && x + w > 24.0 * s + content_w {
+            x = 24.0 * s;
+            y += h + gap;
+        }
+        out.push((chip, x, y, w, h));
+        x += w + gap;
+    }
+    let total = if out.is_empty() {
+        0.0
+    } else {
+        y + h + gap - 56.0 * s
+    };
+    (out, total)
+}
+
+fn grid_top(st: &LauncherState, width: i32, s: f32) -> f32 {
+    66.0 * s + chip_rects(st, width, s).1
 }
 
 fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
@@ -166,11 +283,44 @@ fn draw_launcher(
         false,
         true,
     );
+    // Chips de categorías entre el buscador y la cuadrícula.
+    let (rects, _chips_h) = chip_rects(st, width, s);
+    for (chip, cx0, cy0, cw0, ch0) in &rects {
+        let active = *chip == st.chip;
+        canvas.fill_rounded_rect(
+            if active { accent } else { box_bg },
+            RectF {
+                x: *cx0,
+                y: *cy0,
+                width: *cw0,
+                height: *ch0,
+            },
+            ch0 / 2.0,
+        );
+        let label = match chip {
+            Chip::All => "Todas".to_string(),
+            Chip::Group(g) => category_label(g),
+            Chip::Other => "Otras".to_string(),
+        };
+        canvas.draw_text(
+            &label,
+            FontKind::Regular,
+            12.5 * s,
+            RectF {
+                x: *cx0,
+                y: cy0 + 6.0 * s,
+                width: *cw0,
+                height: 18.0 * s,
+            },
+            if active { argb(255, 255, 255, 255) } else { fg },
+            true,
+        );
+    }
     // Cuadrícula.
     let cols = grid_cols(width, s);
     let cell_w = 110.0 * s;
     let cell_h = 108.0 * s;
-    let top = 66.0 * s;
+    let top = grid_top(st, width, s);
     let start = st.scroll_row * cols;
     for (vi, &ei) in st.filtered.iter().enumerate().skip(start) {
         let row = vi / cols;
@@ -180,7 +330,7 @@ fn draw_launcher(
         if cy0 + cell_h > height as f32 - 8.0 * s {
             break;
         }
-        let (title, path) = st.entries[ei].clone();
+        let (title, path, _folder) = st.entries[ei].clone();
         if vi == st.selected {
             canvas.fill_rounded_rect(
                 accent,
@@ -296,8 +446,11 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
     } else {
         (None, 0)
     };
+    let entries = crate::collect_shortcuts(data_dir);
+    let groups = launcher_groups(&entries);
+    let show_categories = cfg.lanzador_categorias;
     let mut state = LauncherState {
-        entries: crate::collect_shortcuts(data_dir),
+        entries,
         filtered: Vec::new(),
         query: String::new(),
         selected: 0,
@@ -307,6 +460,9 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
         closed: false,
         dirty: true,
         pending_open: None,
+        groups,
+        show_categories,
+        chip: Chip::All,
     };
     state.refilter();
     let state = Rc::new(RefCell::new(state));
@@ -324,7 +480,7 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
             let px = (l & 0xFFFF) as i16 as i32 as f32;
             let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
             let cell_at = |st: &LauncherState| -> Option<usize> {
-                let top = 66.0 * scale;
+                let top = grid_top(st, width, scale);
                 if py < top || px < 24.0 * scale {
                     return None;
                 }
@@ -348,6 +504,14 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                 WM_LBUTTONDOWN => {
                     st.dirty = true;
                     activate_window(hwnd);
+                    // Chips de categorías primero.
+                    for (chip, cx0, cy0, cw0, ch0) in chip_rects(&st, width, scale).0 {
+                        if px >= cx0 && px < cx0 + cw0 && py >= cy0 && py < cy0 + ch0 {
+                            st.chip = chip;
+                            st.refilter();
+                            return Some(0);
+                        }
+                    }
                     if let Some(vi) = cell_at(&st) {
                         st.selected = vi;
                     }
@@ -377,8 +541,9 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                 WM_KEYDOWN => {
                     st.dirty = true;
                     let cols = cols0.max(1);
-                    let rows_visible =
-                        (((height as f32 - 66.0 * scale) / (108.0 * scale)) as usize).max(1);
+                    let rows_visible = (((height as f32 - grid_top(&st, width, scale))
+                        / (108.0 * scale)) as usize)
+                        .max(1);
                     let fix_scroll = |st: &mut LauncherState| {
                         let row = st.selected / cols;
                         if row < st.scroll_row {
@@ -500,4 +665,48 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
     }
     window.destroy();
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(folder: &str) -> (String, String, String) {
+        (format!("App{folder}"), String::new(), folder.to_string())
+    }
+
+    #[test]
+    fn groups_need_three_and_sort() {
+        let mut entries: Vec<(String, String, String)> = Vec::new();
+        for _ in 0..3 {
+            entries.push(entry("Zeta"));
+            entries.push(entry("alfa"));
+        }
+        entries.push(entry("Solitaria"));
+        entries.push(entry(""));
+        assert_eq!(launcher_groups(&entries), vec!["alfa", "Zeta"]);
+    }
+
+    #[test]
+    fn category_labels_match_judge() {
+        assert_eq!(category_label("WINDOWS ACCESSORIES"), "Accesorios");
+        assert_eq!(category_label("Games"), "Juegos");
+        assert_eq!(category_label("Mi Carpeta"), "Mi Carpeta");
+    }
+
+    #[test]
+    fn other_chip_only_beyond_limit() {
+        let groups: Vec<String> = (0..7).map(|i| format!("Grupo{i}")).collect();
+        assert!(!chip_matches(&Chip::Other, "Grupo4", &groups));
+        assert!(chip_matches(&Chip::Other, "Grupo5", &groups));
+        // Sin grupo (índice -1) no entra en Otras, como el juez.
+        assert!(!chip_matches(&Chip::Other, "Menor", &groups));
+        assert!(!chip_matches(&Chip::Other, "", &groups));
+        assert!(chip_matches(
+            &Chip::Group("grupo5".into()),
+            "GRUPO5",
+            &groups
+        ));
+        assert!(chip_matches(&Chip::All, "", &groups));
+    }
 }

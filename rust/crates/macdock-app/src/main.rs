@@ -620,10 +620,30 @@ const SPOT_SETTINGS: &[(&str, &str)] = &[
 ];
 
 /// Índices de accesos directos (menú Inicio recursivo, Escritorio
-/// y `<datos>/Apps` superficiales): título y ruta de cada .lnk/.url,
-/// sin desinstaladores ni ayudas, dedup por título (`CollectApps`).
-pub fn collect_shortcuts(data_dir: &str) -> Vec<(String, String)> {
-    fn safe_find(dir: &str, deep: bool, depth_p: usize, out: &mut Vec<String>) {
+/// y `<datos>/Apps` superficiales): título, ruta y carpeta de
+/// primer nivel bajo la raíz (categorías del Lanzador, como
+/// `FirstFolder` del juez; "" si está en la raíz) de cada
+/// .lnk/.url, sin desinstaladores ni ayudas, dedup por título.
+pub fn collect_shortcuts(data_dir: &str) -> Vec<(String, String, String)> {
+    fn folder_of(root: &str, path: &str) -> String {
+        let prefix = format!("{}\\", root.trim_end_matches('\\'));
+        if path.len() > prefix.len() && path[..prefix.len()].eq_ignore_ascii_case(&prefix) {
+            let rest = &path[prefix.len()..];
+            match rest.find('\\') {
+                Some(i) => rest[..i].to_string(),
+                None => String::new(),
+            }
+        } else {
+            String::new()
+        }
+    }
+    fn safe_find(
+        dir: &str,
+        root: &str,
+        deep: bool,
+        depth_p: usize,
+        out: &mut Vec<(String, String)>,
+    ) {
         let rd = match std::fs::read_dir(dir) {
             Ok(r) => r,
             Err(_) => return,
@@ -636,7 +656,8 @@ pub fn collect_shortcuts(data_dir: &str) -> Vec<(String, String)> {
             if e.file_type().map(|f| f.is_dir()).unwrap_or(false) {
                 subdirs.push(path);
             } else if is_lnk {
-                out.push(path);
+                let folder = folder_of(root, &path);
+                out.push((path, folder));
             }
         }
         if !deep || depth_p > 6 {
@@ -648,7 +669,7 @@ pub fn collect_shortcuts(data_dir: &str) -> Vec<(String, String)> {
                 .map(|m| m.file_type().is_symlink())
                 .unwrap_or(false);
             if !is_link {
-                safe_find(&d, deep, depth_p + 1, out);
+                safe_find(&d, root, deep, depth_p + 1, out);
             }
         }
     }
@@ -663,15 +684,15 @@ pub fn collect_shortcuts(data_dir: &str) -> Vec<(String, String)> {
         dirs.push((format!(r"{up}\Desktop"), false));
     }
     dirs.push((format!(r"{data_dir}\Apps"), false));
-    let mut files: Vec<String> = Vec::new();
+    let mut files: Vec<(String, String)> = Vec::new();
     for (d, deep) in &dirs {
         if std::path::Path::new(d).is_dir() {
-            safe_find(d, *deep, 0, &mut files);
+            safe_find(d, d, *deep, 0, &mut files);
         }
     }
     let mut seen: Vec<String> = Vec::new();
     let mut out = Vec::new();
-    for f in files {
+    for (f, folder) in files {
         let name = std::path::Path::new(&f)
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
@@ -690,7 +711,7 @@ pub fn collect_shortcuts(data_dir: &str) -> Vec<(String, String)> {
             continue;
         }
         seen.push(name.clone());
-        out.push((name, f));
+        out.push((name, f, folder));
     }
     out
 }
@@ -1328,7 +1349,7 @@ pub fn run_spotlight_window(data_dir: &str) -> i32 {
     let y = wt + (wh * 22) / 100;
     let apps: Vec<SpotResult> = collect_shortcuts(data_dir)
         .into_iter()
-        .map(|(t, p)| SpotResult {
+        .map(|(t, p, _folder)| SpotResult {
             title: t,
             sub: "Aplicación".into(),
             path: p,
