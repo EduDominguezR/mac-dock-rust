@@ -38,6 +38,7 @@ enum Act {
     OpenWindowsSettings,
     Power(u8),
     AdminRestart,
+    RestoreShellIcons,
 }
 
 fn cfg_bool(cfg: &Config, field: &str) -> bool {
@@ -202,6 +203,16 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
     use Row::*;
     let admin = macdock_native::sys::is_elevated();
     let admin_same = macdock_native::sys::same_user();
+    let shell_icons_available = {
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned()))
+            .unwrap_or_default();
+        macdock_installer::shell_icon_recovery::user_registration(&exe_dir, &crate::real_data_dir())
+            && Path::new(data_dir)
+                .join(macdock_installer::shell_icon_recovery::BACKUP_NAME)
+                .exists()
+    };
     vec![
         (
             "General".into(),
@@ -325,16 +336,22 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 ),
             ],
         ),
-        (
-            "Sistema".into(),
-            vec![
+        ("Sistema".into(), {
+            let mut rows = vec![
                 Button("Bloquear pantalla", Act::Power(0)),
                 Button("Suspender equipo", Act::Power(1)),
                 Button("Reiniciar equipo…", Act::Power(2)),
                 Button("Apagar equipo…", Act::Power(3)),
                 Button("Cerrar sesión…", Act::Power(4)),
-            ],
-        ),
+            ];
+            if shell_icons_available {
+                rows.push(Button(
+                    "Restaurar iconos antiguos de Explorer",
+                    Act::RestoreShellIcons,
+                ));
+            }
+            rows
+        }),
         (
             "Lanzador".into(),
             vec![
@@ -404,6 +421,7 @@ struct SettingsState {
     admin_elevated: bool,
     admin_same: bool,
     confirm_admin: Option<bool>,
+    confirm_shell_icons: bool,
     admin_notice: Option<String>,
     exit_code: i32,
     windows: WindowsUi,
@@ -1355,6 +1373,17 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
     if let Some(notice) = &st.admin_notice {
         draw_confirm_dialog(canvas, width, height, s, st.light, "MacDock", notice);
     }
+    if st.confirm_shell_icons {
+        draw_confirm_dialog(
+            canvas,
+            width,
+            height,
+            s,
+            st.light,
+            "MacDock",
+            macdock_installer::shell_icon_recovery::MSG_CONFIRM,
+        );
+    }
 }
 
 /// `AdminRestart.RequestRestart`: valida la ruta, lanza la instancia
@@ -1397,6 +1426,60 @@ fn request_admin_restart(to_admin: bool, data_dir: &str) -> Result<(), String> {
     }
 }
 
+/// Prechequeo de `RestoreFromSettings` sin interfaz: Ok(true) si hay
+/// recuperación pendiente, Ok(false) si no hay nada que restaurar.
+fn shell_icons_precheck(data_dir: &str) -> Result<bool, String> {
+    use macdock_installer::shell_icon_recovery as sir;
+    let (win, sysd) = crate::shell_windows_dirs();
+    let Some(backup) = sir::read_backup(data_dir, &win, &sysd)? else {
+        return Ok(false);
+    };
+    let installed = crate::installed_shell_icon()?;
+    sir::needs_recovery(&backup, &crate::read_shell_icon, &installed)
+}
+
+/// `ShellIconRecovery.Request`: escribe la solicitud y lanza la
+/// copia elevada (`--restore-shell-icons`), esperando su salida.
+fn request_shell_icons(data_dir: &str) -> Result<(), String> {
+    use macdock_installer::shell_icon_recovery as sir;
+    let (win, sysd) = crate::shell_windows_dirs();
+    let Some(backup) = sir::read_backup(data_dir, &win, &sysd)? else {
+        return Ok(());
+    };
+    let installed = crate::installed_shell_icon()?;
+    if !sir::needs_recovery(&backup, &crate::read_shell_icon, &installed)? {
+        return Ok(());
+    }
+    let exe = std::env::current_exe()
+        .map_err(|e| macdock_installer::admin_restart::launch_error(None, &e.to_string()))?;
+    let request_path = Path::new(data_dir).join(sir::REQUEST_NAME);
+    macdock_native::write_marker_file(
+        &request_path,
+        Some(&sir::request_text(std::process::id(), &backup.digest)),
+    );
+    let result = (|| -> Result<(), String> {
+        let handle = macdock_native::sys::launch_elevated(&exe.to_string_lossy(), sir::ARGUMENT)
+            .map_err(|code| {
+                macdock_installer::admin_restart::launch_error(
+                    Some(code),
+                    &macdock_native::sys::win32_error_text(code as u32),
+                )
+            })?;
+        if handle == 0 {
+            return Err(sir::ERR_NOT_CONFIRMED.to_string());
+        }
+        if macdock_native::sys::wait_process_exit_code(handle, 120_000) != Some(0) {
+            return Err(sir::ERR_NOT_CONFIRMED.to_string());
+        }
+        if sir::needs_recovery(&backup, &crate::read_shell_icon, &installed)? {
+            return Err(sir::ERR_NOT_CONFIRMED.to_string());
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_file(&request_path);
+    result
+}
+
 /// Ventana de Ajustes del runtime (Ola G).
 pub fn run_settings_window(data_dir: &str) -> i32 {
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
@@ -1423,6 +1506,7 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
         admin_elevated: macdock_native::sys::is_elevated(),
         admin_same: macdock_native::sys::same_user(),
         confirm_admin: None,
+        confirm_shell_icons: false,
         admin_notice: None,
         exit_code: 0,
         windows: WindowsUi::new(data_dir),
@@ -1489,6 +1573,25 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
                                 }
                             }
                             Some(false) => st.confirm_admin = None,
+                            None => {}
+                        }
+                        return Some(0);
+                    }
+                    if st.confirm_shell_icons {
+                        match confirm_button_hit(px, py, width, height, scale) {
+                            Some(true) => {
+                                st.confirm_shell_icons = false;
+                                match request_shell_icons(&st.data_dir) {
+                                    Ok(()) => {
+                                        st.admin_notice = Some(
+                                            macdock_installer::shell_icon_recovery::MSG_DONE
+                                                .to_string(),
+                                        )
+                                    }
+                                    Err(e) => st.admin_notice = Some(e),
+                                }
+                            }
+                            Some(false) => st.confirm_shell_icons = false,
                             None => {}
                         }
                         return Some(0);
@@ -1632,6 +1735,18 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
                                 );
                             }
                         }
+                        Row::Button(_, Act::RestoreShellIcons) => {
+                            match shell_icons_precheck(&st.data_dir) {
+                                Ok(true) => st.confirm_shell_icons = true,
+                                Ok(false) => {
+                                    st.admin_notice = Some(
+                                        macdock_installer::shell_icon_recovery::MSG_NO_PENDING
+                                            .to_string(),
+                                    )
+                                }
+                                Err(e) => st.admin_notice = Some(e),
+                            }
+                        }
                         Row::Info(_) => {}
                     }
                     Some(0)
@@ -1673,6 +1788,10 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
                     }
                     if w == 0x1B && st.confirm_admin.is_some() {
                         st.confirm_admin = None;
+                        return Some(0);
+                    }
+                    if w == 0x1B && st.confirm_shell_icons {
+                        st.confirm_shell_icons = false;
                         return Some(0);
                     }
                     // Edición numérica de Windows y energía.
@@ -1826,6 +1945,7 @@ mod tests {
             admin_elevated: false,
             admin_same: true,
             confirm_admin: None,
+            confirm_shell_icons: false,
             admin_notice: None,
             exit_code: 0,
             windows: WindowsUi::new(&std::env::temp_dir().to_string_lossy()),

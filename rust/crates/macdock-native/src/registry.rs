@@ -4,10 +4,14 @@
 use crate::wide;
 
 const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as isize;
+const HKEY_LOCAL_MACHINE: isize = 0x8000_0002u32 as isize;
 const KEY_READ: u32 = 0x20019;
+const KEY_WOW64_64KEY: u32 = 0x0100;
 const REG_DWORD: u32 = 4;
 const REG_SZ: u32 = 1;
+const REG_EXPAND_SZ: u32 = 2;
 const ERROR_SUCCESS: i32 = 0;
+const ERROR_MORE_DATA: i32 = 234;
 
 extern "system" {
     fn RegOpenKeyExW(
@@ -243,6 +247,122 @@ pub fn write_hkcu_dword(subkey: &str, name: &str, value: i32) -> bool {
         let rc = RegSetValueExW(handle, value_name.as_ptr(), 0, REG_DWORD, data.as_ptr(), 4);
         RegCloseKey(handle);
         rc == ERROR_SUCCESS
+    }
+}
+
+/// Valor crudo de HKLM (vista 64): `(tipo, bytes)` sin expandir,
+/// como `LegacySettings.ReadValue` con DoNotExpandEnvironmentNames.
+pub fn read_hklm_value_raw(subkey: &str, name: &str) -> Option<(u32, Vec<u8>)> {
+    unsafe {
+        // SAFETY: cadenas anchas vivas; handle cerrado en todos los caminos.
+        let sub = wide(subkey);
+        let mut handle: isize = 0;
+        if RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            sub.as_ptr(),
+            0,
+            KEY_READ | KEY_WOW64_64KEY,
+            &mut handle,
+        ) != ERROR_SUCCESS
+        {
+            return None;
+        }
+        let value_name = wide(name);
+        let mut kind: u32 = 0;
+        let mut size: u32 = 0;
+        let rc = RegQueryValueExW(
+            handle,
+            value_name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut kind,
+            std::ptr::null_mut(),
+            &mut size,
+        );
+        if rc != ERROR_SUCCESS && rc != ERROR_MORE_DATA {
+            RegCloseKey(handle);
+            return None;
+        }
+        let mut buf = vec![0u8; size as usize];
+        let rc = RegQueryValueExW(
+            handle,
+            value_name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut kind,
+            buf.as_mut_ptr(),
+            &mut size,
+        );
+        RegCloseKey(handle);
+        if rc != ERROR_SUCCESS {
+            return None;
+        }
+        buf.truncate(size as usize);
+        Some((kind, buf))
+    }
+}
+
+/// Escribe un texto en HKLM (crea la clave si falta): REG_SZ o
+/// REG_EXPAND_SZ según `expand` (vista 64).
+pub fn write_hklm_text(subkey: &str, name: &str, text: &str, expand: bool) -> bool {
+    const KEY_SET_VALUE: u32 = 0x0002;
+    unsafe {
+        // SAFETY: cadenas anchas vivas; handle cerrado antes de salir.
+        let sub = wide(subkey);
+        let mut handle: isize = 0;
+        if RegCreateKeyExW(
+            HKEY_LOCAL_MACHINE,
+            sub.as_ptr(),
+            0,
+            std::ptr::null(),
+            0,
+            KEY_SET_VALUE | KEY_WOW64_64KEY,
+            std::ptr::null(),
+            &mut handle,
+            std::ptr::null_mut(),
+        ) != ERROR_SUCCESS
+        {
+            return false;
+        }
+        let value_name = wide(name);
+        let data = wide(text);
+        let kind = if expand { REG_EXPAND_SZ } else { REG_SZ };
+        let rc = RegSetValueExW(
+            handle,
+            value_name.as_ptr(),
+            0,
+            kind,
+            data.as_ptr() as *const u8,
+            (data.len() * 2) as u32,
+        );
+        RegCloseKey(handle);
+        rc == ERROR_SUCCESS
+    }
+}
+
+/// Borra un valor de HKLM si existe (`DeleteValue(name, false)`).
+pub fn delete_hklm_value(subkey: &str, name: &str) -> bool {
+    const ERROR_FILE_NOT_FOUND: i32 = 2;
+    const KEY_SET_VALUE: u32 = 0x0002;
+    unsafe {
+        // SAFETY: cadenas anchas vivas; handle cerrado antes de salir.
+        let sub = wide(subkey);
+        let mut handle: isize = 0;
+        let open_rc = RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            sub.as_ptr(),
+            0,
+            KEY_SET_VALUE | KEY_WOW64_64KEY,
+            &mut handle,
+        );
+        if open_rc == ERROR_FILE_NOT_FOUND {
+            return true;
+        }
+        if open_rc != ERROR_SUCCESS {
+            return false;
+        }
+        let value_name = wide(name);
+        let rc = RegDeleteValueW(handle, value_name.as_ptr());
+        RegCloseKey(handle);
+        rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND
     }
 }
 

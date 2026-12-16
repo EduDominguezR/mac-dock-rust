@@ -372,7 +372,16 @@ pub fn downloads_folder() -> Option<PathBuf> {
 
 /// FOLDERID_Desktop {B4BFCC3A-DB2C-424C-B029-7FE99A87C641} (redirigida a OneDrive si aplica).
 pub fn desktop_folder() -> Option<PathBuf> {
-    let guid = Guid::parse("B4BFCC3A-DB2C-424C-B029-7FE99A87C641")?;
+    known_folder_path("B4BFCC3A-DB2C-424C-B029-7FE99A87C641")
+}
+
+/// FOLDERID_Public {DFDF76A2-C82A-4D63-906A-5644AC457385}.
+pub fn public_folder() -> Option<PathBuf> {
+    known_folder_path("DFDF76A2-C82A-4D63-906A-5644AC457385")
+}
+
+fn known_folder_path(guid_str: &str) -> Option<PathBuf> {
+    let guid = Guid::parse(guid_str)?;
     let mut ptr: *mut u16 = std::ptr::null_mut();
     let hr = unsafe { SHGetKnownFolderPath(&guid, 0, 0, &mut ptr) };
     if hr != 0 || ptr.is_null() {

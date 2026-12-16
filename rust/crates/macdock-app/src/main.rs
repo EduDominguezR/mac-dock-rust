@@ -297,6 +297,160 @@ fn load_or_create_config(data_dir: &str) -> Config {
     }
 }
 
+/// Carpetas Windows/System para el respaldo de iconos.
+pub(crate) fn shell_windows_dirs() -> (String, String) {
+    let win = std::env::var("SystemRoot")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var("windir").ok())
+        .unwrap_or_default();
+    let sys = format!("{}\\System32", win.trim_end_matches('\\'));
+    (win, sys)
+}
+
+/// Valor actual de un icono del shell en HKLM (sin expandir).
+pub(crate) fn read_shell_icon(name: &str) -> Option<macdock_installer::Original> {
+    let (kind, bytes) = macdock_native::registry::read_hklm_value_raw(
+        macdock_installer::shell_icon_recovery::SHELL_ICONS_KEY,
+        name,
+    )?;
+    Some(macdock_installer::shell_icon_recovery::original_from_raw(
+        kind, &bytes,
+    ))
+}
+
+/// Icono instalado por MacDock (carpeta-azul.ico en la pública).
+pub(crate) fn installed_shell_icon() -> Result<macdock_installer::Original, String> {
+    use macdock_installer::shell_icon_recovery as sir;
+    let public =
+        macdock_native::public_folder().ok_or_else(|| sir::ERR_PUBLIC_FOLDER.to_string())?;
+    Ok(macdock_installer::Original {
+        kind: "String",
+        value: macdock_installer::RegValue::Text(sir::macdock_icon_value(
+            &public.to_string_lossy(),
+        )),
+    })
+}
+
+/// `LegacySettings.WriteValue` sobre HKLM: mismo-si-igual, borrar si
+/// None, crear si falta, y verificar releyendo.
+fn write_shell_icon(name: &str, value: Option<&macdock_installer::Original>) -> bool {
+    use macdock_installer::shell_icon_recovery as sir;
+    if sir::same_original(read_shell_icon(name).as_ref(), value) {
+        return true;
+    }
+    let ok = match value {
+        None => macdock_native::registry::delete_hklm_value(sir::SHELL_ICONS_KEY, name),
+        Some(o) => match &o.value {
+            macdock_installer::RegValue::Text(t) => macdock_native::registry::write_hklm_text(
+                sir::SHELL_ICONS_KEY,
+                name,
+                t,
+                o.kind == "ExpandString",
+            ),
+            _ => false,
+        },
+    };
+    ok && sir::same_original(read_shell_icon(name).as_ref(), value)
+}
+
+/// Solicitud elevada válida: tamaño, edad (≤3 min), pid+digest y
+/// solicitante vivo con el mismo exe (del juez).
+fn valid_shell_request(data_dir: &str, digest: &str) -> bool {
+    use macdock_installer::shell_icon_recovery as sir;
+    let path = PathBuf::from(data_dir).join(sir::REQUEST_NAME);
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        return false;
+    };
+    if meta.len() > 128 {
+        return false;
+    }
+    let Ok(modified) = meta.modified() else {
+        return false;
+    };
+    if !sir::request_age_ok(modified, std::time::SystemTime::now()) {
+        return false;
+    }
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return false;
+    };
+    let Some(pid) = sir::parse_request(&text, digest) else {
+        return false;
+    };
+    if pid == std::process::id() {
+        return false;
+    }
+    let Some(caller) = macdock_native::win32::process_path(pid) else {
+        return false;
+    };
+    let Ok(mine) = std::env::current_exe() else {
+        return false;
+    };
+    caller.eq_ignore_ascii_case(&mine.to_string_lossy())
+}
+
+/// `ShellIconRecovery.RunElevated`: proceso elevado con
+/// `--restore-shell-icons`; devuelve el código de salida del juez.
+fn run_shell_icon_recovery(data_dir: &str) -> i32 {
+    use macdock_installer::shell_icon_recovery as sir;
+    if !macdock_native::sys::is_elevated() {
+        return 1;
+    }
+    let show = |e: &str| macdock_native::win32::message_box_error(e, "Restaurar Carpetas azules");
+    let (win, sysd) = shell_windows_dirs();
+    let backup = match sir::read_backup(data_dir, &win, &sysd) {
+        Ok(Some(b)) => b,
+        Ok(None) => return 1,
+        Err(e) => {
+            show(&e);
+            return 1;
+        }
+    };
+    let installed = match installed_shell_icon() {
+        Ok(v) => v,
+        Err(e) => {
+            show(&e);
+            return 1;
+        }
+    };
+    if !valid_shell_request(data_dir, &backup.digest) {
+        return 1;
+    }
+    match sir::needs_recovery(&backup, &read_shell_icon, &installed) {
+        Ok(false) => 0,
+        Ok(true) => {
+            for (i, name) in sir::NAMES.iter().enumerate() {
+                if !valid_shell_request(data_dir, &backup.digest) {
+                    return 1;
+                }
+                if let Err(e) = sir::needs_recovery(&backup, &read_shell_icon, &installed) {
+                    show(&e);
+                    return 1;
+                }
+                if !write_shell_icon(name, backup.values[i].as_ref()) {
+                    show("Windows no confirmó el valor de registro.");
+                    return 1;
+                }
+            }
+            match sir::needs_recovery(&backup, &read_shell_icon, &installed) {
+                Ok(false) => {
+                    macdock_native::sys::sh_change_notify_associations();
+                    0
+                }
+                Ok(true) => 1,
+                Err(e) => {
+                    show(&e);
+                    1
+                }
+            }
+        }
+        Err(e) => {
+            show(&e);
+            1
+        }
+    }
+}
+
 fn main() {
     let raw_args: Vec<String> = std::env::args_os()
         .skip(1)
@@ -321,6 +475,10 @@ fn main() {
         } else {
             args
         };
+
+    if args.len() == 1 && args[0] == macdock_installer::shell_icon_recovery::ARGUMENT {
+        exit(run_shell_icon_recovery(&data_dir));
+    }
 
     // Las variables del arnés (MACDOCK_TEST_*) se conservan: están
     // aceptadas y no cambian el comportamiento sin la GUI instrumentada.

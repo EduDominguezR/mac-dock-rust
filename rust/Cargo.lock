@@ -55,6 +55,10 @@ dependencies = [
 [[package]]
 name = "macdock-installer"
 version = "3.7.0"
+dependencies = [
+ "macdock-media",
+ "macdock-native",
+]
 
 [[package]]
 name = "macdock-island"

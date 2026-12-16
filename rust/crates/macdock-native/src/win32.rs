@@ -1415,6 +1415,17 @@ pub fn is_desktop_at(x: i32, y: i32) -> bool {
         )
 }
 
+extern "system" {
+    fn MessageBoxW(hwnd: Hwnd, text: *const u16, caption: *const u16, kind: u32) -> i32;
+}
+
+/// MessageBox de error sin dueño (p. ej. el proceso elevado de iconos).
+pub fn message_box_error(text: &str, title: &str) {
+    let t = wide(text);
+    let c = wide(title);
+    unsafe { MessageBoxW(0, t.as_ptr(), c.as_ptr(), 0x10) };
+}
+
 /// `WinWatch`: un hook de eventos (sistema 0x03-0x17 y objeto 0x8000-0x8003)
 /// en hilo propio; el handler solo recibe eventos con obj/child == 0.
 pub struct WinWatch {

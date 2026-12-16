@@ -1771,3 +1771,29 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   `--exit` 0. Borrados 1.129.073.308 B de `macdock-rust-target`.
   Ningún test elevó privilegios ni lanzó instancias: el reinicio
   real queda NO VERIFICADO.
+
+## ShellIconRecovery: iconos antiguos de Explorer (este commit)
+
+- `macdock-installer::shell_icon_recovery` (puro): parser CLIXML
+  mínimo pero estricto (Objs 1.1.0.1, 2 entradas con
+  Name/Exists/Kind/Value, Nil/Ref para ausentes, decode `_xHHHH_`),
+  `TrustedIcon` (solo módulos fijos de Windows), digest
+  SHA-256/base64 del fichero, decisión `NeedsRecovery` con la
+  lectura inyectada, y la solicitud (`pid\n digest`, edad ≤3 min).
+- Nativo: lectura/escritura/borrado HKLM vista 64
+  (`read_hklm_value_raw`, `write_hklm_text`, `delete_hklm_value`) y
+  `public_folder()`; MessageBox de error para el proceso elevado.
+- Aplicación: `--restore-shell-icons` al arrancar ejecuta el flujo
+  elevado (admin + solicitud vigente del llamante, revalidada por
+  escritura, verificada releyendo, SHChangeNotify al final);
+  Ajustes ▸ Sistema muestra «Restaurar iconos antiguos de Explorer»
+  solo con registro de usuario y respaldo presente, con confirmación
+  y avisos del juez. El instalador suma dependencias de media/native
+  (ya usadas por el resto de la app) para el SHA-256.
+- **Verificado**: fmt, clippy `-D warnings`, 198 tests (5 nuevos en
+  el módulo: parseo/ausentes/rechazos, TrustedIcon, decode/solicitud,
+  NeedsRecovery), release 1.560.064 B SHA-256 `2BF35586…4B87`,
+  zip 798.720 B `FAEFFB74…60A9D`, `build-rust.ps1` con Defender
+  limpio, ventana y `--exit` 0. Borrados 1.095.669.155 B de
+  `macdock-rust-target`. Ningún test escribió HKLM ni elevó
+  privilegios: la restauración real queda NO VERIFICADA.

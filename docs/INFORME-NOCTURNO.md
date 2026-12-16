@@ -695,6 +695,17 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   con Defender limpio, ventana y `--exit` 0; 1.129.073.308 B de
   temporales propios borrados. Elevación real NO VERIFICADA.
 
+## ShellIconRecovery: iconos antiguos de Explorer (este commit)
+
+- Ajustes ▸ Sistema puede restaurar los dos valores de iconos de
+  Explorer desde el respaldo CLIXML (solo con registro de usuario y
+  respaldo presente): solicitud con digest validados y proceso
+  elevado `--restore-shell-icons` que escribe HKLM revalidando.
+  Tests: 198. Exe 1.560.064 B (2BF35586…4B87); zip 798.720 B
+  (FAEFFB74…60A9D); build-rust.ps1 con Defender limpio, ventana y
+  `--exit` 0; 1.095.669.155 B de temporales propios borrados.
+  HKLM y elevación sin tocar en pruebas (NO VERIFICADO en vivo).
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

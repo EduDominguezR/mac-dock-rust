@@ -1427,6 +1427,7 @@ extern "system" {
     fn GetShellWindow() -> isize;
     fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
     fn WaitForSingleObject(handle: isize, timeout_ms: u32) -> u32;
+    fn GetExitCodeProcess(handle: isize, code: *mut u32) -> i32;
     fn FormatMessageW(
         flags: u32,
         source: *const std::ffi::c_void,
@@ -1571,12 +1572,25 @@ pub fn wait_for_parent(pid: u32, timeout_ms: u32) {
 /// Espera hasta `timeout_ms` la salida del proceso `handle` y lo
 /// cierra siempre; true si terminó dentro del plazo.
 pub fn wait_process_exit(handle: isize, timeout_ms: u32) -> bool {
+    wait_process_exit_code(handle, timeout_ms).is_some()
+}
+
+/// Como `wait_process_exit` pero devuelve el código de salida
+/// (None si no terminó en el plazo o no se pudo leer).
+pub fn wait_process_exit_code(handle: isize, timeout_ms: u32) -> Option<u32> {
     if handle == 0 {
-        return true;
+        return Some(0);
     }
     let exited = unsafe { WaitForSingleObject(handle, timeout_ms) } == 0;
+    let code = if exited {
+        let mut c = 0u32;
+        let ok = unsafe { GetExitCodeProcess(handle, &mut c) };
+        (ok != 0).then_some(c)
+    } else {
+        None
+    };
     unsafe { CloseHandle(handle) };
-    exited
+    code
 }
 
 /// Lanza `exe` elevado con el verbo "runas" (UAC lo muestra Windows).
