@@ -441,6 +441,13 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   clic. No verificado en vivo (lanzaría apps del usuario). Tests: 157.
   Exe 1.394.688 B (3F11A58D…AD44); zip B4C94A67…C684.
 
+## Desplazamiento del texto en Quick Look (este commit)
+
+- `QuickLookText` con rueda (±3 líneas), flechas, RePág/AvPág,
+  Inicio/Fin y repintado de la caja; detección de NUL por caracteres.
+  Test puro `quicklook_text_scroll_clamps`; sin captura en vivo (BMP
+  negro). Tests: 158. Exe 1.397.248 B (5DF758F3…E876); zip F3E0ADA9…CF5D.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

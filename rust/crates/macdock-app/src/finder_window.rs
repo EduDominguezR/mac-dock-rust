@@ -18,6 +18,7 @@ const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONUP: u32 = 0x0202;
 const WM_LBUTTONDBLCLK: u32 = 0x0203;
 const WM_MOUSEMOVE: u32 = 0x0200;
+const WM_MOUSEWHEEL: u32 = 0x020A;
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_CHAR: u32 = 0x0102;
 const VK_BACK: usize = 0x08;
@@ -1254,6 +1255,78 @@ fn drag_files(w: usize) -> Vec<String> {
     out
 }
 
+/// Texto desplazable de Quick Look (el juez usa RichTextBox con
+/// barra propia). `visible` es el número de líneas que caben en la
+/// caja.
+struct QuickLookText {
+    lines: Vec<String>,
+    visible: usize,
+    scroll: usize,
+}
+
+impl QuickLookText {
+    fn new(lines: Vec<String>, visible: usize) -> Self {
+        Self {
+            lines,
+            visible: visible.max(1),
+            scroll: 0,
+        }
+    }
+
+    fn max_scroll(&self) -> usize {
+        self.lines.len().saturating_sub(self.visible)
+    }
+
+    fn set(&mut self, pos: usize) -> bool {
+        let next = pos.min(self.max_scroll());
+        let changed = next != self.scroll;
+        self.scroll = next;
+        changed
+    }
+
+    fn scroll_by(&mut self, delta: i32) -> bool {
+        let next = if delta < 0 {
+            self.scroll.saturating_sub(delta.unsigned_abs() as usize)
+        } else {
+            self.scroll.saturating_add(delta as usize)
+        };
+        self.set(next)
+    }
+
+    fn visible_lines(&self) -> impl Iterator<Item = &str> {
+        self.lines
+            .iter()
+            .skip(self.scroll)
+            .take(self.visible)
+            .map(String::as_str)
+    }
+}
+
+fn draw_quicklook_text(
+    canvas: &Canvas,
+    text: &QuickLookText,
+    box_r: RectF,
+    line_h: f32,
+    scale: f32,
+    fg: u32,
+) {
+    for (i, line) in text.visible_lines().enumerate() {
+        canvas.draw_text(
+            line,
+            FontKind::Regular,
+            14.0 * scale,
+            RectF {
+                x: box_r.x,
+                y: box_r.y + i as f32 * line_h,
+                width: box_r.width,
+                height: 20.0 * scale,
+            },
+            fg,
+            false,
+        );
+    }
+}
+
 /// Quick Look del Finder (Space): ventana modal con texto, imagen
 /// o icono grande según el archivo. Cierra con Esc, Espacio o clic.
 /// Los visores COM de documentos del juez llegan en la Ola F.
@@ -1268,6 +1341,10 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
     let ch = closed.clone();
     let open_requested = Rc::new(RefCell::new(false));
     let oh = open_requested.clone();
+    let text_state: Rc<RefCell<Option<QuickLookText>>> = Rc::new(RefCell::new(None));
+    let text_handler = text_state.clone();
+    let redraw = Rc::new(RefCell::new(false));
+    let redraw_handler = redraw.clone();
     // Botón «Abrir con …» (barra superior del juez): rectángulo
     // a la derecha, 220×30 lógicos con 10 de margen.
     let btn = (
@@ -1289,6 +1366,38 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
             match msg {
                 WM_CLOSE => {
                     *ch.borrow_mut() = true;
+                    Some(0)
+                }
+                WM_MOUSEWHEEL => {
+                    let d = ((w >> 16) & 0xFFFF) as i16 as i32;
+                    if let Some(t) = text_handler.borrow_mut().as_mut() {
+                        let delta = if d > 0 { -3 } else { 3 };
+                        if t.scroll_by(delta) {
+                            *redraw_handler.borrow_mut() = true;
+                        }
+                    }
+                    Some(0)
+                }
+                WM_KEYDOWN
+                    if matches!(w, VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT | VK_HOME | VK_END) =>
+                {
+                    let changed = if let Some(t) = text_handler.borrow_mut().as_mut() {
+                        let page = t.visible as i32;
+                        match w {
+                            VK_UP => t.scroll_by(-1),
+                            VK_DOWN => t.scroll_by(1),
+                            VK_PRIOR => t.scroll_by(-page),
+                            VK_NEXT => t.scroll_by(page),
+                            VK_HOME => t.set(0),
+                            VK_END => t.set(usize::MAX),
+                            _ => false,
+                        }
+                    } else {
+                        false
+                    };
+                    if changed {
+                        *redraw_handler.borrow_mut() = true;
+                    }
                     Some(0)
                 }
                 WM_KEYDOWN if w == VK_ESCAPE || w == VK_SPACE => {
@@ -1405,6 +1514,20 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
         "htm", "xml", "ini", "log", "csv",
     ]
     .contains(&ext.trim_start_matches('.'));
+    let line_h = 22.0 * scale;
+    let visible_lines = ((box_r.height / line_h).floor() as usize).max(1);
+    let paint_text = |canvas: &Canvas| -> bool {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if !text.chars().take(4096).any(|c| c == '\0') {
+                let lines: Vec<String> = text.lines().map(str::to_string).collect();
+                let tp = QuickLookText::new(lines, visible_lines);
+                draw_quicklook_text(canvas, &tp, box_r, line_h, scale, fg);
+                *text_state.borrow_mut() = Some(tp);
+                return true;
+            }
+        }
+        false
+    };
     if ["png", "jpg", "jpeg", "gif", "bmp", "webp", "ico"].contains(&ext.trim_start_matches('.')) {
         if let Ok(bytes) = std::fs::read(path) {
             if let Some(img) = BitmapImage::from_image_bytes(&bytes) {
@@ -1426,26 +1549,7 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
         }
     }
     if !drew && is_text_ext {
-        if let Ok(text) = std::fs::read_to_string(path) {
-            if !text[..text.len().min(4096)].contains('\0') {
-                for (i, line) in text.lines().take(16).enumerate() {
-                    canvas.draw_text(
-                        line,
-                        FontKind::Regular,
-                        14.0 * scale,
-                        RectF {
-                            x: box_r.x,
-                            y: box_r.y + i as f32 * 22.0 * scale,
-                            width: box_r.width,
-                            height: 20.0 * scale,
-                        },
-                        fg,
-                        false,
-                    );
-                }
-                drew = true;
-            }
-        }
+        drew = paint_text(&canvas);
     }
     let mut preview = None;
     if !drew {
@@ -1461,26 +1565,7 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
     }
     if !drew {
         // LooksLikeText: contenido legible sin NUL inicial.
-        if let Ok(text) = std::fs::read_to_string(path) {
-            if !text[..text.len().min(4096)].contains('\0') {
-                for (i, line) in text.lines().take(16).enumerate() {
-                    canvas.draw_text(
-                        line,
-                        FontKind::Regular,
-                        14.0 * scale,
-                        RectF {
-                            x: box_r.x,
-                            y: box_r.y + i as f32 * 22.0 * scale,
-                            width: box_r.width,
-                            height: 20.0 * scale,
-                        },
-                        fg,
-                        false,
-                    );
-                }
-                drew = true;
-            }
-        }
+        drew = paint_text(&canvas);
     }
     if !drew {
         if let Some((iw, ih, pixels)) = macdock_native::shell_com::shell_icon(path, 256, 4) {
@@ -1502,6 +1587,24 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
     loop {
         if *closed.borrow() {
             break;
+        }
+        if *redraw.borrow() {
+            *redraw.borrow_mut() = false;
+            let ts = text_state.borrow();
+            if let Some(t) = ts.as_ref() {
+                canvas.fill_rounded_rect(
+                    bg,
+                    RectF {
+                        x: box_r.x,
+                        y: box_r.y,
+                        width: box_r.width,
+                        height: box_r.height,
+                    },
+                    8.0 * scale,
+                );
+                draw_quicklook_text(&canvas, t, box_r, line_h, scale, fg);
+                window.present(x, y, 255);
+            }
         }
         if macdock_native::window::wait_for_message(Some(250)) {
             pump_for(0, &mut || {});
@@ -2565,4 +2668,32 @@ fn save_named(window: &LayeredWindow, dir: &Path, name: &str) -> String {
     let path = dir.join(name);
     let _ = crate::save_capture(window.hwnd(), &path);
     path.to_string_lossy().into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::QuickLookText;
+
+    #[test]
+    fn quicklook_text_scroll_clamps() {
+        let lines: Vec<String> = (0..10).map(|i| i.to_string()).collect();
+        let mut t = QuickLookText::new(lines, 4);
+        assert_eq!(t.max_scroll(), 6);
+        assert!(!t.scroll_by(-1));
+        assert!(t.scroll_by(3));
+        assert_eq!(t.scroll, 3);
+        assert_eq!(
+            t.visible_lines().collect::<Vec<_>>(),
+            vec!["3", "4", "5", "6"]
+        );
+        assert!(t.scroll_by(99));
+        assert_eq!(t.scroll, 6);
+        assert!(!t.scroll_by(1));
+        assert!(t.set(0));
+        assert_eq!(t.visible_lines().count(), 4);
+        assert!(!t.scroll_by(0));
+        let mut short = QuickLookText::new(vec!["a".into()], 4);
+        assert!(!short.scroll_by(2));
+        assert_eq!(short.scroll, 0);
+    }
 }

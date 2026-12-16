@@ -1224,3 +1224,16 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    app del usuario, prohibido en pruebas. Verificado por
    compilación, `clippy -D warnings`, 157 tests y smoke de
    `build-rust.ps1` (Defender limpio, ventana y `--exit` 0).
+
+## Desplazamiento del texto en Quick Look
+
+1. `QuickLookText` guarda las líneas y el desplazamiento; rueda
+   (±3 líneas), flechas, RePág/AvPág, Inicio/Fin, con tope en
+   `max_scroll` y solo las líneas visibles (como el RichTextBox
+   del juez). La ventana repinta la caja al desplazarse.
+2. `draw_quicklook_text` unifica la vista previa de texto de
+   extensión conocida y `LooksLikeText`; la detección de NUL lee
+   caracteres en vez de cortar el `&str` a 4096 bytes.
+3. **Verificado** con test puro `quicklook_text_scroll_clamps`
+   (tope, página, Inicio/Fin, archivo corto). Sin captura en vivo
+   (sesión con BMP negro). Tests: 158.
