@@ -1283,3 +1283,39 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 3. En columnas, abrir una carpeta por `FinderAction::Open` no navega
    (la columna hija ya se creó al seleccionarla); se elimina el log
    de depuración temporal de `WM_RBUTTONUP`. Tests: 159.
+
+## Alineación de geometría y barra superior del Finder
+
+1. Ventana del juez: `min(max(1, wa-80), 1060·s × 660·s)` mediante
+   `finder_window_metrics` (con test puro); barra lateral 196·s + línea
+   de 1·s, barra superior 50·s a todo el ancho y barra de ruta/estado
+   inferior 28·s con línea superior; paleta del juez (`bg`, `side`,
+   `line`, `fg`, `sub`) y radio 12·s sin tapar las esquinas redondeadas.
+2. Barra superior: semáforos con colores/bordes del juez, chevrones
+   atrás/adelante de 28·s, título centrado en 14,67·s (`Resultados` en
+   búsqueda), botón de orden con glifo MDL2 `\uE8CB`, píldora
+   iconos/lista con el activo y caja de búsqueda de 236·s con lupa.
+   `Hit` ampliado (`Back`, `Fwd`, `SortBtn`, `ViewIcons`, `ViewList`,
+   `Crumb`): clic en chevrones navega, en la píldora cambia entre
+   Iconos/Lista y en migas navega a esa ruta.
+3. `SortMenu` del juez vía `run_context_menu` y `pending_sort`:
+   columnas con marcas, Ascendente/Descendente, Vista de columnas,
+   Vista Galería y «Búsqueda avanzada» (elemento presente; la barra de
+   filtros y la búsqueda avanzada quedan para el siguiente bloque).
+4. Lista con columnas 340/160/140/90/132·s (`LIST_COL_W`, tamaño
+   alineado a la derecha, etiquetas en 132·s) y cabecera ordenable de
+   nuevo según esos límites; iconos grandes de 64·s.
+5. Barra de ruta: migas clicables con `FolderTitle(...).TrimEnd('\\')`,
+   con «.» cuando no cabe la ruta completa, recorte en `maxX` y estado
+   a la derecha (`N elementos con etiqueta X`; `k de n elementos` +
+   `• libres disponibles` salvo Galería; columnas `Carpeta vacía`/`N
+   elementos`; durante la búsqueda se conserva el último estado, como
+   el juez). `disk_free_space` en `macdock-native` vía
+   `GetDiskFreeSpaceExW` (`AvailableFreeSpace`).
+6. **Verificado**: fmt, clippy `-D warnings`, 160 tests (nuevo
+   `finder_window_metrics_and_crumbs`), release 1.415.680 B SHA-256
+   `5F5E53F0…BA027`, zip 725.941 B `AC531A8E…50536`, `build-rust.ps1`
+   con Defender limpio, ventana y `--exit` 0; arnés
+   `MACDOCK_TEST_FINDER_WINDOW=1` con `--datos` temporal salida 0
+   (capturas BMP generadas; sesión sin captura visual, puerta numérica
+   pendiente en `PUERTAS-PENDIENTES.md`).

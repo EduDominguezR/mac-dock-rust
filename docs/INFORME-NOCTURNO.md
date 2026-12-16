@@ -465,6 +465,21 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   reinicia la navegación; log de depuración eliminado. Tests: 159.
   Exe 1.408.000 B (9596A1C1…F47D); zip 571CFAAD…F36D.
 
+## Geometría y barra superior del Finder alineadas con el juez (este commit)
+
+- Ventana 1060×660·s (tope wa-80) con barra superior de 50·s
+  (semáforos, chevrones, título, botón de orden con glifo MDL2,
+  selector iconos/lista y búsqueda con lupa), barra lateral 196·s,
+  barra de ruta/estado de 28·s con migas clicables y truncado «.», y
+  paleta/colores del juez. `SortMenu` con marcas y vistas vía
+  `run_context_menu`; lista con columnas 340/160/140/90/132·s e
+  iconos de 64·s. Elemento «Búsqueda avanzada» presente sin filtros
+  aún. Test puro `finder_window_metrics_and_crumbs`; sin captura en
+  vivo (BMP negro). Tests: 160. Exe 1.415.680 B (5F5E53F0…BA027);
+  zip AC531A8E…50536; arnés Finder salida 0; 1.066.364.627 B de
+  temporales propios borrados (`macdock-rust-target` 1.053.244.819 B
+  y `finder-test-datos` 13.119.808 B).
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

@@ -48,6 +48,138 @@ const FOF_NOCONFIRMATION: u16 = 0x0010;
 const FOF_ALLOWUNDO: u16 = 0x0040;
 const FOF_NOCONFIRMMKDIR: u16 = 0x0200;
 
+// Geometría del Finder del juez: barra superior 50·s, barra lateral
+// 196·s (+1 de separador), barra de ruta/estado inferior 28·s.
+const TOP_H: f32 = 50.0;
+const SIDE_W: f32 = 196.0;
+const PATH_H: f32 = 28.0;
+const LIST_COL_W: [f32; 5] = [340.0, 160.0, 140.0, 90.0, 132.0];
+
+/// Tamaño de ventana del juez: `min(max(1, wa-80), 1060·s × 660·s)`.
+fn finder_window_metrics(wa_w: i32, wa_h: i32, scale: f32) -> (i32, i32) {
+    (
+        (wa_w - 80).max(1).min((1060.0 * scale) as i32),
+        (wa_h - 80).max(1).min((660.0 * scale) as i32),
+    )
+}
+
+/// Mezcla un color (alfa 0..1) sobre un fondo opaco (equivalente a
+/// `Color.FromArgb(alfa, r, g, b)` pintado por GDI+).
+fn blend(fg: u32, alpha: f32, bg: u32) -> u32 {
+    let a = alpha.clamp(0.0, 1.0);
+    let ch = |shift: u32| -> u32 {
+        let f = ((fg >> shift) & 0xFF) as f32;
+        let b = ((bg >> shift) & 0xFF) as f32;
+        (f * a + b * (1.0 - a)).round() as u32
+    };
+    argb(255, ch(16) as u8, ch(8) as u8, ch(0) as u8)
+}
+
+fn in_rect(px: f32, py: f32, x: f32, y: f32, w: f32, h: f32) -> bool {
+    px >= x && px < x + w && py >= y && py < y + h
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_chevron(
+    canvas: &Canvas,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    left: bool,
+    enabled: bool,
+    fg: u32,
+    disabled: u32,
+    scale: f32,
+) {
+    let color = if enabled { fg } else { disabled };
+    let cx = x + w / 2.0;
+    let cy = y + h / 2.0;
+    let d = 5.0 * scale;
+    let pen = 2.0 * scale;
+    if left {
+        canvas.draw_line(
+            color,
+            pen,
+            (cx + d / 2.0) as i32,
+            (cy - d) as i32,
+            (cx - d / 2.0) as i32,
+            cy as i32,
+        );
+        canvas.draw_line(
+            color,
+            pen,
+            (cx - d / 2.0) as i32,
+            cy as i32,
+            (cx + d / 2.0) as i32,
+            (cy + d) as i32,
+        );
+    } else {
+        canvas.draw_line(
+            color,
+            pen,
+            (cx - d / 2.0) as i32,
+            (cy - d) as i32,
+            (cx + d / 2.0) as i32,
+            cy as i32,
+        );
+        canvas.draw_line(
+            color,
+            pen,
+            (cx + d / 2.0) as i32,
+            cy as i32,
+            (cx - d / 2.0) as i32,
+            (cy + d) as i32,
+        );
+    }
+}
+
+/// Partes de la ruta de la raíz a la carpeta actual (migas de la
+/// barra inferior). Formato juez: `C:\`, `C:\Users`, ...
+fn path_parts(current: &str) -> Vec<String> {
+    let trimmed = current.trim_end_matches('\\');
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    if let Some(rest) = trimmed.strip_prefix(r"\\") {
+        let comps: Vec<&str> = rest.split('\\').collect();
+        if comps.len() >= 2 {
+            let mut p = format!(r"\\{}\{}", comps[0], comps[1]);
+            out.push(p.clone());
+            for c in &comps[2..] {
+                p.push('\\');
+                p.push_str(c);
+                out.push(p.clone());
+            }
+            return out;
+        }
+    }
+    let mut p = String::new();
+    for (i, c) in trimmed.split('\\').enumerate() {
+        if i == 0 {
+            p.push_str(c);
+            if c.ends_with(':') {
+                p.push('\\');
+            }
+            out.push(p.clone());
+        } else {
+            if !p.ends_with('\\') {
+                p.push('\\');
+            }
+            p.push_str(c);
+            out.push(p.clone());
+        }
+    }
+    out
+}
+
+fn crumb_label(path: &str) -> String {
+    folder_title(path, "", "", "")
+        .trim_end_matches('\\')
+        .to_string()
+}
+
 extern "system" {
     fn GetKeyState(vk: i32) -> i16;
     fn DragQueryFileW(drop: isize, index: u32, buffer: *mut u16, chars: u32) -> u32;
@@ -153,6 +285,9 @@ struct FinderState {
     gallery_loaded: Option<String>,
     gallery_thumb: Option<(String, Option<PixelImage>)>,
     pending_ctx: Option<(Option<CtxTarget>, i32, i32)>,
+    pending_sort: Option<(i32, i32)>,
+    crumb_hits: Vec<(f32, f32, String)>,
+    status_cache: String,
     tags: std::collections::HashMap<String, i32>,
     tag_filter: Option<usize>,
     dir_stamp: Option<std::time::SystemTime>,
@@ -363,7 +498,7 @@ fn sidebar_row_h(scale: f32) -> f32 {
     32.0 * scale
 }
 fn sidebar_top(scale: f32) -> f32 {
-    44.0 * scale
+    TOP_H * scale
 }
 
 /// Zona pulsada en la ventana (espejo del layout de `draw_finder`).
@@ -371,23 +506,89 @@ fn sidebar_top(scale: f32) -> f32 {
 enum Hit {
     None,
     Close,
+    Back,
+    Fwd,
+    SortBtn,
+    ViewIcons,
+    ViewList,
     SearchBox,
+    Crumb(usize),
     Side(usize),
     Item(usize),
     SortCol(usize),
     ColumnItem(usize, usize),
 }
 
-fn finder_hit(px: f32, py: f32, width: i32, scale: f32, st: &FinderState) -> Hit {
+fn finder_hit(px: f32, py: f32, width: i32, height: i32, scale: f32, st: &FinderState) -> Hit {
     let side_width = st.side_width;
-    // Semáforo rojo (cerrar).
-    if px >= 14.0 * scale && px < 26.0 * scale && py >= 12.0 * scale && py < 24.0 * scale {
-        return Hit::Close;
+    let top_h = TOP_H * scale;
+    let cy = top_h / 2.0;
+    let d = 12.5 * scale;
+    let step = 20.0 * scale;
+    let lx = 18.0 * scale;
+    let ly = cy - d / 2.0;
+    let hit_r = d / 2.0 + 3.0 * scale;
+    for i in 0..3 {
+        let cx = lx + d / 2.0 + i as f32 * step;
+        let cyc = ly + d / 2.0;
+        let (dx, dy) = (px - cx, py - cyc);
+        if dx * dx + dy * dy <= hit_r * hit_r {
+            return if i == 0 { Hit::Close } else { Hit::None };
+        }
     }
-    // Caja de búsqueda.
-    let bx = width as f32 - 222.0 * scale;
-    if px >= bx && px < bx + 200.0 * scale && py >= 8.0 * scale && py < 34.0 * scale {
-        return Hit::SearchBox;
+    if py < top_h {
+        let x0 = side_width + 14.0 * scale;
+        if in_rect(px, py, x0, cy - 14.0 * scale, 28.0 * scale, 28.0 * scale) {
+            return Hit::Back;
+        }
+        if in_rect(
+            px,
+            py,
+            x0 + 30.0 * scale,
+            cy - 14.0 * scale,
+            28.0 * scale,
+            28.0 * scale,
+        ) {
+            return Hit::Fwd;
+        }
+        let search_left = width as f32 - 200.0 * scale - 22.0 * scale;
+        let vx = search_left - 84.0 * scale;
+        if in_rect(
+            px,
+            py,
+            vx - 44.0 * scale,
+            cy - 13.0 * scale,
+            34.0 * scale,
+            26.0 * scale,
+        ) {
+            return Hit::SortBtn;
+        }
+        if in_rect(px, py, vx, cy - 13.0 * scale, 34.0 * scale, 26.0 * scale) {
+            return Hit::ViewIcons;
+        }
+        if in_rect(
+            px,
+            py,
+            vx + 36.0 * scale,
+            cy - 13.0 * scale,
+            34.0 * scale,
+            26.0 * scale,
+        ) {
+            return Hit::ViewList;
+        }
+        if px > search_left - 30.0 * scale && px < width as f32 - 14.0 * scale {
+            return Hit::SearchBox;
+        }
+        return Hit::None;
+    }
+    let bottom = height as f32 - PATH_H * scale;
+    if py >= bottom {
+        for (i, (cx, cw, _)) in st.crumb_hits.iter().enumerate() {
+            if px >= *cx && px < cx + cw {
+                return Hit::Crumb(i);
+            }
+        }
+        return Hit::None;
     }
     if px < side_width {
         let top = sidebar_top(scale);
@@ -399,14 +600,14 @@ fn finder_hit(px: f32, py: f32, width: i32, scale: f32, st: &FinderState) -> Hit
         }
         return Hit::None;
     }
-    let content_x = side_width;
+    let content_x = side_width + 1.0 * scale;
     let gallery_w = if st.view == FinderView::Gallery {
         gallery_width(width, scale, side_width)
     } else {
         0.0
     };
-    let content_w = width as f32 - side_width - gallery_w;
-    let top = 44.0 * scale;
+    let content_w = (width as f32 - content_x - gallery_w).max(0.0);
+    let top = top_h;
     let visible_len = st.visible.len();
     if st.view == FinderView::Columns {
         let col_w = 220.0 * scale;
@@ -435,7 +636,7 @@ fn finder_hit(px: f32, py: f32, width: i32, scale: f32, st: &FinderState) -> Hit
     }
     if st.view == FinderView::Icons {
         let cell_w = 92.0 * scale;
-        let cell_h = 104.0 * scale;
+        let cell_h = 112.0 * scale;
         if px < content_x + 12.0 * scale || py < top {
             return Hit::None;
         }
@@ -451,19 +652,17 @@ fn finder_hit(px: f32, py: f32, width: i32, scale: f32, st: &FinderState) -> Hit
         }
         return Hit::None;
     }
-    // Lista: cabecera ordenable y filas.
+    // Lista: cabecera ordenable por columna (340/160/140/90/132·s).
     if py >= top && py < top + 18.0 * scale {
         let rel = px - content_x;
-        let col = if rel < 290.0 * scale {
-            Some(0)
-        } else if rel < 490.0 * scale {
-            Some(1)
-        } else if rel < content_w - 110.0 * scale {
-            Some(2)
-        } else {
-            Some(3)
-        };
-        return col.map(Hit::SortCol).unwrap_or(Hit::None);
+        let mut acc = 0.0f32;
+        for (col, w) in LIST_COL_W.iter().enumerate().take(4) {
+            acc += w * scale;
+            if rel >= 0.0 && rel < acc {
+                return Hit::SortCol(col);
+            }
+        }
+        return Hit::None;
     }
     let ry0 = top + 22.0 * scale;
     if py >= ry0 && px >= content_x {
@@ -956,9 +1155,46 @@ impl FinderState {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SortAct {
+    Col(usize, bool),
+    Dir(bool),
+    ToggleColumns,
+    ToggleGallery,
+    ToggleFilters,
+}
+
+/// `SortMenu` del juez: columnas, dirección y vistas especiales.
+fn build_sort_items(st: &FinderState) -> (Vec<crate::context_menu::CtxItem>, Vec<SortAct>) {
+    use crate::context_menu::CtxItem as CI;
+    let names = ["Nombre", "Fecha de modificación", "Tipo", "Tamaño"];
+    let mut items = Vec::new();
+    let mut acts = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        items.push(CI::check(name, st.sort.col == i));
+        acts.push(SortAct::Col(i, i == 1 || i == 3));
+    }
+    items.push(CI::sep());
+    acts.push(SortAct::Dir(false));
+    items.push(CI::check("Ascendente", !st.sort.desc));
+    acts.push(SortAct::Dir(true));
+    items.push(CI::check("Descendente", st.sort.desc));
+    items.push(CI::sep());
+    acts.push(SortAct::ToggleColumns);
+    items.push(CI::check(
+        "Vista de columnas",
+        st.view == FinderView::Columns,
+    ));
+    acts.push(SortAct::ToggleGallery);
+    items.push(CI::check("Vista Galería", st.view == FinderView::Gallery));
+    acts.push(SortAct::ToggleFilters);
+    items.push(CI::check("Búsqueda avanzada", false));
+    (items, acts)
+}
+
 fn draw_finder(
     canvas: &Canvas,
-    state: &FinderState,
+    state: &mut FinderState,
     width: i32,
     height: i32,
     scale: f32,
@@ -966,14 +1202,19 @@ fn draw_finder(
 ) {
     let light = state.light;
     let bg = if light {
-        argb(255, 246, 246, 248)
+        argb(255, 255, 255, 255)
     } else {
-        argb(255, 40, 40, 44)
+        argb(255, 30, 30, 34)
     };
     let side_bg = if light {
-        argb(255, 236, 236, 240)
+        argb(255, 240, 240, 244)
     } else {
-        argb(255, 32, 32, 36)
+        argb(255, 38, 38, 43)
+    };
+    let line = if light {
+        argb(255, 222, 222, 226)
+    } else {
+        argb(255, 52, 52, 58)
     };
     let fg = if light {
         argb(255, 28, 28, 30)
@@ -987,9 +1228,12 @@ fn draw_finder(
     };
     let accent = argb(255, 10, 132, 255);
     let sw = state.side_width;
+    let top_h = TOP_H * scale;
+    let bottom = height as f32 - PATH_H * scale;
+    let cy = top_h / 2.0;
     canvas.clear(0, width, height);
     canvas.fill_rounded_rect(
-        bg,
+        side_bg,
         RectF {
             x: 0.0,
             y: 0.0,
@@ -998,137 +1242,198 @@ fn draw_finder(
         },
         12.0 * scale,
     );
-    canvas.fill_rect(side_bg, 0, 0, sw as i32, height);
-    // Semáforos decorativos y título.
-    for (i, c) in [
-        argb(255, 237, 106, 90),
-        argb(255, 244, 191, 79),
-        argb(255, 98, 197, 84),
-    ]
-    .iter()
-    .enumerate()
-    {
-        canvas.fill_ellipse(
-            *c,
-            (14.0 * scale + i as f32 * 20.0 * scale) as i32,
-            (12.0 * scale) as i32,
-            (12.0 * scale) as i32,
-            (12.0 * scale) as i32,
+    let content_x = sw + 1.0 * scale;
+    let gallery_w = if state.view == FinderView::Gallery {
+        gallery_width(width, scale, sw)
+    } else {
+        0.0
+    };
+    let content_w = (width as f32 - content_x - gallery_w).max(0.0);
+    let top = top_h;
+    canvas.fill_rect(
+        bg,
+        content_x as i32,
+        top as i32,
+        content_w as i32,
+        (bottom - top).max(0.0) as i32,
+    );
+    // Barra superior (50·s): semáforos, historial, título, orden,
+    // selector de vista y búsqueda (el fondo ya es `side_bg`).
+    let d = 12.5 * scale;
+    let step = 20.0 * scale;
+    let lx = 18.0 * scale;
+    let ly = cy - d / 2.0;
+    let light_fill = [
+        argb(255, 255, 95, 87),
+        argb(255, 254, 188, 46),
+        argb(255, 40, 200, 64),
+    ];
+    let light_edge = [
+        argb(255, 224, 68, 62),
+        argb(255, 222, 161, 35),
+        argb(255, 26, 171, 41),
+    ];
+    for i in 0..3 {
+        let x = lx + i as f32 * step;
+        canvas.fill_ellipse_f(light_fill[i], x, ly, d, d);
+        canvas.stroke_ellipse(
+            light_edge[i],
+            (0.6 * scale).max(0.8),
+            x as i32,
+            ly as i32,
+            d.ceil() as i32,
+            d.ceil() as i32,
         );
     }
-    // Barra lateral: encabezados y favoritos/ubicaciones.
-    {
-        let mut sy = sidebar_top(scale);
-        for item in &state.sidebar {
-            let rh = sidebar_row_h(scale);
-            if item.path.is_empty() {
-                canvas.draw_text(
-                    &item.title,
-                    FontKind::SemiBold,
-                    11.0 * scale,
-                    RectF {
-                        x: 14.0 * scale,
-                        y: sy + 6.0 * scale,
-                        width: sw - 20.0 * scale,
-                        height: 18.0 * scale,
-                    },
-                    sub,
-                    false,
-                );
-            } else {
-                let active = item.path.eq_ignore_ascii_case(&state.current);
-                if active {
-                    canvas.fill_rounded_rect(
-                        accent,
-                        RectF {
-                            x: 8.0 * scale,
-                            y: sy + 2.0 * scale,
-                            width: (sw - 16.0 * scale).max(0.0),
-                            height: rh - 4.0 * scale,
-                        },
-                        8.0 * scale,
-                    );
-                }
-                let row_fg = if active {
-                    argb(255, 255, 255, 255)
-                } else if item.missing {
-                    sub
-                } else {
-                    fg
-                };
-                canvas.draw_text_named_styled(
-                    &item.glyph,
-                    "Segoe MDL2 Assets",
-                    14.0 * scale,
-                    0,
-                    RectF {
-                        x: 12.0 * scale,
-                        y: sy + 4.0 * scale,
-                        width: 22.0 * scale,
-                        height: 24.0 * scale,
-                    },
-                    row_fg,
-                    true,
-                    true,
-                );
-                canvas.draw_text(
-                    &item.title,
-                    FontKind::Regular,
-                    12.5 * scale,
-                    RectF {
-                        x: 36.0 * scale,
-                        y: sy + 6.0 * scale,
-                        width: (sw - 44.0 * scale).max(0.0),
-                        height: 20.0 * scale,
-                    },
-                    row_fg,
-                    false,
-                );
-            }
-            sy += rh;
-        }
-    }
-    let title = if let Some(i) = state.tag_filter {
-        format!("Etiqueta {} · Finder", TAG_NAMES[i])
-    } else if state.search_mode {
-        format!("Buscar: {} — Finder", state.query.trim())
-    } else {
-        // Carpetas conocidas con su nombre del juez (folder_title
-        // compara rutas: aquí basta el nombre de la carpeta).
-        let base = Path::new(&state.current)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let known = match base.as_str() {
-            "Desktop" => "Escritorio",
-            "Downloads" => "Descargas",
-            "Documents" => "Documentos",
-            "Pictures" => "Imágenes",
-            "Videos" => "Videos",
-            "Music" => "Música",
-            _ => "",
-        };
-        if known.is_empty() {
-            format!("{} — Finder", folder_title(&state.current, "", "", ""))
+    let x0 = sw + 14.0 * scale;
+    let disabled = blend(sub, 90.0 / 255.0, side_bg);
+    draw_chevron(
+        canvas,
+        x0,
+        cy - 14.0 * scale,
+        28.0 * scale,
+        28.0 * scale,
+        true,
+        !state.back.is_empty(),
+        fg,
+        disabled,
+        scale,
+    );
+    draw_chevron(
+        canvas,
+        x0 + 30.0 * scale,
+        cy - 14.0 * scale,
+        28.0 * scale,
+        28.0 * scale,
+        false,
+        !state.fwd.is_empty(),
+        fg,
+        disabled,
+        scale,
+    );
+    let search_left = width as f32 - 200.0 * scale - 22.0 * scale;
+    let vx = search_left - 84.0 * scale;
+    let r_icons = (vx, cy - 13.0 * scale, 34.0 * scale, 26.0 * scale);
+    let r_list = (
+        vx + 36.0 * scale,
+        cy - 13.0 * scale,
+        34.0 * scale,
+        26.0 * scale,
+    );
+    let r_sort = (
+        vx - 44.0 * scale,
+        cy - 13.0 * scale,
+        34.0 * scale,
+        26.0 * scale,
+    );
+    let title_x = x0 + 70.0 * scale;
+    let title_w = r_sort.0 - title_x - 8.0 * scale;
+    if title_w > 0.0 {
+        let title = if state.search_mode {
+            "Resultados".to_string()
         } else {
-            format!("{known} — Finder")
-        }
+            crumb_label(&state.current)
+        };
+        canvas.draw_text(
+            &title,
+            FontKind::SemiBold,
+            14.67 * scale,
+            RectF {
+                x: title_x,
+                y: cy - 10.0 * scale,
+                width: title_w,
+                height: 22.0 * scale,
+            },
+            fg,
+            false,
+        );
+    }
+    let btn_bg = if light {
+        argb(255, 226, 226, 232)
+    } else {
+        argb(255, 52, 52, 58)
     };
-    canvas.draw_text(
-        &title,
-        FontKind::SemiBold,
-        15.0 * scale,
+    canvas.fill_rounded_rect(
+        btn_bg,
         RectF {
-            x: sw + 44.0 * scale,
-            y: (8.0 * scale),
-            width: width as f32 - sw - 220.0 * scale,
-            height: 24.0 * scale,
+            x: r_sort.0,
+            y: r_sort.1,
+            width: r_sort.2,
+            height: r_sort.3,
+        },
+        7.0 * scale,
+    );
+    canvas.draw_text_named_styled(
+        "\u{E8CB}",
+        "Segoe MDL2 Assets",
+        11.0 * scale,
+        0,
+        RectF {
+            x: r_sort.0,
+            y: r_sort.1,
+            width: r_sort.2,
+            height: r_sort.3,
         },
         fg,
-        false,
+        true,
+        true,
     );
-    // Caja de búsqueda (texto actual de la consulta).
-    let bx = width as f32 - 222.0 * scale;
+    canvas.fill_rounded_rect(
+        btn_bg,
+        RectF {
+            x: vx - 2.0 * scale,
+            y: cy - 15.0 * scale,
+            width: 74.0 * scale,
+            height: 30.0 * scale,
+        },
+        7.0 * scale,
+    );
+    if matches!(state.view, FinderView::Icons | FinderView::List) {
+        let on = if state.view == FinderView::Icons {
+            r_icons
+        } else {
+            r_list
+        };
+        canvas.fill_rounded_rect(
+            if light {
+                argb(255, 255, 255, 255)
+            } else {
+                argb(255, 84, 84, 92)
+            },
+            RectF {
+                x: on.0,
+                y: on.1,
+                width: on.2,
+                height: on.3,
+            },
+            6.0 * scale,
+        );
+    }
+    let q = 4.2 * scale;
+    let gap = 1.6 * scale;
+    let ox = r_icons.0 + r_icons.2 / 2.0 - q - gap / 2.0;
+    let oy = cy - q - gap / 2.0;
+    canvas.fill_rect_f(fg, ox, oy, q, q);
+    canvas.fill_rect_f(fg, ox + q + gap, oy, q, q);
+    canvas.fill_rect_f(fg, ox, oy + q + gap, q, q);
+    canvas.fill_rect_f(fg, ox + q + gap, oy + q + gap, q, q);
+    let blx = r_list.0 + r_list.2 / 2.0 - 7.0 * scale;
+    for i in -1..=1 {
+        canvas.fill_rect_f(
+            fg,
+            blx,
+            cy + i as f32 * 4.5 * scale - 0.8 * scale,
+            14.0 * scale,
+            1.7 * scale,
+        );
+    }
+    let search_h = 20.0 * scale;
+    let sr = (
+        search_left - 28.0 * scale,
+        (top_h - search_h) / 2.0 - 6.0 * scale,
+        236.0 * scale,
+        search_h + 12.0 * scale,
+    );
     canvas.fill_rounded_rect(
         if light {
             argb(255, 226, 226, 232)
@@ -1136,12 +1441,31 @@ fn draw_finder(
             argb(255, 56, 56, 62)
         },
         RectF {
-            x: bx,
-            y: 8.0 * scale,
-            width: 200.0 * scale,
-            height: 26.0 * scale,
+            x: sr.0,
+            y: sr.1,
+            width: sr.2,
+            height: sr.3,
         },
-        8.0 * scale,
+        7.0 * scale,
+    );
+    let mx = sr.0 + 14.0 * scale;
+    let my = cy - 1.0 * scale;
+    let mr = 5.0 * scale;
+    canvas.stroke_ellipse(
+        sub,
+        1.6 * scale,
+        (mx - mr) as i32,
+        (my - mr) as i32,
+        (mr * 2.0) as i32,
+        (mr * 2.0) as i32,
+    );
+    canvas.draw_line(
+        sub,
+        1.6 * scale,
+        (mx + mr * 0.7) as i32,
+        (my + mr * 0.7) as i32,
+        (mx + mr * 1.5) as i32,
+        (my + mr * 1.5) as i32,
     );
     let search_text = if state.query.is_empty() {
         "Buscar  (Enter: en subcarpetas)".to_string()
@@ -1151,28 +1475,94 @@ fn draw_finder(
     canvas.draw_text(
         &search_text,
         FontKind::Regular,
-        12.0 * scale,
+        13.0 * scale,
         RectF {
-            x: bx + 10.0 * scale,
-            y: 12.0 * scale,
-            width: 185.0 * scale,
+            x: search_left,
+            y: (top_h - 17.0 * scale) / 2.0,
+            width: 200.0 * scale,
             height: 18.0 * scale,
         },
         if state.query.is_empty() { sub } else { fg },
         false,
     );
-    // Favoritos mínimos (se dibujan en draw con la lista guardada en el estado).
-    let content_x = sw;
-    let gallery_w = if state.view == FinderView::Gallery {
-        gallery_width(width, scale, sw)
-    } else {
-        0.0
-    };
-    let content_w = width as f32 - sw - gallery_w;
-    let top = 44.0 * scale;
+    canvas.fill_rect(line, 0, top_h as i32 - 1, width, 1);
+    // Barra lateral (196·s): encabezados y favoritos/ubicaciones.
+    {
+        let mut sy = sidebar_top(scale);
+        let rh = sidebar_row_h(scale);
+        let header_col = if light { argb(255, 96, 96, 104) } else { sub };
+        for item in &state.sidebar {
+            if sy + rh > bottom + 0.5 * scale {
+                break;
+            }
+            if item.path.is_empty() {
+                canvas.draw_text(
+                    &item.title,
+                    FontKind::SemiBold,
+                    11.33 * scale,
+                    RectF {
+                        x: 16.0 * scale,
+                        y: sy + 8.0 * scale,
+                        width: sw - 24.0 * scale,
+                        height: 16.0 * scale,
+                    },
+                    header_col,
+                    false,
+                );
+            } else {
+                let on = !state.search_mode
+                    && !item.missing
+                    && (item.path.eq_ignore_ascii_case(&state.current)
+                        || (state.current.len() == item.path.len() + 1
+                            && state.current.ends_with('\\')
+                            && state.current[..item.path.len()].eq_ignore_ascii_case(&item.path)));
+                if on {
+                    canvas.fill_rounded_rect(
+                        accent,
+                        RectF {
+                            x: 8.0 * scale,
+                            y: sy + 2.0 * scale,
+                            width: (sw - 16.0 * scale).max(12.0 * scale),
+                            height: 28.0 * scale,
+                        },
+                        6.0 * scale,
+                    );
+                }
+                let row_fg = if on {
+                    argb(255, 0, 0, 0)
+                } else if item.missing {
+                    sub
+                } else {
+                    fg
+                };
+                canvas.draw_text_named_point(
+                    &item.glyph,
+                    "Segoe MDL2 Assets",
+                    13.0 * scale,
+                    18.0 * scale,
+                    sy + 8.0 * scale,
+                    row_fg,
+                );
+                canvas.draw_text(
+                    &item.title,
+                    FontKind::Regular,
+                    13.0 * scale,
+                    RectF {
+                        x: 42.0 * scale,
+                        y: sy + 7.0 * scale,
+                        width: (sw - 50.0 * scale).max(0.0),
+                        height: 18.0 * scale,
+                    },
+                    row_fg,
+                    false,
+                );
+            }
+            sy += rh;
+        }
+    }
     if state.view == FinderView::Icons {
         let cell_w = 92.0 * scale;
-        let cell_h = 104.0 * scale;
+        let cell_h = 112.0 * scale;
         let cols = ((content_w - 24.0 * scale) / cell_w).floor().max(1.0) as usize;
         for (vi, &ei) in state.visible.iter().enumerate() {
             let e = &state.entries[ei];
@@ -1193,10 +1583,10 @@ fn draw_finder(
                     8.0 * scale,
                 );
             }
-            let icon_size = (52.0 * scale) as i32;
+            let icon_size = (64.0 * scale) as i32;
             let icon_rect = RectF {
                 x: cx + (cell_w - icon_size as f32) / 2.0,
-                y: cy + 4.0 * scale,
+                y: cy + 6.0 * scale,
                 width: icon_size as f32,
                 height: icon_size as f32,
             };
@@ -1235,12 +1625,12 @@ fn draw_finder(
             canvas.draw_text(
                 &name_shown,
                 FontKind::Regular,
-                11.0 * scale,
+                13.0 * scale,
                 RectF {
                     x: cx + 2.0 * scale,
-                    y: cy + 60.0 * scale,
+                    y: cy + 74.0 * scale,
                     width: cell_w - 4.0 * scale,
-                    height: 30.0 * scale,
+                    height: 34.0 * scale,
                 },
                 if is_sel { argb(255, 255, 255, 255) } else { fg },
                 true,
@@ -1251,77 +1641,46 @@ fn draw_finder(
             canvas, state, height, scale, content_x, content_w, top, fg, sub, accent, bg, side_bg,
         );
     } else {
-        // Lista: cabecera y filas.
+        // Lista: columnas del juez (340/160/140/90/132·s).
         let row_h = 26.0 * scale;
-        canvas.draw_text(
+        let hx = |i: usize| -> f32 { content_x + LIST_COL_W[..i].iter().sum::<f32>() * scale };
+        let font_px = 13.0 * scale;
+        let size_right = hx(4) - 6.0 * scale;
+        for (i, label) in [
             "Nombre",
-            FontKind::SemiBold,
-            11.0 * scale,
-            RectF {
-                x: content_x + 12.0 * scale,
-                y: top,
-                width: 260.0 * scale,
-                height: 18.0 * scale,
-            },
-            sub,
-            false,
-        );
-        canvas.draw_text(
             "Fecha de modificación",
-            FontKind::SemiBold,
-            11.0 * scale,
-            RectF {
-                x: content_x + 290.0 * scale,
-                y: top,
-                width: 190.0 * scale,
-                height: 18.0 * scale,
-            },
-            sub,
-            false,
-        );
-        canvas.draw_text(
             "Tipo",
-            FontKind::SemiBold,
-            11.0 * scale,
-            RectF {
-                x: content_x + 490.0 * scale,
-                y: top,
-                width: 120.0 * scale,
-                height: 18.0 * scale,
-            },
-            sub,
-            false,
-        );
-        canvas.draw_text(
             "Tamaño",
-            FontKind::SemiBold,
-            11.0 * scale,
-            RectF {
-                x: content_x + content_w - 242.0 * scale,
-                y: top,
-                width: 90.0 * scale,
-                height: 18.0 * scale,
-            },
-            sub,
-            false,
-        );
-        canvas.draw_text(
             "Etiquetas",
-            FontKind::SemiBold,
-            11.0 * scale,
-            RectF {
-                x: content_x + content_w - 132.0 * scale,
-                y: top,
-                width: 132.0 * scale,
-                height: 18.0 * scale,
-            },
-            sub,
-            false,
-        );
+        ]
+        .iter()
+        .enumerate()
+        {
+            let (tw, _) = canvas.measure_text_named(label, "Inter", 12.0 * scale);
+            let x = if i == 3 {
+                size_right - tw
+            } else {
+                hx(i) + if i == 0 { 12.0 * scale } else { 0.0 }
+            };
+            let x = if i == 4 { hx(4) } else { x };
+            canvas.draw_text(
+                label,
+                FontKind::SemiBold,
+                12.0 * scale,
+                RectF {
+                    x,
+                    y: top,
+                    width: LIST_COL_W[i] * scale,
+                    height: 18.0 * scale,
+                },
+                sub,
+                false,
+            );
+        }
         for (vi, &ei) in state.visible.iter().enumerate() {
             let e = &state.entries[ei];
             let ry = top + 22.0 * scale + vi as f32 * row_h;
-            if ry > height as f32 - row_h {
+            if ry > bottom - row_h {
                 break;
             }
             let is_sel = vi == state.selected || state.multi.get(ei).copied().unwrap_or(false);
@@ -1346,11 +1705,11 @@ fn draw_finder(
             canvas.draw_text(
                 &name_shown,
                 FontKind::Regular,
-                12.0 * scale,
+                font_px,
                 RectF {
-                    x: content_x + 12.0 * scale,
-                    y: ry + 5.0 * scale,
-                    width: 260.0 * scale,
+                    x: hx(0) + 12.0 * scale,
+                    y: ry + 4.0 * scale,
+                    width: LIST_COL_W[0] * scale - 16.0 * scale,
                     height: 18.0 * scale,
                 },
                 row_fg,
@@ -1359,11 +1718,11 @@ fn draw_finder(
             canvas.draw_text(
                 &format_date(e.modified_ms),
                 FontKind::Regular,
-                12.0 * scale,
+                font_px,
                 RectF {
-                    x: content_x + 290.0 * scale,
-                    y: ry + 5.0 * scale,
-                    width: 190.0 * scale,
+                    x: hx(1),
+                    y: ry + 4.0 * scale,
+                    width: LIST_COL_W[1] * scale,
                     height: 18.0 * scale,
                 },
                 row_fg,
@@ -1372,11 +1731,11 @@ fn draw_finder(
             canvas.draw_text(
                 &e.type_name,
                 FontKind::Regular,
-                12.0 * scale,
+                font_px,
                 RectF {
-                    x: content_x + 490.0 * scale,
-                    y: ry + 5.0 * scale,
-                    width: 120.0 * scale,
+                    x: hx(2),
+                    y: ry + 4.0 * scale,
+                    width: LIST_COL_W[2] * scale,
                     height: 18.0 * scale,
                 },
                 row_fg,
@@ -1387,14 +1746,15 @@ fn draw_finder(
             } else {
                 macdock_finder::ops::human_size(e.size)
             };
+            let (sw_txt, _) = canvas.measure_text_named(&sz, "Inter", font_px);
             canvas.draw_text(
                 &sz,
                 FontKind::Regular,
-                12.0 * scale,
+                font_px,
                 RectF {
-                    x: content_x + content_w - 242.0 * scale,
-                    y: ry + 5.0 * scale,
-                    width: 90.0 * scale,
+                    x: size_right - sw_txt,
+                    y: ry + 4.0 * scale,
+                    width: sw_txt.max(1.0),
                     height: 18.0 * scale,
                 },
                 row_fg,
@@ -1420,11 +1780,11 @@ fn draw_finder(
                     canvas.draw_text(
                         &names.join(", "),
                         FontKind::Regular,
-                        12.0 * scale,
+                        font_px,
                         RectF {
-                            x: content_x + content_w - 132.0 * scale,
-                            y: ry + 5.0 * scale,
-                            width: 132.0 * scale,
+                            x: hx(4),
+                            y: ry + 4.0 * scale,
+                            width: LIST_COL_W[4] * scale,
                             height: 18.0 * scale,
                         },
                         tag_col,
@@ -1439,7 +1799,11 @@ fn draw_finder(
             canvas, state, width, height, scale, top, bg, side_bg, fg, bitmaps,
         );
     }
-    // Barra de estado inferior.
+    // Barra de ruta y estado inferior (28·s): línea superior, migas
+    // clicables y estado a la derecha.
+    let path_top = bottom;
+    canvas.fill_rect(line, 0, path_top as i32, width, 1);
+    let small_px = 11.67 * scale;
     let status = if state.view == FinderView::Columns {
         match state.columns.last() {
             Some(c) if c.entries.is_empty() => "Carpeta vacía".to_string(),
@@ -1453,28 +1817,200 @@ fn draw_finder(
             TAG_NAMES[i].to_lowercase()
         )
     } else if state.search_mode {
-        format!(
-            "{} en {}",
-            results_text(state.visible.len()),
-            folder_title(&state.current, "", "", "")
-        )
+        state.status_cache.clone()
     } else {
-        results_text(state.visible.len())
+        let n = state.visible.len();
+        let marked = state.multi.iter().filter(|&&m| m).count();
+        let k = if marked > 0 {
+            marked
+        } else if n > 0 {
+            1
+        } else {
+            0
+        };
+        let free = if state.view == FinderView::Gallery {
+            String::new()
+        } else {
+            macdock_native::win32::disk_free_space(&state.current)
+                .map(|b| {
+                    format!(
+                        "   \u{2022}   {} disponibles",
+                        macdock_finder::ops::human_size(b as i64)
+                    )
+                })
+                .unwrap_or_default()
+        };
+        let text = format!(
+            "{}{} elementos{}",
+            if k > 0 {
+                format!("{k} de ")
+            } else {
+                String::new()
+            },
+            n,
+            free
+        );
+        text
     };
-    canvas.draw_text(
-        &status,
-        FontKind::Regular,
-        11.0 * scale,
-        RectF {
-            x: content_x,
-            y: height as f32 - 24.0 * scale,
-            width: content_w,
-            height: 18.0 * scale,
-        },
-        sub,
+    // El juez conserva el último estado durante la búsqueda.
+    let keep_cache =
+        state.search_mode && state.view != FinderView::Columns && state.tag_filter.is_none();
+    if !keep_cache {
+        state.status_cache = status.clone();
+    }
+    let (status_w, status_h) = canvas.measure_text_named(&status, "Inter", small_px);
+    let parts = path_parts(&state.current);
+    let path_cy = path_top + PATH_H * scale / 2.0;
+    let widths: Vec<f32> = parts
+        .iter()
+        .map(|p| {
+            canvas
+                .measure_text_named(&crumb_label(p), "Inter", small_px)
+                .0
+        })
+        .collect();
+    let total: f32 = widths
+        .iter()
+        .enumerate()
+        .map(|(i, w)| w + if i > 0 { 12.0 * scale } else { 0.0 })
+        .sum();
+    let mut x = state.side_width + 12.0 * scale;
+    let max_x = (width as f32 - status_w - 20.0 * scale).max(0.0);
+    let mut crumb_hits: Vec<(f32, f32, String)> = Vec::new();
+    let saved = canvas.save();
+    canvas.graphics().set_clip_rect(
+        0,
+        path_top as i32,
+        max_x as i32,
+        (PATH_H * scale).ceil() as i32,
         true,
     );
+    if x + total <= max_x {
+        for i in 0..parts.len() {
+            draw_crumb(
+                canvas,
+                &parts,
+                i,
+                &mut x,
+                path_cy,
+                fg,
+                sub,
+                small_px,
+                scale,
+                &mut crumb_hits,
+            );
+        }
+    } else if !parts.is_empty() {
+        draw_crumb(
+            canvas,
+            &parts,
+            0,
+            &mut x,
+            path_cy,
+            fg,
+            sub,
+            small_px,
+            scale,
+            &mut crumb_hits,
+        );
+        if parts.len() > 1 {
+            let (ew, eh) = canvas.measure_text_named(".", "Inter", small_px);
+            canvas.draw_text(
+                ".",
+                FontKind::Regular,
+                small_px,
+                RectF {
+                    x,
+                    y: path_cy - eh / 2.0,
+                    width: ew.max(1.0),
+                    height: eh.max(1.0),
+                },
+                sub,
+                false,
+            );
+            x += ew + 6.0 * scale;
+            draw_crumb(
+                canvas,
+                &parts,
+                parts.len() - 1,
+                &mut x,
+                path_cy,
+                fg,
+                sub,
+                small_px,
+                scale,
+                &mut crumb_hits,
+            );
+        }
+    }
+    canvas.restore(saved);
+    state.crumb_hits = crumb_hits;
+    if !status.is_empty() {
+        canvas.draw_text(
+            &status,
+            FontKind::Regular,
+            small_px,
+            RectF {
+                x: width as f32 - status_w - 14.0 * scale,
+                y: path_cy - status_h / 2.0,
+                width: status_w.max(1.0),
+                height: status_h.max(1.0),
+            },
+            sub,
+            false,
+        );
+    }
     let _ = bitmaps;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_crumb(
+    canvas: &Canvas,
+    parts: &[String],
+    i: usize,
+    x: &mut f32,
+    cy: f32,
+    fg: u32,
+    sub: u32,
+    size: f32,
+    scale: f32,
+    hits: &mut Vec<(f32, f32, String)>,
+) {
+    let name = crumb_label(&parts[i]);
+    let (w, h) = canvas.measure_text_named(&name, "Inter", size);
+    let y = cy - h / 2.0;
+    canvas.draw_text(
+        &name,
+        FontKind::Regular,
+        size,
+        RectF {
+            x: *x,
+            y,
+            width: w.max(1.0),
+            height: h.max(1.0),
+        },
+        if i + 1 == parts.len() { fg } else { sub },
+        false,
+    );
+    hits.push((*x, w, parts[i].clone()));
+    *x += w + 2.0 * scale;
+    if i + 1 < parts.len() {
+        let (_, gh) = canvas.measure_text_named(">", "Inter", size);
+        canvas.draw_text(
+            ">",
+            FontKind::Regular,
+            size,
+            RectF {
+                x: *x,
+                y: cy - gh / 2.0,
+                width: 12.0 * scale,
+                height: gh.max(1.0),
+            },
+            sub,
+            false,
+        );
+        *x += 12.0 * scale;
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1495,7 +2031,7 @@ fn draw_columns(
     let col_w = 220.0 * scale;
     let col_step = 221.0 * scale;
     let row_h = 26.0 * scale;
-    let panel_h = (height as f32 - top - 24.0 * scale).max(0.0);
+    let panel_h = (height as f32 - top - PATH_H * scale).max(0.0);
     let (_first, offset) = column_layout(state.columns.len(), content_w, scale);
     for (ci, col) in state.columns.iter().enumerate() {
         let x = content_x + ci as f32 * col_step - offset;
@@ -1581,7 +2117,7 @@ fn draw_gallery(
 ) {
     let gw = gallery_width(width, scale, state.side_width);
     let gx = width as f32 - gw;
-    let bottom = height as f32 - 24.0 * scale;
+    let bottom = height as f32 - PATH_H * scale;
     let gh = (bottom - top).max(0.0);
     canvas.fill_rect(side_bg, gx as i32, top as i32, gw.ceil() as i32, gh as i32);
     let pad = 12.0 * scale;
@@ -2098,8 +2634,7 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
     let _ = std::fs::write(sub.join("interno.txt"), "interno");
     let cfg = crate::load_or_create_config(data_dir);
     let (wl, wt, ww, wh, scale) = crate::primary_work();
-    let width = (880.0 * scale) as i32;
-    let height = (560.0 * scale) as i32;
+    let (width, height) = finder_window_metrics(ww, wh, scale);
     let x = wl + (ww - width) / 2;
     let y = wt + (wh - height) / 2;
     let state = Rc::new(RefCell::new(FinderState {
@@ -2121,6 +2656,9 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         gallery_loaded: None,
         gallery_thumb: None,
         pending_ctx: None,
+        pending_sort: None,
+        crumb_hits: Vec::new(),
+        status_cache: String::new(),
         tags: read_tags(data_dir),
         tag_filter: None,
         dir_stamp: None,
@@ -2130,7 +2668,7 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         show_hidden: cfg.finder_hidden,
         light: false,
         icons: HashMap::new(),
-        side_width: 190.0 * scale,
+        side_width: SIDE_W * scale,
         closed: false,
         dirty: true,
     }));
@@ -2218,7 +2756,7 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
     let mut stats = macdock_render::FrameStats::default();
     let mut bitmaps: HashMap<String, BitmapImage> = HashMap::new();
     let mut draw_once =
-        |state: &FinderState, canvas: &Canvas, bitmaps: &mut HashMap<String, BitmapImage>| {
+        |state: &mut FinderState, canvas: &Canvas, bitmaps: &mut HashMap<String, BitmapImage>| {
             let started = std::time::Instant::now();
             draw_finder(canvas, state, width, height, scale, bitmaps);
             stats.push(started.elapsed().as_secs_f64() * 1000.0);
@@ -2231,7 +2769,7 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
             let _ = st.icon_pixels(p);
         }
     }
-    draw_once(&state.borrow(), &canvas, &mut bitmaps);
+    draw_once(&mut state.borrow_mut(), &canvas, &mut bitmaps);
     window.present(x, y, 255);
     pump_for(300, &mut || {});
     let mut captures = Vec::new();
@@ -2242,7 +2780,7 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         st.query = "prueba".into();
         st.apply_filter();
     }
-    draw_once(&state.borrow(), &canvas, &mut bitmaps);
+    draw_once(&mut state.borrow_mut(), &canvas, &mut bitmaps);
     window.present(x, y, 255);
     pump_for(200, &mut || {});
     captures.push(save_named(&window, dir, "finder-filtro.bmp"));
@@ -2253,7 +2791,7 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         st.start_search();
         st.sort = SortState { col: 3, desc: true };
     }
-    draw_once(&state.borrow(), &canvas, &mut bitmaps);
+    draw_once(&mut state.borrow_mut(), &canvas, &mut bitmaps);
     window.present(x, y, 255);
     pump_for(200, &mut || {});
     captures.push(save_named(&window, dir, "finder-lista.bmp"));
@@ -2456,8 +2994,7 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
     let _ = std::fs::create_dir_all(dir);
     let cfg = crate::load_or_create_config(data_dir);
     let (wl, wt, ww, wh, scale) = crate::primary_work();
-    let width = (880.0 * scale) as i32;
-    let height = (560.0 * scale) as i32;
+    let (width, height) = finder_window_metrics(ww, wh, scale);
     let x = wl + (ww - width) / 2;
     let y = wt + (wh - height) / 2;
     let start_dir = std::env::var("USERPROFILE")
@@ -2483,6 +3020,9 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
         gallery_loaded: None,
         gallery_thumb: None,
         pending_ctx: None,
+        pending_sort: None,
+        crumb_hits: Vec::new(),
+        status_cache: String::new(),
         tags: read_tags(data_dir),
         tag_filter: None,
         dir_stamp: None,
@@ -2492,7 +3032,7 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
         show_hidden: cfg.finder_hidden,
         light: macdock_native::registry::system_uses_light_theme(),
         icons: HashMap::new(),
-        side_width: 190.0 * scale,
+        side_width: SIDE_W * scale,
         closed: false,
         dirty: true,
     }));
@@ -2524,7 +3064,7 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
             let mut st = state_handler.borrow_mut();
             let px = (l & 0xFFFF) as i16 as i32 as f32;
             let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
-            let hit = |st: &FinderState| finder_hit(px, py, width, scale, st);
+            let hit = |st: &FinderState| finder_hit(px, py, width, height, scale, st);
             match msg {
                 WM_CLOSE => {
                     st.closed = true;
@@ -2550,6 +3090,31 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                     activate_window(hwnd);
                     match hit(&st) {
                         Hit::Close => st.closed = true,
+                        Hit::Back => {
+                            st.search_focus = false;
+                            st.go_back();
+                        }
+                        Hit::Fwd => {
+                            st.search_focus = false;
+                            st.go_fwd();
+                        }
+                        Hit::SortBtn => {
+                            let top_h = TOP_H * scale;
+                            let cy = top_h / 2.0;
+                            let search_left = width as f32 - 200.0 * scale - 22.0 * scale;
+                            let vx = search_left - 84.0 * scale;
+                            let sort_left = vx - 44.0 * scale;
+                            st.pending_sort =
+                                Some((x + sort_left as i32, y + (cy + 17.0 * scale) as i32));
+                        }
+                        Hit::ViewIcons => st.set_view(FinderView::Icons),
+                        Hit::ViewList => st.set_view(FinderView::List),
+                        Hit::Crumb(i) => {
+                            st.search_focus = false;
+                            if let Some(p) = st.crumb_hits.get(i).map(|c| c.2.clone()) {
+                                st.navigate(&p);
+                            }
+                        }
                         Hit::SearchBox => st.search_focus = true,
                         Hit::Side(i) => {
                             st.search_focus = false;
@@ -2958,10 +3523,63 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
     let mut bitmaps: HashMap<String, BitmapImage> = HashMap::new();
     let mut stats = macdock_render::FrameStats::default();
     let _ = state.borrow_mut().update_gallery(width, scale);
-    draw_finder(&canvas, &state.borrow(), width, height, scale, &mut bitmaps);
+    draw_finder(
+        &canvas,
+        &mut state.borrow_mut(),
+        width,
+        height,
+        scale,
+        &mut bitmaps,
+    );
     state.borrow_mut().dirty = false;
     window.present(x, y, 255);
     loop {
+        // Menú de orden (SortMenu): se construye y ejecuta con la
+        // guarda suelta, igual que el menú contextual.
+        let pending_sort = state.borrow_mut().pending_sort.take();
+        if let Some((sx, sy)) = pending_sort {
+            let (items, acts) = {
+                let st = state.borrow();
+                build_sort_items(&st)
+            };
+            let light_m = state.borrow().light;
+            if let Some(sel) = crate::context_menu::run_context_menu(sx, sy, &items, light_m) {
+                if let Some(act) = acts.get(sel) {
+                    let mut st = state.borrow_mut();
+                    match act {
+                        SortAct::Col(col, desc) => {
+                            st.sort.set(*col, *desc);
+                            st.reload();
+                        }
+                        SortAct::Dir(desc) => {
+                            let col = st.sort.col;
+                            st.sort.set(col, *desc);
+                            st.reload();
+                        }
+                        SortAct::ToggleColumns => {
+                            let v = if st.view == FinderView::Columns {
+                                FinderView::List
+                            } else {
+                                FinderView::Columns
+                            };
+                            st.set_view(v);
+                        }
+                        SortAct::ToggleGallery => {
+                            let v = if st.view == FinderView::Gallery {
+                                FinderView::List
+                            } else {
+                                FinderView::Gallery
+                            };
+                            st.set_view(v);
+                        }
+                        // La barra de filtros llega en el siguiente bloque.
+                        SortAct::ToggleFilters => {}
+                    }
+                    st.dirty = true;
+                }
+            }
+            continue;
+        }
         // Menú contextual (ShowContext): se construye y ejecuta
         // aquí, con la guarda suelta.
         let pending_ctx = state.borrow_mut().pending_ctx.take();
@@ -3230,7 +3848,14 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
             if st.dirty {
                 drop(st);
                 let started = std::time::Instant::now();
-                draw_finder(&canvas, &state.borrow(), width, height, scale, &mut bitmaps);
+                draw_finder(
+                    &canvas,
+                    &mut state.borrow_mut(),
+                    width,
+                    height,
+                    scale,
+                    &mut bitmaps,
+                );
                 stats.push(started.elapsed().as_secs_f64() * 1000.0);
                 window.present(x, y, 255);
                 state.borrow_mut().dirty = false;
@@ -3253,7 +3878,27 @@ fn save_named(window: &LayeredWindow, dir: &Path, name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{column_layout, gallery_width, view_from_default, FinderView, QuickLookText};
+    use super::{
+        column_layout, crumb_label, finder_window_metrics, gallery_width, path_parts,
+        view_from_default, FinderView, QuickLookText, LIST_COL_W, PATH_H, SIDE_W, TOP_H,
+    };
+
+    #[test]
+    fn finder_window_metrics_and_crumbs() {
+        assert_eq!(finder_window_metrics(1920, 1080, 1.0), (1060, 660));
+        assert_eq!(finder_window_metrics(900, 600, 1.0), (820, 520));
+        assert_eq!(finder_window_metrics(100, 80, 1.0), (20, 1));
+        assert_eq!(finder_window_metrics(1920, 1080, 1.25), (1325, 825));
+        assert_eq!((TOP_H, SIDE_W, PATH_H), (50.0, 196.0, 28.0));
+        assert_eq!(LIST_COL_W.iter().sum::<f32>(), 862.0);
+        assert_eq!(
+            path_parts(r"C:\Users\x"),
+            vec![r"C:\", r"C:\Users", r"C:\Users\x"]
+        );
+        assert_eq!(path_parts(r"C:\"), vec![r"C:\"]);
+        assert_eq!(crumb_label(r"C:\"), "C:");
+        assert_eq!(crumb_label(r"C:\Users\x"), "x");
+    }
 
     #[test]
     fn finder_view_mapping_layout_and_gallery_width() {

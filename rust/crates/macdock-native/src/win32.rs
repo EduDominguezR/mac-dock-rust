@@ -865,6 +865,24 @@ pub fn process_list() -> Vec<(u32, String)> {
 extern "system" {
     fn GetLogicalDriveStringsW(len: u32, buffer: *mut u16) -> u32;
     fn GetDriveTypeW(root: *const u16) -> u32;
+    fn GetDiskFreeSpaceExW(
+        dir: *const u16,
+        avail: *mut u64,
+        total: *mut u64,
+        free: *mut u64,
+    ) -> i32;
+}
+
+/// `DriveInfo(path).AvailableFreeSpace`; `None` si la ruta no existe.
+pub fn disk_free_space(path: &str) -> Option<u64> {
+    let name = wide(path);
+    let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
+    let ok = unsafe { GetDiskFreeSpaceExW(name.as_ptr(), &mut avail, &mut total, &mut free) };
+    if ok != 0 {
+        Some(avail)
+    } else {
+        None
+    }
 }
 
 /// Raíces de unidades fijas/removibles/red listas (equivalente a
