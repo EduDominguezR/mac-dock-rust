@@ -1531,3 +1531,32 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   Borrados 1.047.276.944 B de `macdock-rust-target`. El mensaje real
   de llegada de dispositivo NO se ejercitó en vivo (sin hardware BT
   nuevo que conectar; puerto verificado por test puro del plazo).
+
+## PeakMeter y ecualizador de la Isla (este commit)
+
+- `OutputPeakMeter` en `macdock-native::sys`: `IAudioMeterInformation`
+  del endpoint de reproducción por defecto (solo lectura, sin tocar
+  el volumen maestro); `sample()` valida 0..=1 como el juez.
+- `PeakMeter` en `island_window.rs` replica al trabajador del juez
+  (Saver.cs:359): hilo que abre el endpoint, muestrea cada 33 ms,
+  reabre cada 90 muestras, retroceso de 15×33 ms sin endpoint, y
+  `stop` pone el pico a 0 con salida a los 0,5 s; arranques repetidos
+  se coalescen con la marca `queued`.
+- Barras reales en el panel Música expandido (asentado en
+  `ox+306·s, oy+15·s` y cabecera en movimiento con la geometría del
+  juez), resortes de 4 pasos con `dt=min(0,04 s, elapsed)/4` y nivel
+  `sqrt(pico)`; `sync_equalizer` arranca/para con la condición de
+  reproducción del panel. Las barras seno anteriores desaparecen.
+- Sin portar: el modo compacto con música (`PresentMedia`: barras +
+  carátula en la pastilla) y los trabajadores de volumen/brillo con
+  agrupación de 50 ms del juez.
+- **Verificado**: fmt, clippy `-D warnings`, 182 tests (nuevos
+  `output_peak_meter_samples_in_range`,
+  `peak_meter_start_stop_zeroes_peak`,
+  `bars_advance_toward_level_shape`,
+  `bars_level_and_dt_helpers`), release 1.482.240 B SHA-256
+  `2B9E3002…91CC2`, zip 759.505 B `4BBA7ED9…45A0`, `build-rust.ps1`
+  con Defender limpio, ventana y `--exit` 0. Borrados 1.062.340.148 B
+  de `macdock-rust-target`. Las barras con música real NO se
+  ejercitaron en vivo (prohibido lanzar apps de audio en pruebas; el
+  pico y el trabajador sí se ejercen en tests de solo lectura).

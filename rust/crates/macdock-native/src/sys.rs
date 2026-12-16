@@ -1199,6 +1199,42 @@ pub fn set_master_volume(level: f32, mute: Option<bool>) -> bool {
     ok
 }
 
+/// `IAudioMeterInformation` del endpoint de reproducción por defecto
+/// (`AudioSessions.PeakMeter` del juez): vivo mientras se muestrea el
+/// pico en bucle; `None` si no hay endpoint utilizable.
+pub struct OutputPeakMeter {
+    meter: windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation,
+}
+
+impl OutputPeakMeter {
+    pub fn new() -> Option<Self> {
+        use windows::Win32::Media::Audio::{
+            eMultimedia, eRender, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+        };
+        use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+        if !crate::shell_com::ensure_com() {
+            return None;
+        }
+        let enumerator: IMMDeviceEnumerator =
+            unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.ok()?;
+        let device: IMMDevice =
+            unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia) }.ok()?;
+        let meter = unsafe {
+            device.Activate::<windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation>(
+                CLSCTX_ALL, None,
+            )
+        }
+        .ok()?;
+        Some(Self { meter })
+    }
+
+    /// Pico actual del endpoint si está en 0..=1 (como el juez).
+    pub fn sample(&self) -> Option<f32> {
+        let v = unsafe { self.meter.GetPeakValue() }.ok()?;
+        (0.0..=1.0).contains(&v).then_some(v)
+    }
+}
+
 /// Ejecuta `f` en un hilo MTA corto con COM inicializado (las radios
 /// WinRT se consultan/fijan ahí, como `ReadRadiosAsync` del original,
 /// sin bloquear el hilo de UI más allá del join).
@@ -2025,5 +2061,16 @@ mod tests {
         let _ = display_frequency(None);
         // No molestar solo se lee en tests (nunca se escribe: ver set_dnd).
         let _ = get_dnd();
+    }
+
+    #[test]
+    fn output_peak_meter_samples_in_range() {
+        // Solo lectura del pico (sin tocar el volumen maestro): con
+        // endpoint devuelve 0..=1; sin endpoint, None. Nunca panics.
+        if let Some(meter) = OutputPeakMeter::new() {
+            if let Some(v) = meter.sample() {
+                assert!((0.0..=1.0).contains(&v));
+            }
+        }
     }
 }

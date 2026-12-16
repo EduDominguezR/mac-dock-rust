@@ -584,6 +584,18 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   con Defender limpio, ventana y `--exit` 0; 1.047.276.944 B de
   temporales propios borrados. Llegada real de dispositivo no ejercitada.
 
+## PeakMeter y ecualizador de la Isla (este commit)
+
+- Ecualizador real en el panel Música expandido: `IAudioMeterInformation`
+  del endpoint por defecto (solo lectura), trabajador de 33 ms con
+  reapertura cada 90 muestras y salida a 0,5 s tras parar, barras con
+  resorte (nivel `sqrt(pico)`, 4 pasos). Fuera las barras seno
+  provisionales. Sin modo compacto con música (`PresentMedia`) ni
+  música real en pruebas. Tests: 182. Exe 1.482.240 B
+  (2B9E3002…91CC2); zip 759.505 B (4BBA7ED9…45A0); build-rust.ps1 con
+  Defender limpio, ventana y `--exit` 0; 1.062.340.148 B de
+  temporales propios borrados.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

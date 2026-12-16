@@ -284,12 +284,150 @@ pub struct IslandRuntime {
     rect_next: RectF,
     rect_volbar: RectF,
     peripherals: Vec<PeripheralEntry>,
+    meter: Option<PeakMeter>,
+    eq_running: bool,
+    bars: [f32; 5],
+    bar_vel: [f32; 5],
+    last_beat_ms: i64,
     weather: Option<(i32, i32)>,
     cpu_prev: Option<(u64, u64, u64)>,
     cpu_text: String,
     ui: Rc<RefCell<IslandUi>>,
     last_input_ms: i64,
     clock12: bool,
+}
+
+/// `AudioSessions.PeakMeter` del juez (Saver.cs:359): trabajador que
+/// muestrea el pico del endpoint cada 33 ms (reabre cada 90 muestras
+/// para seguir el dispositivo por defecto); `stop` pone el pico a 0 y
+/// el trabajador sale a los 0,5 s sin nuevos arranques.
+struct PeakMeter {
+    state: std::sync::Arc<std::sync::Mutex<PeakMeterState>>,
+    peak: std::sync::Arc<std::sync::atomic::AtomicU32>,
+}
+
+struct PeakMeterState {
+    active: bool,
+    queued: bool,
+    stop_at: std::time::Instant,
+}
+
+fn lock_peak(
+    state: &std::sync::Mutex<PeakMeterState>,
+) -> std::sync::MutexGuard<'_, PeakMeterState> {
+    match state.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    }
+}
+
+impl PeakMeter {
+    fn new() -> Self {
+        Self {
+            state: std::sync::Arc::new(std::sync::Mutex::new(PeakMeterState {
+                active: false,
+                queued: false,
+                stop_at: std::time::Instant::now(),
+            })),
+            peak: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
+        }
+    }
+
+    fn start(&self) {
+        let mut spawn = false;
+        {
+            let mut st = lock_peak(&self.state);
+            st.active = true;
+            if !st.queued {
+                st.queued = true;
+                spawn = true;
+            }
+        }
+        if spawn {
+            let state = self.state.clone();
+            let peak = self.peak.clone();
+            std::thread::spawn(move || peak_worker(state, peak));
+        }
+    }
+
+    fn stop(&self) {
+        {
+            let mut st = lock_peak(&self.state);
+            st.active = false;
+            st.stop_at = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        }
+        self.peak
+            .store(0.0f32.to_bits(), std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn peak(&self) -> f32 {
+        f32::from_bits(self.peak.load(std::sync::atomic::Ordering::SeqCst))
+    }
+}
+
+fn peak_worker(
+    state: std::sync::Arc<std::sync::Mutex<PeakMeterState>>,
+    peak: std::sync::Arc<std::sync::atomic::AtomicU32>,
+) {
+    use std::sync::atomic::Ordering;
+    macdock_native::shell_com::ensure_com();
+    let step = std::time::Duration::from_millis(33);
+    'outer: loop {
+        // WaitForPlayback: esperar activo o agotar el plazo tras stop.
+        loop {
+            let mut st = lock_peak(&state);
+            if st.active {
+                break;
+            }
+            if std::time::Instant::now() >= st.stop_at {
+                st.queued = false;
+                return;
+            }
+            drop(st);
+            std::thread::sleep(step);
+        }
+        match macdock_native::sys::OutputPeakMeter::new() {
+            Some(meter) => {
+                for _ in 0..90 {
+                    if !lock_peak(&state).active {
+                        continue 'outer;
+                    }
+                    let v = meter.sample().unwrap_or(0.0);
+                    peak.store(v.to_bits(), Ordering::SeqCst);
+                    std::thread::sleep(step);
+                }
+            }
+            None => {
+                peak.store(0.0f32.to_bits(), Ordering::SeqCst);
+                for _ in 0..15 {
+                    if !lock_peak(&state).active {
+                        break;
+                    }
+                    std::thread::sleep(step);
+                }
+            }
+        }
+    }
+}
+
+/// Nivel de barras del juez: raíz del pico (`AdvanceBars`, Island.cs:1794).
+fn bars_level(peak: f32) -> f32 {
+    peak.max(0.0).sqrt()
+}
+
+/// Subpaso de barras: `Min(0,04 s, elapsed)/4` (Island.cs:1792).
+fn bars_dt_ms(elapsed_ms: i64) -> f32 {
+    ((elapsed_ms.clamp(0, 40)) as f32 / 1000.0) / 4.0
+}
+
+/// Objetivos de las 5 barras para un nivel y 4 pasos de resorte por barra.
+fn advance_bars_state(bars: &mut [f32; 5], vel: &mut [f32; 5], level: f32, dt: f32) {
+    for i in 0..5 {
+        let target = level * 14.0 * (1.0 - (i as f32 - 2.0).abs() * 0.18);
+        for _ in 0..4 {
+            spring(&mut bars[i], &mut vel[i], target, dt, 31.0);
+        }
+    }
 }
 
 impl IslandRuntime {
@@ -517,7 +655,7 @@ impl IslandRuntime {
         }
     }
 
-    fn draw_expanded(&mut self, boxr: RectF, now: i64) {
+    fn draw_expanded(&mut self, boxr: RectF, _now: i64) {
         let s = self.scale;
         let pal = palette(&self.style);
         let header_h = (26.0 * s).round_ties_even().min(boxr.height);
@@ -528,24 +666,14 @@ impl IslandRuntime {
             height: header_h,
         };
         if !self.settled() {
-            // En movimiento (Island.cs:1285): solo cabecera.
-            if self.nav.current == IslandPanel::Music {
-                let t = now as f64 / 1000.0;
-                for i in 0..5 {
-                    let bh = header_h
-                        * (0.25 + 0.65 * (0.5 + 0.5 * (t * 6.0 + i as f64 * 1.3).sin())) as f32;
-                    let bx = header.x + header_h * 0.65 + i as f32 * header_h * 0.22;
-                    self.canvas.fill_rounded_rect(
-                        pal.text,
-                        RectF {
-                            x: bx,
-                            y: header.y + (header_h - bh) / 2.0,
-                            width: header_h * 0.10,
-                            height: bh,
-                        },
-                        header_h * 0.05,
-                    );
-                }
+            // En movimiento (Island.cs:1287): barras si hay música en
+            // el panel; si no, ojos.
+            if self.nav.current == IslandPanel::Music && self.has_music() {
+                self.draw_bars(
+                    header.x + header_h * 0.65,
+                    header.y + header_h / 2.0,
+                    header_h / 40.0,
+                );
             } else {
                 draw_eyes(
                     &self.canvas,
@@ -668,9 +796,8 @@ impl IslandRuntime {
         }
     }
 
-    /// Panel Música (DrawMusicPanel): carátula, título/artista,
-    /// anterior/play/siguiente y barra de volumen. Sin ecualizador
-    /// animado (PeakMeter) ni letras: documentado en RUST-PARITY.md.
+    /// Panel Música (DrawMusicPanel): carátula, ecualizador
+    /// (PeakMeter), título/artista o letra, transporte y volumen.
     fn draw_music(&mut self, content: RectF) {
         let s = (content.width / 350.0).min(content.height / 106.0);
         if s <= 0.0 {
@@ -689,6 +816,7 @@ impl IslandRuntime {
         if let Some(art) = &self.track_art {
             self.canvas.draw_image_rect_f(art, cover);
         }
+        self.draw_bars(ox + 306.0 * s, oy + 15.0 * s, s);
         self.canvas.draw_text_named_styled(
             &self.track_title.clone(),
             "Inter SemiBold",
@@ -1182,6 +1310,60 @@ impl IslandRuntime {
         self.peripherals = entries;
     }
 
+    /// `SyncPlayback` del juez (Island.cs:1773), reducido al panel
+    /// expandido: con música reproduciendo arranca el PeakMeter y
+    /// avanza las barras; al salir para y limpia. El modo compacto
+    /// con música (`PresentMedia`) no está portado.
+    fn sync_equalizer(&mut self, now: i64) {
+        let animate = self.style.media
+            && self.has_music()
+            && self.track_playing
+            && self.expanded_flag
+            && self.nav.current == IslandPanel::Music
+            && self.style.animations != 0;
+        if animate {
+            if self.meter.is_none() {
+                self.meter = Some(PeakMeter::new());
+            }
+            if !self.eq_running {
+                self.meter.as_ref().unwrap().start();
+                self.eq_running = true;
+                self.last_beat_ms = now;
+            }
+            let level = self
+                .meter
+                .as_ref()
+                .map(|m| bars_level(m.peak()))
+                .unwrap_or(0.0);
+            let dt = bars_dt_ms(now - self.last_beat_ms);
+            self.last_beat_ms = now;
+            advance_bars_state(&mut self.bars, &mut self.bar_vel, level, dt);
+        } else if self.eq_running {
+            if let Some(m) = &self.meter {
+                m.stop();
+            }
+            self.eq_running = false;
+            self.bars = [0.0; 5];
+            self.bar_vel = [0.0; 5];
+        }
+    }
+
+    /// Barras del ecualizador (`DrawBars`, Island.cs:2029): altura
+    /// `(2,5 + barra)·s`, centradas en `y`.
+    fn draw_bars(&self, x: f32, y: f32, s: f32) {
+        let pal = palette(&self.style);
+        for i in 0..5 {
+            let bar = (2.5 + self.bars[i].max(0.0)) * s;
+            self.canvas.fill_rect(
+                pal.text,
+                (x + i as f32 * 5.0 * s) as i32,
+                (y - bar / 2.0) as i32,
+                (2.7 * s) as i32,
+                bar as i32,
+            );
+        }
+    }
+
     pub fn destroy(&mut self) {
         self.window.destroy();
     }
@@ -1192,6 +1374,7 @@ impl IslandRuntime {
     pub fn tick(&mut self) {
         let now = now_ms();
         self.poll_media(now);
+        self.sync_equalizer(now);
         let (mut toggle, wheel, arrow, click) = {
             let mut u = self.ui.borrow_mut();
             let v = (u.toggle, u.wheel, u.arrow, u.click.take());
@@ -1475,6 +1658,11 @@ pub fn create_runtime(
         rect_next: RectF::default(),
         rect_volbar: RectF::default(),
         peripherals,
+        meter: None,
+        eq_running: false,
+        bars: [0.0; 5],
+        bar_vel: [0.0; 5],
+        last_beat_ms: 0,
         weather,
         cpu_prev: None,
         cpu_text: "—".into(),
@@ -1598,6 +1786,11 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         rect_next: RectF::default(),
         rect_volbar: RectF::default(),
         peripherals: synthetic_peripherals(now_ms()),
+        meter: None,
+        eq_running: false,
+        bars: [0.0; 5],
+        bar_vel: [0.0; 5],
+        last_beat_ms: 0,
         weather,
         cpu_prev: None,
         cpu_text: "—".into(),
@@ -1827,5 +2020,38 @@ mod tests {
         assert_eq!(buf.capacity(), cap, "misma superficie = mismo buffer");
         assert_eq!(buf.len(), first.len());
         assert_ne!(buf, first);
+    }
+
+    #[test]
+    fn bars_advance_toward_level_shape() {
+        let mut bars = [0.0; 5];
+        let mut vel = [0.0; 5];
+        advance_bars_state(&mut bars, &mut vel, 1.0, 0.008);
+        assert!(bars[2] > bars[1] && bars[1] >= bars[0]);
+        assert!(bars[2] > bars[3] && bars[3] >= bars[4]);
+        assert!(bars.iter().all(|b| *b >= 0.0));
+        // Sin nivel, las barras vuelven hacia cero.
+        advance_bars_state(&mut bars, &mut vel, 0.0, 0.008);
+        assert!(bars[2] < 14.0);
+    }
+
+    #[test]
+    fn bars_level_and_dt_helpers() {
+        assert_eq!(bars_level(0.25), 0.5);
+        assert_eq!(bars_level(-1.0), 0.0);
+        assert_eq!(bars_dt_ms(0), 0.0);
+        assert!((bars_dt_ms(33) - 0.00825).abs() < 1e-9);
+        assert_eq!(bars_dt_ms(10_000), 0.01);
+    }
+
+    #[test]
+    fn peak_meter_start_stop_zeroes_peak() {
+        let meter = PeakMeter::new();
+        meter.start();
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        let p = meter.peak();
+        assert!((0.0..=1.0).contains(&p), "pico fuera de rango: {p}");
+        meter.stop();
+        assert_eq!(meter.peak(), 0.0);
     }
 }
