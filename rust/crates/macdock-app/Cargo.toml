@@ -20,3 +20,4 @@ macdock-dock = { path = "../macdock-dock" }
 macdock-finder = { path = "../macdock-finder" }
 macdock-launcher = { path = "../macdock-launcher" }
 macdock-installer = { path = "../macdock-installer" }
+macdock-control-center = { path = "../macdock-control-center" }

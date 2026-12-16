@@ -2291,8 +2291,8 @@ pub fn run_centro_window(
             bottom: y + height,
         };
         // BlurGlassInto del juez: captura 1:1, bajada bicúbica
-        // al factor 1+7*(desenfoque/100)^2 y subida bicúbica.
-        // (Sin la matriz GlassVibrance: +7 % de canal, menor.)
+        // al factor 1+7*(desenfoque/100)^2, subida bicúbica y
+        // matriz GlassVibrance sobre los píxeles resultantes.
         let amount = (cfg.centro_vidrio_desenfoque.clamp(0, 100) as f64) / 100.0;
         let factor = 1.0 + 7.0 * amount * amount;
         let (sw2, sh2) = (
@@ -2316,7 +2316,15 @@ pub fn run_centro_window(
                 g2.set_interpolation_high_quality_bicubic();
                 g2.draw_image_full(&small, (0, 0, width, height));
                 drop(g2);
-                result.read_argb_pixels().map(|rp| (result, rp))
+                result.read_argb_pixels().map(|mut rp| {
+                    // La matriz va en los píxeles y en el bitmap
+                    // dibujado (el juez usa éste para ambas cosas).
+                    macdock_control_center::glass_vibrance_argb(&mut rp);
+                    let bmp =
+                        macdock_native::gdiplus::BitmapImage::from_argb_pixels(width, height, &rp)
+                            .unwrap_or(result);
+                    (bmp, rp)
+                })
             });
             if let Some((bmp, rp)) = blurred {
                 state.glass_small = Some((width, height, rp));

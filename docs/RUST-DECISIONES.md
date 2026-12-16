@@ -972,3 +972,22 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 4. **Verificación**: corrida viva de 10 s con `AppNap=1` en red
    (salida limpia, sin errores). El frenado real en batería
    queda **NO VERIFICADO** (esta máquina estaba en AC al 100 %).
+
+## Matriz GlassVibrance en el cristal de Cápsulas
+
+1. **Función pura** `macdock_control_center::glass_vibrance_argb`:
+   aplica la `ColorMatrix` del juez (salida = entrada × matriz,
+   término constante 0,008·255 = 2,04 por canal, alfa intacto,
+   saturación a 0..255) sobre los píxeles ARGB.
+2. **Aplicación** en `centro_window`: tras la subida bicúbica de
+   `BlurGlassInto` se vibran los píxeles y el bitmap `glass_bg`
+   se reconstruye desde ellos (el juez usa el mismo bitmap con
+   matriz para dibujar el fondo y para muestrear tonos; aquí
+   también alimentan `glass_small`). El Lanzador conserva su
+   `glass_blur` propio de T10 (no es `BlurGlassInto`).
+3. **Verificado**: test unitario con valores exactos de la
+   matriz (incluidos saturación en blanco y término constante
+   en negro) y corrida viva abriendo Cápsulas con
+   `CentroVidrio=1` (captura revisada). La puerta numérica
+   contra el original sigue inestable por el fondo vivo
+   (ver PUERTAS-PENDIENTES.md); sin cambio de tolerancia.

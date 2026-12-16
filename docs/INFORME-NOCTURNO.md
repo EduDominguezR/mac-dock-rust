@@ -316,6 +316,18 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
 - Exe 1.342.464 B (C721A93B…6537); zip 86D62F7A…8635.
   Tests: 138.
 
+## Matriz GlassVibrance del cristal (este commit)
+
+- `glass_vibrance_argb` en `macdock-control-center` con la
+  matriz exacta del juez, aplicada a los píxeles de
+  `BlurGlassInto` y al bitmap de fondo reconstruido desde
+  ellos (mismo bitmap para dibujo y tonos, como el juez).
+- Verificado: test unitario nuevo con valores exactos y
+  corrida viva de Cápsulas con `CentroVidrio=1` (captura
+  revisada). Puerta numérica sigue inestable por fondo vivo.
+- Exe 1.342.976 B (1939DEEE…0F38); zip DA1343C3…E211.
+  Tests: 139.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,
