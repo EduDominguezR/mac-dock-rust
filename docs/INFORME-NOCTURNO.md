@@ -551,6 +551,17 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   build-rust.ps1 con Defender limpio, ventana y `--exit` 0;
   1.068.172.208 B + 316 B de temporales propios borrados.
 
+## Dedup de Program.Log en error.log (este commit)
+
+- `LogDedup`: cola de 60 s, máximo 30 entradas y duplicados dentro de
+  5 s descartados, como `Program.Log` del juez; `error.log` con el
+  formato exacto (marca + doble CRLF) y rotación a 256 KiB probada en
+  fichero. El hook de pánico es hoy el único llamador; el trim se
+  mantiene sin GC ni recorte de Working Set (deliberado). Tests: 175.
+  Exe 1.480.192 B (357AA0B7…D2CDC3); zip 758.115 B (5EAC27E2…B4B634);
+  build-rust.ps1 con Defender limpio, ventana y `--exit` 0;
+  1.046.872.143 B de temporales propios borrados.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

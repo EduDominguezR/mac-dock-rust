@@ -1465,3 +1465,26 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   visual de la sección NO se ejecutaron (prohibido en pruebas; sesión
   sin captura). Temporales propios borrados: 1.068.172.208 B de
   `macdock-rust-target` y 316 B de directorios `macdock-sw-*`/`macdock-wt-*`.
+
+## Dedup de Program.Log en error.log (este commit)
+
+- `LogDedup` en `app/main.rs` replica `Program.Log` (Dock.cs:94-115):
+  cola de 60 s con máximo 30 entradas, mismo texto dentro de 5 s
+  descartado sin encolar, reloj monotónico de proceso. `log_error`
+  aplica el dedup y escribe con el formato del juez («marca  texto» +
+  doble CRLF); el hook de pánico pasa por ahí. La rotación a
+  `error.log.old` al superar 256 KiB se conserva en `write_log_file`;
+  `arranque.log` mantiene su append sin dedup (como
+  `LogTrayAppearance`).
+- Queda sin tocar, deliberadamente, el resto de `TrimMemory`: el trim
+  Rust vacía cachés sin GC ni recorte de Working Set, y `Program.Log`
+  solo se ejerce vía el hook de pánico (Rust no tiene llamadores
+  generales equivalentes a los `catch` del juez).
+- **Verificado**: fmt, clippy `-D warnings`, 175 tests (3 nuevos:
+  `log_dedup_queue_capacity_and_duplicate_window`,
+  `log_line_format_matches_program_log`,
+  `log_error_dedups_and_rotates`), release 1.480.192 B SHA-256
+  `357AA0B7…D2CDC3`, zip 758.115 B `5EAC27E2…B4B634`,
+  `build-rust.ps1` con Defender limpio, ventana y `--exit` 0.
+  Borrados 1.046.872.143 B de `macdock-rust-target` (los tests limpian
+  sus propios directorios temporales).

@@ -121,9 +121,61 @@ fn log_timestamp() -> String {
     format!("{d:02}/{mo:02}/{y} {hh:02}:{mm:02}:{ss:02}")
 }
 
-/// Append a un registro en la carpeta de datos; rota error.log a
+/// Dedup de `Program.Log` (Dock.cs:94-115): cola de 60 s, máximo 30
+/// entradas; el mismo texto dentro de 5 s se descarta sin encolar.
+struct LogDedup {
+    recent: std::collections::VecDeque<(i64, String)>,
+}
+
+impl LogDedup {
+    const fn new() -> Self {
+        Self {
+            recent: std::collections::VecDeque::new(),
+        }
+    }
+
+    fn offer(&mut self, text: &str, now_ms: i64) -> bool {
+        while let Some((t, _)) = self.recent.front() {
+            if now_ms - *t >= 60_000 {
+                self.recent.pop_front();
+            } else {
+                break;
+            }
+        }
+        if self.recent.len() >= 30 {
+            return false;
+        }
+        if self
+            .recent
+            .iter()
+            .any(|(t, v)| now_ms - *t < 5_000 && v == text)
+        {
+            return false;
+        }
+        self.recent.push_back((now_ms, text.to_string()));
+        true
+    }
+}
+
+static LOG_DEDUP: std::sync::Mutex<LogDedup> = std::sync::Mutex::new(LogDedup::new());
+static LOG_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+fn log_now_ms() -> i64 {
+    LOG_START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as i64
+}
+
+/// Línea de `Program.Log`/`WriteLog`: marca, dos espacios, texto y
+/// doble CRLF (Dock.cs:113).
+fn format_log_line(timestamp: &str, text: &str) -> String {
+    format!("{timestamp}  {text}\r\n\r\n")
+}
+
+/// Escribe `raw` en un registro de la carpeta de datos; rota error.log a
 /// error.log.old al pasar de 256 KiB (Dock.cs:117-136).
-fn append_log(data_dir: &str, file: &str, text: &str) {
+fn write_log_file(data_dir: &str, file: &str, raw: &str) {
     use std::io::Write;
     let dir = std::path::PathBuf::from(data_dir);
     let _ = std::fs::create_dir_all(&dir);
@@ -142,8 +194,37 @@ fn append_log(data_dir: &str, file: &str, text: &str) {
         .append(true)
         .open(&path)
     {
-        let _ = writeln!(f, "{}  {}\r", log_timestamp(), text);
+        let _ = f.write_all(raw.as_bytes());
     }
+}
+
+/// Append con marca a un registro (arranque.log; sin dedup, como
+/// `LogTrayAppearance` del juez).
+fn append_log(data_dir: &str, file: &str, text: &str) {
+    write_log_file(
+        data_dir,
+        file,
+        &format!("{}  {}\r\n", log_timestamp(), text),
+    );
+}
+
+/// `Program.Log`: aplica el dedup antes de escribir en error.log.
+fn log_error(data_dir: &str, text: &str) {
+    let accepted = {
+        let mut guard = match LOG_DEDUP.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        guard.offer(text, log_now_ms())
+    };
+    if !accepted {
+        return;
+    }
+    write_log_file(
+        data_dir,
+        "error.log",
+        &format_log_line(&log_timestamp(), text),
+    );
 }
 
 /// Pánico del hilo principal a error.log (equivalente ligero del handler
@@ -191,7 +272,7 @@ fn format_plan_step(step: &macdock_installer::setup_plan::PlanStep) -> String {
 fn install_crash_log(data_dir: &str) {
     let dir = data_dir.to_string();
     std::panic::set_hook(Box::new(move |info| {
-        append_log(&dir, "error.log", &format!("panic: {info}"));
+        log_error(&dir, &format!("panic: {info}"));
     }));
 }
 
@@ -2500,4 +2581,61 @@ fn test_idle_window() -> i32 {
     window.destroy();
     out("IDLE_OK");
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_dedup_queue_capacity_and_duplicate_window() {
+        let mut d = LogDedup::new();
+        assert!(d.offer("a", 0));
+        assert!(!d.offer("a", 4_999));
+        // A los 5 s exactos ya no es "dentro de 5 s" (juez: < 5 s descarta).
+        assert!(d.offer("a", 5_000));
+        assert!(!d.offer("a", 5_001));
+        assert!(d.offer("b", 5_002));
+
+        let mut d = LogDedup::new();
+        for i in 0..30 {
+            assert!(d.offer(&format!("t{i}"), i as i64));
+        }
+        assert!(!d.offer("extra", 30));
+        // A los 60 s la entrada más antigua sale de la cola y hay hueco.
+        assert!(d.offer("extra", 60_000));
+        assert!(!d.offer("extra2", 60_000));
+    }
+
+    #[test]
+    fn log_line_format_matches_program_log() {
+        assert_eq!(
+            format_log_line("01/01/2026 00:00:00", "hola"),
+            "01/01/2026 00:00:00  hola\r\n\r\n"
+        );
+    }
+
+    #[test]
+    fn log_error_dedups_and_rotates() {
+        let dir = std::env::temp_dir().join(format!("macdock-logdedup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let data = dir.to_string_lossy().into_owned();
+        let path = dir.join("error.log");
+        std::fs::write(&path, vec![b'x'; 300_000]).unwrap();
+
+        log_error(&data, "mensaje-rotacion-unico");
+        assert_eq!(
+            std::fs::metadata(dir.join("error.log.old")).unwrap().len(),
+            300_000
+        );
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.ends_with("  mensaje-rotacion-unico\r\n\r\n"));
+
+        // La repetición inmediata se descarta sin tocar el fichero.
+        log_error(&data, "mensaje-rotacion-unico");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
