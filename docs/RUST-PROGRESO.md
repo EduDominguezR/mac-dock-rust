@@ -29,7 +29,7 @@ del turno nocturno: 10.404.405.248 B.
 
 Puertas vigentes: Dock reposo 0,320 % / lupa 0,868 % / vista 0,448 % /
 pila 0,838 % (todas OK, tol ±3; corrida final). Isla compacta 0,0 % en cápsula.
-MenuBar 2,45 % (residuo AA). Centro clásico 3,082 % / Cápsulas 70,7 % (ver PUERTAS-PENDIENTES.md). Lanzador con índice alfabético y cabeceras de grupo (tests; captura en vivo bloqueada por BMP negro) y apertura con un clic (sin verificar en vivo); Quick Look con texto desplazable (tests); Finder con columnas, galería, menú contextual y F2 en columnas, geometría/barra superior, barra de filtros/búsqueda avanzada y menú/arrastre de favoritos de la barra lateral alineados con el juez (tests; arnés salida 0). Tests: 162. Exe: 1.437.696 B (C# 1.066.496 B). Siguiente acción: AppNap y radios de Ajustes; puertas numéricas pendientes.
+MenuBar 2,45 % (residuo AA). Centro clásico 3,082 % / Cápsulas 70,7 % (ver PUERTAS-PENDIENTES.md). Lanzador con índice alfabético y cabeceras de grupo (tests; captura en vivo bloqueada por BMP negro) y apertura con un clic (sin verificar en vivo); Quick Look con texto desplazable (tests); Finder con columnas, galería, menú contextual y F2 en columnas, geometría/barra superior, barra de filtros/búsqueda avanzada y menú/arrastre de favoritos de la barra lateral alineados con el juez; Ajustes con radios verticales para elecciones de 2–4 opciones y scroll por alturas reales (tests). Tests: 163. Exe: 1.439.744 B (C# 1.066.496 B). Siguiente acción: puertas numéricas pendientes y pulido de Ajustes (vista previa de tema); AppNap portado.
 
 Memoria BASE (Dock+MenuBar+Isla compacta, 3×60 s): **10,23 MiB** con
 K0 (techo anti-regresión vigente: 11,15 MiB; ver RUST-MEMORIA.md).

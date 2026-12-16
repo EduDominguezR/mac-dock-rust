@@ -509,6 +509,20 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   temporales propios borrados (`macdock-rust-target` 1.081.964.685 B
   y `finder-test-datos` 13.119.808 B).
 
+## Radios verticales en Ajustes (este commit)
+
+- Las filas de elección de 2–4 opciones de Ajustes pasan de un botón
+  «‹ valor ›» a la lista vertical de radios del juez: (10+26·n)·s de
+  alto, círculo de 14·s con punto en la opción activa y etiqueta a
+  24·s en la columna del 36 % derecho. Scroll, dibujo y clic usan el
+  alto real de cada fila (`row_height`, `layout_rows`,
+  `max_scroll_for`, `radio_hit`). Test nuevo
+  `choice_rows_render_as_vertical_radios`; sin captura en vivo (BMP
+  negro). Tests: 163. Exe 1.439.744 B (229D4FFE…11DA15); zip
+  DC06FA09…04B6B3; build-rust.ps1 con Defender limpio, ventana y
+  `--exit` 0; 1.078.720.325 B de temporales propios borrados
+  (`macdock-rust-target`).
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

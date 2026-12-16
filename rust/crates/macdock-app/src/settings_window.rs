@@ -451,8 +451,77 @@ const SIDE_W: f32 = 210.0;
 const ROW_H: f32 = 38.0;
 const TOP: f32 = 56.0;
 
-fn rows_visible(height: i32, s: f32) -> usize {
-    (((height as f32 - TOP * s - 16.0 * s) / (ROW_H * s)) as usize).max(1)
+const RADIO_ITEM_H: f32 = 26.0;
+
+/// Altura de fila: las elecciones de 2–4 opciones se pintan como
+/// radios verticales (10 + 26·n)·s, como `SettingsRadios` del juez.
+fn row_height(row: &Row, s: f32) -> f32 {
+    let base = ROW_H * s;
+    match row {
+        Row::Choice(_, _, options) if (2..=4).contains(&options.len()) => {
+            base.max((10.0 + RADIO_ITEM_H * options.len() as f32) * s)
+        }
+        _ => base,
+    }
+}
+
+/// Índice máximo de scroll para que las últimas filas quepan en el
+/// área visible (bajo la cabecera y con 16·s de margen inferior).
+fn max_scroll_for(display: &[(usize, Row)], height: i32, s: f32) -> usize {
+    if display.is_empty() {
+        return 0;
+    }
+    let avail = (height as f32 - (TOP + 16.0) * s).max(1.0);
+    let mut acc = 0.0;
+    let mut start = display.len();
+    for i in (0..display.len()).rev() {
+        let h = row_height(&display[i].1, s);
+        if acc + h > avail && start < display.len() {
+            break;
+        }
+        acc += h;
+        start = i;
+        if acc >= avail {
+            break;
+        }
+    }
+    start
+}
+
+/// Filas visibles desde `scroll`: (índice en `display`, fila, y, alto).
+fn layout_rows(
+    display: &[(usize, Row)],
+    scroll: usize,
+    height: i32,
+    s: f32,
+) -> Vec<(usize, Row, f32, f32)> {
+    let mut out = Vec::new();
+    let mut y = TOP * s;
+    let bottom = height as f32 - 16.0 * s;
+    for (i, (_, row)) in display.iter().enumerate().skip(scroll) {
+        if y >= bottom {
+            break;
+        }
+        let h = row_height(row, s);
+        out.push((i, row.clone(), y, h));
+        y += h;
+    }
+    out
+}
+
+/// Opción de radio bajo `py` en una fila de altura `rh` (None fuera).
+fn radio_hit(ry: f32, rh: f32, n: usize, s: f32, py: f32) -> Option<usize> {
+    if n == 0 {
+        return None;
+    }
+    let item_h = RADIO_ITEM_H * s;
+    let top = ry + (rh - item_h * n as f32) / 2.0;
+    let idx = ((py - top) / item_h).floor() as i32;
+    if idx >= 0 && (idx as usize) < n {
+        Some(idx as usize)
+    } else {
+        None
+    }
 }
 
 fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s: f32) {
@@ -612,21 +681,17 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
     canvas.fill_rect(border, cx as i32, (44.0 * s) as i32, cw as i32, 1);
     // Filas visibles (de la sección o de Resultados).
     let display = st.display_rows();
-    let vis = rows_visible(height, s);
     let ctrl_x = width as f32 - 24.0 * s;
-    for vi in 0..vis {
-        let Some((sec_idx, row)) = display.get(st.scroll + vi) else {
-            break;
-        };
-        let ry = TOP * s + vi as f32 * ROW_H * s;
+    let visible = layout_rows(&display, st.scroll, height, s);
+    for (ri, row, ry, rh) in visible {
         let label = match row {
-            Row::Toggle(l, _) => *l,
-            Row::Slider(l, _, _, _) => *l,
-            Row::Choice(l, _, _) => *l,
-            Row::Button(l, _) => *l,
+            Row::Toggle(l, _) => l,
+            Row::Slider(l, _, _, _) => l,
+            Row::Choice(l, _, _) => l,
+            Row::Button(l, _) => l,
             Row::Info(t) => {
                 canvas.draw_text(
-                    t,
+                    &t,
                     FontKind::Regular,
                     12.5 * s,
                     RectF {
@@ -644,9 +709,14 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
         // Al filtrar, la etiqueta lleva su sección detrás
         // (el juez la antepone como nota de la fila).
         let label_text = if st.filtering() {
-            format!("{} · {}", label, st.sections[*sec_idx].0)
+            format!("{} · {}", label, st.sections[display[ri].0].0)
         } else {
             label.to_string()
+        };
+        let label_y = if matches!(row, Row::Choice(_, _, o) if (2..=4).contains(&o.len())) {
+            ry + (rh - 20.0 * s) / 2.0
+        } else {
+            ry + 9.0 * s
         };
         canvas.draw_text(
             &label_text,
@@ -654,7 +724,7 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
             13.0 * s,
             RectF {
                 x: cx + 20.0 * s,
-                y: ry + 9.0 * s,
+                y: label_y,
                 width: cw - 220.0 * s,
                 height: 20.0 * s,
             },
@@ -723,9 +793,9 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
                     (16.0 * s) as i32,
                     (16.0 * s) as i32,
                 );
-                let text = if *field == "magnification" {
+                let text = if field == "magnification" {
                     format!("{}%", v.round() as i32)
-                } else if *field == "icon_size" {
+                } else if field == "icon_size" {
                     format!("{} px", v.round() as i32)
                 } else {
                     format!("{}", v.round() as i32)
@@ -745,34 +815,87 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
                 );
             }
             Row::Choice(_, field, options) => {
-                let idx = cfg_int(&st.cfg, field).clamp(0, options.len() as i32 - 1) as usize;
-                let bw = 190.0 * s;
-                let bh = 28.0 * s;
-                let bx = ctrl_x - bw;
-                let by = ry + (ROW_H * s - bh) / 2.0;
-                canvas.fill_rounded_rect(
-                    box_bg,
-                    RectF {
-                        x: bx,
-                        y: by,
-                        width: bw,
-                        height: bh,
-                    },
-                    8.0 * s,
-                );
-                canvas.draw_text(
-                    &format!("‹ {} ›", options[idx]),
-                    FontKind::Regular,
-                    12.5 * s,
-                    RectF {
-                        x: bx,
-                        y: by + 5.0 * s,
-                        width: bw,
-                        height: 18.0 * s,
-                    },
-                    fg,
-                    true,
-                );
+                let n = options.len();
+                if (2..=4).contains(&n) {
+                    let idx = cfg_int(&st.cfg, field).clamp(0, n as i32 - 1) as usize;
+                    let d = 14.0 * s;
+                    let item_h = RADIO_ITEM_H * s;
+                    let rx = cx + cw * 0.64 + 4.0 * s;
+                    let top = ry + (rh - item_h * n as f32) / 2.0;
+                    let right = cx + cw - 14.0 * s - (rx + 24.0 * s);
+                    for (i, opt) in options.iter().enumerate() {
+                        let iy = top + i as f32 * item_h;
+                        let cy = iy + (item_h - d) / 2.0;
+                        if i == idx {
+                            canvas.stroke_ellipse(
+                                accent,
+                                1.5 * s,
+                                rx as i32,
+                                cy as i32,
+                                d as i32,
+                                d as i32,
+                            );
+                            canvas.fill_ellipse(
+                                accent,
+                                (rx + d / 4.0) as i32,
+                                (cy + d / 4.0) as i32,
+                                (d / 2.0) as i32,
+                                (d / 2.0) as i32,
+                            );
+                        } else {
+                            canvas.stroke_ellipse(
+                                sub,
+                                1.0 * s,
+                                rx as i32,
+                                cy as i32,
+                                d as i32,
+                                d as i32,
+                            );
+                        }
+                        canvas.draw_text(
+                            opt,
+                            FontKind::Regular,
+                            13.0 * s,
+                            RectF {
+                                x: rx + 24.0 * s,
+                                y: iy + (item_h - 20.0 * s) / 2.0,
+                                width: right.max(1.0),
+                                height: 20.0 * s,
+                            },
+                            fg,
+                            false,
+                        );
+                    }
+                } else {
+                    let idx = cfg_int(&st.cfg, field).clamp(0, n as i32 - 1) as usize;
+                    let bw = 190.0 * s;
+                    let bh = 28.0 * s;
+                    let bx = ctrl_x - bw;
+                    let by = ry + (rh - bh) / 2.0;
+                    canvas.fill_rounded_rect(
+                        box_bg,
+                        RectF {
+                            x: bx,
+                            y: by,
+                            width: bw,
+                            height: bh,
+                        },
+                        8.0 * s,
+                    );
+                    canvas.draw_text(
+                        &format!("‹ {} ›", options[idx]),
+                        FontKind::Regular,
+                        12.5 * s,
+                        RectF {
+                            x: bx,
+                            y: by + 5.0 * s,
+                            width: bw,
+                            height: 18.0 * s,
+                        },
+                        fg,
+                        true,
+                    );
+                }
             }
             Row::Button(_, _) => {
                 let bw = 190.0 * s;
@@ -805,8 +928,8 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
             }
             Row::Info(_) => unreachable!(),
         }
-        if vi + 1 < vis && st.scroll + vi + 1 < display.len() {
-            canvas.fill_rect(border, cx as i32, (ry + ROW_H * s) as i32, cw as i32, 1);
+        if ri + 1 < display.len() && ry + rh < height as f32 - 16.0 * s {
+            canvas.fill_rect(border, cx as i32, (ry + rh) as i32, cw as i32, 1);
         }
     }
     // Confirmación de energía (overlay).
@@ -1029,8 +1152,11 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
                     if py < TOP * scale {
                         return Some(0);
                     }
-                    let vi = ((py - TOP * scale) / (ROW_H * scale)) as usize;
-                    let Some(row) = display.get(st.scroll + vi).map(|(_, r)| r.clone()) else {
+                    let layout = layout_rows(&display, st.scroll, height, scale);
+                    let Some((_, row, ry, rh)) = layout
+                        .into_iter()
+                        .find(|(_, _, y, h)| py >= *y && py < *y + *h)
+                    else {
                         return Some(0);
                     };
                     match row {
@@ -1048,14 +1174,21 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
                             st.save();
                         }
                         Row::Choice(_, field, options) => {
-                            let cur = cfg_int(&st.cfg, field);
-                            let next = if cur + 1 >= options.len() as i32 {
-                                0
-                            } else {
-                                cur + 1
-                            };
-                            set_cfg_int(&mut st.cfg, field, next);
-                            st.save();
+                            let n = options.len();
+                            let cw = width as f32 - sw;
+                            let rx = sw + cw * 0.64;
+                            if (2..=4).contains(&n) && px >= rx && px <= width as f32 - 14.0 * scale
+                            {
+                                if let Some(idx) = radio_hit(ry, rh, n, scale, py) {
+                                    set_cfg_int(&mut st.cfg, field, idx as i32);
+                                    st.save();
+                                }
+                            } else if !(2..=4).contains(&n) {
+                                let cur = cfg_int(&st.cfg, field);
+                                let next = if cur + 1 >= n as i32 { 0 } else { cur + 1 };
+                                set_cfg_int(&mut st.cfg, field, next);
+                                st.save();
+                            }
                         }
                         Row::Button(_, Act::OpenDataDir) => {
                             let d = st.data_dir.clone();
@@ -1078,14 +1211,14 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
                 }
                 WM_MOUSEWHEEL => {
                     let d = ((w >> 16) & 0xFFFF) as i16 as i32;
-                    let total = st.display_rows().len();
-                    let vis = rows_visible(height, scale);
-                    let max_scroll = total.saturating_sub(vis);
+                    let display = st.display_rows();
+                    let max_scroll = max_scroll_for(&display, height, scale);
                     if d > 0 {
                         st.scroll = st.scroll.saturating_sub(1);
                     } else {
                         st.scroll = (st.scroll + 1).min(max_scroll);
                     }
+                    st.scroll = st.scroll.min(max_scroll);
                     st.dirty = true;
                     Some(0)
                 }
@@ -1230,5 +1363,43 @@ mod tests {
         st.query = "zzzsincoincidencias".into();
         assert!(st.visible_sections().is_empty());
         assert!(st.display_rows().is_empty());
+    }
+
+    #[test]
+    fn choice_rows_render_as_vertical_radios() {
+        let c4 = Row::Choice(
+            "Vista",
+            "finder_default_view",
+            &["Iconos", "Lista", "Columnas", "Galería"],
+        );
+        let c3 = Row::Choice("Atajo", "lanzador_atajo", &["A", "B", "C"]);
+        let t = Row::Toggle("Barra", "menu_bar");
+        assert_eq!(row_height(&t, 1.0), 38.0);
+        assert_eq!(row_height(&c4, 1.0), 114.0);
+        assert_eq!(row_height(&c3, 1.0), 88.0);
+        assert_eq!(row_height(&c4, 1.25), 142.5);
+        let display = vec![(0, t.clone()), (0, c4), (0, t)];
+        assert_eq!(max_scroll_for(&display, 600, 1.0), 0);
+        let layout = layout_rows(&display, 0, 600, 1.0);
+        assert_eq!(layout.len(), 3);
+        assert_eq!((layout[0].2, layout[0].3), (56.0, 38.0));
+        assert_eq!((layout[1].2, layout[1].3), (94.0, 114.0));
+        assert_eq!((layout[2].2, layout[2].3), (208.0, 38.0));
+        // Radios de 26·s centradas en la fila de 114: 5 de margen.
+        assert_eq!(radio_hit(94.0, 114.0, 4, 1.0, 99.0), Some(0));
+        assert_eq!(radio_hit(94.0, 114.0, 4, 1.0, 124.9), Some(0));
+        assert_eq!(radio_hit(94.0, 114.0, 4, 1.0, 125.0), Some(1));
+        assert_eq!(radio_hit(94.0, 114.0, 4, 1.0, 202.9), Some(3));
+        assert_eq!(radio_hit(94.0, 114.0, 4, 1.0, 203.0), None);
+        assert_eq!(radio_hit(94.0, 114.0, 4, 1.0, 98.0), None);
+        // 20 filas de 38 en 600: caben 13 y el tope de scroll es 7.
+        let many: Vec<(usize, Row)> = (0..20)
+            .map(|i| (0, Row::Toggle("x", if i == 0 { "a" } else { "b" })))
+            .collect();
+        assert_eq!(max_scroll_for(&many, 600, 1.0), 7);
+        let scrolled = layout_rows(&many, 7, 600, 1.0);
+        assert_eq!(scrolled.first().unwrap().0, 7);
+        let last = scrolled.last().unwrap();
+        assert!(last.2 + last.3 <= 600.0);
     }
 }

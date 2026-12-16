@@ -1352,6 +1352,30 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    temporal salida 0 (capturas BMP; sesión sin captura visual, puerta
    numérica pendiente en `PUERTAS-PENDIENTES.md`).
 
+## Radios verticales en Ajustes
+
+1. Las filas `Choice` de 2–4 opciones se pintan como una lista
+   vertical de botones de radio, como `SettingsRadios` del juez:
+   círculo de 14·s, punto interior de la opción activa, etiqueta a
+   24·s y elemento de 26·s; la fila crece a (10 + 26·n)·s. La
+   columna de controles ocupa el 36 % derecho, igual que la rejilla
+   64/36 del juez. «Vista del Finder por defecto» (4), «Buscador
+   web» (4) y «Atajo del Lanzador» (3) usan este modo; el resto de
+   filas conserva su altura de 38·s.
+2. El desplazamiento y el hit-test usan el alto real de cada fila
+   (`row_height`, `layout_rows`, `max_scroll_for`), en lugar de la
+   rejilla uniforme anterior; el clic en una opción fija el entero de
+   `config.ini` con `set_cfg_int` y guarda. `radio_hit` acota el
+   índice a la opción pulsada.
+3. **Verificado**: fmt, clippy `-D warnings`, 163 tests (nuevo
+   `choice_rows_render_as_vertical_radios`), release 1.439.744 B
+   SHA-256 `229D4FFE…11DA15`, zip 738.399 B `DC06FA09…04B6B3`,
+   `build-rust.ps1` con Defender limpio, ventana y `--exit` 0;
+   captura visual de Ajustes sigue pendiente (sesión sin captura,
+   `PUERTAS-PENDIENTES.md`). AppNap ya estaba portado (EcoQoS con
+   batería, `sys::AppNap`); el frenado real en batería sigue NO
+   VERIFICADO por estar en AC.
+
 ## Menú de barra lateral y favoritos del Finder
 
 1. `SideMenu` al pulsar con el botón derecho una fila con ruta de la
