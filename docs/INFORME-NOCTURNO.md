@@ -424,6 +424,16 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   recientes creados/borrados y menú de celda cerrado con Esc. Tests: 156.
   Exe 1.393.152 B (A808A329…1B98); zip 88F0FC27…EB01.
 
+## Índice alfabético y cabeceras de grupo del Lanzador (este commit)
+
+- `group_letters` (mayúscula inicial o `#`, orden filtrado/invertido),
+  `alphabet_index_rects`/`alphabet_hit` (índice lateral de 22 lógicos en
+  hasta dos columnas, salto a fila) y `grid_cols` con 54 lógicos de
+  reserva y tope 6. Test puro `alphabet_groups_index_and_hit`.
+- Captura en vivo bloqueada: el BMP salió negro (0 píxeles no negros) en
+  la sesión actual; ver `PUERTAS-PENDIENTES.md`. Tests: 157.
+  Exe 1.394.688 B (A33499FB…ECAE); zip CFF20D82…F91360.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,
@@ -431,6 +441,6 @@ MenuBar, Isla, Centro, Finder, Spotlight, Quick Look con
 visores COM, Launcher, Ajustes, instalador en seco). Pendiente
 honesto: puertas numéricas de Centro/Cápsulas/MenuBar/Isla
 expandida, cristal Live del Dock, letras verificadas en vivo,
-menús contextuales del Finder, índice alfabético del Lanzador y el
-trabajo de memoria cerrado (9,48 MiB ≤10). Siguiente acción:
-cristal Live del Dock y puertas numéricas pendientes.
+menús contextuales del Finder y el trabajo de memoria cerrado
+(9,48 MiB ≤10). Siguiente acción: cristal Live del Dock y
+puertas numéricas pendientes.

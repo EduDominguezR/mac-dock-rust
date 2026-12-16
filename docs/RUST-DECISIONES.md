@@ -1192,3 +1192,22 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    recientes (archivo creado con «1» y borrado), limpiar
    recientes (archivo eliminado) y menú contextual de celda
    con 5 filas cerrado con Esc; sin `error.log`. Tests: 156.
+
+## Índice alfabético y cabeceras de grupo del Lanzador
+
+1. **Cabeceras de grupo** (`group_letters`): primera letra en
+   mayúscula de cada app o `#` si no es letra, en el orden
+   filtrado (también invertido), como `AddEntries(...,
+   groups: true)` del juez.
+2. **Índice lateral** (`alphabet_index_rects`/`alphabet_hit`):
+   botones de 22 lógicos en el borde derecho de la vista, en
+   hasta dos columnas según el alto; un clic salta a la fila de
+   la letra. No se muestra en lista ni con búsqueda activa.
+3. **Columnas** (`grid_cols`): 54 lógicos reservados a la
+   derecha para el índice y tope de 6 columnas, como el
+   `RefreshList`/`Columns` del juez.
+4. **Verificado** con test puro (`alphabet_groups_index_and_hit`:
+   letras, orden invertido, geometría, toque, ventana corta y
+   columnas). Captura en vivo bloqueada: la sesión devolvió
+   BMP negro (0 píxeles no negros), registrado en
+   `PUERTAS-PENDIENTES.md`. Tests: 157.

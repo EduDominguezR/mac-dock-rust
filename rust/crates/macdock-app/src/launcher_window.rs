@@ -702,7 +702,76 @@ fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
 }
 
 fn grid_cols(width: i32, s: f32) -> usize {
-    (((width as f32 - 48.0 * s) / (110.0 * s)).floor() as usize).max(1)
+    // Como el juez: hasta 6 columnas y 54 lógicos reservados a la
+    // derecha para el índice alfabético (`RefreshList`).
+    (((width as f32 - 48.0 * s - 54.0 * s) / (110.0 * s)).floor() as usize).clamp(1, 6)
+}
+
+/// Cabecera de grupo de cada app del catálogo filtrado: (índice
+/// visible, letra). Como `AddEntries(..., groups: true)` del juez:
+/// primera letra en mayúscula o '#' si no es letra.
+fn group_letters(entries: &[(String, String, String)], filtered: &[usize]) -> Vec<(usize, char)> {
+    let mut out = Vec::new();
+    let mut prev = '\0';
+    for (vi, &ei) in filtered.iter().enumerate() {
+        let Some((name, _, _)) = entries.get(ei) else {
+            continue;
+        };
+        let first = name.chars().next();
+        let ch = match first {
+            Some(c) if c.is_alphabetic() => c.to_uppercase().next().unwrap_or(c),
+            _ => '#',
+        };
+        if ch != prev {
+            out.push((vi, ch));
+            prev = ch;
+        }
+    }
+    out
+}
+
+/// Botones del índice alfabético lateral (`AddAlphabet`): fila
+/// destino, letra y rectángulo. Vacío si la vista es corta o hay
+/// más letras que dos columnas.
+fn alphabet_index_rects(
+    width: i32,
+    height: i32,
+    s: f32,
+    letters: &[(usize, char)],
+    cols: usize,
+) -> Vec<(usize, char, Rect4)> {
+    let size = 22.0 * s;
+    let view_top = 66.0 * s;
+    let view_bottom = height as f32 - (FOOTER_H + 8.0) * s;
+    let view_h = view_bottom - view_top;
+    if view_h < size || letters.is_empty() {
+        return Vec::new();
+    }
+    let per_col = ((view_h / size).floor() as usize).max(1);
+    if letters.len() > per_col * 2 {
+        return Vec::new();
+    }
+    let view_right = width as f32 - 24.0 * s;
+    let mut out = Vec::new();
+    for (i, (vi, ch)) in letters.iter().enumerate() {
+        let col = i / per_col;
+        let row = i % per_col;
+        let x = view_right - 6.0 * s - (col as f32 + 1.0) * size;
+        let y = view_top + row as f32 * size;
+        out.push((vi / cols.max(1), *ch, (x, y, size, size)));
+    }
+    out
+}
+
+/// Fila destino del índice alfabético bajo el punto (px, py).
+fn alphabet_hit(rects: &[(usize, char, Rect4)], px: f32, py: f32) -> Option<usize> {
+    rects.iter().find_map(|(row, _, (x, y, w, h))| {
+        if px >= *x && px < *x + *w && py >= *y && py < *y + *h {
+            Some(*row)
+        } else {
+            None
+        }
+    })
 }
 
 fn draw_launcher(
@@ -1098,6 +1167,17 @@ fn draw_launcher(
     let cols = grid_cols(width, s);
     let cell_w = 110.0 * s;
     let cell_h = 108.0 * s;
+    let show_groups = !st.list_view && st.query.trim().is_empty();
+    let letters = if show_groups {
+        group_letters(&st.entries, &st.filtered)
+    } else {
+        Vec::new()
+    };
+    let index_rects = if show_groups {
+        alphabet_index_rects(width, height, s, &letters, cols)
+    } else {
+        Vec::new()
+    };
     let start = if st.list_view {
         st.scroll_row
     } else {
@@ -1250,6 +1330,44 @@ fn draw_launcher(
                 false,
             );
         }
+        if show_groups {
+            if let Some(&(_, ch)) = letters.iter().find(|(idx, _)| *idx == vi) {
+                let color = if vi == st.selected {
+                    argb(255, 255, 255, 255)
+                } else {
+                    accent
+                };
+                canvas.draw_text(
+                    &ch.to_string(),
+                    FontKind::Regular,
+                    12.0 * s,
+                    RectF {
+                        x: cx0 + 3.0 * s,
+                        y: cy0,
+                        width: 20.0 * s,
+                        height: 22.0 * s,
+                    },
+                    color,
+                    false,
+                );
+            }
+        }
+    }
+    // Índice alfabético lateral (solo cuadrícula explorando).
+    for (_row, ch, (ix, iy, iw, ih)) in &index_rects {
+        canvas.draw_text(
+            &ch.to_string(),
+            FontKind::Regular,
+            11.5 * s,
+            RectF {
+                x: *ix,
+                y: *iy + 4.0 * s,
+                width: *iw,
+                height: *ih,
+            },
+            accent,
+            true,
+        );
     }
     // Pie: perfil (iniciales + nombre), Bloquear y Energía.
     let fy = height as f32 - FOOTER_H * s;
@@ -1644,6 +1762,15 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                         st.reverse_order = !st.reverse_order;
                         st.refilter();
                         return Some(0);
+                    }
+                    // Índice alfabético lateral: salta a la fila de la letra.
+                    if !st.list_view && st.query.trim().is_empty() {
+                        let letters = group_letters(&st.entries, &st.filtered);
+                        let rects = alphabet_index_rects(width, height, scale, &letters, cols0);
+                        if let Some(row) = alphabet_hit(&rects, px, py) {
+                            st.scroll_row = row;
+                            return Some(0);
+                        }
                     }
                     // Pie: perfil, Bloquear, Energía.
                     {
@@ -2439,5 +2566,47 @@ mod tests {
         clear_recent_file(&d);
         assert!(!recent.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn alphabet_groups_index_and_hit() {
+        let entries = vec![
+            ("Alfa".into(), "C:\\a.lnk".into(), String::new()),
+            ("Beta".into(), "C:\\b.lnk".into(), String::new()),
+            ("beta2".into(), "C:\\b2.lnk".into(), String::new()),
+            ("123".into(), "C:\\n.lnk".into(), String::new()),
+            (String::new(), "C:\\v.lnk".into(), String::new()),
+            ("Gamma".into(), "C:\\g.lnk".into(), String::new()),
+        ];
+        let filtered: Vec<usize> = (0..entries.len()).collect();
+        assert_eq!(
+            group_letters(&entries, &filtered),
+            vec![(0, 'A'), (1, 'B'), (3, '#'), (5, 'G')]
+        );
+        // Orden invertido: las letras siguen el orden filtrado.
+        let rev: Vec<usize> = (0..entries.len()).rev().collect();
+        assert_eq!(
+            group_letters(&entries, &rev),
+            vec![(0, 'G'), (1, '#'), (3, 'B'), (5, 'A')]
+        );
+        let letters = group_letters(&entries, &filtered);
+        let rects = alphabet_index_rects(1025, 800, 1.25, &letters, 2);
+        assert_eq!(rects.len(), 4);
+        assert_eq!(rects[0].0, 0);
+        assert_eq!(rects[2].0, 1);
+        assert_eq!(rects[3].0, 2);
+        let (_, _, (x, y, w, _h)) = rects[0];
+        assert!((x + w - (1025.0 - 30.0 - 7.5)).abs() < 0.01);
+        assert!((y - 82.5).abs() < 0.01);
+        assert_eq!(alphabet_hit(&rects, x + 1.0, y + 1.0), Some(0));
+        assert_eq!(alphabet_hit(&rects, 5.0, 5.0), None);
+        // Ventana corta o demasiadas letras: sin índice.
+        assert!(alphabet_index_rects(1025, 80, 1.25, &letters, 6).is_empty());
+        let many: Vec<(usize, char)> = (0..30).map(|i| (i, 'A')).collect();
+        assert!(alphabet_index_rects(1025, 300, 1.0, &many, 6).is_empty());
+        // Columnas con reserva de 54 lógicos para el índice y tope 6.
+        assert_eq!(grid_cols(1025, 1.25), 6);
+        assert_eq!(grid_cols(563, 1.0), 4);
+        assert_eq!(grid_cols(3000, 1.0), 6);
     }
 }
