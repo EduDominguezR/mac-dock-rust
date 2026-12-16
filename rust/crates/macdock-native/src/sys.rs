@@ -1359,6 +1359,13 @@ fn brightness_slot() -> &'static WorkerShared<(f32, bool)> {
 /// Aplica brillo ya: DDC/CI del monitor primario y, si no responde,
 /// rampa gamma (como `apply_primary_brightness` del Centro).
 fn apply_brightness_now(value: f32) {
+    // 1) Panel interno por \\.\LCD (TrySetHardware del juez).
+    if set_lcd_brightness(value) {
+        if gamma_active_or_marker() {
+            restore_gamma();
+        }
+        return;
+    }
     let hmon = crate::win32::monitor_from_point(crate::Point { x: 960, y: 540 }, 2);
     if let Some((min, _cur, max)) = monitor_brightness(hmon).into_iter().next() {
         let v = min + ((max - min) as f32 * value).round() as u32;
@@ -1554,6 +1561,108 @@ pub fn panel_brightness() -> Option<f32> {
             }
         }
     })
+}
+
+extern "system" {
+    fn CreateFileW(
+        file_name: *const u16,
+        desired_access: u32,
+        share_mode: u32,
+        security: *const std::ffi::c_void,
+        creation: u32,
+        flags: u32,
+        template: isize,
+    ) -> isize;
+    fn DeviceIoControl(
+        device: isize,
+        code: u32,
+        in_buf: *const std::ffi::c_void,
+        in_size: u32,
+        out_buf: *mut std::ffi::c_void,
+        out_size: u32,
+        returned: *mut u32,
+        overlapped: *mut std::ffi::c_void,
+    ) -> i32;
+    fn CloseHandle(handle: isize) -> i32;
+}
+
+/// Valor leído del panel LCD: byte según alimentación (AC=buf[1],
+/// batería=buf[2], como `TryGetHardware` del juez).
+pub fn lcd_value_from_bytes(buf: [u8; 3], on_battery: bool) -> f32 {
+    (if on_battery { buf[2] } else { buf[1] }) as f32 / 100.0
+}
+
+/// Búfer de escritura LCD `{3, b, b}` con `b=round(clamp·100)`
+/// (redondeo al par de `Math.Round` del juez).
+pub fn lcd_set_bytes(value: f32) -> [u8; 3] {
+    let b = (value.clamp(0.10, 1.0) * 100.0).round_ties_even() as u8;
+    [3, b, b]
+}
+
+fn lcd_handle() -> Option<isize> {
+    let path = wide_z(r"\\.\LCD");
+    let h = unsafe {
+        CreateFileW(
+            path.as_ptr(),
+            0x8000_0000 | 0x4000_0000,
+            3,
+            std::ptr::null(),
+            3,
+            0,
+            0,
+        )
+    };
+    (h != 0 && h != -1).then_some(h)
+}
+
+/// Brillo actual del panel interno vía `\\.\LCD` (ioctl 0x230498);
+/// el byte útil depende de si hay alimentación de red.
+pub fn lcd_brightness() -> Option<f32> {
+    let h = lcd_handle()?;
+    let mut buf = [0u8; 3];
+    let mut ret = 0u32;
+    let ok = unsafe {
+        DeviceIoControl(
+            h,
+            0x230498,
+            std::ptr::null(),
+            0,
+            buf.as_mut_ptr() as *mut std::ffi::c_void,
+            3,
+            &mut ret,
+            std::ptr::null_mut(),
+        )
+    };
+    unsafe { CloseHandle(h) };
+    if ok == 0 || ret < 3 {
+        return None;
+    }
+    let on_battery = system_battery().is_some_and(|(_, charging, present)| present && !charging);
+    Some(lcd_value_from_bytes(buf, on_battery))
+}
+
+/// Fija el brillo del panel interno vía `\\.\LCD` (ioctl 0x23049C).
+/// Solo lo llama el trabajador de brillo ante la acción del usuario.
+pub fn set_lcd_brightness(value: f32) -> bool {
+    let Some(h) = lcd_handle() else {
+        return false;
+    };
+    let buf = lcd_set_bytes(value);
+    let mut ret = 0u32;
+    let ok = unsafe {
+        DeviceIoControl(
+            h,
+            0x23049C,
+            buf.as_ptr() as *const std::ffi::c_void,
+            3,
+            std::ptr::null_mut(),
+            0,
+            &mut ret,
+            std::ptr::null_mut(),
+        )
+    };
+    unsafe { CloseHandle(h) };
+    ok != 0
 }
 
 /// Fija el brillo del panel interno por WMI
@@ -2786,6 +2895,16 @@ mod tests {
         assert!(!c.has_pending());
         assert_eq!(c.wait_ms(50), 50);
         assert_eq!(c.wait_ms(200), 0);
+    }
+
+    #[test]
+    fn lcd_byte_helpers_match_judge() {
+        assert_eq!(lcd_value_from_bytes([3, 80, 40], false), 0.8);
+        assert_eq!(lcd_value_from_bytes([3, 80, 40], true), 0.4);
+        assert_eq!(lcd_set_bytes(0.5), [3, 50, 50]);
+        assert_eq!(lcd_set_bytes(0.0), [3, 10, 10]);
+        assert_eq!(lcd_set_bytes(2.0), [3, 100, 100]);
+        assert_eq!(lcd_set_bytes(0.85), [3, 85, 85]);
     }
 
     #[test]

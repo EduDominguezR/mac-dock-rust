@@ -1712,3 +1712,22 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   Borrados 1.061.905.990 B de `macdock-rust-target`. El menú y el
   foco en vivo NO se ejercitaron (sin clics en la pila en pruebas;
   abrir archivos QuickLook lanzaría visores).
+
+## Brillo por LCD (\\.\LCD) (este commit)
+
+- `lcd_brightness`/`set_lcd_brightness` en `macdock-native::sys`:
+  `CreateFile("\\.\LCD")` + ioctls 0x230498 (lectura; byte AC/batería
+  según `system_battery`) y 0x23049C (escritura `{3,b,b}`), espejo
+  de `TryGetHardware`/`TrySetHardware` del juez. La firma de
+  `CreateFileW` se iguala a la ya declarada en `win32.rs`.
+- La cadena clásica queda LCD → DDC → gamma (con restauración gamma
+  al responder LCD o DDC, como `Apply`); la lectura del Centro pasa
+  a panel WMI → LCD → DDC. Helpers puros `lcd_value_from_bytes` y
+  `lcd_set_bytes` (clamp 0,10..=1, redondeo al par).
+- **Verificado**: fmt, clippy `-D warnings`, 191 tests (nuevo
+  `lcd_byte_helpers_match_judge`), release 1.529.856 B SHA-256
+  `757AE07F…68B26`, zip 782.569 B `8EADEC47…1E43`,
+  `build-rust.ps1` con Defender limpio, ventana y `--exit` 0.
+  Borrados 1.059.099.671 B de `macdock-rust-target`. Ningún test
+  abrió el panel LCD: lectura/escritura en vivo NO VERIFICADAS
+  (prohibido cambiar el brillo en pruebas).

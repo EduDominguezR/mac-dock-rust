@@ -220,18 +220,20 @@ fn read_state(
     // Volumen / brillo / batería / DND / plan
     let (volume, muted) = macdock_native::sys::master_volume().unwrap_or((0.45, false));
     let hmon = win32::monitor_from_point(macdock_native::Point { x: 960, y: 540 }, 2);
-    let bright_read = macdock_native::sys::panel_brightness().or_else(|| {
-        macdock_native::sys::monitor_brightness(hmon)
-            .into_iter()
-            .next()
-            .map(|(min, cur, max)| {
-                if max > min {
-                    (cur.saturating_sub(min)) as f32 / (max - min) as f32
-                } else {
-                    0.65
-                }
-            })
-    });
+    let bright_read = macdock_native::sys::panel_brightness()
+        .or_else(macdock_native::sys::lcd_brightness)
+        .or_else(|| {
+            macdock_native::sys::monitor_brightness(hmon)
+                .into_iter()
+                .next()
+                .map(|(min, cur, max)| {
+                    if max > min {
+                        (cur.saturating_sub(min)) as f32 / (max - min) as f32
+                    } else {
+                        0.65
+                    }
+                })
+        });
     let capsule_brightness = bright_read.is_some();
     let (battery_pct, charging, has_battery) = match macdock_native::sys::system_battery() {
         Some((pct, ch, present)) if present && pct >= 0 => (pct as f32 / 100.0, ch, true),

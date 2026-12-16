@@ -665,6 +665,16 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   build-rust.ps1 con Defender limpio, ventana y `--exit` 0;
   1.061.905.990 B de temporales propios borrados. Sin clic en vivo.
 
+## Brillo por LCD (este commit)
+
+- El brillo clásico prueba primero el panel interno por `\\.\LCD`
+  (lectura AC/batería y escritura por ioctl, como el juez), luego
+  DDC y al final gamma; la lectura del Centro añade LCD entre WMI y
+  DDC. Tests: 191. Exe 1.529.856 B (757AE07F…68B26); zip 782.569 B
+  (8EADEC47…1E43); build-rust.ps1 con Defender limpio, ventana y
+  `--exit` 0; 1.059.099.671 B de temporales propios borrados.
+  Panel real sin tocar en pruebas (NO VERIFICADO en vivo).
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,
