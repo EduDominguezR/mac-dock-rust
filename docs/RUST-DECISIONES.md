@@ -1031,3 +1031,21 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    nuevos de grupos, etiquetas y semántica de «Otras».
    Anclados, recientes, UWP, buscador web y energía siguen
    pendientes.
+
+## Buscador web del Lanzador
+
+1. **Resultado sintético** al final de la lista cuando la
+   consulta no está vacía y hay motor: «Buscar en la web:
+   {consulta}» con la URL de `LauncherActions.Web`
+   (0=Bing —defecto—, 1=Google, 2=DuckDuckGo, 3=Ninguno =
+   sin resultado), percent-encoding estilo
+   `EscapeDataString` (%XX mayúsculas, espacio=%20).
+2. **Integración**: la celda web cuenta en selección,
+   teclado, clic/doble clic y rueda (`result_count`/
+   `open_target`); su icono sale de Shell (navegador) con
+   lupa de reserva. Abrirla usa el mismo `shell_execute_open`
+   que las apps — **no verificada en vivo** (abriría el
+   navegador del usuario; la celda sí se vio en captura).
+3. **Ajustes**: la fila pasa de interruptor a elección
+   Bing/Google/DuckDuckGo/Ninguno enlazada al entero de
+   config, como el `DockSetting` del juez.

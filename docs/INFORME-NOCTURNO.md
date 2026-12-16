@@ -350,6 +350,18 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   y el chip activo marcado. Tests: 144. Exe 1.356.288 B
   (067B47CA…CE17); zip A4F9F31A…6154.
 
+## Buscador web del Lanzador (este commit)
+
+- Resultado «Buscar en la web: …» al final de la búsqueda
+  con la URL exacta de `LauncherActions.Web` por motor
+  (Bing/Google/DuckDuckGo/Ninguno) y percent-encoding tipo
+  `EscapeDataString`; seleccionable y aperturable como una
+  celda más. Ajustes pasa a elección de motor.
+- Verificado en vivo: consulta sin coincidencias muestra la
+  celda con icono del navegador. La apertura NO se ejecutó
+  (regla de no lanzar apps del usuario). Tests: 146.
+- Exe 1.357.312 B (F3A98D2B…6B96); zip 3E60B834…ED92.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

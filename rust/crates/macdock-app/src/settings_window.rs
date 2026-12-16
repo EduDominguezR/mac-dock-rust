@@ -73,7 +73,6 @@ fn cfg_bool(cfg: &Config, field: &str) -> bool {
         "lanzador_en_barra" => cfg.lanzador_en_barra,
         "lanzador_categorias" => cfg.lanzador_categorias,
         "lanzador_herramientas" => cfg.lanzador_herramientas,
-        "lanzador_buscador_web" => cfg.lanzador_buscador_web != 0,
         _ => false,
     }
 }
@@ -114,7 +113,6 @@ fn set_cfg_bool(cfg: &mut Config, field: &str, v: bool) {
         "lanzador_en_barra" => cfg.lanzador_en_barra = v,
         "lanzador_categorias" => cfg.lanzador_categorias = v,
         "lanzador_herramientas" => cfg.lanzador_herramientas = v,
-        "lanzador_buscador_web" => cfg.lanzador_buscador_web = if v { 1 } else { 0 },
         _ => {}
     }
 }
@@ -147,6 +145,7 @@ fn cfg_int(cfg: &Config, field: &str) -> i32 {
     match field {
         "finder_default_view" => cfg.finder_default_view,
         "lanzador_atajo" => cfg.lanzador_atajo,
+        "lanzador_buscador_web" => cfg.lanzador_buscador_web,
         _ => 0,
     }
 }
@@ -155,6 +154,7 @@ fn set_cfg_int(cfg: &mut Config, field: &str, v: i32) {
     match field {
         "finder_default_view" => cfg.finder_default_view = v,
         "lanzador_atajo" => cfg.lanzador_atajo = v,
+        "lanzador_buscador_web" => cfg.lanzador_buscador_web = v,
         _ => {}
     }
 }
@@ -323,7 +323,11 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 Toggle("Lanzador en la barra superior", "lanzador_en_barra"),
                 Toggle("Categorías", "lanzador_categorias"),
                 Toggle("Herramientas del sistema", "lanzador_herramientas"),
-                Toggle("Buscador web", "lanzador_buscador_web"),
+                Choice(
+                    "Buscador web",
+                    "lanzador_buscador_web",
+                    &["Bing", "Google", "DuckDuckGo", "Ninguno"],
+                ),
                 Choice(
                     "Atajo del Lanzador",
                     "lanzador_atajo",

@@ -18,6 +18,29 @@ const WM_MOUSEWHEEL: u32 = 0x020A;
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_CHAR: u32 = 0x0102;
 
+/// URL del buscador web (`LauncherActions.Web`): motor 0=Bing,
+/// 1=Google, 2=DuckDuckGo, otro (3=Ninguno) sin resultado. La
+/// consulta va con percent-encoding estilo `EscapeDataString`
+/// (reservados = %XX en mayúsculas, espacio = %20).
+fn web_url(query: &str, engine: i32) -> Option<String> {
+    let root = match engine {
+        0 => "https://www.bing.com/search?q=",
+        1 => "https://www.google.com/search?q=",
+        2 => "https://duckduckgo.com/?q=",
+        _ => return None,
+    };
+    let mut out = String::from(root);
+    for b in query.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    Some(out)
+}
+
 /// Chip de categoría activo (`AddChips` del juez).
 #[derive(Clone, PartialEq)]
 enum Chip {
@@ -99,6 +122,10 @@ struct LauncherState {
     groups: Vec<String>,
     show_categories: bool,
     chip: Chip,
+    web_engine: i32,
+    /// Resultado web sintético (etiqueta, URL) al final de la
+    /// lista cuando hay consulta y motor activo.
+    web: Option<(String, String)>,
 }
 
 impl LauncherState {
@@ -115,8 +142,30 @@ impl LauncherState {
             })
             .map(|(i, _)| i)
             .collect();
+        self.web = {
+            let q = self.query.trim();
+            if q.is_empty() {
+                None
+            } else {
+                web_url(q, self.web_engine).map(|u| (format!("Buscar en la web: {q}"), u))
+            }
+        };
         self.selected = 0;
         self.scroll_row = 0;
+    }
+
+    fn result_count(&self) -> usize {
+        self.filtered.len() + usize::from(self.web.is_some())
+    }
+
+    /// Ruta a abrir para el índice de resultado `vi` (entrada o
+    /// la URL web final).
+    fn open_target(&self, vi: usize) -> Option<String> {
+        if vi < self.filtered.len() {
+            self.filtered.get(vi).map(|&ei| self.entries[ei].1.clone())
+        } else {
+            self.web.as_ref().map(|(_, url)| url.clone())
+        }
     }
 }
 
@@ -322,7 +371,8 @@ fn draw_launcher(
     let cell_h = 108.0 * s;
     let top = grid_top(st, width, s);
     let start = st.scroll_row * cols;
-    for (vi, &ei) in st.filtered.iter().enumerate().skip(start) {
+    let total = st.result_count();
+    for vi in start..total {
         let row = vi / cols;
         let col = vi % cols;
         let cx0 = 24.0 * s + col as f32 * cell_w;
@@ -330,7 +380,14 @@ fn draw_launcher(
         if cy0 + cell_h > height as f32 - 8.0 * s {
             break;
         }
-        let (title, path, _folder) = st.entries[ei].clone();
+        let (title, path) = if vi < st.filtered.len() {
+            let (t, p, _folder) = st.entries[st.filtered[vi]].clone();
+            (t, p)
+        } else if let Some((label, url)) = &st.web {
+            (label.clone(), url.clone())
+        } else {
+            break;
+        };
         if vi == st.selected {
             canvas.fill_rounded_rect(
                 accent,
@@ -360,6 +417,29 @@ fn draw_launcher(
                     isz as i32,
                     isz as i32,
                 ),
+            );
+        } else if vi >= st.filtered.len() {
+            // Celda web sin icono de Shell: lupa sencilla.
+            let (mx, my, mr) = (
+                cx0 + cell_w / 2.0 - 3.0 * s,
+                cy0 + 10.0 * s + isz / 2.0 - 3.0 * s,
+                11.0 * s,
+            );
+            canvas.stroke_ellipse(
+                sub,
+                2.5 * s,
+                (mx - mr) as i32,
+                (my - mr) as i32,
+                (mr * 2.0) as i32,
+                (mr * 2.0) as i32,
+            );
+            canvas.draw_line(
+                sub,
+                2.5 * s,
+                (mx + mr * 0.7) as i32,
+                (my + mr * 0.7) as i32,
+                (mx + mr * 1.6) as i32,
+                (my + mr * 1.6) as i32,
             );
         }
         canvas.draw_text_named_default(
@@ -463,6 +543,8 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
         groups,
         show_categories,
         chip: Chip::All,
+        web_engine: cfg.lanzador_buscador_web,
+        web: None,
     };
     state.refilter();
     let state = Rc::new(RefCell::new(state));
@@ -490,7 +572,7 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                 }
                 let row = st.scroll_row + ((py - top) / (108.0 * scale)) as usize;
                 let vi = row * cols0 + col;
-                if vi < st.filtered.len() {
+                if vi < st.result_count() {
                     Some(vi)
                 } else {
                     None
@@ -521,9 +603,7 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                     st.dirty = true;
                     if let Some(vi) = cell_at(&st) {
                         st.selected = vi;
-                        if let Some(&ei) = st.filtered.get(vi) {
-                            st.pending_open = Some(st.entries[ei].1.clone());
-                        }
+                        st.pending_open = st.open_target(vi);
                     }
                     Some(0)
                 }
@@ -533,7 +613,7 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                     if d > 0 {
                         st.scroll_row = st.scroll_row.saturating_sub(1);
                     } else {
-                        let max_row = st.filtered.len().div_ceil(cols0.max(1)).saturating_sub(1);
+                        let max_row = st.result_count().div_ceil(cols0.max(1)).saturating_sub(1);
                         st.scroll_row = (st.scroll_row + 1).min(max_row);
                     }
                     Some(0)
@@ -566,31 +646,29 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                             st.refilter();
                         }
                         0x0D => {
-                            if let Some(&ei) = st.filtered.get(st.selected) {
-                                st.pending_open = Some(st.entries[ei].1.clone());
-                            }
+                            st.pending_open = st.open_target(st.selected);
                         }
                         0x24 => st.selected = 0,
                         0x23 => {
-                            if !st.filtered.is_empty() {
-                                st.selected = st.filtered.len() - 1;
+                            if st.result_count() > 0 {
+                                st.selected = st.result_count() - 1;
                             }
                         }
                         0x25 => st.selected = st.selected.saturating_sub(1),
                         0x27 => {
-                            if st.selected + 1 < st.filtered.len() {
+                            if st.selected + 1 < st.result_count() {
                                 st.selected += 1;
                             }
                         }
                         0x26 => st.selected = st.selected.saturating_sub(cols),
                         0x28 => {
-                            if !st.filtered.is_empty() {
-                                st.selected = (st.selected + cols).min(st.filtered.len() - 1);
+                            if st.result_count() > 0 {
+                                st.selected = (st.selected + cols).min(st.result_count() - 1);
                             }
                         }
                         0x21 => st.selected = st.selected.saturating_sub(cols * 3),
-                        0x22 if !st.filtered.is_empty() => {
-                            st.selected = (st.selected + cols * 3).min(st.filtered.len() - 1);
+                        0x22 if st.result_count() > 0 => {
+                            st.selected = (st.selected + cols * 3).min(st.result_count() - 1);
                         }
                         _ => {}
                     }
@@ -708,5 +786,55 @@ mod tests {
             &groups
         ));
         assert!(chip_matches(&Chip::All, "", &groups));
+    }
+
+    #[test]
+    fn web_url_engines_and_encoding() {
+        assert_eq!(
+            web_url("hola mundo", 0).as_deref(),
+            Some("https://www.bing.com/search?q=hola%20mundo")
+        );
+        assert_eq!(
+            web_url("qué?", 1).as_deref(),
+            Some("https://www.google.com/search?q=qu%C3%A9%3F")
+        );
+        assert_eq!(
+            web_url("a+b/c", 2).as_deref(),
+            Some("https://duckduckgo.com/?q=a%2Bb%2Fc")
+        );
+        assert_eq!(web_url("x", 3), None);
+        assert_eq!(web_url("x", 9), None);
+    }
+
+    #[test]
+    fn web_result_appended_last() {
+        let mut st = LauncherState {
+            entries: vec![("Hola Mundo".into(), "C:\\hola.lnk".into(), String::new())],
+            filtered: Vec::new(),
+            query: "hola mundo".into(),
+            selected: 0,
+            scroll_row: 0,
+            icons: HashMap::new(),
+            light: true,
+            closed: false,
+            dirty: false,
+            pending_open: None,
+            groups: Vec::new(),
+            show_categories: true,
+            chip: Chip::All,
+            web_engine: 0,
+            web: None,
+        };
+        st.refilter();
+        assert_eq!(st.result_count(), 2);
+        assert_eq!(st.open_target(0).as_deref(), Some("C:\\hola.lnk"));
+        assert_eq!(
+            st.open_target(1).as_deref(),
+            Some("https://www.bing.com/search?q=hola%20mundo")
+        );
+        st.web_engine = 3;
+        st.refilter();
+        assert_eq!(st.result_count(), 1);
+        assert_eq!(st.open_target(1), None);
     }
 }
