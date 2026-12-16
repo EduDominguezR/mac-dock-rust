@@ -335,6 +335,24 @@ pub fn shell_execute_open(path: &Path) -> bool {
     result > 32
 }
 
+/// `ShellExecuteW` con verbo `runas` («Ejecutar como administrador»).
+/// Devuelve false si el usuario cancela el UAC o el lanzamiento falla.
+pub fn shell_execute_runas(path: &Path) -> bool {
+    let file = wide(&path.to_string_lossy());
+    let verb = wide("runas");
+    let result = unsafe {
+        ShellExecuteW(
+            HWND_NULL,
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1, // SW_SHOWNORMAL
+        )
+    };
+    result > 32
+}
+
 /// FOLDERID_Downloads {374DE290-123F-4565-9164-39C4925E467B} (Native.Downloads).
 pub fn downloads_folder() -> Option<PathBuf> {
     let guid = Guid::parse("374DE290-123F-4565-9164-39C4925E467B")?;

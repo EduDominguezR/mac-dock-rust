@@ -1166,3 +1166,29 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    muestra apps UWP con su icono de Shell (Camera, Click to
    Do…) y el orden alfabético; sin `error.log`. 3 tests nuevos
    (ids/regla, fusión, sonda de solo lectura): 154.
+
+## Menús de opciones y de celda del Lanzador
+
+1. **Opciones (`…`)**: `options_menu` replica el orden y
+   textos de `ShowOptions` (Vista en lista / Vista en
+   cuadrícula, Orden Z-A / Orden A-Z, Ocultar / Mostrar
+   recientes y «Borrar recientes» solo con historial). Se
+   reutiliza `context_menu::run_context_menu`.
+2. **Celda (`ShowItemMenu`)**: `item_menu` arma Abrir,
+   Ejecutar como administrador (solo app no empaquetada),
+   Anclar / Quitar anclado, Abrir ubicación del acceso directo
+   (no empaquetada) y Desinstalar… (`ms-settings:appsfeatures`);
+   el resultado web solo ofrece Abrir. `shell_execute_runas`
+   añade el verbo `runas` en `macdock-native`.
+3. **Estado y persistencia**: vista en lista/cuadrícula, orden
+   A-Z/Z-A (cabecera «Todas las aplicaciones» con botón),
+   ocultar recientes (`lanzador-ocultar-recientes.txt` con
+   «1»), borrar recientes (`lanzador-recientes.txt`) y
+   anclados siguen las reglas del juez; `pending_open` lleva
+   `(ruta, es_app)` para registrar recientes solo de apps.
+4. **Verificado en vivo** con datos temporales (sin lanzar
+   apps ni ejecutar energía): menú «…» con 3/4 filas, vista
+   en lista, orden Z-A con botón actualizado, ocultar/mostrar
+   recientes (archivo creado con «1» y borrado), limpiar
+   recientes (archivo eliminado) y menú contextual de celda
+   con 5 filas cerrado con Esc; sin `error.log`. Tests: 156.

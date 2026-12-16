@@ -1,8 +1,8 @@
 //! Ventana del Lanzador (Ola F): panel centrado con buscador,
 //! chips de categorías (`LanzadorCategorias`) y cuadrícula de
 //! aplicaciones (accesos del menú Inicio y el Escritorio).
-//! Anclados, recientes, pie y apps empaquetadas integrados; menú
-//! contextual de celda y opciones (lista/orden/recientes) pendientes.
+//! Anclados, recientes, pie, apps empaquetadas y menús de opciones
+//! y de celda integrados.
 
 use macdock_core::power::{confirm_text, confirm_title, needs_confirm, PowerKind};
 use macdock_native::gdiplus::{BitmapImage, RectF};
@@ -118,6 +118,23 @@ fn record_recent(data_dir: &str, path: &str) {
     write_path_list(data_dir, "lanzador-recientes.txt", &rows);
 }
 
+/// Persistencia de `ChangeRecentVisibility`: marca o borra
+/// `lanzador-ocultar-recientes.txt` (juez: escribe "1").
+fn set_recent_hidden(data_dir: &str, hidden: bool) {
+    let file = Path::new(data_dir).join("lanzador-ocultar-recientes.txt");
+    if hidden {
+        let _ = std::fs::create_dir_all(data_dir);
+        let _ = std::fs::write(file, "1");
+    } else {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+/// `ClearRecent`: borra `lanzador-recientes.txt`.
+fn clear_recent_file(data_dir: &str) {
+    let _ = std::fs::remove_file(Path::new(data_dir).join("lanzador-recientes.txt"));
+}
+
 /// Siembra inicial de anclados (`SeedPins` del juez): primera
 /// app del catálogo por cada nombre preferido (Explorador,
 /// Configuración, navegador por defecto, Terminal,
@@ -187,6 +204,123 @@ fn power_menu_items_for(can_suspend: bool) -> Vec<(PowerKind, &'static str)> {
     items.push((PowerKind::Shutdown, "Apagar…"));
     items.push((PowerKind::Logoff, "Cerrar sesión…"));
     items
+}
+
+/// Acción del menú «…» (`ShowOptions` del juez).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum OptCmd {
+    ToggleView,
+    ToggleOrder,
+    ToggleRecent,
+    ClearRecent,
+}
+
+/// Elementos del menú de opciones: vista, orden, recientes.
+fn options_menu(
+    list_view: bool,
+    reverse_order: bool,
+    hidden_recent: bool,
+    has_recent: bool,
+) -> Vec<(OptCmd, &'static str)> {
+    let mut items = vec![
+        (
+            OptCmd::ToggleView,
+            if list_view {
+                "Vista en cuadrícula"
+            } else {
+                "Vista en lista"
+            },
+        ),
+        (
+            OptCmd::ToggleOrder,
+            if reverse_order {
+                "Orden A-Z"
+            } else {
+                "Orden Z-A"
+            },
+        ),
+        (
+            OptCmd::ToggleRecent,
+            if hidden_recent {
+                "Mostrar recientes"
+            } else {
+                "Ocultar recientes"
+            },
+        ),
+    ];
+    if has_recent {
+        items.push((OptCmd::ClearRecent, "Borrar recientes"));
+    }
+    items
+}
+
+/// Objetivo del menú contextual de celda (`ShowItemMenu` del juez).
+#[derive(Clone, PartialEq, Debug)]
+struct MenuTarget {
+    path: String,
+    packaged: bool,
+    /// App real; false para el resultado web (Destination en el juez).
+    app: bool,
+}
+
+/// Acción del menú contextual de celda.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum ItemCmd {
+    Open,
+    RunAs,
+    TogglePin,
+    ShowLocation,
+    Uninstall,
+}
+
+/// Elementos del menú contextual de una celda, en el orden del juez.
+fn item_menu(target: &MenuTarget, pinned: bool) -> Vec<(ItemCmd, &'static str)> {
+    let mut items = vec![(ItemCmd::Open, "Abrir")];
+    if target.app {
+        if !target.packaged {
+            items.push((ItemCmd::RunAs, "Ejecutar como administrador"));
+        }
+        items.push((
+            ItemCmd::TogglePin,
+            if pinned { "Quitar anclado" } else { "Anclar" },
+        ));
+        if !target.packaged {
+            items.push((ItemCmd::ShowLocation, "Abrir ubicación del acceso directo"));
+        }
+        items.push((ItemCmd::Uninstall, "Desinstalar…"));
+    }
+    items
+}
+
+/// Botón «…» a la derecha del buscador (mismo alto que la caja).
+fn options_button_rect(width: i32, s: f32) -> Rect4 {
+    let bx = 24.0 * s;
+    let by = 16.0 * s;
+    let bw = width as f32 - 48.0 * s;
+    (bx + bw - 40.0 * s, by, 40.0 * s, 34.0 * s)
+}
+
+/// Alto de una fila de la rejilla: 44 lógicos en lista, 108 en cuadrícula.
+fn grid_row_h(st: &LauncherState, s: f32) -> f32 {
+    if st.list_view {
+        44.0 * s
+    } else {
+        108.0 * s
+    }
+}
+
+/// Cabecera «Todas las aplicaciones» (36 lógicos) más su margen
+/// superior (10), como `Heading` + `content + Px(10)` del juez.
+const APPS_HEADING_H: f32 = 46.0;
+
+/// Botón A-Z/Z-A de la cabecera de aplicaciones.
+fn order_button_rect(width: i32, s: f32, grid_top_y: f32) -> Rect4 {
+    (
+        width as f32 - 24.0 * s - 90.0 * s,
+        grid_top_y - 36.0 * s,
+        90.0 * s,
+        32.0 * s,
+    )
 }
 
 /// Iniciales del usuario para el círculo del perfil: primeras
@@ -293,7 +427,8 @@ struct LauncherState {
     light: bool,
     closed: bool,
     dirty: bool,
-    pending_open: Option<String>,
+    pending_open: Option<(String, bool)>,
+    pending_runas: Option<String>,
     groups: Vec<String>,
     show_categories: bool,
     chip: Chip,
@@ -307,10 +442,14 @@ struct LauncherState {
     /// Rutas ancladas (Favoritos), en orden guardado.
     pins: Vec<String>,
     show_all_pins: bool,
+    list_view: bool,
+    reverse_order: bool,
     user: String,
     confirm: Option<PowerKind>,
     pending_power: Option<PowerKind>,
     pending_power_menu: Option<(i32, i32)>,
+    pending_options_menu: Option<(i32, i32)>,
+    pending_item_menu: Option<(i32, i32, MenuTarget)>,
 }
 
 impl LauncherState {
@@ -327,6 +466,9 @@ impl LauncherState {
             })
             .map(|(i, _)| i)
             .collect();
+        if self.reverse_order {
+            self.filtered.reverse();
+        }
         self.web = {
             let q = self.query.trim();
             if q.is_empty() {
@@ -548,7 +690,11 @@ fn open_launcher_target(path: &str) -> bool {
 }
 
 fn grid_top(st: &LauncherState, width: i32, s: f32) -> f32 {
-    66.0 * s + chip_rects(st, width, s).1 + fav_block_h(st, width, s) + recent_block_h(st, width, s)
+    66.0 * s
+        + chip_rects(st, width, s).1
+        + fav_block_h(st, width, s)
+        + recent_block_h(st, width, s)
+        + APPS_HEADING_H * s
 }
 
 fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
@@ -621,10 +767,10 @@ fn draw_launcher(
         },
         18.0 * s,
     );
-    // Buscador superior.
+    // Buscador superior y botón «…» de opciones.
     let bx = 24.0 * s;
     let by = 16.0 * s;
-    let bw = width as f32 - 48.0 * s;
+    let bw = width as f32 - 48.0 * s - 48.0 * s;
     canvas.fill_rounded_rect(
         box_bg,
         RectF {
@@ -672,6 +818,28 @@ fn draw_launcher(
         false,
         true,
     );
+    let (obx, oby, obw, obh) = options_button_rect(width, s);
+    canvas.fill_rounded_rect(
+        box_bg,
+        RectF {
+            x: obx,
+            y: oby,
+            width: obw,
+            height: obh,
+        },
+        10.0 * s,
+    );
+    let dot = 1.8 * s;
+    let dot_y = oby + obh / 2.0 - dot;
+    for dx in [-7.0 * s, 0.0, 7.0 * s] {
+        canvas.fill_ellipse(
+            fg,
+            (obx + obw / 2.0 + dx - dot) as i32,
+            dot_y as i32,
+            (dot * 2.0) as i32,
+            (dot * 2.0) as i32,
+        );
+    }
     // Chips de categorías entre el buscador y la cuadrícula.
     let (rects, _chips_h) = chip_rects(st, width, s);
     for (chip, cx0, cy0, cw0, ch0) in &rects {
@@ -881,19 +1049,80 @@ fn draw_launcher(
             );
         }
     }
-    // Cuadrícula.
+    // Cuadrícula o lista.
+    let top = grid_top(st, width, s);
+    // Cabecera «Todas las aplicaciones» y botón de orden A-Z/Z-A.
+    let heading_y = top - 36.0 * s;
+    canvas.draw_text(
+        "Todas las aplicaciones",
+        FontKind::SemiBold,
+        13.5 * s,
+        RectF {
+            x: 24.0 * s,
+            y: heading_y + 6.0 * s,
+            width: width as f32 - 48.0 * s - 96.0 * s,
+            height: 20.0 * s,
+        },
+        fg,
+        false,
+    );
+    let (ord_x, ord_y, ord_w, ord_h) = order_button_rect(width, s, top);
+    canvas.fill_rounded_rect(
+        box_bg,
+        RectF {
+            x: ord_x,
+            y: ord_y,
+            width: ord_w,
+            height: ord_h,
+        },
+        8.0 * s,
+    );
+    let order_label = if st.reverse_order {
+        "Z-A \u{2191}"
+    } else {
+        "A-Z \u{2193}"
+    };
+    canvas.draw_text(
+        order_label,
+        FontKind::Regular,
+        12.0 * s,
+        RectF {
+            x: ord_x,
+            y: ord_y + 7.0 * s,
+            width: ord_w,
+            height: 18.0 * s,
+        },
+        fg,
+        true,
+    );
     let cols = grid_cols(width, s);
     let cell_w = 110.0 * s;
     let cell_h = 108.0 * s;
-    let top = grid_top(st, width, s);
-    let start = st.scroll_row * cols;
+    let start = if st.list_view {
+        st.scroll_row
+    } else {
+        st.scroll_row * cols
+    };
     let total = st.result_count();
     for vi in start..total {
-        let row = vi / cols;
-        let col = vi % cols;
-        let cx0 = 24.0 * s + col as f32 * cell_w;
-        let cy0 = top + (row - st.scroll_row) as f32 * cell_h;
-        if cy0 + cell_h > height as f32 - (FOOTER_H + 8.0) * s {
+        let (cx0, cy0, cw0, ch0) = if st.list_view {
+            (
+                24.0 * s,
+                top + (vi - st.scroll_row) as f32 * 44.0 * s,
+                width as f32 - 48.0 * s - 10.0 * s,
+                44.0 * s,
+            )
+        } else {
+            let row = vi / cols;
+            let col = vi % cols;
+            (
+                24.0 * s + col as f32 * cell_w,
+                top + (row - st.scroll_row) as f32 * cell_h,
+                cell_w,
+                cell_h,
+            )
+        };
+        if cy0 + ch0 > height as f32 - (FOOTER_H + 8.0) * s {
             break;
         }
         let (title, path) = if vi < st.filtered.len() {
@@ -910,8 +1139,8 @@ fn draw_launcher(
                 RectF {
                     x: cx0 + 4.0 * s,
                     y: cy0 + 4.0 * s,
-                    width: cell_w - 8.0 * s,
-                    height: cell_h - 8.0 * s,
+                    width: cw0 - 8.0 * s,
+                    height: ch0 - 8.0 * s,
                 },
                 12.0 * s,
             );
@@ -923,60 +1152,104 @@ fn draw_launcher(
                 }
             }
         }
-        let isz = 48.0 * s;
-        if let Some(img) = st.icons.get(&path) {
-            canvas.graphics().draw_image_full(
-                img,
-                (
-                    (cx0 + (cell_w - isz) / 2.0) as i32,
-                    (cy0 + 10.0 * s) as i32,
-                    isz as i32,
-                    isz as i32,
-                ),
+        if st.list_view {
+            let isz = 32.0 * s;
+            if let Some(img) = st.icons.get(&path) {
+                canvas.graphics().draw_image_full(
+                    img,
+                    (
+                        (cx0 + 12.0 * s) as i32,
+                        (cy0 + (ch0 - isz) / 2.0) as i32,
+                        isz as i32,
+                        isz as i32,
+                    ),
+                );
+            } else if vi >= st.filtered.len() {
+                let (mx, my, mr) = (cx0 + 12.0 * s + isz / 2.0, cy0 + ch0 / 2.0, 7.0 * s);
+                canvas.stroke_ellipse(
+                    sub,
+                    2.0 * s,
+                    (mx - mr) as i32,
+                    (my - mr) as i32,
+                    (mr * 2.0) as i32,
+                    (mr * 2.0) as i32,
+                );
+            }
+            canvas.draw_text_named_default(
+                &title,
+                "Inter",
+                12.5 * s,
+                RectF {
+                    x: cx0 + 54.0 * s,
+                    y: cy0 + 12.0 * s,
+                    width: cw0 - 66.0 * s,
+                    height: 20.0 * s,
+                },
+                if vi == st.selected {
+                    argb(255, 255, 255, 255)
+                } else {
+                    fg
+                },
+                false,
+                false,
+                true,
             );
-        } else if vi >= st.filtered.len() {
-            // Celda web sin icono de Shell: lupa sencilla.
-            let (mx, my, mr) = (
-                cx0 + cell_w / 2.0 - 3.0 * s,
-                cy0 + 10.0 * s + isz / 2.0 - 3.0 * s,
-                11.0 * s,
-            );
-            canvas.stroke_ellipse(
-                sub,
-                2.5 * s,
-                (mx - mr) as i32,
-                (my - mr) as i32,
-                (mr * 2.0) as i32,
-                (mr * 2.0) as i32,
-            );
-            canvas.draw_line(
-                sub,
-                2.5 * s,
-                (mx + mr * 0.7) as i32,
-                (my + mr * 0.7) as i32,
-                (mx + mr * 1.6) as i32,
-                (my + mr * 1.6) as i32,
+        } else {
+            let isz = 48.0 * s;
+            if let Some(img) = st.icons.get(&path) {
+                canvas.graphics().draw_image_full(
+                    img,
+                    (
+                        (cx0 + (cell_w - isz) / 2.0) as i32,
+                        (cy0 + 10.0 * s) as i32,
+                        isz as i32,
+                        isz as i32,
+                    ),
+                );
+            } else if vi >= st.filtered.len() {
+                // Celda web sin icono de Shell: lupa sencilla.
+                let (mx, my, mr) = (
+                    cx0 + cell_w / 2.0 - 3.0 * s,
+                    cy0 + 10.0 * s + isz / 2.0 - 3.0 * s,
+                    11.0 * s,
+                );
+                canvas.stroke_ellipse(
+                    sub,
+                    2.5 * s,
+                    (mx - mr) as i32,
+                    (my - mr) as i32,
+                    (mr * 2.0) as i32,
+                    (mr * 2.0) as i32,
+                );
+                canvas.draw_line(
+                    sub,
+                    2.5 * s,
+                    (mx + mr * 0.7) as i32,
+                    (my + mr * 0.7) as i32,
+                    (mx + mr * 1.6) as i32,
+                    (my + mr * 1.6) as i32,
+                );
+            }
+            canvas.draw_text_named_default(
+                &title,
+                "Inter",
+                11.5 * s,
+                RectF {
+                    x: cx0 + 6.0 * s,
+                    y: cy0 + 64.0 * s,
+                    width: cell_w - 12.0 * s,
+                    height: 34.0 * s,
+                },
+                if vi == st.selected {
+                    argb(255, 255, 255, 255)
+                } else {
+                    fg
+                },
+                true,
+                false,
+                false,
             );
         }
-        canvas.draw_text_named_default(
-            &title,
-            "Inter",
-            11.5 * s,
-            RectF {
-                x: cx0 + 6.0 * s,
-                y: cy0 + 64.0 * s,
-                width: cell_w - 12.0 * s,
-                height: 34.0 * s,
-            },
-            if vi == st.selected {
-                argb(255, 255, 255, 255)
-            } else {
-                fg
-            },
-            true,
-            false,
-            false,
-        );
     }
     // Pie: perfil (iniciales + nombre), Bloquear y Energía.
     let fy = height as f32 - FOOTER_H * s;
@@ -1270,6 +1543,7 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
         closed: false,
         dirty: true,
         pending_open: None,
+        pending_runas: None,
         groups,
         show_categories,
         chip: Chip::All,
@@ -1279,15 +1553,18 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
         hidden_recent,
         pins,
         show_all_pins: false,
+        list_view: false,
+        reverse_order: false,
         user: std::env::var("USERNAME").unwrap_or_else(|_| "Usuario".into()),
         confirm: None,
         pending_power: None,
         pending_power_menu: None,
+        pending_options_menu: None,
+        pending_item_menu: None,
     };
     state.refilter();
     let state = Rc::new(RefCell::new(state));
     let state_handler = state.clone();
-    let data_dir_h = data_dir.to_string();
     let cols0 = grid_cols(width, scale);
     let Some(mut window) = LayeredWindow::create(
         "MacDockLauncher",
@@ -1305,12 +1582,19 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                 if py < top || px < 24.0 * scale {
                     return None;
                 }
-                let col = ((px - 24.0 * scale) / (110.0 * scale)) as usize;
-                if col >= cols0 {
-                    return None;
-                }
-                let row = st.scroll_row + ((py - top) / (108.0 * scale)) as usize;
-                let vi = row * cols0 + col;
+                let vi = if st.list_view {
+                    if px > width as f32 - 24.0 * scale - 10.0 * scale {
+                        return None;
+                    }
+                    st.scroll_row + ((py - top) / (44.0 * scale)) as usize
+                } else {
+                    let col = ((px - 24.0 * scale) / (110.0 * scale)) as usize;
+                    if col >= cols0 {
+                        return None;
+                    }
+                    let row = st.scroll_row + ((py - top) / (108.0 * scale)) as usize;
+                    row * cols0 + col
+                };
                 if vi < st.result_count() {
                     Some(vi)
                 } else {
@@ -1346,6 +1630,21 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                         }
                         return Some(0);
                     }
+                    // Botón «…» de opciones, a la derecha del buscador.
+                    let (obx, oby, obw, obh) = options_button_rect(width, scale);
+                    if px >= obx && px < obx + obw && py >= oby && py < oby + obh {
+                        st.pending_options_menu =
+                            Some((x + obx as i32, y + oby as i32 + obh as i32));
+                        return Some(0);
+                    }
+                    // Botón A-Z/Z-A de la cabecera de aplicaciones.
+                    let (ord_x, ord_y, ord_w, ord_h) =
+                        order_button_rect(width, scale, grid_top(&st, width, scale));
+                    if px >= ord_x && px < ord_x + ord_w && py >= ord_y && py < ord_y + ord_h {
+                        st.reverse_order = !st.reverse_order;
+                        st.refilter();
+                        return Some(0);
+                    }
                     // Pie: perfil, Bloquear, Energía.
                     {
                         let ((prx, pry, prw, prh), (lrx, lry, lrw, lrh), (erx, ery, erw, erh)) =
@@ -1354,7 +1653,7 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                             px >= rx && px < rx + rw && py >= ry && py < ry + rh
                         };
                         if in_r(prx, pry, prw, prh) {
-                            st.pending_open = Some("ms-settings:yourinfo".to_string());
+                            st.pending_open = Some(("ms-settings:yourinfo".to_string(), false));
                             return Some(0);
                         }
                         if in_r(lrx, lry, lrw, lrh) {
@@ -1386,7 +1685,7 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                     // Píldoras de Recientes: un clic abre.
                     for (path, px0, py0, pw0, ph0) in recent_pill_rects(&st, width, scale) {
                         if px >= px0 && px < px0 + pw0 && py >= py0 && py < py0 + ph0 {
-                            st.pending_open = Some(path);
+                            st.pending_open = Some((path, true));
                             return Some(0);
                         }
                     }
@@ -1399,7 +1698,7 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                     }
                     for (path, tx0, ty0, tw0, th0) in fav_tile_rects(&st, width, scale) {
                         if px >= tx0 && px < tx0 + tw0 && py >= ty0 && py < ty0 + th0 {
-                            st.pending_open = Some(path);
+                            st.pending_open = Some((path, true));
                             return Some(0);
                         }
                     }
@@ -1415,7 +1714,8 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                     }
                     if let Some(vi) = cell_at(&st) {
                         st.selected = vi;
-                        st.pending_open = st.open_target(vi);
+                        let app = vi < st.filtered.len();
+                        st.pending_open = st.open_target(vi).map(|p| (p, app));
                     }
                     Some(0)
                 }
@@ -1424,25 +1724,44 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                     if st.confirm.is_some() || py >= height as f32 - FOOTER_H * scale {
                         return Some(0);
                     }
-                    // Clic derecho ancla/desancla (en el juez, desde
-                    // el menú contextual de la celda).
-                    st.dirty = true;
-                    let mut target: Option<String> = None;
+                    // Menú contextual de la celda (Favoritos, Recientes o
+                    // cuadrícula), como `ShowItemMenu` del juez.
+                    let as_target = |path: &str| MenuTarget {
+                        path: path.to_string(),
+                        packaged: macdock_native::shell_com::packaged_path_valid(path),
+                        app: true,
+                    };
+                    let mut target: Option<MenuTarget> = None;
                     for (path, tx0, ty0, tw0, th0) in fav_tile_rects(&st, width, scale) {
                         if px >= tx0 && px < tx0 + tw0 && py >= ty0 && py < ty0 + th0 {
-                            target = Some(path);
+                            target = Some(as_target(&path));
                             break;
                         }
                     }
                     if target.is_none() {
-                        if let Some(vi) = cell_at(&st) {
-                            target = st.open_target(vi).filter(|_| vi < st.filtered.len());
+                        for (path, px0, py0, pw0, ph0) in recent_pill_rects(&st, width, scale) {
+                            if px >= px0 && px < px0 + pw0 && py >= py0 && py < py0 + ph0 {
+                                target = Some(as_target(&path));
+                                break;
+                            }
                         }
                     }
-                    if let Some(path) = target {
-                        if toggle_pin(&mut st.pins, &path) {
-                            write_path_list(&data_dir_h, "lanzador-anclados.txt", &st.pins);
+                    if target.is_none() {
+                        if let Some(vi) = cell_at(&st) {
+                            if vi < st.filtered.len() {
+                                let p = st.entries[st.filtered[vi]].1.clone();
+                                target = Some(as_target(&p));
+                            } else if let Some((_, url)) = &st.web {
+                                target = Some(MenuTarget {
+                                    path: url.clone(),
+                                    packaged: false,
+                                    app: false,
+                                });
+                            }
                         }
+                    }
+                    if let Some(t) = target {
+                        st.pending_item_menu = Some((x + px as i32, y + py as i32, t));
                     }
                     Some(0)
                 }
@@ -1455,7 +1774,8 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                     if d > 0 {
                         st.scroll_row = st.scroll_row.saturating_sub(1);
                     } else {
-                        let max_row = st.result_count().div_ceil(cols0.max(1)).saturating_sub(1);
+                        let per_row = if st.list_view { 1 } else { cols0.max(1) };
+                        let max_row = st.result_count().div_ceil(per_row).saturating_sub(1);
                         st.scroll_row = (st.scroll_row + 1).min(max_row);
                     }
                     Some(0)
@@ -1471,10 +1791,10 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                         }
                         return Some(0);
                     }
-                    let cols = cols0.max(1);
+                    let cols = if st.list_view { 1 } else { cols0.max(1) };
                     let rows_visible =
                         (((height as f32 - grid_top(&st, width, scale) - FOOTER_H * scale)
-                            / (108.0 * scale)) as usize)
+                            / grid_row_h(&st, scale)) as usize)
                             .max(1);
                     let fix_scroll = |st: &mut LauncherState| {
                         let row = st.selected / cols;
@@ -1500,7 +1820,8 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                             st.refilter();
                         }
                         0x0D => {
-                            st.pending_open = st.open_target(st.selected);
+                            let app = st.selected < st.filtered.len();
+                            st.pending_open = st.open_target(st.selected).map(|p| (p, app));
                         }
                         0x24 => st.selected = 0,
                         0x23 => {
@@ -1573,8 +1894,8 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
         // suelta para no reentrar en el manejador). El `take` va
         // en una sentencia aparte: en `if let` el RefMut temporal
         // seguiría vivo y el borrow siguiente daría pánico.
-        let pending_menu = state.borrow_mut().pending_power_menu.take();
-        if let Some((mx, my)) = pending_menu {
+        let pending_power_menu = state.borrow_mut().pending_power_menu.take();
+        if let Some((mx, my)) = pending_power_menu {
             let items = power_menu_items_for(macdock_native::sys::sleep_supported());
             let labels: Vec<crate::context_menu::CtxItem> = items
                 .iter()
@@ -1604,11 +1925,117 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
             macdock_native::win32::power_perform(code);
             break;
         }
-        if let Some(p) = state.borrow_mut().pending_open.take() {
-            if open_launcher_target(&p) {
-                record_recent(data_dir, &p);
+        // Menú «…» de opciones (vista, orden, recientes).
+        let pending_options = state.borrow_mut().pending_options_menu.take();
+        if let Some((mx, my)) = pending_options {
+            let (list_view, reverse_order, hidden_recent, has_recent) = {
+                let st = state.borrow();
+                (
+                    st.list_view,
+                    st.reverse_order,
+                    st.hidden_recent,
+                    !st.recent.is_empty(),
+                )
+            };
+            let items = options_menu(list_view, reverse_order, hidden_recent, has_recent);
+            let labels: Vec<crate::context_menu::CtxItem> = items
+                .iter()
+                .map(|(_, label)| crate::context_menu::CtxItem::new(label))
+                .collect();
+            let light_m = state.borrow().light;
+            if let Some(idx) = crate::context_menu::run_context_menu(mx, my, &labels, light_m) {
+                match items[idx].0 {
+                    OptCmd::ToggleView => {
+                        let mut st = state.borrow_mut();
+                        st.list_view = !st.list_view;
+                        st.selected = 0;
+                        st.scroll_row = 0;
+                        st.dirty = true;
+                    }
+                    OptCmd::ToggleOrder => {
+                        let mut st = state.borrow_mut();
+                        st.reverse_order = !st.reverse_order;
+                        st.refilter();
+                        st.dirty = true;
+                    }
+                    OptCmd::ToggleRecent => {
+                        let hidden = {
+                            let mut st = state.borrow_mut();
+                            st.hidden_recent = !st.hidden_recent;
+                            st.scroll_row = 0;
+                            st.dirty = true;
+                            st.hidden_recent
+                        };
+                        set_recent_hidden(data_dir, hidden);
+                    }
+                    OptCmd::ClearRecent => {
+                        state.borrow_mut().recent.clear();
+                        state.borrow_mut().scroll_row = 0;
+                        state.borrow_mut().dirty = true;
+                        clear_recent_file(data_dir);
+                    }
+                }
             }
-            break;
+        }
+        // Menú contextual de la celda.
+        let pending_item = state.borrow_mut().pending_item_menu.take();
+        if let Some((mx, my, target)) = pending_item {
+            let pinned = {
+                let st = state.borrow();
+                st.pins.iter().any(|p| p.eq_ignore_ascii_case(&target.path))
+            };
+            let items = item_menu(&target, pinned);
+            let labels: Vec<crate::context_menu::CtxItem> = items
+                .iter()
+                .map(|(_, label)| crate::context_menu::CtxItem::new(label))
+                .collect();
+            let light_m = state.borrow().light;
+            if let Some(idx) = crate::context_menu::run_context_menu(mx, my, &labels, light_m) {
+                match items[idx].0 {
+                    ItemCmd::Open => {
+                        state.borrow_mut().pending_open = Some((target.path, target.app));
+                    }
+                    ItemCmd::RunAs => {
+                        if launcher_app_path(&target.path) {
+                            state.borrow_mut().pending_runas = Some(target.path);
+                        }
+                    }
+                    ItemCmd::TogglePin => {
+                        let mut st = state.borrow_mut();
+                        if toggle_pin(&mut st.pins, &target.path) {
+                            let pins = st.pins.clone();
+                            st.dirty = true;
+                            drop(st);
+                            write_path_list(data_dir, "lanzador-anclados.txt", &pins);
+                        }
+                    }
+                    ItemCmd::ShowLocation => {
+                        macdock_native::fileops::show_in_explorer(&target.path);
+                    }
+                    ItemCmd::Uninstall => {
+                        state.borrow_mut().pending_open =
+                            Some(("ms-settings:appsfeatures".to_string(), false));
+                    }
+                }
+            }
+        }
+        let pending_runas = state.borrow_mut().pending_runas.take();
+        if let Some(p) = pending_runas {
+            if macdock_native::shell_execute_runas(Path::new(&p)) {
+                if launcher_app_path(&p) {
+                    record_recent(data_dir, &p);
+                }
+                break;
+            }
+        }
+        let pending_open = state.borrow_mut().pending_open.take();
+        if let Some((p, app)) = pending_open {
+            if open_launcher_target(&p) {
+                if app {
+                    record_recent(data_dir, &p);
+                }
+                break;
+            }
         }
         {
             let st = state.borrow();
@@ -1713,6 +2140,7 @@ mod tests {
             closed: false,
             dirty: false,
             pending_open: None,
+            pending_runas: None,
             groups: Vec::new(),
             show_categories: true,
             chip: Chip::All,
@@ -1722,10 +2150,14 @@ mod tests {
             hidden_recent: false,
             pins: Vec::new(),
             show_all_pins: false,
+            list_view: false,
+            reverse_order: false,
             user: "Test".into(),
             confirm: None,
             pending_power: None,
             pending_power_menu: None,
+            pending_options_menu: None,
+            pending_item_menu: None,
         };
         st.refilter();
         assert_eq!(st.result_count(), 2);
@@ -1877,5 +2309,135 @@ mod tests {
         assert!(lx < ex && ex < lx + lw + 8.0 + 0.01);
         assert!(py0 >= 640.0 - FOOTER_H && ph0 > 0.0);
         assert!(ly == ey && lh == eh);
+    }
+
+    #[test]
+    fn options_and_item_menus_match_judge() {
+        let opts = options_menu(false, false, false, true);
+        let labels: Vec<&str> = opts.iter().map(|(_, l)| *l).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "Vista en lista",
+                "Orden Z-A",
+                "Ocultar recientes",
+                "Borrar recientes"
+            ]
+        );
+        let opts = options_menu(true, true, true, false);
+        let labels: Vec<&str> = opts.iter().map(|(_, l)| *l).collect();
+        assert_eq!(
+            labels,
+            vec!["Vista en cuadrícula", "Orden A-Z", "Mostrar recientes"]
+        );
+        assert_eq!(opts[0].0, OptCmd::ToggleView);
+        assert_eq!(opts[1].0, OptCmd::ToggleOrder);
+        assert_eq!(opts[2].0, OptCmd::ToggleRecent);
+
+        let normal = MenuTarget {
+            path: "C:\\Apps\\uno.lnk".into(),
+            packaged: false,
+            app: true,
+        };
+        let labels = |t: &MenuTarget, pinned: bool| -> Vec<&'static str> {
+            item_menu(t, pinned).into_iter().map(|(_, l)| l).collect()
+        };
+        assert_eq!(
+            labels(&normal, false),
+            vec![
+                "Abrir",
+                "Ejecutar como administrador",
+                "Anclar",
+                "Abrir ubicación del acceso directo",
+                "Desinstalar…"
+            ]
+        );
+        assert_eq!(
+            labels(&normal, true),
+            vec![
+                "Abrir",
+                "Ejecutar como administrador",
+                "Quitar anclado",
+                "Abrir ubicación del acceso directo",
+                "Desinstalar…"
+            ]
+        );
+        let packaged = MenuTarget {
+            path: "shell:AppsFolder\\A!App".into(),
+            packaged: true,
+            app: true,
+        };
+        assert_eq!(
+            labels(&packaged, false),
+            vec!["Abrir", "Anclar", "Desinstalar…"]
+        );
+        let web = MenuTarget {
+            path: "https://www.bing.com/search?q=x".into(),
+            packaged: false,
+            app: false,
+        };
+        assert_eq!(labels(&web, false), vec!["Abrir"]);
+    }
+
+    #[test]
+    fn reverse_order_and_recent_files() {
+        let mut st = LauncherState {
+            entries: vec![
+                ("Alfa".into(), "C:\\a.lnk".into(), String::new()),
+                ("Beta".into(), "C:\\b.lnk".into(), String::new()),
+                ("Gamma".into(), "C:\\g.lnk".into(), String::new()),
+            ],
+            filtered: Vec::new(),
+            query: String::new(),
+            selected: 0,
+            scroll_row: 0,
+            icons: HashMap::new(),
+            light: true,
+            closed: false,
+            dirty: false,
+            pending_open: None,
+            pending_runas: None,
+            groups: Vec::new(),
+            show_categories: true,
+            chip: Chip::All,
+            web_engine: 3,
+            web: None,
+            recent: Vec::new(),
+            hidden_recent: false,
+            pins: Vec::new(),
+            show_all_pins: false,
+            list_view: false,
+            reverse_order: false,
+            user: "Test".into(),
+            confirm: None,
+            pending_power: None,
+            pending_power_menu: None,
+            pending_options_menu: None,
+            pending_item_menu: None,
+        };
+        st.refilter();
+        assert_eq!(st.filtered, vec![0, 1, 2]);
+        st.reverse_order = true;
+        st.refilter();
+        assert_eq!(st.filtered, vec![2, 1, 0]);
+        st.reverse_order = false;
+        st.refilter();
+        assert_eq!(st.filtered, vec![0, 1, 2]);
+
+        let dir =
+            std::env::temp_dir().join(format!("macdock-opciones-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_string_lossy().into_owned();
+        let hidden = dir.join("lanzador-ocultar-recientes.txt");
+        let recent = dir.join("lanzador-recientes.txt");
+        set_recent_hidden(&d, true);
+        assert_eq!(std::fs::read_to_string(&hidden).unwrap(), "1");
+        set_recent_hidden(&d, false);
+        assert!(!hidden.exists());
+        std::fs::write(&recent, "C:\\Apps\\uno.lnk").unwrap();
+        clear_recent_file(&d);
+        assert!(!recent.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

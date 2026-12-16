@@ -413,6 +413,17 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   alfabético. Tests: 154. Exe 1.386.496 B (6EC9699C…80FA); zip
   53E85346…1C67.
 
+## Menús de opciones y de celda del Lanzador (este commit)
+
+- Botón `…` (Vista en lista/cuadrícula, Orden Z-A/A-Z, Ocultar/Mostrar
+  recientes, Borrar recientes), cabecera «Todas las aplicaciones» con
+  botón A-Z/Z-A y menú contextual de celda (Abrir, Ejecutar como
+  administrador, Anclar/Quitar anclado, Abrir ubicación, Desinstalar…).
+- Verificado en vivo con datos temporales sin lanzar apps ni ejecutar
+  energía: menús visibles, vista en lista, orden reversible, archivos de
+  recientes creados/borrados y menú de celda cerrado con Esc. Tests: 156.
+  Exe 1.393.152 B (A808A329…1B98); zip 88F0FC27…EB01.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,
@@ -420,6 +431,6 @@ MenuBar, Isla, Centro, Finder, Spotlight, Quick Look con
 visores COM, Launcher, Ajustes, instalador en seco). Pendiente
 honesto: puertas numéricas de Centro/Cápsulas/MenuBar/Isla
 expandida, cristal Live del Dock, letras verificadas en vivo,
-menús contextuales del Finder, categorías del Lanzador y el
+menús contextuales del Finder, índice alfabético del Lanzador y el
 trabajo de memoria cerrado (9,48 MiB ≤10). Siguiente acción:
 cristal Live del Dock y puertas numéricas pendientes.
