@@ -362,6 +362,15 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   (regla de no lanzar apps del usuario). Tests: 146.
 - Exe 1.357.312 B (F3A98D2B…6B96); zip 3E60B834…ED92.
 
+## Botón «Abrir con» de QuickLook (este commit)
+
+- `assoc_friendly_app_name` en `macdock-native` y botón azul
+  «Abrir con {app}» en el visor (clic o Intro abren el archivo
+  y cierran, como el juez). QL verificado en vivo mostrando
+  «Abrir con Notepad»; la apertura no se ejecutó.
+- Tests: 147. Exe 1.358.848 B (EC77E65B…1C88); zip
+  4CD262C9…B57C8.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

@@ -1,13 +1,13 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
-Base: commit `1c56c0f` (categorías del Lanzador) + buscador web del Lanzador. Salida: **`dist-rust\`** y
+Base: commit `eb5c594` (buscador web del Lanzador) + «Abrir con» de QuickLook. Salida: **`dist-rust\`** y
 **`Releases-rust\`** (nunca se mezclan con `dist\`/`Releases\` C#;
 `build-rust.ps1` se actualiza en la Ola 0 para escribir ahí).
 
-## Último paquete (buscador web del Lanzador, en `dist-rust\`/`Releases-rust\`)
+## Último paquete («Abrir con» de QuickLook, en `dist-rust\`/`Releases-rust\`)
 
-- `MacDock.exe` (1.357.312 B, opt `z`) SHA-256 `F3A98D2BB85211CE5748D46FF64203CDD26920674E5388E91C585BE8CB6BF96B`
-- `MacDock-Portable.zip` SHA-256 `3E60B8342761A5D896001FB9C279C9268E2C94BC946B3526C2C6ACE6B17ED92F`
+- `MacDock.exe` (1.358.848 B, opt `z`) SHA-256 `EC77E65B797D2709D6868208E498C91EB95685B7E6555142BD801293C4261C88`
+- `MacDock-Portable.zip` SHA-256 `4CD262C9A909E3C0DFFA6F1EFC9B2FD966AE5A610469FCAB2BDC51F6FDBB57C8`
 - Smoke Ola 0 superado dentro de `build-rust.ps1` (Defender limpio,
   ventana presente a los 10 s, `--exit` salida 0). El paquete anterior
   se conserva en `Releases-rust\anteriores\` (rollback).

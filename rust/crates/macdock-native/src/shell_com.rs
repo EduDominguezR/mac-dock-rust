@@ -80,6 +80,54 @@ pub fn expand_env(text: &str) -> String {
     out
 }
 
+extern "system" {
+    fn AssocQueryStringW(
+        flags: u32,
+        assoc: u32,
+        assoc_str: *const u16,
+        extra: *const u16,
+        out_buf: *mut u16,
+        len: *mut u32,
+    ) -> i32;
+}
+
+/// Nombre amigable de la app asociada a la extensión de la ruta
+/// (`AssocQueryString` ASSOCSTR_FRIENDLYAPPNAME como en
+/// `QuickLook.AppName` del juez). None si no hay asociación.
+pub fn assoc_friendly_app_name(path: &str) -> Option<String> {
+    let ext = Path::new(path).extension()?.to_string_lossy();
+    if ext.is_empty() {
+        return None;
+    }
+    let assoc_w = format!(".{ext}")
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    let mut buf = vec![0u16; 512];
+    let mut len = buf.len() as u32;
+    let hr = unsafe {
+        AssocQueryStringW(
+            0x40,
+            4,
+            assoc_w.as_ptr(),
+            std::ptr::null(),
+            buf.as_mut_ptr(),
+            &mut len,
+        )
+    };
+    if hr != 0 {
+        return None;
+    }
+    buf.truncate(len as usize);
+    let text = String::from_utf16_lossy(&buf);
+    let text = text.trim_end_matches('\0');
+    if text.is_empty() {
+        None
+    } else {
+        Some(text.to_string())
+    }
+}
+
 /// `Shell.GetIcon`: píxeles ARGB del icono del elemento (32bpp).
 pub fn shell_icon(path: &str, px: i32, flags: u32) -> Option<(i32, i32, Vec<u32>)> {
     if !ensure_com() {
@@ -241,5 +289,15 @@ mod tests {
             r"%NO_EXISTE_MACDOCK%\fin"
         );
         assert_eq!(expand_env("sin variables"), "sin variables");
+    }
+
+    #[test]
+    fn assoc_query_read_only() {
+        // Solo lectura: nunca debe fallar ni entrar en bucle.
+        let _ = assoc_friendly_app_name("C:\\tmp\\notas.txt");
+        let _ = assoc_friendly_app_name("C:\\tmp\\sin-extension");
+        if let Some(name) = assoc_friendly_app_name("C:\\tmp\\foto.png") {
+            assert!(!name.is_empty());
+        }
     }
 }

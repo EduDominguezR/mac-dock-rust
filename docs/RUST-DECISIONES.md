@@ -1049,3 +1049,20 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 3. **Ajustes**: la fila pasa de interruptor a elección
    Bing/Google/DuckDuckGo/Ninguno enlazada al entero de
    config, como el `DockSetting` del juez.
+
+## Botón «Abrir con» de QuickLook
+
+1. **Nombre amigable** `shell_com::assoc_friendly_app_name`:
+   `AssocQueryStringW` (flags 0x40, ASSOCSTR_FRIENDLYAPPNAME,
+   búfer de 512) como `QuickLook.AppName` del juez; carpetas
+   «el Explorador» y sin asociación «la app predeterminada».
+2. **Botón azul** arriba a la derecha del visor (220×30
+   lógicos, texto «Abrir con {app}»): clic o Intro ejecutan
+   `shell_execute_open` sobre el archivo y cierran, como el
+   botón e Intro del juez. Cualquier otro clic sigue cerrando
+   (simplificación previa del puerto, sin cambios). La franja
+   superior completa y los semáforos de título del juez no se
+   replican en esta pasada.
+3. **Verificado en vivo**: QL de un .txt muestra «Abrir con
+   Notepad» en captura. La apertura no se ejecutó (no lanzar
+   apps del usuario en pruebas).

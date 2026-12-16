@@ -1266,6 +1266,16 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
     let y = wt + (wh - height) / 2;
     let closed = Rc::new(RefCell::new(false));
     let ch = closed.clone();
+    let open_requested = Rc::new(RefCell::new(false));
+    let oh = open_requested.clone();
+    // Botón «Abrir con …» (barra superior del juez): rectángulo
+    // a la derecha, 220×30 lógicos con 10 de margen.
+    let btn = (
+        width as f32 - 230.0 * scale,
+        7.0 * scale,
+        220.0 * scale,
+        30.0 * scale,
+    );
     let Some(mut window) = LayeredWindow::create(
         "MacDockQuickLook",
         "Quick Look",
@@ -1273,20 +1283,32 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
         y,
         width,
         height,
-        Box::new(move |_hwnd, msg, w, _l| match msg {
-            WM_CLOSE => {
-                *ch.borrow_mut() = true;
-                Some(0)
+        Box::new(move |_hwnd, msg, w, l| {
+            let px = (l & 0xFFFF) as i16 as i32 as f32;
+            let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
+            match msg {
+                WM_CLOSE => {
+                    *ch.borrow_mut() = true;
+                    Some(0)
+                }
+                WM_KEYDOWN if w == VK_ESCAPE || w == VK_SPACE => {
+                    *ch.borrow_mut() = true;
+                    Some(0)
+                }
+                WM_KEYDOWN if w == VK_RETURN => {
+                    *oh.borrow_mut() = true;
+                    *ch.borrow_mut() = true;
+                    Some(0)
+                }
+                WM_LBUTTONDOWN => {
+                    if px >= btn.0 && px < btn.0 + btn.2 && py >= btn.1 && py < btn.1 + btn.3 {
+                        *oh.borrow_mut() = true;
+                    }
+                    *ch.borrow_mut() = true;
+                    Some(0)
+                }
+                _ => None,
             }
-            WM_KEYDOWN if w == VK_ESCAPE || w == VK_SPACE => {
-                *ch.borrow_mut() = true;
-                Some(0)
-            }
-            WM_LBUTTONDOWN => {
-                *ch.borrow_mut() = true;
-                Some(0)
-            }
-            _ => None,
         }),
     ) else {
         return 1;
@@ -1333,10 +1355,41 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
         RectF {
             x: 20.0 * scale,
             y: 14.0 * scale,
-            width: width as f32 - 40.0 * scale,
+            width: width as f32 - 260.0 * scale,
             height: 24.0 * scale,
         },
         fg,
+        true,
+    );
+    // Botón «Abrir con …»: app amigable asociada (o el Explorador
+    // para carpetas), como `AppName` del juez.
+    let open_label = if Path::new(path).is_dir() {
+        "el Explorador".to_string()
+    } else {
+        macdock_native::shell_com::assoc_friendly_app_name(path)
+            .unwrap_or_else(|| "la app predeterminada".to_string())
+    };
+    canvas.fill_rounded_rect(
+        argb(255, 10, 122, 255),
+        RectF {
+            x: btn.0,
+            y: btn.1,
+            width: btn.2,
+            height: btn.3,
+        },
+        8.0 * scale,
+    );
+    canvas.draw_text(
+        &format!("Abrir con {open_label}"),
+        FontKind::SemiBold,
+        12.5 * scale,
+        RectF {
+            x: btn.0,
+            y: btn.1 + 6.0 * scale,
+            width: btn.2,
+            height: 18.0 * scale,
+        },
+        argb(255, 255, 255, 255),
         true,
     );
     let ext = extension_of(&name).to_lowercase();
@@ -1453,6 +1506,9 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
         if macdock_native::window::wait_for_message(Some(250)) {
             pump_for(0, &mut || {});
         }
+    }
+    if *open_requested.borrow() {
+        macdock_native::shell_execute_open(Path::new(path));
     }
     if let Some(host) = preview.take() {
         host.unload();
