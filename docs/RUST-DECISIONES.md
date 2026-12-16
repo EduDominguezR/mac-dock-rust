@@ -1267,5 +1267,19 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 5. **Verificado** con test puro
    `finder_view_mapping_layout_and_gallery_width` (mapeo de vistas,
    desplazamiento de columnas y ancho de galería). Sin captura en
-   vivo (sesión con BMP negro); el menú contextual sobre una fila
-   de columnas cae al menú de fondo. Tests: 159.
+   vivo (sesión con BMP negro). Tests: 159.
+
+## Menú contextual y renombrado en columnas del Finder
+
+1. `CtxTarget` distingue fila de lista (`List`) y fila de columna
+   (`Column(ci, vi)`). Clic derecho sobre una fila de columna la
+   selecciona y abre el menú completo de archivo (Abrir, Abrir con,
+   Vista rápida, etiquetas, Copiar/Cortar/Copiar ruta, Renombrar,
+   Papelera, etc.) con `build_ctx_items` recibiendo la entrada y la
+   selección ya resueltas; `ToggleTag` lleva sus rutas explícitas.
+2. F2 en columnas inicia el renombrado de la fila activa; el nombre
+   editado se dibuja sobre la fila seleccionada de la columna activa
+   y `commit_rename` resuelve la entrada activa en modo columnas.
+3. En columnas, abrir una carpeta por `FinderAction::Open` no navega
+   (la columna hija ya se creó al seleccionarla); se elimina el log
+   de depuración temporal de `WM_RBUTTONUP`. Tests: 159.

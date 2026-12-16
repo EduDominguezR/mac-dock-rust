@@ -91,6 +91,12 @@ fn view_from_default(v: i32) -> FinderView {
     }
 }
 
+#[derive(Clone, Copy)]
+enum CtxTarget {
+    List(usize),
+    Column(usize, usize),
+}
+
 #[derive(Clone)]
 struct ColumnView {
     path: String,
@@ -146,7 +152,7 @@ struct FinderState {
     active_col: usize,
     gallery_loaded: Option<String>,
     gallery_thumb: Option<(String, Option<PixelImage>)>,
-    pending_ctx: Option<(Option<usize>, i32, i32)>,
+    pending_ctx: Option<(Option<CtxTarget>, i32, i32)>,
     tags: std::collections::HashMap<String, i32>,
     tag_filter: Option<usize>,
     dir_stamp: Option<std::time::SystemTime>,
@@ -807,7 +813,12 @@ impl FinderState {
         {
             return;
         }
-        let Some(old) = self.selected_entry().map(|e| e.path.clone()) else {
+        let old = if self.view == FinderView::Columns {
+            self.active_column_entry().map(|e| e.path.clone())
+        } else {
+            self.selected_entry().map(|e| e.path.clone())
+        };
+        let Some(old) = old else {
             return;
         };
         let Some(parent) = Path::new(&old).parent().map(|p| p.to_path_buf()) else {
@@ -1515,8 +1526,16 @@ fn draw_columns(
                 canvas.fill_rect(accent, x as i32, ry as i32, col_w as i32, row_h as i32);
             }
             let row_fg = if is_sel { argb(255, 255, 255, 255) } else { fg };
+            let name_shown = if is_sel && ci == state.active_col {
+                match &state.rename_buf {
+                    Some(b) => b.clone(),
+                    None => e.name.clone(),
+                }
+            } else {
+                e.name.clone()
+            };
             canvas.draw_text(
-                &e.name,
+                &name_shown,
                 FontKind::Regular,
                 12.0 * scale,
                 RectF {
@@ -2272,13 +2291,13 @@ enum CtxAct {
     ShowInExplorer(String),
     CopyText(String),
     CopyFiles(Vec<String>, bool),
-    RenameSel,
+    Rename(String),
     NewFolder,
     AddFavorite(String),
     SortCol(usize, bool),
     SortDir(bool),
     SetView(FinderView),
-    ToggleTag(usize),
+    ToggleTag(Vec<String>, usize),
     TagFilter(Option<usize>),
     Reload,
     OpenExplorerDir(String),
@@ -2289,7 +2308,8 @@ enum CtxAct {
 /// sobre el fondo). Sin submenú de etiquetas en esta pasada.
 fn build_ctx_items(
     st: &FinderState,
-    hit_vi: Option<usize>,
+    entry: Option<&EntryInfo>,
+    sel: &[String],
     has_clip: bool,
 ) -> (Vec<crate::context_menu::CtxItem>, Vec<CtxAct>) {
     use crate::context_menu::CtxItem as CI;
@@ -2301,12 +2321,7 @@ fn build_ctx_items(
             acts.push($a);
         }};
     }
-    if let Some(vi) = hit_vi {
-        let Some(&ei) = st.visible.get(vi) else {
-            return (items, acts);
-        };
-        let entry = &st.entries[ei];
-        let sel = st.selection_paths();
+    if let Some(entry) = entry {
         let first = entry.path.clone();
         push!(
             CI::new("Abrir"),
@@ -2325,18 +2340,18 @@ fn build_ctx_items(
             let color = if st.light { TAG_LIGHT[i] } else { TAG_DARK[i] };
             push!(
                 CI::check(TAG_NAMES[i], first_mask & (1 << i) != 0).with_dot(color),
-                CtxAct::ToggleTag(i)
+                CtxAct::ToggleTag(sel.to_vec(), i)
             );
         }
         push!(CI::sep(), CtxAct::None);
-        push!(CI::new("Copiar"), CtxAct::CopyFiles(sel.clone(), false));
-        push!(CI::new("Cortar"), CtxAct::CopyFiles(sel.clone(), true));
+        push!(CI::new("Copiar"), CtxAct::CopyFiles(sel.to_vec(), false));
+        push!(CI::new("Cortar"), CtxAct::CopyFiles(sel.to_vec(), true));
         push!(CI::new("Copiar ruta"), CtxAct::CopyText(sel.join("\r\n")));
-        push!(CI::new("Renombrar"), CtxAct::RenameSel);
+        push!(CI::new("Renombrar"), CtxAct::Rename(entry.name.clone()));
         push!(CI::sep(), CtxAct::None);
         push!(
             CI::new("Mover a la papelera"),
-            CtxAct::Do(FinderAction::Recycle(sel.clone()))
+            CtxAct::Do(FinderAction::Recycle(sel.to_vec()))
         );
         push!(CI::sep(), CtxAct::None);
         push!(
@@ -2517,33 +2532,14 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                 }
                 0x0205 => {
                     // WM_RBUTTONUP: menú contextual (ShowContext).
-                    {
-                        use std::io::Write;
-                        let _ = std::fs::OpenOptions::new()
-                            .create(true)
-                            .append(true)
-                            .open(r"C:\Users\reyes\AppData\Local\Temp\opencode\ctxmenu\datos\ctx-debug.log")
-                            .map(|mut f| {
-                                writeln!(
-                                    f,
-                                    "RB px={px} py={py} vis={} ent={} sel={} q={:?} sm={} cur={} names={:?}",
-                                    st.visible.len(),
-                                    st.entries.len(),
-                                    st.selected,
-                                    st.query,
-                                    st.search_mode,
-                                    st.current,
-                                    st.entries
-                                        .iter()
-                                        .map(|e| e.name.clone())
-                                        .collect::<Vec<_>>()
-                                )
-                            });
-                    }
                     st.dirty = true;
                     activate_window(hwnd);
                     let hit_idx = match hit(&st) {
-                        Hit::Item(vi) => Some(vi),
+                        Hit::Item(vi) => Some(CtxTarget::List(vi)),
+                        Hit::ColumnItem(ci, vi) => {
+                            st.column_select(ci, vi);
+                            Some(CtxTarget::Column(ci, vi))
+                        }
                         _ => None,
                     };
                     st.pending_ctx = Some((hit_idx, x + px as i32, y + py as i32));
@@ -2760,6 +2756,11 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                                     st.go_back();
                                 }
                             }
+                            VK_F2 => {
+                                if let Some(e) = st.active_column_entry() {
+                                    st.rename_buf = Some(e.name.clone());
+                                }
+                            }
                             VK_F5 => st.reload(),
                             _ => {}
                         }
@@ -2964,24 +2965,42 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
         // Menú contextual (ShowContext): se construye y ejecuta
         // aquí, con la guarda suelta.
         let pending_ctx = state.borrow_mut().pending_ctx.take();
-        if let Some((hit_vi, sx, sy)) = pending_ctx {
-            if let Some(vi) = hit_vi {
-                let mut st = state.borrow_mut();
-                if let Some(&ei) = st.visible.get(vi) {
-                    let in_sel = st.selected == vi || st.multi.get(ei).copied().unwrap_or(false);
-                    if !in_sel {
-                        st.multi.iter_mut().for_each(|m| *m = false);
-                        if ei < st.multi.len() {
-                            st.multi[ei] = true;
+        if let Some((hit_target, sx, sy)) = pending_ctx {
+            let mut entry_opt: Option<EntryInfo> = None;
+            let mut sel: Vec<String> = Vec::new();
+            match hit_target {
+                Some(CtxTarget::List(vi)) => {
+                    let mut st = state.borrow_mut();
+                    if let Some(&ei) = st.visible.get(vi) {
+                        let in_sel =
+                            st.selected == vi || st.multi.get(ei).copied().unwrap_or(false);
+                        if !in_sel {
+                            st.multi.iter_mut().for_each(|m| *m = false);
+                            if ei < st.multi.len() {
+                                st.multi[ei] = true;
+                            }
+                            st.selected = vi;
                         }
-                        st.selected = vi;
+                        entry_opt = Some(st.entries[ei].clone());
+                    }
+                    sel = st.selection_paths();
+                }
+                Some(CtxTarget::Column(ci, vi)) => {
+                    let st = state.borrow();
+                    if let Some(e) = st.columns.get(ci).and_then(|c| c.entries.get(vi)) {
+                        entry_opt = Some(e.clone());
+                        sel = vec![e.path.clone()];
                     }
                 }
+                None => {}
+            }
+            if matches!(hit_target, Some(CtxTarget::Column(_, _))) && entry_opt.is_none() {
+                continue;
             }
             let has_clip = macdock_native::ole::clipboard_get_files().is_some();
             let (items, acts) = {
                 let st = state.borrow();
-                build_ctx_items(&st, hit_vi, has_clip)
+                build_ctx_items(&st, entry_opt.as_ref(), &sel, has_clip)
             };
             let light_m = state.borrow().light;
             if let Some(sel) = crate::context_menu::run_context_menu(sx, sy, &items, light_m) {
@@ -3017,12 +3036,10 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                         CtxAct::CopyFiles(paths, cut) => {
                             macdock_native::ole::clipboard_set_files(paths, *cut);
                         }
-                        CtxAct::RenameSel => {
+                        CtxAct::Rename(name) => {
                             let mut st = state.borrow_mut();
-                            if let Some(e) = st.selected_entry() {
-                                st.rename_buf = Some(e.name.clone());
-                                st.dirty = true;
-                            }
+                            st.rename_buf = Some(name.clone());
+                            st.dirty = true;
                         }
                         CtxAct::NewFolder => state.borrow_mut().new_folder(),
                         CtxAct::AddFavorite(path) => {
@@ -3048,9 +3065,8 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                             st.sort.set(c, *desc);
                             st.reload();
                         }
-                        CtxAct::ToggleTag(i) => {
-                            let paths = state.borrow().selection_paths();
-                            state.borrow_mut().toggle_tag(data_dir, &paths, *i);
+                        CtxAct::ToggleTag(paths, i) => {
+                            state.borrow_mut().toggle_tag(data_dir, paths, *i);
                         }
                         CtxAct::TagFilter(f) => {
                             let mut st = state.borrow_mut();
@@ -3095,7 +3111,9 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
             match action {
                 FinderAction::Open(p) => {
                     if Path::new(&p).is_dir() {
-                        state.borrow_mut().navigate(&p);
+                        if state.borrow().view != FinderView::Columns {
+                            state.borrow_mut().navigate(&p);
+                        }
                     } else {
                         macdock_native::shell_execute_open(Path::new(&p));
                     }

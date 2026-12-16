@@ -455,8 +455,15 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   columna activa, recorte de hijas y teclado; galería con miniatura
   `FinderImage` e información de tres líneas. Test puro
   `finder_view_mapping_layout_and_gallery_width`; sin captura en vivo
-  (BMP negro). Tests: 159. Exe 1.408.512 B (467B49A0…6035); zip
-  B2CA07C2…CEC2.
+  (BMP negro). Tests: 159.
+
+## Menú contextual y F2 en columnas del Finder (este commit)
+
+- `CtxTarget` `List`/`Column(ci, vi)` con menú completo de archivo
+  sobre filas de columna, etiquetas con rutas explícitas y F2/renombrar
+  sobre la fila activa de columnas; abrir carpeta en columnas no
+  reinicia la navegación; log de depuración eliminado. Tests: 159.
+  Exe 1.408.000 B (9596A1C1…F47D); zip 571CFAAD…F36D.
 
 ## Estado final del puerto
 
