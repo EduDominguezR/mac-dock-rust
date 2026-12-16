@@ -1107,3 +1107,37 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    celda; aquí sin menú). Desanclar verificado en vivo
    (disco 2->1 y tile retirado); anclar desde cuadrícula
    cubierto por test de la misma ruta `toggle_pin`.
+
+## Pie del Lanzador: perfil, Bloquear y menú Energía
+
+1. **Pie** de 48 px lógicos sobre la cuadrícula: círculo con
+   iniciales (`user_initials` parte por espacio, punto, guion
+   bajo, guion o barra y toma las dos primeras palabras, como
+   `Launcher.cs:568`), nombre de usuario, «Bloquear» y
+   «Energía». El perfil abre `ms-settings:yourinfo` (ruta de
+   `LauncherDestinations.ProfileUri`); la cuadrícula y el
+   desplazamiento se recortan por encima del pie y los clics,
+   doble clic, rueda y clic derecho en esa banda no alcanzan
+   celdas ocultas.
+2. **Energía**: menú contextual propio reutilizando
+   `context_menu::run_context_menu`, con «Suspender» solo si
+   `sys::sleep_supported()` (S3/AoAc), y «Reiniciar…»,
+   «Apagar…», «Cerrar sesión…» siempre. Bloquear y Suspender
+   ejecutan directo como el juez; Reiniciar/Apagar/Cerrar
+   sesión abren la confirmación overlay del puerto (mismos
+   textos que Ajustes, Cancelar por defecto, Esc/Enter
+   cancelan; el resto de teclas y clics no atraviesan el modal).
+3. **Fallo cazado y corregido**: `if let Some(..) =
+   state.borrow_mut().pending_power_menu.take()` mantenía vivo
+   el `RefMut` temporal durante el cuerpo y el `state.borrow()`
+   siguiente daba pánico `RefCell already mutable borrowed`
+   (visto en `error.log` del directorio temporal). El `take()`
+   va en una sentencia aparte antes del `if let`.
+4. **Verificado en vivo** (sin ejecutar ninguna acción de
+   energía): pie visible con «R / reyes», «Bloquear» y
+   «Energía»; clic en Energía abre el menú con las cuatro
+   filas; clic en «Cerrar sesión…» abre la confirmación; Esc
+   la cancela dejando el Lanzador abierto y Esc cierra el
+   Lanzador. No se pulsaron «Sí», «Bloquear» ni «Suspender».
+   Tests: 151 (iniciales con separadores, menú con/sin
+   suspensión, geometría del pie).

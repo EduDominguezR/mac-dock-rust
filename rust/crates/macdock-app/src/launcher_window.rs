@@ -4,6 +4,7 @@
 //! Anclados, apps empaquetadas y menú de energía del juez
 //! quedan para una ola posterior.
 
+use macdock_core::power::{confirm_text, confirm_title, needs_confirm, PowerKind};
 use macdock_native::gdiplus::{BitmapImage, RectF};
 use macdock_native::window::{activate_window, pump_for, LayeredWindow};
 use macdock_render::canvas::{Canvas, FontKind};
@@ -169,6 +170,60 @@ enum Chip {
 /// Máximo de grupos con chip propio (`CategoryLimit`).
 const CATEGORY_LIMIT: usize = 5;
 
+/// Alto del pie (perfil + Bloquear/Energía), en puntos lógicos.
+const FOOTER_H: f32 = 48.0;
+
+/// Elementos del menú Energía (`ShowPower` del juez): Suspender
+/// solo si el equipo puede suspender; el resto siempre.
+fn power_menu_items_for(can_suspend: bool) -> Vec<(PowerKind, &'static str)> {
+    let mut items: Vec<(PowerKind, &'static str)> = Vec::new();
+    if can_suspend {
+        items.push((PowerKind::Suspend, "Suspender"));
+    }
+    items.push((PowerKind::Restart, "Reiniciar…"));
+    items.push((PowerKind::Shutdown, "Apagar…"));
+    items.push((PowerKind::Logoff, "Cerrar sesión…"));
+    items
+}
+
+/// Iniciales del usuario para el círculo del perfil: primeras
+/// letras de las dos primeras palabras separadas por espacio,
+/// punto, guion bajo, guion o barra (como `Launcher.cs:568`).
+fn user_initials(name: &str) -> String {
+    let initials: String = name
+        .split([' ', '.', '_', '-', '\\'])
+        .filter(|w| !w.is_empty())
+        .take(2)
+        .filter_map(|w| w.chars().next())
+        .flat_map(char::to_uppercase)
+        .collect();
+    if initials.is_empty() {
+        "?".to_string()
+    } else {
+        initials
+    }
+}
+
+/// Rectángulo (x, y, ancho, alto) en px de ventana.
+type Rect4 = (f32, f32, f32, f32);
+
+/// Rectángulos del pie: (perfil, bloquear, energía).
+fn footer_rects(width: i32, height: i32, s: f32) -> (Rect4, Rect4, Rect4) {
+    let fy = height as f32 - FOOTER_H * s;
+    let action = 112.0 * s;
+    let right = width as f32 - 24.0 * s;
+    (
+        (24.0 * s, fy + 6.0 * s, 180.0 * s, 36.0 * s),
+        (
+            right - 2.0 * action - 8.0 * s,
+            fy + 6.0 * s,
+            action,
+            36.0 * s,
+        ),
+        (right - action, fy + 6.0 * s, action, 36.0 * s),
+    )
+}
+
 /// Carpetas con al menos 3 aplicaciones, ordenadas por nombre
 /// (`foldersWithApps` del juez, sin distinguir mayúsculas).
 fn launcher_groups(entries: &[(String, String, String)]) -> Vec<String> {
@@ -249,6 +304,10 @@ struct LauncherState {
     /// Rutas ancladas (Favoritos), en orden guardado.
     pins: Vec<String>,
     show_all_pins: bool,
+    user: String,
+    confirm: Option<PowerKind>,
+    pending_power: Option<PowerKind>,
+    pending_power_menu: Option<(i32, i32)>,
 }
 
 impl LauncherState {
@@ -790,7 +849,7 @@ fn draw_launcher(
         let col = vi % cols;
         let cx0 = 24.0 * s + col as f32 * cell_w;
         let cy0 = top + (row - st.scroll_row) as f32 * cell_h;
-        if cy0 + cell_h > height as f32 - 8.0 * s {
+        if cy0 + cell_h > height as f32 - (FOOTER_H + 8.0) * s {
             break;
         }
         let (title, path) = if vi < st.filtered.len() {
@@ -874,6 +933,184 @@ fn draw_launcher(
             false,
             false,
         );
+    }
+    // Pie: perfil (iniciales + nombre), Bloquear y Energía.
+    let fy = height as f32 - FOOTER_H * s;
+    canvas.fill_rect(
+        if st.light {
+            argb(255, 216, 216, 222)
+        } else {
+            argb(255, 70, 70, 78)
+        },
+        0,
+        fy as i32,
+        width,
+        1,
+    );
+    let ((prx, pry, _prw, prh), (lrx, lry, lrw, lrh), (erx, ery, erw, erh)) =
+        footer_rects(width, height, s);
+    let d = 32.0 * s;
+    canvas.fill_ellipse(
+        accent,
+        prx as i32,
+        (pry + (prh - d) / 2.0) as i32,
+        d as i32,
+        d as i32,
+    );
+    canvas.draw_text(
+        &user_initials(&st.user),
+        FontKind::SemiBold,
+        13.0 * s,
+        RectF {
+            x: prx,
+            y: pry + (prh - d) / 2.0 + 7.0 * s,
+            width: d,
+            height: 18.0 * s,
+        },
+        argb(255, 255, 255, 255),
+        true,
+    );
+    canvas.draw_text(
+        &st.user,
+        FontKind::Regular,
+        13.0 * s,
+        RectF {
+            x: prx + d + 10.0 * s,
+            y: pry + 9.0 * s,
+            width: 160.0 * s,
+            height: 20.0 * s,
+        },
+        fg,
+        false,
+    );
+    for (label, bx, by, bw, bh) in [
+        ("Bloquear", lrx, lry, lrw, lrh),
+        ("Energía", erx, ery, erw, erh),
+    ] {
+        canvas.fill_rounded_rect(
+            box_bg,
+            RectF {
+                x: bx,
+                y: by,
+                width: bw,
+                height: bh,
+            },
+            10.0 * s,
+        );
+        canvas.draw_text(
+            label,
+            FontKind::Regular,
+            13.0 * s,
+            RectF {
+                x: bx,
+                y: by + 9.0 * s,
+                width: bw,
+                height: 20.0 * s,
+            },
+            fg,
+            true,
+        );
+    }
+    // Confirmación de energía (overlay, como en Ajustes).
+    if let Some(kind) = st.confirm {
+        let pw = 400.0 * s;
+        let ph = 190.0 * s;
+        let px0 = (width as f32 - pw) / 2.0;
+        let py0 = (height as f32 - ph) / 2.0;
+        canvas.fill_rounded_rect(
+            if st.light {
+                argb(255, 255, 255, 255)
+            } else {
+                argb(255, 56, 56, 62)
+            },
+            RectF {
+                x: px0,
+                y: py0,
+                width: pw,
+                height: ph,
+            },
+            12.0 * s,
+        );
+        canvas.draw_text(
+            confirm_title(kind),
+            FontKind::SemiBold,
+            15.0 * s,
+            RectF {
+                x: px0 + 20.0 * s,
+                y: py0 + 16.0 * s,
+                width: pw - 40.0 * s,
+                height: 24.0 * s,
+            },
+            fg,
+            true,
+        );
+        let mut wrapped: Vec<String> = Vec::new();
+        for para in confirm_text(kind).lines() {
+            if para.is_empty() {
+                wrapped.push(String::new());
+                continue;
+            }
+            let mut cur = String::new();
+            for word in para.split_whitespace() {
+                if cur.len() + word.len() + 1 > 52 && !cur.is_empty() {
+                    wrapped.push(std::mem::take(&mut cur));
+                }
+                if !cur.is_empty() {
+                    cur.push(' ');
+                }
+                cur.push_str(word);
+            }
+            if !cur.is_empty() {
+                wrapped.push(cur);
+            }
+        }
+        for (i, line) in wrapped.iter().enumerate() {
+            if line.is_empty() {
+                continue;
+            }
+            canvas.draw_text(
+                line,
+                FontKind::Regular,
+                12.0 * s,
+                RectF {
+                    x: px0 + 20.0 * s,
+                    y: py0 + 52.0 * s + i as f32 * 18.0 * s,
+                    width: pw - 40.0 * s,
+                    height: 18.0 * s,
+                },
+                fg,
+                true,
+            );
+        }
+        for (label, bx) in [("Cancelar", px0 + 30.0 * s), ("Sí", px0 + pw - 130.0 * s)] {
+            canvas.fill_rounded_rect(
+                if label == "Sí" { accent } else { box_bg },
+                RectF {
+                    x: bx,
+                    y: py0 + ph - 48.0 * s,
+                    width: 100.0 * s,
+                    height: 32.0 * s,
+                },
+                8.0 * s,
+            );
+            canvas.draw_text(
+                label,
+                FontKind::SemiBold,
+                13.0 * s,
+                RectF {
+                    x: bx,
+                    y: py0 + ph - 41.0 * s,
+                    width: 100.0 * s,
+                    height: 20.0 * s,
+                },
+                if label == "Sí" {
+                    argb(255, 255, 255, 255)
+                } else {
+                    fg
+                },
+                true,
+            );
+        }
     }
 }
 
@@ -996,6 +1233,10 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
         hidden_recent,
         pins,
         show_all_pins: false,
+        user: std::env::var("USERNAME").unwrap_or_else(|_| "Usuario".into()),
+        confirm: None,
+        pending_power: None,
+        pending_power_menu: None,
     };
     state.refilter();
     let state = Rc::new(RefCell::new(state));
@@ -1038,6 +1279,51 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                 WM_LBUTTONDOWN => {
                     st.dirty = true;
                     activate_window(hwnd);
+                    // Confirmación de energía abierta: solo Sí/No.
+                    if let Some(kind) = st.confirm {
+                        let pw = 400.0 * scale;
+                        let ph = 190.0 * scale;
+                        let px0 = (width as f32 - pw) / 2.0;
+                        let py0 = (height as f32 - ph) / 2.0;
+                        let by = py0 + ph - 48.0 * scale;
+                        let in_btn = |bx: f32| {
+                            px >= bx
+                                && px < bx + 100.0 * scale
+                                && py >= by
+                                && py < by + 32.0 * scale
+                        };
+                        if in_btn(px0 + 30.0 * scale) {
+                            st.confirm = None;
+                        } else if in_btn(px0 + pw - 130.0 * scale) {
+                            st.confirm = None;
+                            st.pending_power = Some(kind);
+                        }
+                        return Some(0);
+                    }
+                    // Pie: perfil, Bloquear, Energía.
+                    {
+                        let ((prx, pry, prw, prh), (lrx, lry, lrw, lrh), (erx, ery, erw, erh)) =
+                            footer_rects(width, height, scale);
+                        let in_r = |rx: f32, ry: f32, rw: f32, rh: f32| {
+                            px >= rx && px < rx + rw && py >= ry && py < ry + rh
+                        };
+                        if in_r(prx, pry, prw, prh) {
+                            st.pending_open = Some("ms-settings:yourinfo".to_string());
+                            return Some(0);
+                        }
+                        if in_r(lrx, lry, lrw, lrh) {
+                            st.pending_power = Some(PowerKind::Lock);
+                            return Some(0);
+                        }
+                        if in_r(erx, ery, erw, erh) {
+                            st.pending_power_menu =
+                                Some((x + erx as i32, y + ery as i32 - (170.0 * scale) as i32));
+                            return Some(0);
+                        }
+                        if py >= height as f32 - FOOTER_H * scale {
+                            return Some(0);
+                        }
+                    }
                     // Chips de categorías primero.
                     for (chip, cx0, cy0, cw0, ch0) in chip_rects(&st, width, scale).0 {
                         if px >= cx0 && px < cx0 + cw0 && py >= cy0 && py < cy0 + ch0 {
@@ -1078,6 +1364,9 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                 }
                 WM_LBUTTONDBLCLK => {
                     st.dirty = true;
+                    if st.confirm.is_some() || py >= height as f32 - FOOTER_H * scale {
+                        return Some(0);
+                    }
                     if let Some(vi) = cell_at(&st) {
                         st.selected = vi;
                         st.pending_open = st.open_target(vi);
@@ -1085,6 +1374,10 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                     Some(0)
                 }
                 WM_RBUTTONUP => {
+                    st.dirty = true;
+                    if st.confirm.is_some() || py >= height as f32 - FOOTER_H * scale {
+                        return Some(0);
+                    }
                     // Clic derecho ancla/desancla (en el juez, desde
                     // el menú contextual de la celda).
                     st.dirty = true;
@@ -1110,6 +1403,9 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                 WM_MOUSEWHEEL => {
                     let d = ((w >> 16) & 0xFFFF) as i16 as i32;
                     st.dirty = true;
+                    if st.confirm.is_some() {
+                        return Some(0);
+                    }
                     if d > 0 {
                         st.scroll_row = st.scroll_row.saturating_sub(1);
                     } else {
@@ -1120,10 +1416,20 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                 }
                 WM_KEYDOWN => {
                     st.dirty = true;
+                    // Confirmación modal: Esc y Enter cancelan
+                    // (Enter sobre Cancelar es el valor por defecto
+                    // del diálogo del juez); el resto no pasa.
+                    if st.confirm.is_some() {
+                        if w == 0x1B || w == 0x0D {
+                            st.confirm = None;
+                        }
+                        return Some(0);
+                    }
                     let cols = cols0.max(1);
-                    let rows_visible = (((height as f32 - grid_top(&st, width, scale))
-                        / (108.0 * scale)) as usize)
-                        .max(1);
+                    let rows_visible =
+                        (((height as f32 - grid_top(&st, width, scale) - FOOTER_H * scale)
+                            / (108.0 * scale)) as usize)
+                            .max(1);
                     let fix_scroll = |st: &mut LauncherState| {
                         let row = st.selected / cols;
                         if row < st.scroll_row {
@@ -1134,7 +1440,9 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                     };
                     match w {
                         0x1B => {
-                            if !st.query.is_empty() {
+                            if st.confirm.is_some() {
+                                st.confirm = None;
+                            } else if !st.query.is_empty() {
                                 st.query.clear();
                                 st.refilter();
                             } else {
@@ -1177,6 +1485,9 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                 }
                 WM_CHAR => {
                     st.dirty = true;
+                    if st.confirm.is_some() {
+                        return Some(0);
+                    }
                     let c = char::from_u32(w as u32).unwrap_or('\0');
                     if !c.is_control() {
                         st.query.push(c);
@@ -1212,6 +1523,41 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
     state.borrow_mut().dirty = false;
     window.present(x, y, 255);
     loop {
+        // Menú Energía (modal propio, con la guarda del estado
+        // suelta para no reentrar en el manejador). El `take` va
+        // en una sentencia aparte: en `if let` el RefMut temporal
+        // seguiría vivo y el borrow siguiente daría pánico.
+        let pending_menu = state.borrow_mut().pending_power_menu.take();
+        if let Some((mx, my)) = pending_menu {
+            let items = power_menu_items_for(macdock_native::sys::sleep_supported());
+            let labels: Vec<crate::context_menu::CtxItem> = items
+                .iter()
+                .map(|(_, label)| crate::context_menu::CtxItem::new(label))
+                .collect();
+            let light_m = state.borrow().light;
+            let menu_result = crate::context_menu::run_context_menu(mx, my, &labels, light_m);
+            if let Some(idx) = menu_result {
+                let kind = items[idx].0;
+                if needs_confirm(kind) {
+                    let mut st = state.borrow_mut();
+                    st.confirm = Some(kind);
+                    st.dirty = true;
+                } else {
+                    state.borrow_mut().pending_power = Some(kind);
+                }
+            }
+        }
+        if let Some(kind) = state.borrow_mut().pending_power.take() {
+            let code = match kind {
+                PowerKind::Lock => 0,
+                PowerKind::Suspend => 1,
+                PowerKind::Restart => 2,
+                PowerKind::Shutdown => 3,
+                PowerKind::Logoff => 4,
+            };
+            macdock_native::win32::power_perform(code);
+            break;
+        }
         if let Some(p) = state.borrow_mut().pending_open.take() {
             if macdock_native::shell_execute_open(Path::new(&p)) {
                 record_recent(data_dir, &p);
@@ -1330,6 +1676,10 @@ mod tests {
             hidden_recent: false,
             pins: Vec::new(),
             show_all_pins: false,
+            user: "Test".into(),
+            confirm: None,
+            pending_power: None,
+            pending_power_menu: None,
         };
         st.refilter();
         assert_eq!(st.result_count(), 2);
@@ -1428,5 +1778,28 @@ mod tests {
         }
         assert!(!toggle_pin(&mut list, "C:\\Apps\\extra.lnk"));
         assert_eq!(list.len(), 96);
+    }
+
+    #[test]
+    fn power_menu_and_footer_geometry() {
+        let with_suspend = power_menu_items_for(true);
+        assert_eq!(with_suspend.len(), 4);
+        assert_eq!(with_suspend[0].0, PowerKind::Suspend);
+        let without = power_menu_items_for(false);
+        assert_eq!(without.len(), 3);
+        assert_eq!(without[0].0, PowerKind::Restart);
+        assert_eq!(user_initials("Ada Lovelace"), "AL");
+        assert_eq!(user_initials("Ada Maria Lovelace"), "AM");
+        assert_eq!(user_initials("ana.maria-lopez"), "AM");
+        assert_eq!(user_initials("reyes"), "R");
+        assert_eq!(user_initials(""), "?");
+        assert_eq!(user_initials(" . _ - "), "?");
+        // Pie: energía pegado al borde derecho, sin solapar.
+        let ((_px0, py0, _pw0, ph0), (lx, ly, lw, lh), (ex, ey, ew, eh)) =
+            footer_rects(820, 640, 1.0);
+        assert!((ex + ew - 796.0).abs() < 0.01);
+        assert!(lx < ex && ex < lx + lw + 8.0 + 0.01);
+        assert!(py0 >= 640.0 - FOOTER_H && ph0 > 0.0);
+        assert!(ly == ey && lh == eh);
     }
 }

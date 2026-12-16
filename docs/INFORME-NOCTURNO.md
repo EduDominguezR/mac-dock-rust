@@ -392,6 +392,18 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   desanclado con clic derecho (disco 2->1). Tests: 150.
   Exe 1.373.184 B (12D71975…7192); zip 5812A100…B4DF.
 
+## Pie del Lanzador (este commit)
+
+- Pie con perfil (iniciales + usuario), Bloquear y Energía;
+  menú Energía con Suspender solo si el equipo lo admite y
+  confirmación modal para Reiniciar/Apagar/Cerrar sesión
+  (Esc/Enter cancelan, como el diálogo del juez).
+- Verificado en vivo: menú visible, confirmación de «Cerrar
+  sesión…» visible y cancelada con Esc sin ejecutar energía;
+  se corrigió un pánico de `RefCell` por `if let` + `take()`.
+  Tests: 151. Exe 1.379.328 B (88996E53…280F3); zip
+  001BB86B…745C.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,
