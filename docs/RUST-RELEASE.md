@@ -1,13 +1,13 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
-Base: commit `1b59320` (menú contextual) + Etiquetas del Finder. Salida: **`dist-rust\`** y
+Base: commit `9f8b134` (Etiquetas del Finder) + AppNap. Salida: **`dist-rust\`** y
 **`Releases-rust\`** (nunca se mezclan con `dist\`/`Releases\` C#;
 `build-rust.ps1` se actualiza en la Ola 0 para escribir ahí).
 
-## Último paquete (Etiquetas del Finder, en `dist-rust\`/`Releases-rust\`)
+## Último paquete (AppNap, en `dist-rust\`/`Releases-rust\`)
 
-- `MacDock.exe` (1.332.736 B, opt `z`) SHA-256 `6670B08CA261379F27959CD3D13BE92B880DAE67BBD9E6F26258C43863CBF1E3`
-- `MacDock-Portable.zip` SHA-256 `727CD846621D4F27AD2FB4660CDB9063286859258BE29C2DDC41B0C49618E5AC`
+- `MacDock.exe` (1.342.464 B, opt `z`) SHA-256 `C721A93BD16418FB65D4DD50821EE7A1BEFFD576B98E276E4956E1CCA626B537`
+- `MacDock-Portable.zip` SHA-256 `86D62F7A7A591F4A45840D967249F5A28023CCA3535B166ACD5FC9F211328635`
 - Smoke Ola 0 superado dentro de `build-rust.ps1` (Defender limpio,
   ventana presente a los 10 s, `--exit` salida 0). El paquete anterior
   se conserva en `Releases-rust\anteriores\` (rollback).

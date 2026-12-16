@@ -19,7 +19,7 @@ del turno nocturno: 10.404.405.248 B.
 | T1 v5 (puertas pendientes) | PARCIAL | (este commit) | Puerta Dock OK post-T0; BH1 refresco 2 s hecho; MenuBar 2,45 % e Isla expandida numéricos pendientes (ver PUERTAS-PENDIENTES.md) | Cerrar numéricos cuando el fondo esté estático; después T2/K0 |
 | T2 = Ola K0 (experimento cristal) | HECHA | (este commit) | Ligera: 16 ms/update, +0,3–1,2 MiB, fidelidad 0,61 %, WDA excluye. GPU: +19,3 MiB dispositivo, fidelidad 0,00 %, WDA excluye. Decisión: ligera por defecto, GPU opcional OFF | Producción del Live en T9/K con captura DIB directa y carga diferida de DLLs |
 | T3/T4 = Ola D (Centro) | PARCIAL | (este commit) | Clásico 3,111 % (interior 2,329 %); Cápsulas 70,7 % (cristal trasero real); SSID/radios/brillo 45 % en vivo; BASE 11,42 MiB (frío 12,46) | GSMTC de T5 baja la tarjeta de medios; cristal Live en T9/K; repetir puertas |
-| T5 = Ola H (servicios + Isla) | PARCIAL | (este commit) | GSMTC único + fallback audible en Centro e Isla; puerta clásica 3,082 % (medios 5,665 % dependiente del vivo); BASE 12,6 MiB (1×60 s frío) | Ecualizador/letras/compacta de música y AppNap pendientes; cristal Live en T9/K |
+| T5 = Ola H (servicios + Isla) | PARCIAL | (este commit) | GSMTC único + fallback audible en Centro e Isla; puerta clásica 3,082 % (medios 5,665 % dependiente del vivo); BASE 12,6 MiB (1×60 s frío) | Ecualizador/letras/compacta de música pendientes; cristal Live en T9/K; AppNap hecho (frenado sin verificar en batería) |
 | T6 = Ola E (Finder completo) | PARCIAL | (este commit) | Foco real + ratón/teclado/OLE/drop/Quick Look verificados en vivo (sidebar, F2 en disco, QL con Espacio); arnés exit 0 | Menús contextuales, etiquetas, visores COM QL (T7); puerta numérica pendiente |
 | T7 = Ola F (Spotlight/QuickLook/Launcher) | PARCIAL | (este commit) | Spotlight calc/apps/ajustes en vivo; Launcher cuadrícula buscable; QL con visor COM (PDF real); foco con AttachThreadInput | Categorías/anclados UWP del Launcher, buscador web, botón Abrir con; puertas numéricas; verificar fila de archivos Spotlight con scroll |
 | T8 = Ola G (Ajustes) | PARCIAL | (este commit) | 13 secciones enlazadas a Config; persistencia medida (Magnification=2.5, ReserveSpace 0→1); energía con confirmación (backend real) | Buscador de ajustes, radios con vista previa, Windows solo lectura, aplicación en caliente completa |
@@ -29,7 +29,7 @@ del turno nocturno: 10.404.405.248 B.
 
 Puertas vigentes: Dock reposo 0,320 % / lupa 0,868 % / vista 0,448 % /
 pila 0,838 % (todas OK, tol ±3; corrida final). Isla compacta 0,0 % en cápsula.
-MenuBar 2,45 % (residuo AA). Centro clásico 3,082 % / Cápsulas 70,7 % (ver PUERTAS-PENDIENTES.md). Tests: 136. Exe: 1.262.592 B (C# 1.066.496 B).
+MenuBar 2,45 % (residuo AA). Centro clásico 3,082 % / Cápsulas 70,7 % (ver PUERTAS-PENDIENTES.md). Tests: 138. Exe: 1.342.464 B (C# 1.066.496 B).
 
 Memoria BASE (Dock+MenuBar+Isla compacta, 3×60 s): **10,23 MiB** con
 K0 (techo anti-regresión vigente: 11,15 MiB; ver RUST-MEMORIA.md).

@@ -947,3 +947,28 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    `tags.txt`), columna con «Naranja» en PeachPuff, filtro
    con título y única fila `nota.txt`, y vuelta a la lista
    completa con Esc. Tests: 136 (sin tests nuevos).
+
+## AppNap (EcoQoS con batería)
+
+1. **Backend** `win32::set_process_eco`: abre el proceso con
+   `PROCESS_SET_INFORMATION|QUERY_LIMITED_INFORMATION` y llama
+   a `SetProcessInformation` clase 4 (ProcessPowerThrottling),
+   bit 0 de velocidad de ejecución, como `Saver.cs:32`.
+2. **Estado** `sys::AppNap`: `NeverNap` del juez (27 nombres por
+   basename), exclusión del primer plano y de los audibles
+   (`active_audio_pids`), y transición espejo de
+   `AppNap.Update`: frena destinos nuevos, despierta a los que
+   salen de la lista si siguen vivos y olvida a los muertos.
+   Las candidatas salen de las ventanas visibles top-level
+   (mismos filtros que `RefreshRunning`). Planificador y
+   transiciones probados con backend falso (2 tests nuevos).
+3. **Bucle del Dock**: tick cada 3 s solo si `AppNap=1` o hay
+   algo frenado (plazo de despertar en reposo incluido); sin
+   batería (`system_battery`: presente y no en carga) o con el
+   interruptor apagado se despierta todo. Al cerrar Ajustes se
+   relee la config y el plazo se reinicia, como el
+   `UpdateNap()` inmediato del juez al conmutar. `Drop` del
+   estado del Dock despierta todo al salir.
+4. **Verificación**: corrida viva de 10 s con `AppNap=1` en red
+   (salida limpia, sin errores). El frenado real en batería
+   queda **NO VERIFICADO** (esta máquina estaba en AC al 100 %).

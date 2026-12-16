@@ -12,7 +12,7 @@ use macdock_dock::layout::{
 };
 use macdock_native::gdiplus::{BitmapImage, Brush, Pen, RectF};
 use macdock_native::window::{pump_for, wait_for_message, LayeredWindow, WM_CLOSE};
-use macdock_native::{capture, dwm, win32, Hwnd, Rect};
+use macdock_native::{capture, dwm, sys, win32, Hwnd, Rect};
 use macdock_render::canvas::{Canvas, FontKind};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -201,9 +201,18 @@ struct DockState {
     edge_last: Option<std::time::Instant>,
     last_edge_cursor: (i32, i32),
     startup_compacted: bool,
+    nap: sys::AppNap,
+    last_nap: Option<std::time::Instant>,
     light: bool,
     window_w: i32,
     window_h: i32,
+}
+
+impl Drop for DockState {
+    fn drop(&mut self) {
+        // Al salir no dejar procesos frenados por AppNap.
+        self.nap.wake_all();
+    }
 }
 
 fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
@@ -3795,6 +3804,7 @@ fn burst_loop(
             // Releer config/tema al cerrar (aplicación parcial en caliente).
             let mut st2 = state.borrow_mut();
             st2.cfg = crate::load_or_create_config(data_dir);
+            st2.last_nap = None;
             st2.light = macdock_native::registry::system_uses_light_theme();
             st2.last_cursor = (i32::MIN, i32::MIN);
             continue;
@@ -4318,6 +4328,33 @@ fn burst_loop(
                 }
             }
         }
+        // AppNap (Dock.cs:3597): cada 3 s, solo con el interruptor
+        // activado o con algo frenado por despertar. Sin batería o
+        // con el interruptor apagado se despierta todo (WakeAll).
+        {
+            let due = {
+                let st = state.borrow();
+                (st.cfg.app_nap || st.nap.count() > 0)
+                    && match st.last_nap {
+                        None => true,
+                        Some(t) => t.elapsed().as_millis() >= 3000,
+                    }
+            };
+            if due {
+                let enabled = state.borrow().cfg.app_nap;
+                let on_battery = sys::system_battery()
+                    .is_some_and(|(_, charging, present)| present && !charging);
+                let mut st = state.borrow_mut();
+                st.last_nap = Some(std::time::Instant::now());
+                if !enabled || !on_battery {
+                    if st.nap.count() > 0 {
+                        st.nap.wake_all();
+                    }
+                } else {
+                    st.nap.update();
+                }
+            }
+        }
         if let Some(d) = duration_ms {
             if started.elapsed().as_millis() >= d as u128 {
                 break;
@@ -4373,6 +4410,14 @@ fn burst_loop(
                 }
                 if let Some(at) = st.frame_release_at {
                     let remain = (1500u128.saturating_sub(at.elapsed().as_millis())) as u64;
+                    let remain = remain.max(16);
+                    w = Some(w.map_or(remain, |x| x.min(remain)));
+                }
+                if st.cfg.app_nap || st.nap.count() > 0 {
+                    let remain = match st.last_nap {
+                        Some(t) => (3000u128.saturating_sub(t.elapsed().as_millis())) as u64,
+                        None => 16,
+                    };
                     let remain = remain.max(16);
                     w = Some(w.map_or(remain, |x| x.min(remain)));
                 }
@@ -4562,6 +4607,8 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         edge_last: None,
         last_edge_cursor: (i32::MIN, i32::MIN),
         startup_compacted: false,
+        nap: sys::AppNap::new(),
+        last_nap: None,
         light: macdock_native::registry::system_uses_light_theme(),
         window_w: width,
         window_h: height,
@@ -4690,6 +4737,8 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     edge_last: None,
                                     last_edge_cursor: (i32::MIN, i32::MIN),
                                     startup_compacted: false,
+                                    nap: sys::AppNap::new(),
+                                    last_nap: None,
                                     light: st.light,
                                     window_w: st.window_w,
                                     window_h: st.window_h,

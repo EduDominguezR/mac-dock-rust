@@ -302,6 +302,20 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
 - Exe 1.332.736 B (6670B08C…F1E3); zip 727CD846…EAC.
   Tests: 136.
 
+## AppNap del Dock (este commit)
+
+- EcoQoS con batería completo: `set_process_eco` en
+  `macdock-native`, estado `AppNap` con `NeverNap`, exclusión
+  de primer plano/audibles y transición espejo del juez, tick
+  de 3 s en el bucle del Dock (solo con `AppNap=1` o con algo
+  frenado) y despertar total al salir o al apagar el
+  interruptor.
+- Verificado: 2 tests nuevos con backend falso (planificador
+  y transiciones) y corrida viva de 10 s con `AppNap=1` en red
+  sin errores. Frenado real en batería NO VERIFICADO.
+- Exe 1.342.464 B (C721A93B…6537); zip 86D62F7A…8635.
+  Tests: 138.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

@@ -734,6 +734,214 @@ pub fn system_battery() -> Option<(i32, bool, bool)> {
     Some((percent, status.ac_line_status == 1, present))
 }
 
+// ---------- App Nap (Saver.cs:13-89): EcoQoS con batería ----------
+
+/// `NeverNap` del juez: por nombre de archivo, sin importar la ruta.
+const NEVER_NAP: &[&str] = &[
+    "explorer.exe",
+    "macdock.exe",
+    "spotify.exe",
+    "obs64.exe",
+    "obs32.exe",
+    "zoom.exe",
+    "teams.exe",
+    "ms-teams.exe",
+    "discord.exe",
+    "vlc.exe",
+    "wmplayer.exe",
+    "music.ui.exe",
+    "audacity.exe",
+    "steam.exe",
+    "steamwebhelper.exe",
+    "windowsterminal.exe",
+    "openconsole.exe",
+    "conhost.exe",
+    "cmd.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "docker desktop.exe",
+    "com.docker.backend.exe",
+    "vmmem.exe",
+    "surfshark.exe",
+    "taskmgr.exe",
+    "dwm.exe",
+];
+
+fn nap_base_name(path: &str) -> &str {
+    path.rsplit(['\\', '/']).next().unwrap_or(path)
+}
+
+/// Destinos de `AppNap.Update`: rutas de ventana (en minúsculas)
+/// menos NeverNap (por basename), la app en primer plano y las
+/// que están sonando. Puro para poder probarlo.
+fn plan_app_nap_targets(
+    app_exes: &[String],
+    fg_exe: &str,
+    audible_exes: &[String],
+) -> std::collections::HashSet<String> {
+    let audible: std::collections::HashSet<String> =
+        audible_exes.iter().map(|p| p.to_lowercase()).collect();
+    let mut targets = std::collections::HashSet::new();
+    for exe in app_exes {
+        if exe.is_empty() {
+            continue;
+        }
+        let base = nap_base_name(exe).to_lowercase();
+        if NEVER_NAP.contains(&base.as_str()) {
+            continue;
+        }
+        if exe.eq_ignore_ascii_case(fg_exe) {
+            continue;
+        }
+        let key = exe.to_lowercase();
+        if audible.contains(&key) {
+            continue;
+        }
+        targets.insert(key);
+    }
+    targets
+}
+
+/// Estado AppNap (pid -> ruta frenada). Solo actúa si el Dock lo
+/// activa con `AppNap=1` y batería; en cualquier otro caso despierta
+/// lo que tuviera frenado, igual que `UpdateNap` del juez.
+pub struct AppNap {
+    napped: std::collections::HashMap<u32, String>,
+}
+
+impl Default for AppNap {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AppNap {
+    pub fn new() -> Self {
+        AppNap {
+            napped: std::collections::HashMap::new(),
+        }
+    }
+
+    pub fn count(&self) -> usize {
+        self.napped.len()
+    }
+
+    /// Transición con backend inyectable (tests sin tocar procesos
+    /// reales): frena los destinos nuevos, despierta los que salen
+    /// de la lista pero siguen vivos, y olvida los muertos.
+    fn update_with<F: FnMut(u32, bool) -> bool>(
+        &mut self,
+        app_exes: &[String],
+        fg_exe: &str,
+        audible_exes: &[String],
+        processes: &[(u32, String)],
+        setter: &mut F,
+    ) {
+        let targets = plan_app_nap_targets(app_exes, fg_exe, audible_exes);
+        let mut keep: std::collections::HashMap<u32, String> = Default::default();
+        for (pid, path) in processes {
+            if path.is_empty() || !targets.contains(&path.to_lowercase()) {
+                continue;
+            }
+            if !self.napped.contains_key(pid) {
+                setter(*pid, true);
+            }
+            keep.insert(*pid, path.clone());
+        }
+        let alive: std::collections::HashSet<u32> = processes.iter().map(|(pid, _)| *pid).collect();
+        for pid in self.napped.keys() {
+            if !keep.contains_key(pid) && alive.contains(pid) {
+                setter(*pid, false);
+            }
+        }
+        self.napped = keep;
+    }
+
+    fn wake_all_with<F: FnMut(u32, bool) -> bool>(&mut self, setter: &mut F) {
+        for pid in self.napped.keys() {
+            setter(*pid, false);
+        }
+        self.napped.clear();
+    }
+
+    /// Rutas (minúsculas, sin duplicar) de las ventanas visibles
+    /// top-level ajenas, como `windowExes` de `RefreshRunning`.
+    fn window_app_exes() -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let my_pid = std::process::id();
+        crate::win32::enum_windows(|h| {
+            if !crate::win32::is_window_visible(h) {
+                return true;
+            }
+            let pid = crate::win32::window_process_id(h);
+            if pid == 0 || pid == my_pid {
+                return true;
+            }
+            if crate::win32::window_owner(h).is_some() {
+                return true;
+            }
+            if crate::win32::get_window_long_ptr(h, -20) as i32 & 0x80 != 0 {
+                return true;
+            }
+            if crate::win32::window_text(h).is_empty() {
+                return true;
+            }
+            if crate::dwm::dwm_get_window_attribute_i32(h, 14).unwrap_or(0) != 0 {
+                return true;
+            }
+            let Some(path) = crate::win32::process_path(pid) else {
+                return true;
+            };
+            if path.is_empty() {
+                return true;
+            }
+            if path.to_lowercase().ends_with("\\explorer.exe")
+                && crate::win32::class_name(h) != "CabinetWClass"
+            {
+                return true;
+            }
+            if !out.iter().any(|p| p.eq_ignore_ascii_case(&path)) {
+                out.push(path);
+            }
+            true
+        });
+        out
+    }
+
+    /// `AppNap.Update` completo: procesos con su ruta, audibles por
+    /// `active_audio_pids`, primer plano por ventana activa.
+    pub fn update(&mut self) {
+        let processes: Vec<(u32, String)> = crate::win32::process_list()
+            .into_iter()
+            .map(|(pid, _)| (pid, crate::win32::process_path(pid).unwrap_or_default()))
+            .collect();
+        let path_of: std::collections::HashMap<u32, String> = processes.iter().cloned().collect();
+        let mut audible_exes: Vec<String> = Vec::new();
+        for pid in active_audio_pids() {
+            if let Some(path) = path_of.get(&pid) {
+                if !path.is_empty() {
+                    audible_exes.push(path.clone());
+                }
+            }
+        }
+        let fg = crate::win32::foreground_window();
+        let fg_pid = crate::win32::window_process_id(fg);
+        let fg_exe = path_of.get(&fg_pid).cloned().unwrap_or_default();
+        let app_exes = Self::window_app_exes();
+        self.update_with(
+            &app_exes,
+            &fg_exe,
+            &audible_exes,
+            &processes,
+            &mut crate::win32::set_process_eco,
+        );
+    }
+
+    pub fn wake_all(&mut self) {
+        self.wake_all_with(&mut crate::win32::set_process_eco);
+    }
+}
+
 // ---------- ntdll/WNF: No molestar ----------
 
 extern "system" {
@@ -1610,6 +1818,52 @@ mod tests {
             format_track("  Vídeo  ", "vlc"),
             ("Vídeo".into(), "VLC".into())
         );
+    }
+
+    #[test]
+    fn app_nap_plan_excludes_never_fg_and_audible() {
+        let apps = vec![
+            "C:\\Apps\\Nota.exe".to_string(),
+            "C:\\Apps\\Discord.exe".to_string(),
+            "D:\\Otra\\spotify.exe".to_string(),
+            "C:\\Apps\\Frente.exe".to_string(),
+            "C:\\Apps\\Suena.exe".to_string(),
+            String::new(),
+        ];
+        let audible = vec!["c:\\apps\\suena.exe".to_string()];
+        let targets = plan_app_nap_targets(&apps, "c:\\apps\\frente.exe", &audible);
+        assert_eq!(targets.len(), 1);
+        assert!(targets.contains("c:\\apps\\nota.exe"));
+    }
+
+    #[test]
+    fn app_nap_transitions_with_fake_backend() {
+        let calls = std::cell::RefCell::new(Vec::<(u32, bool)>::new());
+        let mut setter = |pid: u32, on: bool| {
+            calls.borrow_mut().push((pid, on));
+            true
+        };
+        let processes = vec![
+            (10u32, "C:\\Apps\\Nota.exe".to_string()),
+            (11u32, "C:\\Apps\\Frente.exe".to_string()),
+            (12u32, "C:\\Apps\\Discord.exe".to_string()),
+        ];
+        let apps: Vec<String> = processes.iter().map(|(_, p)| p.clone()).collect();
+        let mut nap = AppNap::new();
+        nap.update_with(&apps, "C:\\Apps\\Frente.exe", &[], &processes, &mut setter);
+        assert_eq!(nap.count(), 1);
+        assert_eq!(*calls.borrow(), vec![(10, true)]);
+        // La misma app pasa a primer plano: se despierta ella y
+        // frena la que estaba en primer plano (como el juez).
+        nap.update_with(&apps, "C:\\Apps\\Nota.exe", &[], &processes, &mut setter);
+        assert_eq!(nap.count(), 1);
+        assert_eq!(*calls.borrow(), vec![(10, true), (11, true), (10, false)]);
+        // Despertar con todo frenado (vía wake_all_with) limpia el estado.
+        nap.update_with(&apps, "C:\\Apps\\Frente.exe", &[], &processes, &mut setter);
+        assert_eq!(nap.count(), 1);
+        nap.wake_all_with(&mut setter);
+        assert_eq!(nap.count(), 0);
+        assert_eq!(calls.borrow().last(), Some(&(10, false)));
     }
 
     #[test]

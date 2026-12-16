@@ -912,6 +912,46 @@ pub fn process_path(pid: u32) -> Option<String> {
     }
 }
 
+#[repr(C)]
+struct ProcessPowerThrottlingState {
+    version: u32,
+    control_mask: u32,
+    state_mask: u32,
+}
+
+extern "system" {
+    fn SetProcessInformation(
+        handle: isize,
+        class: i32,
+        state: *mut ProcessPowerThrottlingState,
+        size: u32,
+    ) -> i32;
+}
+
+/// EcoQoS de AppNap (`Saver.cs:32`): clase 4 =
+/// ProcessPowerThrottling, bit 0 = PROCESS_POWER_THROTTLING_EXECUTION_SPEED.
+pub fn set_process_eco(pid: u32, on: bool) -> bool {
+    unsafe {
+        let handle = OpenProcess(0x0200 | 0x1000, 0, pid);
+        if handle == 0 || handle == -1 {
+            return false;
+        }
+        let mut state = ProcessPowerThrottlingState {
+            version: 1,
+            control_mask: 1,
+            state_mask: if on { 1 } else { 0 },
+        };
+        let ok = SetProcessInformation(
+            handle,
+            4,
+            &mut state,
+            std::mem::size_of::<ProcessPowerThrottlingState>() as u32,
+        ) != 0;
+        CloseHandle(handle);
+        ok
+    }
+}
+
 pub fn memory_status() -> Option<MemoryStatusEx> {
     let mut status = MemoryStatusEx {
         dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
