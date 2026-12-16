@@ -1667,3 +1667,28 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   Sin Isla (config por defecto): 7,82 MiB. Objetivo ≤10 MiB
   cumplido; techo anti-regresión vigente: **7,77 MiB** (antes 9,58).
   Detalle en `RUST-MEMORIA.md`.
+
+## Menú contextual del escritorio (DesktopMenuAt) (este commit)
+
+- Gancho `WH_MOUSE_LL` en hilo propio (`win32::MouseHook`, espejo del
+  de teclado): come el clic derecho sobre el escritorio solo si los
+  iconos están ocultos (como el juez) y avisa al Dock con un mensaje
+  registrado. Se instala con `DesktopMenu=1` al arrancar y se
+  sincroniza al cerrar Ajustes.
+- `desktop_menu.rs` reproduce `DesktopMenuAt`: Nueva carpeta (crea y
+  abre el Finder en el escritorio vía `run_finder_window_at`), Abrir
+  el escritorio en Finder, pila del Dock si hay ítem Stack,
+  ocultar/mostrar iconos (`desktop_icons_visible`/`toggle` por
+  WM_COMMAND 0x7402 a la DefView), fondo (ms-settings), Ordenar por
+  (0x7602..) y Actualizar (0x7103) por comando a la vista, y el menú
+  real de Windows anexado con invocación por ID. Los submenús se
+  resuelven en niveles sucesivos (sin vuelo lateral del juez).
+- Toggle «Menú de Mac al hacer clic derecho en el escritorio» en
+  Ajustes ▸ General (`desktop_menu`).
+- **Verificado**: fmt, clippy `-D warnings`, 189 tests (nuevo
+  `build_rows_structure_and_shell_mapping`), release 1.526.272 B
+  SHA-256 `CB2BF241…FAE4A2A`, zip 780.602 B `662804EE…83818CD9F`,
+  `build-rust.ps1` con Defender limpio, ventana y `--exit` 0.
+  Borrados 1.060.516.006 B de `macdock-rust-target`. El clic derecho
+  real sobre el escritorio NO se ejercitó en vivo (sesión de pruebas;
+  el gancho solo se instala con DesktopMenu=1, apagado por defecto).

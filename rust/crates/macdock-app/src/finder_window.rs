@@ -3613,6 +3613,12 @@ fn build_ctx_items(
 }
 
 pub fn run_finder_window(data_dir: &str) -> i32 {
+    run_finder_window_at(data_dir, "")
+}
+
+/// Como `run_finder_window` pero abriendo en `start` si es carpeta
+/// (menú del escritorio: Abrir el escritorio en Finder).
+pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let dir = Path::new(data_dir);
     let _ = std::fs::create_dir_all(dir);
@@ -3621,10 +3627,14 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
     let (width, height) = finder_window_metrics(ww, wh, scale);
     let x = wl + (ww - width) / 2;
     let y = wt + (wh - height) / 2;
-    let start_dir = std::env::var("USERPROFILE")
-        .ok()
-        .filter(|s| Path::new(s).is_dir())
-        .unwrap_or_else(|| data_dir.to_string());
+    let start_dir = if Path::new(start).is_dir() {
+        start.to_string()
+    } else {
+        std::env::var("USERPROFILE")
+            .ok()
+            .filter(|s| Path::new(s).is_dir())
+            .unwrap_or_else(|| data_dir.to_string())
+    };
     let state = Rc::new(RefCell::new(FinderState {
         current: start_dir,
         entries: Vec::new(),

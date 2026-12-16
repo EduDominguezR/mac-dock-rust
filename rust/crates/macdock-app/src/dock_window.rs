@@ -174,6 +174,9 @@ struct DockState {
     bg_column: Option<BgColumnCache>,
     closed: bool,
     open_finder: bool,
+    finder_at: Option<String>,
+    open_desktop_menu: Option<(i32, i32)>,
+    desktop_hook: Option<win32::MouseHook>,
     open_spotlight: bool,
     open_launcher: bool,
     open_settings: bool,
@@ -3807,8 +3810,16 @@ fn burst_loop(
         }
         if st.open_finder {
             st.open_finder = false;
+            let at = st.finder_at.take();
             drop(st);
-            crate::finder_window::run_finder_window(data_dir);
+            match at {
+                Some(p) => {
+                    crate::finder_window::run_finder_window_at(data_dir, &p);
+                }
+                None => {
+                    crate::finder_window::run_finder_window(data_dir);
+                }
+            }
             continue;
         }
         if st.open_spotlight {
@@ -3823,6 +3834,32 @@ fn burst_loop(
             crate::launcher_window::run_launcher_window(data_dir);
             continue;
         }
+        if st.open_desktop_menu.is_some() {
+            let (mx, my) = st.open_desktop_menu.take().unwrap();
+            let light = st.light;
+            let has_stack = st.items.iter().any(|it| it.kind == ItemKind::Stack);
+            let owner = window.hwnd();
+            drop(st);
+            match crate::desktop_menu::run_desktop_menu(mx, my, owner, light, has_stack) {
+                Some(crate::desktop_menu::DesktopOutcome::OpenFinderAt(path)) => {
+                    let mut st2 = state.borrow_mut();
+                    st2.finder_at = Some(path);
+                    st2.open_finder = true;
+                }
+                Some(crate::desktop_menu::DesktopOutcome::ToggleStack) => {
+                    let idx = state
+                        .borrow()
+                        .items
+                        .iter()
+                        .position(|it| it.kind == ItemKind::Stack);
+                    if let Some(idx) = idx {
+                        state.borrow_mut().open_stack = Some(idx);
+                    }
+                }
+                None => {}
+            }
+            continue;
+        }
         if st.open_settings {
             st.open_settings = false;
             drop(st);
@@ -3833,6 +3870,14 @@ fn burst_loop(
             st2.last_nap = None;
             st2.light = macdock_native::registry::system_uses_light_theme();
             st2.last_cursor = (i32::MIN, i32::MIN);
+            // Gancho del menú de escritorio según la config nueva.
+            if st2.cfg.desktop_menu && st2.desktop_hook.is_none() {
+                let msg_dm = macdock_native::register_window_message("MacDockDesktopMenu");
+                let hook = install_desktop_hook(window.hwnd(), msg_dm);
+                st2.desktop_hook = hook;
+            } else if !st2.cfg.desktop_menu {
+                st2.desktop_hook = None;
+            }
             continue;
         }
         if st.open_battery {
@@ -4476,6 +4521,28 @@ fn burst_loop(
 
 /// Artefactos de la ventana del Dock ya creada (setup compartido por el
 /// arnés de prueba y el runtime real).
+/// Instala el gancho de ratón del menú de escritorio (`SetDesktopMenu`
+/// del juez): come el clic derecho sobre el escritorio sin iconos y
+/// avisa al Dock con un mensaje registrado (punto en w/l).
+fn install_desktop_hook(hwnd: macdock_native::Hwnd, msg: u32) -> Option<win32::MouseHook> {
+    let mut eat = false;
+    win32::MouseHook::install(move |_code, m, x, y| {
+        if m == 0x0204 {
+            if win32::is_desktop_at(x, y) && !win32::desktop_icons_visible() {
+                eat = true;
+                return true;
+            }
+            false
+        } else if m == 0x0205 && eat {
+            eat = false;
+            macdock_native::post_message(hwnd, msg, x as usize, y as isize);
+            true
+        } else {
+            false
+        }
+    })
+}
+
 struct DockSetup {
     state: Rc<RefCell<DockState>>,
     canvas: Canvas,
@@ -4618,6 +4685,9 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         bg_column: None,
         closed: false,
         open_finder: false,
+        finder_at: None,
+        open_desktop_menu: None,
+        desktop_hook: None,
         open_spotlight: false,
         open_launcher: false,
         open_settings: false,
@@ -4659,6 +4729,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
     let msg_trim = macdock_native::register_window_message("MacDockTrim");
     let msg_launcher = macdock_native::register_window_message("MacDockOpenLauncher");
     let msg_settings = macdock_native::register_window_message("MacDockOpenSettings");
+    let msg_desktop_menu = macdock_native::register_window_message("MacDockDesktopMenu");
     let Some(window) = LayeredWindow::create(
         class_name,
         "MacDockWindow",
@@ -4749,6 +4820,9 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     bg_column: None,
                                     closed: false,
                                     open_finder: false,
+                                    finder_at: None,
+                                    open_desktop_menu: None,
+                                    desktop_hook: None,
                                     open_spotlight: false,
                                     open_launcher: false,
                                     open_settings: false,
@@ -4827,6 +4901,12 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                     }
                     Some(0)
                 }
+                m if m == msg_desktop_menu => {
+                    // Gancho de ratón: clic derecho comido en el
+                    // escritorio; el bucle muestra el menú Mac.
+                    st.open_desktop_menu = Some((w as i32, l as i32));
+                    Some(0)
+                }
                 0x0219 if matches!(w, 0x0000 | 0x0007 | 0x8000 | 0x8004) => {
                     // WM_DEVICECHANGE: debounce de reconexión de
                     // BatteryHub (QueueBatteryReconnect, Dock.cs:2143).
@@ -4868,6 +4948,10 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         return None;
     };
     window.show_no_activate();
+    if state.borrow().cfg.desktop_menu {
+        let hook = install_desktop_hook(window.hwnd(), msg_desktop_menu);
+        state.borrow_mut().desktop_hook = hook;
+    }
     Some(DockSetup {
         state,
         canvas,

@@ -46,7 +46,7 @@ Un modelo puro o una ventana de prueba NO cuentan como integrados.
 | `InstallerBackups.cs` | Parseo `.reg` legacy | `installer/lib.rs` | PARCIAL | Parser mínimo | JSON de setup pendiente |
 | `Setup.cs` + `AdminRestart.cs` | Instalar/desinstalar, elevación, auto-inicio `.lnk` | `installer/setup_plan.rs` + `app/main.rs` | PARCIAL (solo seco) | `--install`/`--uninstall` en seco verificados (guarda con --datos exit 1; planes exit 0 sin escribir nada) | Ejecutables reales pendientes; AdminRestart sigue sin portar |
 | `ShellIconRecovery.cs` | Recuperación de iconos elevada | — | PENDIENTE | — | Solo constaría el XML |
-| `ShellMenu.cs` | Menú contextual real del shell | `native/shell_menu.rs` | MIGRADO (núcleo) | Tests de lectura/limpieza | Invocar verbos extra pendiente |
+| `ShellMenu.cs` | Menú contextual real del shell + menú de escritorio (`DesktopMenuAt`) con gancho de ratón | `native/shell_menu.rs`, `app/desktop_menu.rs`, `native/win32.rs` (`MouseHook`) | MIGRADO (clic real NO VERIFICADO) | Tests de limpieza de texto y de estructura del menú (filas/submenús/comandos); invocación por ID como el juez | Submenús en dos pasos (sin vuelo lateral); el gancho solo se instala con `DesktopMenu=1` y solo come el clic con iconos ocultos; clic derecho real en el escritorio sin verificar en vivo |
 | `WinWatch.cs` | Hook de ventana 0x03–0x17 + 0x8000–0x8003 | `native/win32` | MIGRADO | Hilo propio con bucle bloqueante probado | — |
 | `app.config` / manifiesto / `dock.ico` / fuentes | PerMonitorV2 asInvoker, x64 | `build-rust.ps1` (windres) | PARCIAL | Recursos incrustados si hay windres | MSVC NO VERIFICADO (sin link.exe en esta máquina) |
 

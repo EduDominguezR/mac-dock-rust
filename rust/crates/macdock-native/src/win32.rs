@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::sync::mpsc;
 
 const WH_KEYBOARD_LL: i32 = 13;
+const WH_MOUSE_LL: i32 = 14;
 pub const WM_KEYDOWN: u32 = 0x0100;
 pub const WM_KEYUP: u32 = 0x0101;
 pub const WM_SYSKEYDOWN: u32 = 0x0104;
@@ -1154,9 +1155,12 @@ pub fn console_println(text: &str) {
 type KeyHandler = Box<dyn FnMut(i32, u32, u32) -> bool>;
 type EventHandler = Box<dyn FnMut(u32, Hwnd)>;
 
+type MouseHandler = Box<dyn FnMut(i32, u32, i32, i32) -> bool>;
+
 thread_local! {
     static KEY_HANDLER: RefCell<Option<KeyHandler>> = const { RefCell::new(None) };
     static EVENT_HANDLER: RefCell<Option<EventHandler>> = const { RefCell::new(None) };
+    static MOUSE_HANDLER: RefCell<Option<MouseHandler>> = const { RefCell::new(None) };
 }
 
 unsafe extern "system" fn keyboard_hook_proc(code: i32, w: usize, l: isize) -> isize {
@@ -1170,6 +1174,32 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, w: usize, l: isize) -> i
         let mut slot = h.borrow_mut();
         match slot.as_mut() {
             Some(f) => f(vk, w as u32, time),
+            None => false,
+        }
+    });
+    if handled {
+        1
+    } else {
+        CallNextHookEx(0, code, w, l)
+    }
+}
+
+// SAFETY: el sistema garantiza que `l` apunta a un MSLLHOOKSTRUCT
+// válido durante la llamada; solo se leen pt.x/pt.y y el handler va
+// protegido con catch_unwind (nada de pánicos cruzando el FFI).
+unsafe extern "system" fn mouse_hook_proc(code: i32, w: usize, l: isize) -> isize {
+    if code < 0 {
+        return CallNextHookEx(0, code, w, l);
+    }
+    let x = unsafe { *(l as *const i32) };
+    let y = unsafe { *((l as *const u8).add(4) as *const i32) };
+    let handled = MOUSE_HANDLER.with(|h| {
+        let mut slot = h.borrow_mut();
+        match slot.as_mut() {
+            Some(f) => {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(code, w as u32, x, y)))
+                    .unwrap_or(false)
+            }
             None => false,
         }
     });
@@ -1286,6 +1316,103 @@ impl KeyboardHook {
             None
         }
     }
+}
+
+/// `WH_MOUSE_LL` en su propio hilo (espejo de `KeyboardHook`).
+/// El handler devuelve true para tragar el evento de ratón.
+pub struct MouseHook {
+    _thread: MessageThread,
+}
+
+impl MouseHook {
+    pub fn install<F>(handler: F) -> Option<MouseHook>
+    where
+        F: FnMut(i32, u32, i32, i32) -> bool + Send + 'static,
+    {
+        let (ready_tx, ready_rx) = mpsc::channel::<bool>();
+        let thread = MessageThread::spawn(move || {
+            MOUSE_HANDLER.with(|h| *h.borrow_mut() = Some(Box::new(handler)));
+            let module = unsafe { GetModuleHandleW(std::ptr::null()) };
+            let hook = unsafe { SetWindowsHookExW(WH_MOUSE_LL, mouse_hook_proc, module, 0) };
+            let _ = ready_tx.send(hook != 0);
+            if hook != 0 {
+                pump_until_quit();
+                unsafe { UnhookWindowsHookEx(hook) };
+            }
+            MOUSE_HANDLER.with(|h| *h.borrow_mut() = None);
+        });
+        if ready_rx.recv().unwrap_or(false) {
+            Some(MouseHook { _thread: thread })
+        } else {
+            None
+        }
+    }
+}
+
+/// Vista del escritorio (`DesktopView` del juez): Progman o el primer
+/// WorkerW con SHELLDLL_DefView. 0 si no aparece.
+pub fn desktop_view() -> Hwnd {
+    let progman = crate::find_window(Some("Progman"), None).unwrap_or(0);
+    let dv = find_window_ex(progman, 0, Some("SHELLDLL_DefView"), None);
+    if dv != 0 {
+        return dv;
+    }
+    let mut w = 0;
+    while {
+        w = find_window_ex(0, w, Some("WorkerW"), None);
+        w != 0
+    } {
+        let dv = find_window_ex(w, 0, Some("SHELLDLL_DefView"), None);
+        if dv != 0 {
+            return dv;
+        }
+    }
+    0
+}
+
+/// Iconos del escritorio visibles (`DesktopIcons.Visible` del juez).
+pub fn desktop_icons_visible() -> bool {
+    let dv = desktop_view();
+    if dv == 0 {
+        return true;
+    }
+    let lv = find_window_ex(dv, 0, Some("SysListView32"), None);
+    lv == 0 || is_window_visible(lv)
+}
+
+/// Alterna los iconos del escritorio (WM_COMMAND 0x7402, como el juez).
+pub fn toggle_desktop_icons() {
+    let dv = desktop_view();
+    if dv != 0 {
+        send_message(dv, 0x0111, 0x7402, 0);
+    }
+}
+
+/// Envía un comando WM_COMMAND a la vista del escritorio
+/// (Ordenar por 0x7602.., Actualizar 0x7103 del juez).
+pub fn send_desktop_command(cmd: usize) -> bool {
+    let dv = desktop_view();
+    if dv == 0 {
+        return false;
+    }
+    send_message(dv, 0x0111, cmd, 0);
+    true
+}
+
+/// ¿El punto cae sobre el escritorio (`IsDesktopAt` del juez)?
+pub fn is_desktop_at(x: i32, y: i32) -> bool {
+    let h = window_from_point(Point { x, y });
+    if h == 0 {
+        return false;
+    }
+    let root = get_ancestor(h, 2);
+    let rc = class_name(root);
+    let hc = class_name(h);
+    (rc == "Progman" || rc == "WorkerW")
+        && matches!(
+            hc.as_str(),
+            "SHELLDLL_DefView" | "SysListView32" | "WorkerW" | "Progman"
+        )
 }
 
 /// `WinWatch`: un hook de eventos (sistema 0x03-0x17 y objeto 0x8000-0x8003)

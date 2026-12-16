@@ -644,6 +644,17 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   7,82 MiB. Objetivo ≤10 MiB cumplido; techo anti-regresión nuevo:
   7,77 MiB. Detalle en `RUST-MEMORIA.md`. Sin cambio de código.
 
+## Menú contextual del escritorio (este commit)
+
+- Clic derecho en el escritorio (con iconos ocultos y `DesktopMenu`
+  activo) abre el menú Mac: nueva carpeta, Finder, pila, iconos,
+  fondo, Ordenar por/Actualizar y el menú real de Windows invocable.
+  Gancho de ratón en hilo propio; submenús en dos pasos. Tests: 189.
+  Exe 1.526.272 B (CB2BF241…FAE4A2A); zip 780.602 B
+  (662804EE…83818CD9F); build-rust.ps1 con Defender limpio, ventana
+  y `--exit` 0; 1.060.516.006 B de temporales propios borrados.
+  Clic real en el escritorio NO VERIFICADO en pruebas.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,
