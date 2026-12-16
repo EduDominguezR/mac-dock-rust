@@ -991,3 +991,22 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    `CentroVidrio=1` (captura revisada). La puerta numérica
    contra el original sigue inestable por el fondo vivo
    (ver PUERTAS-PENDIENTES.md); sin cambio de tolerancia.
+
+## Buscador de Ajustes
+
+1. **Caja** en la barra lateral (marcador «Buscar», anillo de
+   foco): clic la enfoca, Ctrl+F también (como el juez),
+   `WM_CHAR` teclea, retroceso borra y Esc limpia la búsqueda
+   antes de cerrar la ventana (mismo orden que el juez).
+2. **Filtrado** espejo de `FilterSections`/`BuildRows`:
+   `Matches` sin mayúsculas ni acentos (plegado de diacríticos
+   latinos); la lista lateral solo muestra secciones cuyo
+   nombre o alguna opción coincide; el contenido pasa a
+   «Resultados» con las opciones cuyo título o sección
+   coincide, etiquetadas con su sección (el juez la antepone
+   como nota). Clicar una sección con búsqueda activa la
+   limpia. Las filas de Resultados son controles vivos:
+   comparten el mismo camino de clic/rueda que las de sección.
+3. **Verificado en vivo**: teclear «isla» filtra a General +
+   Isla dinámica y muestra 6 resultados; Esc restaura la
+   lista completa. 2 tests nuevos de las funciones puras.

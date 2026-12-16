@@ -19,6 +19,7 @@ const WM_CLOSE: u32 = 0x0010;
 const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_MOUSEWHEEL: u32 = 0x020A;
 const WM_KEYDOWN: u32 = 0x0100;
+const WM_CHAR: u32 = 0x0102;
 
 #[derive(Clone, PartialEq)]
 enum Row {
@@ -333,6 +334,38 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
     ]
 }
 
+/// `Matches` del juez: búsqueda sin mayúsculas ni espacios
+/// combinantes (acentos), como `CompareOptions.IgnoreCase |
+/// IgnoreNonSpace`.
+fn fold_text(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ä' | 'ã' | 'å' | 'ā' | 'ă' | 'ą' => 'a',
+            'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => 'e',
+            'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => 'i',
+            'ò' | 'ó' | 'ô' | 'ö' | 'õ' | 'ō' | 'ŏ' | 'ő' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => 'u',
+            'ý' | 'ÿ' => 'y',
+            'ñ' => 'n',
+            'ç' | 'ć' | 'č' => 'c',
+            _ => c,
+        })
+        .collect()
+}
+
+fn settings_matches(text: &str, query: &str) -> bool {
+    let q = fold_text(query.trim());
+    q.is_empty() || fold_text(text).contains(&q)
+}
+
+fn row_label_of(row: &Row) -> &str {
+    match row {
+        Row::Toggle(l, _) | Row::Slider(l, _, _, _) | Row::Choice(l, _, _) | Row::Button(l, _) => l,
+        Row::Info(_) => "",
+    }
+}
+
 struct SettingsState {
     cfg: Config,
     sections: Vec<(String, Vec<Row>)>,
@@ -344,6 +377,8 @@ struct SettingsState {
     dirty: bool,
     confirm: Option<PowerKind>,
     pending_power: Option<PowerKind>,
+    query: String,
+    search_focus: bool,
 }
 
 impl SettingsState {
@@ -351,6 +386,56 @@ impl SettingsState {
         let _ = std::fs::create_dir_all(&self.data_dir);
         let path = Path::new(&self.data_dir).join("config.ini");
         let _ = std::fs::write(path, self.cfg.to_ini_text());
+    }
+
+    fn filtering(&self) -> bool {
+        !self.query.trim().is_empty()
+    }
+
+    /// Secciones visibles en la barra lateral (`FilterSections`):
+    /// coinciden por nombre o porque alguna opción suya coincide.
+    fn visible_sections(&self) -> Vec<usize> {
+        if !self.filtering() {
+            return (0..self.sections.len()).collect();
+        }
+        let q = self.query.trim();
+        self.sections
+            .iter()
+            .enumerate()
+            .filter(|(_, (name, rows))| {
+                settings_matches(name, q)
+                    || rows.iter().any(|r| settings_matches(row_label_of(r), q))
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Filas a mostrar: las de la sección activa o, filtrando,
+    /// las opciones de todas las secciones cuyo título o sección
+    /// coincide (vista "Resultados" del juez). Cada fila lleva
+    /// el índice de su sección para etiquetarla.
+    fn display_rows(&self) -> Vec<(usize, Row)> {
+        if !self.filtering() {
+            return self.sections[self.section]
+                .1
+                .iter()
+                .cloned()
+                .map(|r| (self.section, r))
+                .collect();
+        }
+        let q = self.query.trim();
+        let mut out = Vec::new();
+        for (si, (name, rows)) in self.sections.iter().enumerate() {
+            for row in rows {
+                if matches!(row, Row::Info(_)) {
+                    continue;
+                }
+                if settings_matches(row_label_of(row), q) || settings_matches(name, q) {
+                    out.push((si, row.clone()));
+                }
+            }
+        }
+        out
     }
 }
 
@@ -417,9 +502,57 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
             (12.0 * s) as i32,
         );
     }
-    // Lista de secciones.
-    let mut sy = 44.0 * s;
-    for (i, (name, _)) in st.sections.iter().enumerate() {
+    // Buscador (searchBox del juez): caja redondeada sobre la
+    // lista; marcador "Buscar" en gris si está vacía.
+    {
+        let (bx, by, bw, bh) = (10.0 * s, 36.0 * s, sw - 20.0 * s, 28.0 * s);
+        canvas.fill_rounded_rect(
+            box_bg,
+            RectF {
+                x: bx,
+                y: by,
+                width: bw,
+                height: bh,
+            },
+            8.0 * s,
+        );
+        if st.search_focus {
+            canvas.stroke_rounded_rect(
+                accent,
+                1.5,
+                RectF {
+                    x: bx,
+                    y: by,
+                    width: bw,
+                    height: bh,
+                },
+                8.0 * s,
+            );
+        }
+        let (text, color) = if st.query.is_empty() {
+            ("Buscar", sub)
+        } else {
+            (st.query.as_str(), fg)
+        };
+        canvas.draw_text(
+            text,
+            FontKind::Regular,
+            12.5 * s,
+            RectF {
+                x: bx + 10.0 * s,
+                y: by + 6.0 * s,
+                width: bw - 20.0 * s,
+                height: 17.0 * s,
+            },
+            color,
+            false,
+        );
+    }
+    // Lista de secciones (filtrada si hay búsqueda).
+    let visible_secs = st.visible_sections();
+    let mut sy = 72.0 * s;
+    for &i in &visible_secs {
+        let name = &st.sections[i].0;
         if i == st.section {
             canvas.fill_rounded_rect(
                 accent,
@@ -451,11 +584,16 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
         );
         sy += 32.0 * s;
     }
-    // Título de la sección.
+    // Título de la sección ("Resultados" si se está filtrando).
     let cx = sw;
     let cw = width as f32 - sw;
+    let title = if st.filtering() {
+        "Resultados".to_string()
+    } else {
+        st.sections[st.section].0.clone()
+    };
     canvas.draw_text(
-        &st.sections[st.section].0,
+        &title,
         FontKind::SemiBold,
         17.0 * s,
         RectF {
@@ -468,12 +606,12 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
         false,
     );
     canvas.fill_rect(border, cx as i32, (44.0 * s) as i32, cw as i32, 1);
-    // Filas visibles.
-    let rows = &st.sections[st.section].1;
+    // Filas visibles (de la sección o de Resultados).
+    let display = st.display_rows();
     let vis = rows_visible(height, s);
     let ctrl_x = width as f32 - 24.0 * s;
     for vi in 0..vis {
-        let Some(row) = rows.get(st.scroll + vi) else {
+        let Some((sec_idx, row)) = display.get(st.scroll + vi) else {
             break;
         };
         let ry = TOP * s + vi as f32 * ROW_H * s;
@@ -499,8 +637,15 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
                 continue;
             }
         };
+        // Al filtrar, la etiqueta lleva su sección detrás
+        // (el juez la antepone como nota de la fila).
+        let label_text = if st.filtering() {
+            format!("{} · {}", label, st.sections[*sec_idx].0)
+        } else {
+            label.to_string()
+        };
         canvas.draw_text(
-            label,
+            &label_text,
             FontKind::Regular,
             13.0 * s,
             RectF {
@@ -656,7 +801,7 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
             }
             Row::Info(_) => unreachable!(),
         }
-        if vi + 1 < vis && st.scroll + vi + 1 < rows.len() {
+        if vi + 1 < vis && st.scroll + vi + 1 < display.len() {
             canvas.fill_rect(border, cx as i32, (ry + ROW_H * s) as i32, cw as i32, 1);
         }
     }
@@ -796,6 +941,8 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
         dirty: true,
         confirm: None,
         pending_power: None,
+        query: String::new(),
+        search_focus: false,
     }));
     let state_handler = state.clone();
     let Some(mut window) = LayeredWindow::create(
@@ -849,19 +996,37 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
                     }
                     let sw = SIDE_W * scale;
                     if px < sw {
-                        let idx = ((py - 44.0 * scale) / (32.0 * scale)) as i32;
-                        if idx >= 0 && (idx as usize) < st.sections.len() {
-                            st.section = idx as usize;
+                        // Caja de búsqueda: solo enfoca.
+                        if px >= 10.0 * scale
+                            && px < sw - 10.0 * scale
+                            && py >= 36.0 * scale
+                            && py < 64.0 * scale
+                        {
+                            st.search_focus = true;
+                            return Some(0);
+                        }
+                        st.search_focus = false;
+                        let visible = st.visible_sections();
+                        let idx = ((py - 72.0 * scale) / (32.0 * scale)) as i32;
+                        if idx >= 0 && (idx as usize) < visible.len() {
+                            // Como el juez: clicar una sección
+                            // con búsqueda activa la limpia.
+                            let was_filtering = st.filtering();
+                            st.section = visible[idx as usize];
                             st.scroll = 0;
+                            if was_filtering {
+                                st.query.clear();
+                            }
                         }
                         return Some(0);
                     }
-                    let rows = st.sections[st.section].1.clone();
+                    st.search_focus = false;
+                    let display = st.display_rows();
                     if py < TOP * scale {
                         return Some(0);
                     }
                     let vi = ((py - TOP * scale) / (ROW_H * scale)) as usize;
-                    let Some(row) = rows.get(st.scroll + vi).cloned() else {
+                    let Some(row) = display.get(st.scroll + vi).map(|(_, r)| r.clone()) else {
                         return Some(0);
                     };
                     match row {
@@ -909,7 +1074,7 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
                 }
                 WM_MOUSEWHEEL => {
                     let d = ((w >> 16) & 0xFFFF) as i16 as i32;
-                    let total = st.sections[st.section].1.len();
+                    let total = st.display_rows().len();
                     let vis = rows_visible(height, scale);
                     let max_scroll = total.saturating_sub(vis);
                     if d > 0 {
@@ -922,12 +1087,39 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
                 }
                 WM_KEYDOWN => {
                     st.dirty = true;
+                    // Ctrl+F enfoca el buscador (Ajustes.cs:1898).
+                    if w == 0x46 && macdock_native::win32::key_down(0x11) {
+                        st.search_focus = true;
+                        return Some(0);
+                    }
+                    if st.search_focus && w == 0x08 {
+                        // VK_BACK
+                        st.query.pop();
+                        st.scroll = 0;
+                        return Some(0);
+                    }
                     if w == 0x1B {
-                        // VK_ESCAPE
+                        // VK_ESCAPE: cancela confirmación, limpia
+                        // la búsqueda o cierra (en ese orden).
                         if st.confirm.is_some() {
                             st.confirm = None;
+                        } else if st.search_focus && !st.query.is_empty() {
+                            st.query.clear();
+                            st.scroll = 0;
                         } else {
                             st.closed = true;
+                        }
+                    }
+                    Some(0)
+                }
+                WM_CHAR => {
+                    if st.search_focus {
+                        if let Some(c) = char::from_u32(w as u32) {
+                            if !c.is_control() {
+                                st.query.push(c);
+                                st.scroll = 0;
+                                st.dirty = true;
+                            }
                         }
                     }
                     Some(0)
@@ -982,4 +1174,57 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
     }
     window.destroy();
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_state() -> SettingsState {
+        SettingsState {
+            cfg: Config::default(),
+            sections: sections(&std::env::temp_dir().to_string_lossy()),
+            section: 0,
+            scroll: 0,
+            light: true,
+            data_dir: String::new(),
+            closed: false,
+            dirty: false,
+            confirm: None,
+            pending_power: None,
+            query: String::new(),
+            search_focus: false,
+        }
+    }
+
+    #[test]
+    fn matches_ignores_case_and_accents() {
+        assert!(settings_matches("Tamaño de iconos", "tamano"));
+        assert!(settings_matches("Configuración", "CONFIGURACION"));
+        assert!(!settings_matches("Barra superior", "isla"));
+        assert!(settings_matches("Isla dinámica", ""));
+    }
+
+    #[test]
+    fn filtering_sections_and_results() {
+        let mut st = test_state();
+        st.query = "isla".into();
+        let visible = st.visible_sections();
+        // "Isla dinámica" por nombre; "General" porque contiene
+        // la opción "Isla dinámica".
+        assert!(visible.contains(&0));
+        assert!(visible.contains(&3));
+        let rows = st.display_rows();
+        assert!(rows.iter().all(|(si, _)| *si == 0 || *si == 3));
+        assert!(rows.iter().any(|(_, r)| row_label_of(r) == "Isla dinámica"));
+        // Por sección: "animaciones" trae todas sus filas.
+        st.query = "animaciones".into();
+        let rows = st.display_rows();
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|(si, _)| *si == 4));
+        // Sin coincidencias: sin secciones ni filas.
+        st.query = "zzzsincoincidencias".into();
+        assert!(st.visible_sections().is_empty());
+        assert!(st.display_rows().is_empty());
+    }
 }

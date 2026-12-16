@@ -328,6 +328,17 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
 - Exe 1.342.976 B (1939DEEE…0F38); zip DA1343C3…E211.
   Tests: 139.
 
+## Buscador de Ajustes (este commit)
+
+- Caja de búsqueda en la barra lateral con foco por clic o
+  Ctrl+F, tecleo por WM_CHAR, retroceso y Esc que limpia
+  antes de cerrar. Filtrado sin acentos/mayúsculas como el
+  juez: secciones coincidentes en la lista y vista
+  «Resultados» con controles vivos etiquetados por sección.
+- Verificado en vivo tecleando «isla» (6 resultados en
+  General + Isla dinámica) y restauración con Esc. Tests:
+  141. Exe 1.346.048 B (6F95407A…9EE); zip 448C6B66…82A.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,
