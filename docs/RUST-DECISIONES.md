@@ -1066,3 +1066,25 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 3. **Verificado en vivo**: QL de un .txt muestra «Abrir con
    Notepad» en captura. La apertura no se ejecutó (no lanzar
    apps del usuario en pruebas).
+
+## Recientes del Lanzador
+
+1. **Historial** `lanzador-recientes.txt` como el juez:
+   rutas que pasan `AppPath` (unidad absoluta, extensión
+   .lnk/.exe/.appref-ms — puerto de `LauncherData.AppPath`
+   sin la parte empaquetada, que el catálogo Rust no tiene),
+   sin duplicar sin mayúsculas, límite 24. Al abrir una app
+   con éxito se registra al frente (escritura atómica). La
+   BOM UTF-8 inicial se consume, como el `StreamReader`.
+2. **Sección** visible sin búsqueda y sin el marcador
+   `lanzador-ocultar-recientes.txt`: encabezado «Recientes»
+   y hasta 4 píldoras (icono + nombre) entre los chips y la
+   cuadrícula; un clic abre. El chip «Recientes» (último,
+   nunca activo) salta a la sección sin filtrar.
+3. **Fuera**: ocultar/limpiar recentes desde el menú «…» del
+   juez (el Lanzador Rust no tiene ese menú); el marcador de
+   ocultación sí se respeta si existe. Anclados y UWP siguen
+   pendientes.
+4. **Verificado en vivo** con historial sembrado (Brave +
+   Epic): encabezado, dos píldoras y chip; la BOM cazó un
+   fallo real en la primera corrida y quedó test.

@@ -9,6 +9,7 @@ use macdock_native::window::{activate_window, pump_for, LayeredWindow};
 use macdock_render::canvas::{Canvas, FontKind};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::Path;
 use std::rc::Rc;
 
 const WM_CLOSE: u32 = 0x0010;
@@ -41,12 +42,75 @@ fn web_url(query: &str, engine: i32) -> Option<String> {
     Some(out)
 }
 
+/// ¿Ruta de app para el historial (`LauncherData.AppPath`):
+/// unidad absoluta corta sin caracteres inválidos y extensión
+/// .lnk/.exe/.appref-ms. Las URL y rutas empaquetadas no valen.
+fn launcher_app_path(path: &str) -> bool {
+    let b = path.as_bytes();
+    if path.is_empty() || path.len() > 259 || path.len() <= 3 {
+        return false;
+    }
+    if b[1] != b':' || b[2] != b'\\' {
+        return false;
+    }
+    if path
+        .chars()
+        .any(|c| c < ' ' || matches!(c, '<' | '>' | '"' | '|' | '?' | '*'))
+    {
+        return false;
+    }
+    let low = path.to_lowercase();
+    low.ends_with(".lnk") || low.ends_with(".exe") || low.ends_with(".appref-ms")
+}
+
+/// Lee `lanzador-recientes.txt` (rutas válidas, sin duplicar,
+/// máx. 24) como el juez.
+fn read_recent_paths(data_dir: &str) -> Vec<String> {
+    let file = Path::new(data_dir).join("lanzador-recientes.txt");
+    let Ok(text) = std::fs::read_to_string(&file) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        // El lector del juez consume la BOM UTF-8 si la hay.
+        let row = line.trim().trim_start_matches('\u{FEFF}');
+        if launcher_app_path(row) && !out.iter().any(|p| p.eq_ignore_ascii_case(row)) {
+            out.push(row.to_string());
+            if out.len() >= 24 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Registra una apertura al frente del historial (dedup sin
+/// mayúsculas, límite 24, escritura atómica vía temporal).
+fn record_recent(data_dir: &str, path: &str) {
+    if !launcher_app_path(path) {
+        return;
+    }
+    let mut rows = read_recent_paths(data_dir);
+    rows.retain(|p| !p.eq_ignore_ascii_case(path));
+    rows.insert(0, path.to_string());
+    rows.truncate(24);
+    let file = Path::new(data_dir).join("lanzador-recientes.txt");
+    let _ = std::fs::create_dir_all(data_dir);
+    let tmp = file.with_extension("txt.tmp");
+    if std::fs::write(&tmp, rows.join("\n")).is_ok() {
+        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::rename(&tmp, &file);
+    }
+}
+
 /// Chip de categoría activo (`AddChips` del juez).
 #[derive(Clone, PartialEq)]
 enum Chip {
     All,
     Group(String),
     Other,
+    /// Salta a la sección Recientes (sin filtrar, como el juez).
+    Recent,
 }
 
 /// Máximo de grupos con chip propio (`CategoryLimit`).
@@ -99,7 +163,7 @@ fn category_label(folder: &str) -> String {
 /// no cuenta, como `FindIndex >= CategoryLimit` del juez).
 fn chip_matches(chip: &Chip, folder: &str, groups: &[String]) -> bool {
     match chip {
-        Chip::All => true,
+        Chip::All | Chip::Recent => true,
         Chip::Group(g) => folder.eq_ignore_ascii_case(g),
         Chip::Other => groups
             .iter()
@@ -126,6 +190,9 @@ struct LauncherState {
     /// Resultado web sintético (etiqueta, URL) al final de la
     /// lista cuando hay consulta y motor activo.
     web: Option<(String, String)>,
+    /// Recientes resueltos (nombre, ruta) para las píldoras.
+    recent: Vec<(String, String)>,
+    hidden_recent: bool,
 }
 
 impl LauncherState {
@@ -167,6 +234,12 @@ impl LauncherState {
             self.web.as_ref().map(|(_, url)| url.clone())
         }
     }
+
+    /// Sección Recientes visible: sin búsqueda, con recientes y
+    /// sin el marcador de ocultación del juez.
+    fn recent_visible(&self) -> bool {
+        self.query.trim().is_empty() && !self.hidden_recent && !self.recent.is_empty()
+    }
 }
 
 /// Rectángulo de chip: (chip, x, y, ancho, alto) en px de ventana.
@@ -177,7 +250,7 @@ type ChipRect = (Chip, f32, f32, f32, f32);
 /// y clics.
 fn chip_rects(st: &LauncherState, width: i32, s: f32) -> (Vec<ChipRect>, f32) {
     let mut out: Vec<ChipRect> = Vec::new();
-    if !st.show_categories || (st.groups.is_empty()) {
+    if !st.show_categories || (st.groups.is_empty() && !st.recent_visible()) {
         return (out, 0.0);
     }
     let content_w = width as f32 - 48.0 * s;
@@ -188,6 +261,9 @@ fn chip_rects(st: &LauncherState, width: i32, s: f32) -> (Vec<ChipRect>, f32) {
     }
     if st.groups.len() > CATEGORY_LIMIT {
         chips.push((Chip::Other, "Otras".into()));
+    }
+    if st.recent_visible() {
+        chips.push((Chip::Recent, "Recientes".into()));
     }
     let (mut x, mut y) = (24.0 * s, 56.0 * s);
     for (chip, label) in chips {
@@ -207,8 +283,38 @@ fn chip_rects(st: &LauncherState, width: i32, s: f32) -> (Vec<ChipRect>, f32) {
     (out, total)
 }
 
+/// Rectángulos de píldoras de Recientes (máx. 4): (ruta, x, y,
+/// ancho, alto). Columnas como `Style.Pill` del juez.
+type PillRect = (String, f32, f32, f32, f32);
+
+fn recent_pill_rects(st: &LauncherState, width: i32, s: f32) -> Vec<PillRect> {
+    let mut out = Vec::new();
+    if !st.recent_visible() {
+        return out;
+    }
+    let content_w = width as f32 - 48.0 * s;
+    let cols = (((content_w / (146.0 * s)) as usize).clamp(1, 4)).max(1);
+    let cell_w = content_w / cols as f32;
+    let top = 66.0 * s + chip_rects(st, width, s).1 + 42.0 * s;
+    for (i, (_, path)) in st.recent.iter().take(4).enumerate() {
+        let x = 24.0 * s + (i % cols) as f32 * cell_w;
+        let y = top + (i / cols) as f32 * 44.0 * s;
+        out.push((path.clone(), x, y, cell_w - 4.0 * s, 36.0 * s));
+    }
+    out
+}
+
+fn recent_block_h(st: &LauncherState, width: i32, s: f32) -> f32 {
+    let pills = recent_pill_rects(st, width, s);
+    if pills.is_empty() {
+        return 0.0;
+    }
+    let bottom = pills.iter().map(|p| p.2 + p.4).fold(0.0f32, f32::max);
+    bottom - (66.0 * s + chip_rects(st, width, s).1)
+}
+
 fn grid_top(st: &LauncherState, width: i32, s: f32) -> f32 {
-    66.0 * s + chip_rects(st, width, s).1
+    66.0 * s + chip_rects(st, width, s).1 + recent_block_h(st, width, s)
 }
 
 fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
@@ -350,6 +456,7 @@ fn draw_launcher(
             Chip::All => "Todas".to_string(),
             Chip::Group(g) => category_label(g),
             Chip::Other => "Otras".to_string(),
+            Chip::Recent => "Recientes".to_string(),
         };
         canvas.draw_text(
             &label,
@@ -364,6 +471,74 @@ fn draw_launcher(
             if active { argb(255, 255, 255, 255) } else { fg },
             true,
         );
+    }
+    // Sección Recientes: encabezado + píldoras (máx. 4).
+    if st.recent_visible() {
+        let hy = 66.0 * s + chip_rects(st, width, s).1 + 6.0 * s;
+        canvas.draw_text(
+            "Recientes",
+            FontKind::SemiBold,
+            13.5 * s,
+            RectF {
+                x: 24.0 * s,
+                y: hy,
+                width: width as f32 - 48.0 * s,
+                height: 20.0 * s,
+            },
+            fg,
+            false,
+        );
+        let name_of = |path: &str| -> String {
+            st.recent
+                .iter()
+                .find(|(_, p)| p == path)
+                .map(|(n, _)| n.clone())
+                .unwrap_or_default()
+        };
+        for (path, px0, py0, pw0, ph0) in recent_pill_rects(st, width, s) {
+            canvas.fill_rounded_rect(
+                box_bg,
+                RectF {
+                    x: px0,
+                    y: py0,
+                    width: pw0,
+                    height: ph0,
+                },
+                10.0 * s,
+            );
+            if !st.icons.contains_key(&path) {
+                if let Some((iw, ih, px)) = macdock_native::shell_com::shell_icon(&path, 48, 4) {
+                    if let Some(img) = BitmapImage::from_argb_pixels(iw, ih, &px) {
+                        st.icons.insert(path.clone(), img);
+                    }
+                }
+            }
+            let isz = 24.0 * s;
+            if let Some(img) = st.icons.get(&path) {
+                canvas.graphics().draw_image_full(
+                    img,
+                    (
+                        (px0 + 8.0 * s) as i32,
+                        (py0 + (ph0 - isz) / 2.0) as i32,
+                        isz as i32,
+                        isz as i32,
+                    ),
+                );
+            }
+            canvas.draw_text(
+                &name_of(&path),
+                FontKind::Regular,
+                12.5 * s,
+                RectF {
+                    x: px0 + 40.0 * s,
+                    y: py0 + 9.0 * s,
+                    width: pw0 - 48.0 * s,
+                    height: 18.0 * s,
+                },
+                fg,
+                false,
+            );
+        }
     }
     // Cuadrícula.
     let cols = grid_cols(width, s);
@@ -528,6 +703,30 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
     };
     let entries = crate::collect_shortcuts(data_dir);
     let groups = launcher_groups(&entries);
+    // Recientes del juez: rutas guardadas resueltas contra el
+    // catálogo (o el archivo si existe), en orden guardado.
+    let recent: Vec<(String, String)> = read_recent_paths(data_dir)
+        .into_iter()
+        .filter_map(|p| {
+            if let Some((n, ep, _)) = entries
+                .iter()
+                .find(|(_, ep, _)| ep.eq_ignore_ascii_case(&p))
+            {
+                Some((n.clone(), ep.clone()))
+            } else if Path::new(&p).exists() {
+                let n = Path::new(&p)
+                    .file_stem()
+                    .map(|v| v.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| p.clone());
+                Some((n, p))
+            } else {
+                None
+            }
+        })
+        .collect();
+    let hidden_recent = Path::new(data_dir)
+        .join("lanzador-ocultar-recientes.txt")
+        .exists();
     let show_categories = cfg.lanzador_categorias;
     let mut state = LauncherState {
         entries,
@@ -545,6 +744,8 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
         chip: Chip::All,
         web_engine: cfg.lanzador_buscador_web,
         web: None,
+        recent,
+        hidden_recent,
     };
     state.refilter();
     let state = Rc::new(RefCell::new(state));
@@ -589,8 +790,20 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                     // Chips de categorías primero.
                     for (chip, cx0, cy0, cw0, ch0) in chip_rects(&st, width, scale).0 {
                         if px >= cx0 && px < cx0 + cw0 && py >= cy0 && py < cy0 + ch0 {
-                            st.chip = chip;
-                            st.refilter();
+                            if chip == Chip::Recent {
+                                // Salto a la sección (sin filtrar).
+                                st.scroll_row = 0;
+                            } else {
+                                st.chip = chip;
+                                st.refilter();
+                            }
+                            return Some(0);
+                        }
+                    }
+                    // Píldoras de Recientes: un clic abre.
+                    for (path, px0, py0, pw0, ph0) in recent_pill_rects(&st, width, scale) {
+                        if px >= px0 && px < px0 + pw0 && py >= py0 && py < py0 + ph0 {
+                            st.pending_open = Some(path);
                             return Some(0);
                         }
                     }
@@ -713,7 +926,9 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
     window.present(x, y, 255);
     loop {
         if let Some(p) = state.borrow_mut().pending_open.take() {
-            macdock_native::shell_execute_open(std::path::Path::new(&p));
+            if macdock_native::shell_execute_open(Path::new(&p)) {
+                record_recent(data_dir, &p);
+            }
             break;
         }
         {
@@ -824,6 +1039,8 @@ mod tests {
             chip: Chip::All,
             web_engine: 0,
             web: None,
+            recent: Vec::new(),
+            hidden_recent: false,
         };
         st.refilter();
         assert_eq!(st.result_count(), 2);
@@ -836,5 +1053,53 @@ mod tests {
         st.refilter();
         assert_eq!(st.result_count(), 1);
         assert_eq!(st.open_target(1), None);
+    }
+
+    #[test]
+    fn app_path_rules() {
+        assert!(launcher_app_path("C:\\Apps\\algo.lnk"));
+        assert!(launcher_app_path("D:\\herramienta.EXE"));
+        assert!(launcher_app_path("C:\\x.appref-ms"));
+        assert!(!launcher_app_path("https://www.bing.com/search?q=x"));
+        assert!(!launcher_app_path("C:\\carpeta\\"));
+        assert!(!launcher_app_path("ruta\\relativa.lnk"));
+        assert!(!launcher_app_path("C:\\mal|nombre.lnk"));
+        assert!(!launcher_app_path("C:\\doc.txt"));
+    }
+
+    #[test]
+    fn recent_record_roundtrip() {
+        let dir =
+            std::env::temp_dir().join(format!("macdock-recientes-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_string_lossy().into_owned();
+        record_recent(&d, "C:\\Apps\\uno.lnk");
+        record_recent(&d, "C:\\Apps\\dos.exe");
+        // Repetir (distinta capitalización) lo mueve al frente.
+        record_recent(&d, "c:\\apps\\UNO.lnk");
+        record_recent(&d, "https://ejemplo.com"); // no es AppPath
+        assert_eq!(
+            read_recent_paths(&d),
+            vec!["c:\\apps\\UNO.lnk", "C:\\Apps\\dos.exe"]
+        );
+        // Límite 24: 30 registros dejan los 24 últimos.
+        for i in 0..30 {
+            record_recent(&d, &format!("C:\\Apps\\a{i}.lnk"));
+        }
+        let rows = read_recent_paths(&d);
+        assert_eq!(rows.len(), 24);
+        assert_eq!(rows[0], "C:\\Apps\\a29.lnk");
+        // Una BOM UTF-8 inicial no invalida la primera ruta.
+        std::fs::write(
+            dir.join("lanzador-recientes.txt"),
+            "\u{FEFF}C:\\Apps\\bom.lnk\r\nC:\\Apps\\otra.lnk\n",
+        )
+        .unwrap();
+        assert_eq!(
+            read_recent_paths(&d),
+            vec!["C:\\Apps\\bom.lnk", "C:\\Apps\\otra.lnk"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

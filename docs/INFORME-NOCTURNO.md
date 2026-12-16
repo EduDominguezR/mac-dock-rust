@@ -371,6 +371,17 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
 - Tests: 147. Exe 1.358.848 B (EC77E65B…1C88); zip
   4CD262C9…B57C8.
 
+## Recientes del Lanzador (este commit)
+
+- Historial `lanzador-recientes.txt` espejo del juez
+  (AppPath, dedup, límite 24, registro al abrir, BOM
+  consumida) con sección de píldoras y chip «Recientes» de
+  salto entre chips y cuadrícula.
+- Verificado en vivo con historial sembrado (2 píldoras con
+  icono); cazado y corregido un fallo de BOM en la primera
+  corrida. Tests: 149. Exe 1.365.504 B (49E24A0D…628B);
+  zip 6F5DD50A…15ED0.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,
