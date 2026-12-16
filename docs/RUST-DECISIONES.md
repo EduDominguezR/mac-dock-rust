@@ -1833,7 +1833,7 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 ## MenuBar: menú del sistema y de la app activa (este commit)
 
 - `MenuBar.SystemMenuItems` portado en `menubar_window.rs`: menú
-  completo y compacto (`barra_minima`), separadores y «Suspender»
+  completo y compacto (`menu_sistema_compacto`), separadores y «Suspender»
   deshabilitado si `sleep_supported()` es falso. Acciones: Inicio,
   Acerca de este equipo (`ms-settings:about`), Centro de Control con
   ancla `x+200*s`, Configuración (`ms-settings:`), Administrador de
@@ -1855,3 +1855,26 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   del Centro siguen pendientes; acciones de energía reales NO
   VERIFICADAS en vivo. Borrados 1.160.473.509 B de
   `macdock-rust-target`.
+
+## MenuBar/Dock: menú de sistema compacto e icono del sistema en el Dock (este commit)
+
+- Corregido: el menú compacto lo decide `MenuSistemaCompacto`
+  (`menu_sistema_compacto`, por defecto activo), no `BarraMinima`.
+  `MenuBarWin::apply_config` reaplica `barra_minima`,
+  `menu_sistema_compacto`, `menu_bar_auto_hide`, `clock12h` y
+  `lanzador_en_barra` al cerrar Ajustes.
+- `BarraMinima=1`: el Dock antepone el icono «Menú del sistema»
+  (gradiente 96,96,104→38,38,44 y cuatro cuadros blancos) antes de
+  Inicio; al pulsarlo abre `MenuBar.ShowSystemMenu` en el ancla de la
+  pieza (`win_x + cx`, `win_y + SlidePx + BarTop - 8*s`) mediante
+  `MenuBarWin::show_system_menu_at`. Sin barra superior el clic no hace
+  nada (como el original con `bar == null`). El menú contextual de esa
+  pieza conserva solo las entradas genéricas.
+- Tests: 204 (sin tests nuevos; la lógica de menús ya estaba cubierta).
+  Exe 1.566.208 B SHA-256
+  `7A44DA558778B55A5CCE5891E049D97B3A9AB5E90DE55FF6B351A75B20C8F73C`;
+  zip 801.385 B `69BC40983C12DF677641FF195DD543CEA25CE304CD3BD9A21121E4EE6B035D07`;
+  `build-rust.ps1` con Defender limpio, ventana y `--exit` 0. Sin
+  retención nueva en reposo; BASE no re-medida (vigente 7,67 MiB,
+  techo 7,77). Icono del Dock con `BarraMinima=1` NO VERIFICADO en
+  captura visual. Borrados 1.158.973.186 B de `macdock-rust-target`.

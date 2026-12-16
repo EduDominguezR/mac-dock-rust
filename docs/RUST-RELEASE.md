@@ -5,13 +5,18 @@ Base: commit anterior + menús de sistema y de app en la MenuBar. Salida:
 `dist\`/`Releases\` C#; `build-rust.ps1` se actualiza en la Ola 0 para
 escribir ahí).
 
-## Último paquete (menús MenuBar, en `dist-rust\`/`Releases-rust\`)
+## Último paquete (Dock con menú del sistema en barra mínima, en `dist-rust\`/`Releases-rust\`)
 
-- `MacDock.exe` (1.565.696 B, opt `z`) SHA-256 `24C38EB6AC8002AB3A46661D4DB312D430EAA86EDF3560DFFAB2457EC2E52B7B`
-- `MacDock-Portable.zip` (800.908 B) SHA-256 `84F63884001A8D278D2EBDDCC0E01ECED6FD8454A70D46040EF51314C1DC6007`
+- `MacDock.exe` (1.566.208 B, opt `z`) SHA-256 `7A44DA558778B55A5CCE5891E049D97B3A9AB5E90DE55FF6B351A75B20C8F73C`
+- `MacDock-Portable.zip` (801.385 B) SHA-256 `69BC40983C12DF677641FF195DD543CEA25CE304CD3BD9A21121E4EE6B035D07`
 - Smoke Ola 0 superado dentro de `build-rust.ps1` (Defender limpio,
   ventana presente a los 10 s, `--exit` salida 0); 204 tests. El
   paquete anterior se conserva en `Releases-rust\anteriores\` (rollback).
+
+## Paquete anterior (menús MenuBar)
+
+- `MacDock.exe` (1.565.696 B, opt `z`) SHA-256 `24C38EB6AC8002AB3A46661D4DB312D430EAA86EDF3560DFFAB2457EC2E52B7B`
+- `MacDock-Portable.zip` (800.908 B) SHA-256 `84F63884001A8D278D2EBDDCC0E01ECED6FD8454A70D46040EF51314C1DC6007`
 
 ## Paquete anterior (puerta Dock: cursor/guarda)
 

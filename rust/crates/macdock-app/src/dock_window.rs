@@ -27,6 +27,7 @@ const WM_LBUTTONUP: u32 = 0x0202;
 enum ItemKind {
     App,
     Start,
+    SystemMenu,
     Launcher,
     Separator,
     Downloads,
@@ -180,6 +181,7 @@ struct DockState {
     open_spotlight: bool,
     open_launcher: bool,
     open_settings: bool,
+    open_system_menu: Option<(i32, i32)>,
     open_battery: bool,
     open_centro: bool,
     preview: Option<PreviewWin>,
@@ -234,6 +236,21 @@ fn load_items(
     peripherals: &[PeripheralEntry],
 ) -> Vec<DockEntry> {
     let mut items = Vec::new();
+    if cfg.barra_minima {
+        items.push(DockEntry {
+            name: "Menú del sistema".into(),
+            target: String::new(),
+            args: String::new(),
+            lnk_name: None,
+            kind: ItemKind::SystemMenu,
+            icon: None,
+            running: false,
+            windows: Vec::new(),
+            badge: 0,
+            launch_at_ms: 0,
+            aumid: String::new(),
+        });
+    }
     if cfg.inicio_en_dock {
         items.push(DockEntry {
             name: "Inicio".into(),
@@ -1050,6 +1067,25 @@ fn draw_dock(
                 );
                 let q = size * 0.19;
                 let gap = size * 0.035;
+                let ox = ix + (size - q * 2.0 - gap) / 2.0;
+                let oy = iy + (size - q * 2.0 - gap) / 2.0;
+                if let Some(w) = Brush::solid(argb(245, 255, 255, 255)) {
+                    for (dx, dy) in [
+                        (0.0, 0.0),
+                        (q + gap, 0.0),
+                        (0.0, q + gap),
+                        (q + gap, q + gap),
+                    ] {
+                        canvas
+                            .graphics()
+                            .fill_rectangle_f(&w, ox + dx, oy + dy, q, q);
+                    }
+                }
+            }
+            ItemKind::SystemMenu => {
+                gradient_glyph_back(canvas, rect, argb(255, 96, 96, 104), argb(255, 38, 38, 44));
+                let q = size * 0.17;
+                let gap = size * 0.045;
                 let ox = ix + (size - q * 2.0 - gap) / 2.0;
                 let oy = iy + (size - q * 2.0 - gap) / 2.0;
                 if let Some(w) = Brush::solid(argb(245, 255, 255, 255)) {
@@ -3937,6 +3973,12 @@ fn burst_loop(
             }
             continue;
         }
+        if let Some((ax, ay)) = st.open_system_menu.take() {
+            if let Some(mb) = st.menubar.as_mut() {
+                mb.show_system_menu_at(ax, ay);
+            }
+            continue;
+        }
         if st.open_settings {
             st.open_settings = false;
             drop(st);
@@ -3948,7 +3990,11 @@ fn burst_loop(
             }
             // Releer config/tema al cerrar (aplicación parcial en caliente).
             let mut st2 = state.borrow_mut();
-            st2.cfg = crate::load_or_create_config(data_dir);
+            let fresh_cfg = crate::load_or_create_config(data_dir);
+            if let Some(mb) = st2.menubar.as_mut() {
+                mb.apply_config(&fresh_cfg);
+            }
+            st2.cfg = fresh_cfg;
             st2.last_nap = None;
             st2.light = macdock_native::registry::system_uses_light_theme();
             st2.last_cursor = (i32::MIN, i32::MIN);
@@ -4867,6 +4913,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         open_spotlight: false,
         open_launcher: false,
         open_settings: false,
+        open_system_menu: None,
         open_battery: false,
         open_centro: false,
         preview: None,
@@ -4966,6 +5013,19 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     st.pressed = None;
                                     return Some(0);
                                 }
+                                if kind == ItemKind::SystemMenu {
+                                    let m = dock_metrics(st.cfg.icon_size as f32, st.scale);
+                                    let top = st.window_h as f32 - m.bottom_m - m.bar_h;
+                                    let anchor_x = win_x
+                                        + st.placed.get(idx).map(|p| p.cx as i32).unwrap_or(0);
+                                    let anchor_y = win_y
+                                        + (st.slide * (m.bottom_m + m.bar_h + 8.0 * st.scale) + top
+                                            - 8.0 * st.scale)
+                                            as i32;
+                                    st.open_system_menu = Some((anchor_x, anchor_y));
+                                    st.pressed = None;
+                                    return Some(0);
+                                }
                                 if kind == ItemKind::Downloads || kind == ItemKind::Stack {
                                     if kind == ItemKind::Downloads {
                                         st.items[idx].badge = 0;
@@ -5002,6 +5062,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     open_spotlight: false,
                                     open_launcher: false,
                                     open_settings: false,
+                                    open_system_menu: None,
                                     open_battery: false,
                                     open_centro: false,
                                     preview: None,

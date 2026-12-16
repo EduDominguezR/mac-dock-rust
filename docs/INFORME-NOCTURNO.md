@@ -723,7 +723,7 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
 ## MenuBar: menú del sistema y de la app activa (este commit)
 
 - El clic en el logo abre el menú del sistema del juez (versión
-  completa o compacta según `BarraMinima`, con «Suspender» habilitado
+  completa o compacta según `MenuSistemaCompacto`, con «Suspender» habilitado
   solo si el equipo lo admite) y el clic en la app activa abre
   Minimizar / Maximizar-Restaurar / Cerrar ventana. Centro de Control
   usa el ancla del original y «Ajustes de MacDock...» abre Ajustes.
@@ -734,6 +734,18 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   (84F63884…6007); build-rust.ps1 con Defender limpio, ventana y
   `--exit` 0. Sin cambios retenidos en reposo; BASE no re-medida
   (vigente 7,67 MiB, techo 7,77). Tray y cajones siguen pendientes.
+
+## MenuBar/Dock: menú compacto e icono del sistema en el Dock (este commit)
+
+- El menú compacto ahora depende de `MenuSistemaCompacto` (como el
+  juez), no de `BarraMinima`; al cerrar Ajustes se reaplican los
+  ajustes de barra en caliente (`apply_config`).
+- Con `BarraMinima=1` el Dock antepone el icono «Menú del sistema»
+  antes de Inicio y abre el mismo menú del sistema anclado a la pieza.
+- Tests: 204. Exe 1.566.208 B (7A44DA55…F73C); zip 801.385 B
+  (69BC4098…5D07); build-rust.ps1 con Defender limpio, ventana y
+  `--exit` 0. Sin retención nueva; BASE no re-medida (7,67 MiB, techo
+  7,77). Icono con `BarraMinima=1` sin captura visual.
 
 ## Estado final del puerto
 

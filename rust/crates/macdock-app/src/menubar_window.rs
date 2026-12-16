@@ -238,6 +238,7 @@ pub struct MenuBarWin {
     h: i32,
     launcher_enabled: bool,
     minimal: bool,
+    compact_system_menu: bool,
     auto_hide: bool,
     clock12: bool,
     app_name: String,
@@ -326,6 +327,7 @@ impl MenuBarWin {
             h,
             launcher_enabled: cfg.lanzador_en_barra,
             minimal: cfg.barra_minima,
+            compact_system_menu: cfg.menu_sistema_compacto,
             auto_hide: cfg.menu_bar_auto_hide,
             clock12: cfg.clock12h,
             app_name: "Escritorio".into(),
@@ -954,14 +956,32 @@ impl MenuBarWin {
     }
 
     fn show_system_menu(&mut self) {
-        let entries = system_menu_entries(self.minimal, crate::power_ui::can_suspend(), true);
-        let items: Vec<CtxItem> = entries.iter().map(|e| e.1.clone()).collect();
         let (ax, ay) = self.menu_anchor(PART_LOGO);
+        self.show_system_menu_at(ax, ay);
+    }
+
+    /// Menú del sistema en una posición absoluta (logo de la barra o icono del Dock).
+    pub fn show_system_menu_at(&mut self, ax: i32, ay: i32) {
+        let entries = system_menu_entries(
+            self.compact_system_menu,
+            crate::power_ui::can_suspend(),
+            true,
+        );
+        let items: Vec<CtxItem> = entries.iter().map(|e| e.1.clone()).collect();
         if let Some(idx) = run_context_menu(ax, ay, &items, self.light) {
             if let Some(action) = entries.get(idx).and_then(|e| e.0) {
                 self.do_system_action(action);
             }
         }
+    }
+
+    /// Reaplica los ajustes que el original cambia en caliente.
+    pub fn apply_config(&mut self, cfg: &Config) {
+        self.minimal = cfg.barra_minima;
+        self.compact_system_menu = cfg.menu_sistema_compacto;
+        self.auto_hide = cfg.menu_bar_auto_hide;
+        self.clock12 = cfg.clock12h;
+        self.launcher_enabled = cfg.lanzador_en_barra;
     }
 
     fn do_system_action(&mut self, action: SystemAction) {
