@@ -448,6 +448,16 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   Test puro `quicklook_text_scroll_clamps`; sin captura en vivo (BMP
   negro). Tests: 158. Exe 1.397.248 B (5DF758F3…E876); zip F3E0ADA9…CF5D.
 
+## Vistas de columnas y galería del Finder (este commit)
+
+- `FinderView` con mapeo correcto de `FinderDefaultView` (0–3) y
+  opciones de Ajustes; Ctrl+1/2/3/4 y menú contextual; columnas con
+  columna activa, recorte de hijas y teclado; galería con miniatura
+  `FinderImage` e información de tres líneas. Test puro
+  `finder_view_mapping_layout_and_gallery_width`; sin captura en vivo
+  (BMP negro). Tests: 159. Exe 1.408.512 B (467B49A0…6035); zip
+  B2CA07C2…CEC2.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

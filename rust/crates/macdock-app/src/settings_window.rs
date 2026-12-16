@@ -264,7 +264,7 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 Choice(
                     "Vista del Finder por defecto",
                     "finder_default_view",
-                    &["Lista", "Iconos"],
+                    &["Iconos", "Lista", "Columnas", "Galería"],
                 ),
                 Toggle("Quick Look en el Explorador", "quick_look_explorer"),
             ],

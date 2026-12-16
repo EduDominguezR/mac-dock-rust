@@ -1237,3 +1237,35 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 3. **Verificado** con test puro `quicklook_text_scroll_clamps`
    (tope, página, Inicio/Fin, archivo corto). Sin captura en vivo
    (sesión con BMP negro). Tests: 158.
+
+## Vistas de columnas y galería del Finder
+
+1. `FinderView` (`Icons`, `List`, `Columns`, `Gallery`) sustituye al
+   booleano `icons_view`. `view_from_default` mapea la configuración
+   del juez: 0 Iconos, 1 Lista, 2 Columnas, 3 Galería (antes se
+   invertían 0/1 y faltaban 2/3). En Ajustes las opciones quedan
+   `Iconos`, `Lista`, `Columnas`, `Galería`.
+2. Atajos Ctrl+1/2/3/4 y menú contextual de fondo:
+   «Ver como lista/iconos», «Ver como columnas/Salir de columnas»,
+   «Ver como galería/Salir de galería», como `SetView`,
+   `SetColumns` y `SetGallery` del juez.
+3. Columnas: `ColumnView` por carpeta con selección opcional y
+   `active_col`; `column_layout` mantiene la última columna a la
+   vista (equivalente a `ScrollControlIntoView`). Clic o flechas
+   seleccionan; una carpeta abre/reemplaza la columna hija y un
+   archivo recorta las hijas. Izquierda/derecha mueven la columna
+   activa; Intro abre, Espacio Quick Look, Supr recicla, Retroceso
+   sube una columna y F5 recarga. Los cambios por fuera recargan
+   todas las columnas.
+4. Galería: panel derecho de ancho `max(130·s, (ancho-lateral)/2)`
+   con miniatura `FinderImage` (medios y PDF con `SIIGBF 8`, si no
+   icono 128 con 4) cargada al cambiar la selección, e información
+   de tres líneas (nombre, tipo — tamaño, fecha) o «Selecciona un
+   elemento» / «No hay elementos para previsualizar» / «Vista
+   previa no disponible». La vista de lista se estrecha y conserva
+   filas y cabeceras ordenables.
+5. **Verificado** con test puro
+   `finder_view_mapping_layout_and_gallery_width` (mapeo de vistas,
+   desplazamiento de columnas y ancho de galería). Sin captura en
+   vivo (sesión con BMP negro); el menú contextual sobre una fila
+   de columnas cae al menú de fondo. Tests: 159.

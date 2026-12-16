@@ -73,6 +73,61 @@ enum FinderAction {
     Drop(Vec<String>, String, bool, bool),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FinderView {
+    Icons,
+    List,
+    Columns,
+    Gallery,
+}
+
+/// `Dock.cs`: 0 Iconos, 1 Lista, 2 Columnas, 3 Galería.
+fn view_from_default(v: i32) -> FinderView {
+    match v {
+        1 => FinderView::List,
+        2 => FinderView::Columns,
+        3 => FinderView::Gallery,
+        _ => FinderView::Icons,
+    }
+}
+
+#[derive(Clone)]
+struct ColumnView {
+    path: String,
+    entries: Vec<EntryInfo>,
+    selected: Option<usize>,
+}
+
+/// Columnas visibles y desplazamiento horizontal (la última queda
+/// siempre a la vista, como ScrollControlIntoView).
+fn column_layout(count: usize, content_w: f32, scale: f32) -> (usize, f32) {
+    let step = 221.0 * scale;
+    let visible = (content_w / step).floor().max(1.0) as usize;
+    let first = count.saturating_sub(visible);
+    (first, first as f32 * step)
+}
+
+fn gallery_width(width: i32, scale: f32, side_width: f32) -> f32 {
+    (130.0 * scale).max((width as f32 - side_width) / 2.0)
+}
+
+type PixelImage = (i32, i32, Vec<u32>);
+
+/// `FinderImage` del juez: miniatura para medios y PDF, icono si no.
+fn finder_image(path: &str, size: i32) -> Option<PixelImage> {
+    let ext = extension_of(path).to_lowercase();
+    const THUMBS: [&str; 12] = [
+        ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".mp4", ".mov", ".mkv", ".avi", ".pdf",
+        ".heic",
+    ];
+    if THUMBS.contains(&ext.as_str()) {
+        if let Some(t) = macdock_native::shell_com::shell_icon(path, size, 8) {
+            return Some(t);
+        }
+    }
+    macdock_native::shell_com::shell_icon(path, size.min(128), 4)
+}
+
 struct FinderState {
     current: String,
     entries: Vec<EntryInfo>,
@@ -86,7 +141,11 @@ struct FinderState {
     pending: Vec<FinderAction>,
     drag_src: Option<(i32, i32)>,
     search_focus: bool,
-    icons_view: bool,
+    view: FinderView,
+    columns: Vec<ColumnView>,
+    active_col: usize,
+    gallery_loaded: Option<String>,
+    gallery_thumb: Option<(String, Option<PixelImage>)>,
     pending_ctx: Option<(Option<usize>, i32, i32)>,
     tags: std::collections::HashMap<String, i32>,
     tag_filter: Option<usize>,
@@ -310,19 +369,11 @@ enum Hit {
     Side(usize),
     Item(usize),
     SortCol(usize),
+    ColumnItem(usize, usize),
 }
 
-#[allow(clippy::too_many_arguments)] // espejo del layout de draw_finder
-fn finder_hit(
-    px: f32,
-    py: f32,
-    width: i32,
-    scale: f32,
-    icons_view: bool,
-    side_width: f32,
-    sidebar_len: usize,
-    visible_len: usize,
-) -> Hit {
+fn finder_hit(px: f32, py: f32, width: i32, scale: f32, st: &FinderState) -> Hit {
+    let side_width = st.side_width;
     // Semáforo rojo (cerrar).
     if px >= 14.0 * scale && px < 26.0 * scale && py >= 12.0 * scale && py < 24.0 * scale {
         return Hit::Close;
@@ -336,16 +387,47 @@ fn finder_hit(
         let top = sidebar_top(scale);
         if py >= top {
             let idx = ((py - top) / sidebar_row_h(scale)) as usize;
-            if idx < sidebar_len {
+            if idx < st.sidebar.len() {
                 return Hit::Side(idx);
             }
         }
         return Hit::None;
     }
     let content_x = side_width;
-    let content_w = width as f32 - side_width;
+    let gallery_w = if st.view == FinderView::Gallery {
+        gallery_width(width, scale, side_width)
+    } else {
+        0.0
+    };
+    let content_w = width as f32 - side_width - gallery_w;
     let top = 44.0 * scale;
-    if icons_view {
+    let visible_len = st.visible.len();
+    if st.view == FinderView::Columns {
+        let col_w = 220.0 * scale;
+        let col_step = 221.0 * scale;
+        let (_first, offset) = column_layout(st.columns.len(), content_w, scale);
+        if py < top || px < content_x || px >= content_x + content_w {
+            return Hit::None;
+        }
+        let rel_x = px - content_x + offset;
+        let ci = (rel_x / col_step).floor() as i64;
+        if ci < 0 || rel_x - ci as f32 * col_step >= col_w {
+            return Hit::None;
+        }
+        let vi = ((py - top) / (26.0 * scale)).floor() as i64;
+        if vi < 0 {
+            return Hit::None;
+        }
+        let Some(col) = st.columns.get(ci as usize) else {
+            return Hit::None;
+        };
+        let vi = vi as usize;
+        if vi < col.entries.len() {
+            return Hit::ColumnItem(ci as usize, vi);
+        }
+        return Hit::None;
+    }
+    if st.view == FinderView::Icons {
         let cell_w = 92.0 * scale;
         let cell_h = 104.0 * scale;
         if px < content_x + 12.0 * scale || py < top {
@@ -493,6 +575,10 @@ fn walk_search(root: &str, query: &str, ty: i32, show_hidden: bool) -> Vec<Entry
 
 impl FinderState {
     fn reload(&mut self) {
+        if self.view == FinderView::Columns {
+            self.reload_columns();
+            return;
+        }
         self.dir_stamp = std::fs::metadata(&self.current)
             .and_then(|m| m.modified())
             .ok();
@@ -500,6 +586,147 @@ impl FinderState {
         self.multi = vec![false; self.entries.len()];
         self.rename_buf = None;
         self.apply_filter();
+    }
+    fn column_new(path: &str, show_hidden: bool, sort: SortState) -> ColumnView {
+        ColumnView {
+            path: path.to_string(),
+            entries: ordered(&load_entries(path, show_hidden), sort),
+            selected: None,
+        }
+    }
+    fn reload_columns(&mut self) {
+        self.dir_stamp = std::fs::metadata(&self.current)
+            .and_then(|m| m.modified())
+            .ok();
+        for c in &mut self.columns {
+            c.entries = ordered(&load_entries(&c.path, self.show_hidden), self.sort);
+            c.selected = c.selected.and_then(|i| {
+                if c.entries.is_empty() {
+                    None
+                } else {
+                    Some(i.min(c.entries.len() - 1))
+                }
+            });
+        }
+        if let Some(last) = self.columns.last() {
+            self.current = last.path.clone();
+        }
+    }
+    fn start_columns(&mut self) {
+        self.columns.clear();
+        self.columns
+            .push(Self::column_new(&self.current, self.show_hidden, self.sort));
+        self.active_col = 0;
+        self.dir_stamp = std::fs::metadata(&self.current)
+            .and_then(|m| m.modified())
+            .ok();
+    }
+    /// `SetView` del juez. Entrar/salir de columnas recarga la carpeta
+    /// actual; galería limpia la miniatura previa.
+    fn set_view(&mut self, view: FinderView) {
+        if self.view == view {
+            return;
+        }
+        let was_columns = self.view == FinderView::Columns;
+        self.view = view;
+        self.rename_buf = None;
+        self.search_focus = false;
+        self.gallery_loaded = None;
+        self.gallery_thumb = None;
+        if view == FinderView::Columns {
+            self.tag_filter = None;
+            self.search_mode = false;
+            self.query.clear();
+            self.multi.iter_mut().for_each(|m| *m = false);
+            self.start_columns();
+        } else if was_columns {
+            self.columns.clear();
+            self.reload();
+        }
+        if view == FinderView::Gallery && self.visible.is_empty() {
+            self.selected = 0;
+        }
+        self.dirty = true;
+    }
+    /// Selecciona una fila en una columna: si es carpeta abre/reemplaza
+    /// la columna hija; si es archivo recorta las columnas hijas.
+    fn column_select(&mut self, ci: usize, vi: usize) {
+        let Some(col) = self.columns.get_mut(ci) else {
+            return;
+        };
+        if col.entries.is_empty() {
+            return;
+        }
+        let vi = vi.min(col.entries.len() - 1);
+        col.selected = Some(vi);
+        let entry = col.entries[vi].clone();
+        let col_path = col.path.clone();
+        self.active_col = ci;
+        let target = if entry.is_dir {
+            entry.path.clone()
+        } else {
+            col_path
+        };
+        self.columns.truncate(ci + 1);
+        if !target.eq_ignore_ascii_case(&self.current) {
+            self.back.push(self.current.clone());
+            self.fwd.clear();
+            self.current = target;
+        }
+        if entry.is_dir {
+            self.columns
+                .push(Self::column_new(&entry.path, self.show_hidden, self.sort));
+        }
+        self.dir_stamp = std::fs::metadata(&self.current)
+            .and_then(|m| m.modified())
+            .ok();
+    }
+    fn active_column_entry(&self) -> Option<&EntryInfo> {
+        let col = self.columns.get(self.active_col)?;
+        let vi = col.selected?;
+        col.entries.get(vi)
+    }
+    fn open_active_column(&mut self) {
+        let Some(entry) = self.active_column_entry().cloned() else {
+            return;
+        };
+        if entry.is_dir {
+            if let Some(col) = self.columns.get(self.active_col) {
+                if let Some(vi) = col.selected {
+                    self.column_select(self.active_col, vi);
+                }
+            }
+        } else {
+            self.pending.push(FinderAction::Open(entry.path));
+        }
+    }
+    fn gallery_single_entry(&self) -> Option<&EntryInfo> {
+        if self.multi.iter().filter(|m| **m).count() > 1 {
+            return None;
+        }
+        self.selected_entry()
+    }
+    fn update_gallery(&mut self, width: i32, scale: f32) -> bool {
+        if self.view != FinderView::Gallery {
+            return false;
+        }
+        let path = self.gallery_single_entry().map(|e| e.path.clone());
+        let same = match (self.gallery_loaded.as_deref(), path.as_deref()) {
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return false;
+        }
+        self.gallery_loaded = path.clone();
+        self.gallery_thumb = path.map(|p| {
+            let gw = gallery_width(width, scale, self.side_width);
+            let size = ((gw - 24.0 * scale).round() as i32).clamp(128, 384);
+            (p.clone(), finder_image(&p, size))
+        });
+        self.dirty = true;
+        true
     }
     /// Rutas de la selección (múltiple si hay, si no la entrada actual).
     fn selection_paths(&self) -> Vec<String> {
@@ -532,7 +759,11 @@ impl FinderState {
         self.query.clear();
         self.selected = 0;
         self.search_focus = false;
-        self.reload();
+        if self.view == FinderView::Columns {
+            self.start_columns();
+        } else {
+            self.reload();
+        }
     }
     fn go_back(&mut self) {
         if let Some(prev) = self.back.pop() {
@@ -541,7 +772,11 @@ impl FinderState {
             self.search_mode = false;
             self.query.clear();
             self.selected = 0;
-            self.reload();
+            if self.view == FinderView::Columns {
+                self.start_columns();
+            } else {
+                self.reload();
+            }
         }
     }
     fn go_fwd(&mut self) {
@@ -551,7 +786,11 @@ impl FinderState {
             self.search_mode = false;
             self.query.clear();
             self.selected = 0;
-            self.reload();
+            if self.view == FinderView::Columns {
+                self.start_columns();
+            } else {
+                self.reload();
+            }
         }
     }
     /// Renombra la entrada seleccionada (F2 / carpeta nueva):
@@ -712,7 +951,6 @@ fn draw_finder(
     width: i32,
     height: i32,
     scale: f32,
-    icons_view: bool,
     bitmaps: &mut HashMap<String, BitmapImage>,
 ) {
     let light = state.light;
@@ -914,9 +1152,14 @@ fn draw_finder(
     );
     // Favoritos mínimos (se dibujan en draw con la lista guardada en el estado).
     let content_x = sw;
-    let content_w = width as f32 - sw;
+    let gallery_w = if state.view == FinderView::Gallery {
+        gallery_width(width, scale, sw)
+    } else {
+        0.0
+    };
+    let content_w = width as f32 - sw - gallery_w;
     let top = 44.0 * scale;
-    if icons_view {
+    if state.view == FinderView::Icons {
         let cell_w = 92.0 * scale;
         let cell_h = 104.0 * scale;
         let cols = ((content_w - 24.0 * scale) / cell_w).floor().max(1.0) as usize;
@@ -992,6 +1235,10 @@ fn draw_finder(
                 true,
             );
         }
+    } else if state.view == FinderView::Columns {
+        draw_columns(
+            canvas, state, height, scale, content_x, content_w, top, fg, sub, accent, bg, side_bg,
+        );
     } else {
         // Lista: cabecera y filas.
         let row_h = 26.0 * scale;
@@ -1176,8 +1423,19 @@ fn draw_finder(
             }
         }
     }
+    if state.view == FinderView::Gallery {
+        draw_gallery(
+            canvas, state, width, height, scale, top, bg, side_bg, fg, bitmaps,
+        );
+    }
     // Barra de estado inferior.
-    let status = if let Some(i) = state.tag_filter {
+    let status = if state.view == FinderView::Columns {
+        match state.columns.last() {
+            Some(c) if c.entries.is_empty() => "Carpeta vacía".to_string(),
+            Some(c) => format!("{} elementos", c.entries.len()),
+            None => String::new(),
+        }
+    } else if let Some(i) = state.tag_filter {
         format!(
             "{} elementos con etiqueta {}",
             state.visible.len(),
@@ -1206,6 +1464,187 @@ fn draw_finder(
         true,
     );
     let _ = bitmaps;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_columns(
+    canvas: &Canvas,
+    state: &FinderState,
+    height: i32,
+    scale: f32,
+    content_x: f32,
+    content_w: f32,
+    top: f32,
+    fg: u32,
+    _sub: u32,
+    accent: u32,
+    bg: u32,
+    line: u32,
+) {
+    let col_w = 220.0 * scale;
+    let col_step = 221.0 * scale;
+    let row_h = 26.0 * scale;
+    let panel_h = (height as f32 - top - 24.0 * scale).max(0.0);
+    let (_first, offset) = column_layout(state.columns.len(), content_w, scale);
+    for (ci, col) in state.columns.iter().enumerate() {
+        let x = content_x + ci as f32 * col_step - offset;
+        if x + col_w <= content_x || x >= content_x + content_w {
+            continue;
+        }
+        canvas.fill_rect(
+            bg,
+            x as i32,
+            top as i32,
+            col_w.ceil() as i32,
+            panel_h as i32,
+        );
+        canvas.fill_rect(
+            line,
+            (x + col_w) as i32,
+            top as i32,
+            scale.max(1.0) as i32,
+            panel_h as i32,
+        );
+        for (vi, e) in col.entries.iter().enumerate() {
+            let ry = top + vi as f32 * row_h;
+            if ry + row_h > top + panel_h {
+                break;
+            }
+            let is_sel = col.selected == Some(vi);
+            if is_sel {
+                canvas.fill_rect(accent, x as i32, ry as i32, col_w as i32, row_h as i32);
+            }
+            let row_fg = if is_sel { argb(255, 255, 255, 255) } else { fg };
+            canvas.draw_text(
+                &e.name,
+                FontKind::Regular,
+                12.0 * scale,
+                RectF {
+                    x: x + 8.0 * scale,
+                    y: ry + 5.0 * scale,
+                    width: col_w - 30.0 * scale,
+                    height: 18.0 * scale,
+                },
+                row_fg,
+                false,
+            );
+            if e.is_dir {
+                canvas.draw_text(
+                    "›",
+                    FontKind::Regular,
+                    12.0 * scale,
+                    RectF {
+                        x: x + col_w - 20.0 * scale,
+                        y: ry + 5.0 * scale,
+                        width: 16.0 * scale,
+                        height: 18.0 * scale,
+                    },
+                    row_fg,
+                    true,
+                );
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_gallery(
+    canvas: &Canvas,
+    state: &FinderState,
+    width: i32,
+    height: i32,
+    scale: f32,
+    top: f32,
+    bg: u32,
+    side_bg: u32,
+    fg: u32,
+    bitmaps: &mut HashMap<String, BitmapImage>,
+) {
+    let gw = gallery_width(width, scale, state.side_width);
+    let gx = width as f32 - gw;
+    let bottom = height as f32 - 24.0 * scale;
+    let gh = (bottom - top).max(0.0);
+    canvas.fill_rect(side_bg, gx as i32, top as i32, gw.ceil() as i32, gh as i32);
+    let pad = 12.0 * scale;
+    let info_h = 74.0 * scale;
+    let inner_top = top + pad;
+    let inner_bottom = bottom - pad;
+    let label_top = inner_bottom - info_h;
+    let img_x = gx + pad;
+    let img_w = (gw - 2.0 * pad).max(1.0);
+    let img_h = (label_top - inner_top).max(1.0);
+    canvas.fill_rect(
+        bg,
+        img_x as i32,
+        inner_top as i32,
+        img_w as i32,
+        img_h as i32,
+    );
+    let selected = state.gallery_single_entry();
+    let info = if state.visible.is_empty() {
+        "No hay elementos para previsualizar".to_string()
+    } else if let Some(e) = selected {
+        let sz = if e.is_dir {
+            "--".to_string()
+        } else {
+            macdock_finder::ops::human_size(e.size)
+        };
+        let thumb = state
+            .gallery_thumb
+            .as_ref()
+            .filter(|(tp, _)| tp.eq_ignore_ascii_case(&e.path))
+            .and_then(|(_, t)| t.as_ref());
+        let mut text = format!(
+            "{}\n{} — {}\n{}",
+            e.name,
+            e.type_name,
+            sz,
+            format_date(e.modified_ms)
+        );
+        if let Some((iw, ih, pixels)) = thumb {
+            let bmp = bitmaps.entry("gallery".to_string()).or_insert_with(|| {
+                BitmapImage::from_argb_pixels(*iw, *ih, pixels)
+                    .unwrap_or_else(|| BitmapImage::from_argb_pixels(1, 1, &[0xFF808080]).unwrap())
+            });
+            let fit = (img_w / *iw as f32).min(img_h / *ih as f32);
+            let dw = *iw as f32 * fit;
+            let dh = *ih as f32 * fit;
+            canvas.draw_image_rect_f(
+                bmp,
+                RectF {
+                    x: img_x + (img_w - dw) / 2.0,
+                    y: inner_top + (img_h - dh) / 2.0,
+                    width: dw,
+                    height: dh,
+                },
+            );
+        } else {
+            text.push_str("\nVista previa no disponible");
+        }
+        text
+    } else {
+        "Selecciona un elemento".to_string()
+    };
+    let lines: Vec<&str> = info.lines().collect();
+    let lh = 17.0 * scale;
+    let total = lines.len() as f32 * lh;
+    let mut ly = label_top + ((info_h - total) / 2.0).max(0.0);
+    for line in lines {
+        canvas.draw_text(
+            line,
+            FontKind::Regular,
+            12.0 * scale,
+            RectF {
+                x: img_x,
+                y: ly,
+                width: img_w,
+                height: lh,
+            },
+            fg,
+            true,
+        );
+        ly += lh;
+    }
 }
 
 fn format_date(ms: i64) -> String {
@@ -1639,7 +2078,6 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
     }
     let _ = std::fs::write(sub.join("interno.txt"), "interno");
     let cfg = crate::load_or_create_config(data_dir);
-    let icons_view = cfg.finder_default_view == 1;
     let (wl, wt, ww, wh, scale) = crate::primary_work();
     let width = (880.0 * scale) as i32;
     let height = (560.0 * scale) as i32;
@@ -1658,7 +2096,11 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         pending: Vec::new(),
         drag_src: None,
         search_focus: false,
-        icons_view: cfg.finder_default_view == 1,
+        view: view_from_default(cfg.finder_default_view),
+        columns: Vec::new(),
+        active_col: 0,
+        gallery_loaded: None,
+        gallery_thumb: None,
         pending_ctx: None,
         tags: read_tags(data_dir),
         tag_filter: None,
@@ -1759,7 +2201,7 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
     let mut draw_once =
         |state: &FinderState, canvas: &Canvas, bitmaps: &mut HashMap<String, BitmapImage>| {
             let started = std::time::Instant::now();
-            draw_finder(canvas, state, width, height, scale, icons_view, bitmaps);
+            draw_finder(canvas, state, width, height, scale, bitmaps);
             stats.push(started.elapsed().as_secs_f64() * 1000.0);
         };
     // Iconos reales en segundo plano (síncrono aquí: pocos archivos).
@@ -1835,7 +2277,7 @@ enum CtxAct {
     AddFavorite(String),
     SortCol(usize, bool),
     SortDir(bool),
-    ToggleView,
+    SetView(FinderView),
     ToggleTag(usize),
     TagFilter(Option<usize>),
     Reload,
@@ -1947,14 +2389,24 @@ fn build_ctx_items(
             push!(CI::new("Pegar"), CtxAct::Do(FinderAction::Paste));
         }
         push!(CI::sep(), CtxAct::None);
-        push!(
-            CI::new(if st.icons_view {
-                "Ver como lista"
-            } else {
-                "Ver como iconos"
-            }),
-            CtxAct::ToggleView
-        );
+        let (label, target) = if st.view == FinderView::Icons {
+            ("Ver como lista", FinderView::List)
+        } else {
+            ("Ver como iconos", FinderView::Icons)
+        };
+        push!(CI::new(label), CtxAct::SetView(target));
+        let (label, target) = if st.view == FinderView::Columns {
+            ("Salir de columnas", FinderView::List)
+        } else {
+            ("Ver como columnas", FinderView::Columns)
+        };
+        push!(CI::new(label), CtxAct::SetView(target));
+        let (label, target) = if st.view == FinderView::Gallery {
+            ("Salir de galería", FinderView::List)
+        } else {
+            ("Ver como galería", FinderView::Gallery)
+        };
+        push!(CI::new(label), CtxAct::SetView(target));
         push!(CI::new("Actualizar"), CtxAct::Reload);
         push!(
             CI::new("Abrir esta carpeta en el Explorador"),
@@ -2010,7 +2462,11 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
         pending: Vec::new(),
         drag_src: None,
         search_focus: false,
-        icons_view: cfg.finder_default_view == 1,
+        view: view_from_default(cfg.finder_default_view),
+        columns: Vec::new(),
+        active_col: 0,
+        gallery_loaded: None,
+        gallery_thumb: None,
         pending_ctx: None,
         tags: read_tags(data_dir),
         tag_filter: None,
@@ -2025,8 +2481,15 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
         closed: false,
         dirty: true,
     }));
-    state.borrow_mut().reload();
-    state.borrow_mut().sidebar = build_sidebar(data_dir);
+    {
+        let mut st = state.borrow_mut();
+        if st.view == FinderView::Columns {
+            st.start_columns();
+        } else {
+            st.reload();
+        }
+        st.sidebar = build_sidebar(data_dir);
+    }
     {
         let mut st = state.borrow_mut();
         let paths: Vec<String> = st.entries.iter().map(|e| e.path.clone()).collect();
@@ -2046,18 +2509,7 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
             let mut st = state_handler.borrow_mut();
             let px = (l & 0xFFFF) as i16 as i32 as f32;
             let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
-            let hit = |st: &FinderState| {
-                finder_hit(
-                    px,
-                    py,
-                    width,
-                    scale,
-                    st.icons_view,
-                    st.side_width,
-                    st.sidebar.len(),
-                    st.visible.len(),
-                )
-            };
+            let hit = |st: &FinderState| finder_hit(px, py, width, scale, st);
             match msg {
                 WM_CLOSE => {
                     st.closed = true;
@@ -2131,6 +2583,10 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                                 st.drag_src = Some((px as i32, py as i32));
                             }
                         }
+                        Hit::ColumnItem(ci, vi) => {
+                            st.search_focus = false;
+                            st.column_select(ci, vi);
+                        }
                         Hit::None => st.search_focus = false,
                     }
                     Some(0)
@@ -2157,11 +2613,24 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                 }
                 WM_LBUTTONDBLCLK => {
                     st.dirty = true;
-                    if let Hit::Item(vi) = hit(&st) {
-                        if let Some(&ei) = st.visible.get(vi) {
-                            let p = st.entries[ei].path.clone();
-                            st.pending.push(FinderAction::Open(p));
+                    match hit(&st) {
+                        Hit::Item(vi) => {
+                            if let Some(&ei) = st.visible.get(vi) {
+                                let p = st.entries[ei].path.clone();
+                                st.pending.push(FinderAction::Open(p));
+                            }
                         }
+                        Hit::ColumnItem(ci, vi) => {
+                            let entry = st.columns.get(ci).and_then(|c| c.entries.get(vi)).cloned();
+                            if let Some(e) = entry {
+                                if e.is_dir {
+                                    st.column_select(ci, vi);
+                                } else {
+                                    st.pending.push(FinderAction::Open(e.path));
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                     Some(0)
                 }
@@ -2209,13 +2678,106 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                             }
                             _ => {}
                         }
+                    } else if st.view == FinderView::Columns {
+                        let col_count = st.columns.len();
+                        match w {
+                            0x31 if ctrl => st.set_view(FinderView::Icons),
+                            0x32 if ctrl => st.set_view(FinderView::List),
+                            0x34 if ctrl => st.set_view(FinderView::Gallery),
+                            VK_ESCAPE => st.closed = true,
+                            VK_UP if alt => {
+                                if let Some(parent) = Path::new(&st.current)
+                                    .parent()
+                                    .map(|p| p.to_string_lossy().into_owned())
+                                {
+                                    if !parent.is_empty() {
+                                        st.pending.push(FinderAction::Navigate(parent));
+                                    }
+                                }
+                            }
+                            VK_UP => {
+                                let active = st.active_col;
+                                let next = st.columns.get(active).and_then(|col| {
+                                    if col.entries.is_empty() {
+                                        None
+                                    } else {
+                                        Some(match col.selected {
+                                            Some(i) => i.saturating_sub(1),
+                                            None => col.entries.len() - 1,
+                                        })
+                                    }
+                                });
+                                if let Some(next) = next {
+                                    st.column_select(active, next);
+                                }
+                            }
+                            VK_DOWN => {
+                                let active = st.active_col;
+                                let next = st.columns.get(active).and_then(|col| {
+                                    if col.entries.is_empty() {
+                                        None
+                                    } else {
+                                        Some(match col.selected {
+                                            Some(i) => (i + 1).min(col.entries.len() - 1),
+                                            None => 0,
+                                        })
+                                    }
+                                });
+                                if let Some(next) = next {
+                                    st.column_select(active, next);
+                                }
+                            }
+                            VK_LEFT => st.active_col = st.active_col.saturating_sub(1),
+                            VK_RIGHT => {
+                                if st.active_col + 1 < col_count {
+                                    st.active_col += 1;
+                                }
+                            }
+                            VK_RETURN => st.open_active_column(),
+                            VK_SPACE if !ctrl && !alt => {
+                                if let Some(p) = st.active_column_entry().map(|e| e.path.clone()) {
+                                    st.pending.push(FinderAction::QuickLook(p));
+                                }
+                            }
+                            VK_DELETE => {
+                                if let Some(p) = st.active_column_entry().map(|e| e.path.clone()) {
+                                    st.pending.push(FinderAction::Recycle(vec![p]));
+                                }
+                            }
+                            VK_BACK if alt => st.go_back(),
+                            VK_BACK => {
+                                if st.columns.len() > 1 {
+                                    st.columns.pop();
+                                    if let Some(last) = st.columns.last() {
+                                        st.current = last.path.clone();
+                                        st.dir_stamp = std::fs::metadata(&st.current)
+                                            .and_then(|m| m.modified())
+                                            .ok();
+                                    }
+                                    st.active_col =
+                                        st.active_col.min(st.columns.len().saturating_sub(1));
+                                } else {
+                                    st.go_back();
+                                }
+                            }
+                            VK_F5 => st.reload(),
+                            _ => {}
+                        }
                     } else {
                         let cols = (((width as f32 - st.side_width - 24.0 * scale)
                             / (92.0 * scale))
                             .floor()
                             .max(1.0)) as usize;
-                        let page_step = if st.icons_view { cols * 2 } else { 10 };
+                        let page_step = if st.view == FinderView::Icons {
+                            cols * 2
+                        } else {
+                            10
+                        };
                         match w {
+                            0x31 if ctrl => st.set_view(FinderView::Icons),
+                            0x32 if ctrl => st.set_view(FinderView::List),
+                            0x33 if ctrl => st.set_view(FinderView::Columns),
+                            0x34 if ctrl => st.set_view(FinderView::Gallery),
                             VK_ESCAPE => {
                                 if st.search_mode || !st.query.is_empty() {
                                     st.query.clear();
@@ -2302,14 +2864,22 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                                 }
                             }
                             VK_DOWN => {
-                                let step = if st.icons_view { cols } else { 1 };
+                                let step = if st.view == FinderView::Icons {
+                                    cols
+                                } else {
+                                    1
+                                };
                                 if !st.visible.is_empty() {
                                     st.selected = (st.selected + step).min(st.visible.len() - 1);
                                 }
                                 st.search_focus = false;
                             }
                             VK_UP => {
-                                let step = if st.icons_view { cols } else { 1 };
+                                let step = if st.view == FinderView::Icons {
+                                    cols
+                                } else {
+                                    1
+                                };
                                 st.selected = st.selected.saturating_sub(step);
                                 st.search_focus = false;
                             }
@@ -2356,7 +2926,10 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                                 b.push(c);
                             }
                         }
-                    } else if !c.is_control() && (c != ' ' || st.search_focus) {
+                    } else if st.view != FinderView::Columns
+                        && !c.is_control()
+                        && (c != ' ' || st.search_focus)
+                    {
                         st.query.push(c);
                         if !st.search_mode {
                             st.apply_filter();
@@ -2383,15 +2956,8 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
     macdock_native::window::accept_dropped_files(window.hwnd());
     let mut bitmaps: HashMap<String, BitmapImage> = HashMap::new();
     let mut stats = macdock_render::FrameStats::default();
-    draw_finder(
-        &canvas,
-        &state.borrow(),
-        width,
-        height,
-        scale,
-        state.borrow().icons_view,
-        &mut bitmaps,
-    );
+    let _ = state.borrow_mut().update_gallery(width, scale);
+    draw_finder(&canvas, &state.borrow(), width, height, scale, &mut bitmaps);
     state.borrow_mut().dirty = false;
     window.present(x, y, 255);
     loop {
@@ -2497,11 +3063,7 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
                                 }
                             }
                         }
-                        CtxAct::ToggleView => {
-                            let mut st = state.borrow_mut();
-                            st.icons_view = !st.icons_view;
-                            st.dirty = true;
-                        }
+                        CtxAct::SetView(v) => state.borrow_mut().set_view(*v),
                         CtxAct::Reload => state.borrow_mut().reload(),
                         CtxAct::OpenExplorerDir(p) => {
                             macdock_native::shell_execute_open_args(
@@ -2634,6 +3196,15 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
             }
         }
         {
+            {
+                let mut st = state.borrow_mut();
+                if st.view != FinderView::Gallery {
+                    bitmaps.remove("gallery");
+                }
+                if st.update_gallery(width, scale) {
+                    bitmaps.remove("gallery");
+                }
+            }
             let st = state.borrow();
             if st.closed {
                 break;
@@ -2641,15 +3212,7 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
             if st.dirty {
                 drop(st);
                 let started = std::time::Instant::now();
-                draw_finder(
-                    &canvas,
-                    &state.borrow(),
-                    width,
-                    height,
-                    scale,
-                    state.borrow().icons_view,
-                    &mut bitmaps,
-                );
+                draw_finder(&canvas, &state.borrow(), width, height, scale, &mut bitmaps);
                 stats.push(started.elapsed().as_secs_f64() * 1000.0);
                 window.present(x, y, 255);
                 state.borrow_mut().dirty = false;
@@ -2672,7 +3235,24 @@ fn save_named(window: &LayeredWindow, dir: &Path, name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::QuickLookText;
+    use super::{column_layout, gallery_width, view_from_default, FinderView, QuickLookText};
+
+    #[test]
+    fn finder_view_mapping_layout_and_gallery_width() {
+        assert_eq!(view_from_default(0), FinderView::Icons);
+        assert_eq!(view_from_default(1), FinderView::List);
+        assert_eq!(view_from_default(2), FinderView::Columns);
+        assert_eq!(view_from_default(3), FinderView::Gallery);
+        assert_eq!(view_from_default(-1), FinderView::Icons);
+        assert_eq!(view_from_default(9), FinderView::Icons);
+        let (first, offset) = column_layout(5, 663.0, 1.0);
+        assert_eq!((first, offset), (2, 442.0));
+        assert_eq!(column_layout(2, 663.0, 1.0), (0, 0.0));
+        assert_eq!(column_layout(3, 50.0, 1.0), (2, 442.0));
+        assert_eq!(gallery_width(1000, 1.0, 200.0), 400.0);
+        assert_eq!(gallery_width(700, 1.0, 200.0), 250.0);
+        assert_eq!(gallery_width(300, 2.0, 200.0), 260.0);
+    }
 
     #[test]
     fn quicklook_text_scroll_clamps() {
