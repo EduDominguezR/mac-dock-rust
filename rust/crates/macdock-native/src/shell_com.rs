@@ -10,16 +10,112 @@ use windows::core::{Interface, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, PROPERTYKEY};
 use windows::Win32::System::Com::IPersistFile;
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, IBindCtx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
-    STGM_READ,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, IBindCtx, CLSCTX_INPROC_SERVER,
+    COINIT_APARTMENTTHREADED, STGM_READ,
+};
+use windows::Win32::System::SystemServices::{
+    SFGAO_FLAGS, SFGAO_HIDDEN, SFGAO_NONENUMERATED, SFGAO_SYSTEM,
 };
 use windows::Win32::System::Variant::VT_LPWSTR;
 use windows::Win32::UI::Shell::PropertiesSystem::{
     IPropertyStore, SHGetPropertyStoreForWindow, SHGetPropertyStoreFromParsingName, GPS_DEFAULT,
 };
 use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, IShellLinkW, SHCreateItemFromParsingName, ShellLink, SIIGBF,
+    BHID_EnumItems, IEnumShellItems, IShellItem, IShellItemImageFactory, IShellLinkW,
+    SHCreateItemFromParsingName, ShellLink, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+    SIIGBF,
 };
+
+/// Prefijo de rutas empaquetadas (`LauncherPackaged.Prefix`).
+pub const PACKAGED_PREFIX: &str = "shell:AppsFolder\\";
+
+/// `LauncherPackaged.Id`: `app!id` con caracteres ASCII seguros y
+/// longitud ≤ 240 (`ValidPath` del juez).
+pub fn packaged_id_valid(id: &str) -> bool {
+    if id.is_empty() || id.len() > 240 {
+        return false;
+    }
+    let mut parts = id.split('!');
+    let (Some(a), Some(b), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let ok = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    };
+    ok(a) && ok(b)
+}
+
+/// ¿Ruta empaquetada válida `shell:AppsFolder\<app>!<id>`?
+pub fn packaged_path_valid(path: &str) -> bool {
+    path.len() > PACKAGED_PREFIX.len()
+        && path[..PACKAGED_PREFIX.len()].eq_ignore_ascii_case(PACKAGED_PREFIX)
+        && packaged_id_valid(&path[PACKAGED_PREFIX.len()..])
+}
+
+/// `LauncherPackaged.Scan`: apps empaquetadas de `shell:AppsFolder`
+/// como (nombre, ruta `shell:AppsFolder\<id>`). None si el shell falla.
+/// Excluye NONENUMERATED | HIDDEN | SYSTEM y deduplica por nombre y
+/// ruta al fusionar (`merge_packaged` del Lanzador).
+pub fn packaged_apps() -> Option<Vec<(String, String)>> {
+    if !ensure_com() {
+        return None;
+    }
+    unsafe {
+        let root: Vec<u16> = "shell:AppsFolder"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let folder: IShellItem =
+            SHCreateItemFromParsingName::<PCWSTR, Option<&IBindCtx>, IShellItem>(
+                PCWSTR(root.as_ptr()),
+                None,
+            )
+            .ok()?;
+        let apps: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems).ok()?;
+        let mask = SFGAO_NONENUMERATED | SFGAO_HIDDEN | SFGAO_SYSTEM;
+        let mut out: Vec<(String, String)> = Vec::new();
+        loop {
+            let mut item: [Option<IShellItem>; 1] = [None];
+            let mut fetched = 0u32;
+            let status = apps.Next(&mut item, Some(&mut fetched as *mut u32));
+            let Some(item) = item[0].take() else {
+                if status.is_err() {
+                    return None;
+                }
+                break;
+            };
+            if status.is_err() || fetched != 1 {
+                return None;
+            }
+            let Ok(attrs) = item.GetAttributes(mask) else {
+                continue;
+            };
+            if (attrs & mask) != SFGAO_FLAGS(0) {
+                continue;
+            }
+            let Ok(id_pw) = item.GetDisplayName(SIGDN_PARENTRELATIVEPARSING) else {
+                continue;
+            };
+            let id = id_pw.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(id_pw.0 as *const std::ffi::c_void));
+            if !packaged_id_valid(&id) {
+                continue;
+            }
+            let Ok(name_pw) = item.GetDisplayName(SIGDN_NORMALDISPLAY) else {
+                continue;
+            };
+            let name = name_pw.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(name_pw.0 as *const std::ffi::c_void));
+            let name = name.trim();
+            if !name.is_empty() {
+                out.push((name.to_string(), format!("{PACKAGED_PREFIX}{id}")));
+            }
+        }
+        Some(out)
+    }
+}
 
 /// PKEY_AppUserModel_ID (9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3, pid 5),
 /// el mismo GUID que lee/storea `Native.StoreAumid` en el original.
@@ -298,6 +394,37 @@ mod tests {
             r"%NO_EXISTE_MACDOCK%\fin"
         );
         assert_eq!(expand_env("sin variables"), "sin variables");
+    }
+
+    #[test]
+    fn packaged_ids_follow_judge_regex() {
+        assert!(packaged_id_valid(
+            "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+        ));
+        assert!(packaged_id_valid("A_b-c.d!x"));
+        assert!(!packaged_id_valid("sin-exclamacion"));
+        assert!(!packaged_id_valid("a!b!c"));
+        assert!(!packaged_id_valid("!id"));
+        assert!(!packaged_id_valid("app!"));
+        assert!(!packaged_id_valid("app!id con espacio"));
+        assert!(!packaged_id_valid(&format!("a!{}", "x".repeat(239))));
+        assert!(packaged_path_valid(
+            "shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+        ));
+        assert!(packaged_path_valid("SHELL:APPSFOLDER\\a!b"));
+        assert!(!packaged_path_valid("shell:AppsFolder\\mal id"));
+        assert!(!packaged_path_valid("C:\\app.exe"));
+        assert!(!packaged_path_valid("shell:AppsFolder\\"));
+    }
+
+    #[test]
+    fn packaged_scan_contract_read_only() {
+        if let Some(apps) = packaged_apps() {
+            for (name, path) in apps {
+                assert!(!name.trim().is_empty());
+                assert!(packaged_path_valid(&path));
+            }
+        }
     }
 
     #[test]

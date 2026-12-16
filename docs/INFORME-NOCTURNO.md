@@ -404,6 +404,15 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   Tests: 151. Exe 1.379.328 B (88996E53…280F3); zip
   001BB86B…745C.
 
+## Apps empaquetadas del Lanzador (este commit)
+
+- Catálogo con `shell:AppsFolder` (UWP), fusión sin duplicados y orden
+  alfabético como el juez; abrir usa explorer.exe y anclados/recientes
+  admiten rutas empaquetadas.
+- Verificado en vivo con datos temporales: apps UWP con icono y orden
+  alfabético. Tests: 154. Exe 1.386.496 B (6EC9699C…80FA); zip
+  53E85346…1C67.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

@@ -1141,3 +1141,28 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
    Lanzador. No se pulsaron «Sí», «Bloquear» ni «Suspender».
    Tests: 151 (iniciales con separadores, menú con/sin
    suspensión, geometría del pie).
+
+## Apps empaquetadas (UWP) del Lanzador
+
+1. **Enumeración** (`shell_com::packaged_apps`):
+   `SHCreateItemFromParsingName("shell:AppsFolder")` →
+   `BindToHandler(BHID_EnumItems)` → `IEnumShellItems::Next`,
+   como `LauncherPackaged.Scan`. Se saltan
+   `SFGAO_NONENUMERATED|HIDDEN|SYSTEM`, se valida el id
+   `app!id` (ASCII seguro, ≤240) y se lee el nombre visible;
+   cada PWSTR se libera con `CoTaskMemFree`. Se activó la
+   feature `Win32_System_SystemServices` del crate `windows`
+   para `SFGAO_FLAGS`.
+2. **Fusión** (`merge_packaged`): añade al catálogo sin
+   duplicar nombre ni ruta (sin mayúsculas) y ordena por
+   nombre+ruta sin mayúsculas, como `LauncherPackaged.Append`
+   + `LauncherCatalog.Read`. `launcher_app_path` acepta también
+   `shell:AppsFolder\<app>!<id>` (`LauncherData.AppPath`), así
+   que anclados y recientes empaquetados se leen y guardan.
+3. **Apertura**: ruta empaquetada → `explorer.exe` con la ruta
+   como argumento (como `LauncherActions.Open`); el resto
+   sigue con `ShellExecuteW`.
+4. **Verificado en vivo** con datos temporales: la cuadrícula
+   muestra apps UWP con su icono de Shell (Camera, Click to
+   Do…) y el orden alfabético; sin `error.log`. 3 tests nuevos
+   (ids/regla, fusión, sonda de solo lectura): 154.

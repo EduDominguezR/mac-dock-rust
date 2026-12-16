@@ -1,8 +1,8 @@
 //! Ventana del Lanzador (Ola F): panel centrado con buscador,
 //! chips de categorías (`LanzadorCategorias`) y cuadrícula de
 //! aplicaciones (accesos del menú Inicio y el Escritorio).
-//! Anclados, apps empaquetadas y menú de energía del juez
-//! quedan para una ola posterior.
+//! Anclados, recientes, pie y apps empaquetadas integrados; menú
+//! contextual de celda y opciones (lista/orden/recientes) pendientes.
 
 use macdock_core::power::{confirm_text, confirm_title, needs_confirm, PowerKind};
 use macdock_native::gdiplus::{BitmapImage, RectF};
@@ -48,6 +48,9 @@ fn web_url(query: &str, engine: i32) -> Option<String> {
 /// unidad absoluta corta sin caracteres inválidos y extensión
 /// .lnk/.exe/.appref-ms. Las URL y rutas empaquetadas no valen.
 fn launcher_app_path(path: &str) -> bool {
+    if macdock_native::shell_com::packaged_path_valid(path) {
+        return true;
+    }
     let b = path.as_bytes();
     if path.is_empty() || path.len() > 259 || path.len() <= 3 {
         return false;
@@ -501,6 +504,47 @@ fn recent_block_h(st: &LauncherState, width: i32, s: f32) -> f32 {
     }
     let bottom = pills.iter().map(|p| p.2 + p.4).fold(0.0f32, f32::max);
     bottom - (66.0 * s + chip_rects(st, width, s).1 + fav_block_h(st, width, s))
+}
+
+/// Orden del catálogo del juez (`LauncherCatalog.Read` y
+/// `LauncherPackaged.Append`): nombre y luego ruta, sin mayúsculas.
+fn sort_catalog(entries: &mut [(String, String, String)]) {
+    entries.sort_by(|a, b| {
+        a.0.to_lowercase()
+            .cmp(&b.0.to_lowercase())
+            .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
+    });
+}
+
+/// `LauncherPackaged.Append`: añade apps empaquetadas al catálogo sin
+/// duplicar nombre ni ruta (sin mayúsculas) y ordena por nombre/ruta.
+fn merge_packaged(
+    entries: &mut Vec<(String, String, String)>,
+    packaged: &[(String, String)],
+) -> usize {
+    let before = entries.len();
+    for (name, path) in packaged {
+        let dup_name = entries.iter().any(|(n, _, _)| n.eq_ignore_ascii_case(name));
+        let dup_path = entries.iter().any(|(_, p, _)| p.eq_ignore_ascii_case(path));
+        if !dup_name && !dup_path {
+            entries.push((name.clone(), path.clone(), String::new()));
+        }
+    }
+    sort_catalog(entries);
+    entries.len() - before
+}
+
+/// `LauncherActions.Open` sin elevación: las rutas empaquetadas se
+/// abren con explorer.exe (como el juez); el resto con ShellExecute.
+fn open_launcher_target(path: &str) -> bool {
+    if macdock_native::shell_com::packaged_path_valid(path) {
+        let explorer = std::env::var("WINDIR")
+            .map(|w| Path::new(&w).join("explorer.exe"))
+            .unwrap_or_else(|_| Path::new("explorer.exe").to_path_buf());
+        macdock_native::shell_execute_open_args(&explorer, path)
+    } else {
+        macdock_native::shell_execute_open(Path::new(path))
+    }
 }
 
 fn grid_top(st: &LauncherState, width: i32, s: f32) -> f32 {
@@ -1176,7 +1220,9 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
     } else {
         (None, 0)
     };
-    let entries = crate::collect_shortcuts(data_dir);
+    let mut entries = crate::collect_shortcuts(data_dir);
+    let packaged = macdock_native::shell_com::packaged_apps().unwrap_or_default();
+    merge_packaged(&mut entries, &packaged);
     let groups = launcher_groups(&entries);
     // Recientes del juez: rutas guardadas resueltas contra el
     // catálogo (o el archivo si existe), en orden guardado.
@@ -1559,7 +1605,7 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
             break;
         }
         if let Some(p) = state.borrow_mut().pending_open.take() {
-            if macdock_native::shell_execute_open(Path::new(&p)) {
+            if open_launcher_target(&p) {
                 record_recent(data_dir, &p);
             }
             break;
@@ -1704,6 +1750,36 @@ mod tests {
         assert!(!launcher_app_path("ruta\\relativa.lnk"));
         assert!(!launcher_app_path("C:\\mal|nombre.lnk"));
         assert!(!launcher_app_path("C:\\doc.txt"));
+        // Empaquetadas: mismas reglas que `LauncherData.AppPath`.
+        assert!(launcher_app_path(
+            "shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+        ));
+        assert!(!launcher_app_path("shell:AppsFolder\\sin-id"));
+        assert!(!launcher_app_path("shell:AppsFolder\\a!b con espacio"));
+    }
+
+    #[test]
+    fn packaged_merge_dedups_and_sorts() {
+        let mut entries = vec![
+            ("Zeta".into(), "C:\\z.lnk".into(), "Grupo".into()),
+            ("Calculadora".into(), "C:\\calc.lnk".into(), String::new()),
+        ];
+        let packaged = vec![
+            ("Reloj".into(), "shell:AppsFolder\\R!App".into()),
+            // Nombre ya existente: no entra aunque la ruta sea nueva.
+            ("calculadora".into(), "shell:AppsFolder\\C!App".into()),
+            // Ruta ya existente: no duplica.
+            ("Otro".into(), "C:\\Z.LNK".into()),
+            ("Fotos".into(), "shell:AppsFolder\\F!App".into()),
+        ];
+        assert_eq!(merge_packaged(&mut entries, &packaged), 2);
+        let names: Vec<&str> = entries.iter().map(|e| e.0.as_str()).collect();
+        assert_eq!(names, vec!["Calculadora", "Fotos", "Reloj", "Zeta"]);
+        // Volver a fusionar no añade nada.
+        assert_eq!(merge_packaged(&mut entries, &packaged), 0);
+        // Una entrada empaquetada conserva su ruta para anclados/recientes.
+        assert_eq!(entries[1].1, "shell:AppsFolder\\F!App");
+        assert_eq!(entries[1].2, "");
     }
 
     #[test]
