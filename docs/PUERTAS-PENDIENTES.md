@@ -1,11 +1,11 @@
 # PUERTAS-PENDIENTES — Puertas visuales sin corrida válida
 
 Una puerta solo cuenta con la sesión activa: `tools/visual-diff.ps1`
-comprueba `OpenInputDesktop` al empezar y aborta con código 2
-(«PUERTA NO VERIFICADA (sesión no activa)») sin reintentar. Esta lista
-se ejecuta junta en cuanto haya una sesión activa; ninguna tarea con
-puerta pendiente se cierra como HECHA (queda PARCIAL con la puerta
-como último paso).
+comprueba `OpenInputDesktop` y que el primer plano no sea `LockApp` ni
+`LogonUI` al empezar, y aborta con código 2 («PUERTA NO VERIFICADA
+(sesión no activa)») sin reintentar. Esta lista se ejecuta junta en
+cuanto haya una sesión activa; ninguna tarea con puerta pendiente se
+cierra como HECHA (queda PARCIAL con la puerta como último paso).
 
 Comando único de la puerta del Dock (reposo/lupa/vista/pila):
 
@@ -19,6 +19,7 @@ powershell -ExecutionPolicy Bypass -File tools\visual-diff.ps1
 | Puerta | Comando | Motivo de la última corrida inválida |
 |---|---|---|
 | ~~Dock (reposo/lupa/vista/pila) tras T0~~ | `cargo build` + `toolsisual-diff.ps1` | **OK con el código final** (reposo 0,320 % / lupa 0,868 % / vista 0,448 % / pila 0,838 %). Una corrida intermedia falló por fondo cambiante entre capturas (chat en movimiento) y se repitió quieta. |
+| ~~Dock (reposo/lupa/vista/pila) tras corrección del cursor guionizado~~ | `cargo build` + `tools\visual-diff.ps1` | **OK completa con sesión activa** (tol ±3): reposo 0,322 % / lupa **0,972 %** (alerta >0,95 %, registrada: AA de bordes de iconos y tooltip en captura de 1189×217 a 125 %) / vista 0,513 % / pila 0,899 %. `docs/img/rust-vs-original` actualizado con esta corrida. |
 | Isla expandida — panel Hoy | Captura física sobre la Isla expandida contra el portable (`MACDOCK_TEST_CAPTURE_RECT` del binario Rust para ambos lados, clics reales) | Contenido y disposición idénticos; diff numérico (56 % en caja, 37 % sin la banda de la hora) contaminado por segundos, desplazamiento de ~2 px de la caja y fondo traslúcido cambiante. Sin ≤1 % limpio. |
 | Isla expandida — panel Sistema | Igual que Hoy, flecha derecha alcanzada en AMBOS lados con ratón real | Contenido idéntico (CPU/Memoria, formatos «N%»); diff numérico por valores instantáneos (7 % vs 6 %), desplazamiento ~2 px y fondo. Sin ≤1 % limpio. |
 | Isla expandida — panel Dispositivos | Igual que Hoy con ≥1 periférico Bluetooth real | Sin hardware en esta máquina; el arnés con sintéticos sí lo muestra (Isla PARCIAL). |

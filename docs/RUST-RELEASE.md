@@ -1,16 +1,22 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
-Base: commit anterior + ShellIconRecovery. Salida: **`dist-rust\`** y
-**`Releases-rust\`** (nunca se mezclan con `dist\`/`Releases\` C#;
-`build-rust.ps1` se actualiza en la Ola 0 para escribir ahí).
+Base: commit anterior + corrección del cursor guionizado de la puerta.
+Salida: **`dist-rust\`** y **`Releases-rust\`** (nunca se mezclan con
+`dist\`/`Releases\` C#; `build-rust.ps1` se actualiza en la Ola 0 para
+escribir ahí).
 
-## Último paquete (ShellIconRecovery, en `dist-rust\`/`Releases-rust\`)
+## Último paquete (puerta Dock: cursor/guarda, en `dist-rust\`/`Releases-rust\`)
+
+- `MacDock.exe` (1.560.064 B, opt `z`) SHA-256 `B116F19F268B8BBE8A5DDF5CBC1F58EF24EB4A776A20DC2A7A01A4372371A380`
+- `MacDock-Portable.zip` (798.888 B) SHA-256 `2EDBCF669B57C2D91680B8B15F645DE7E6AD24B98A9B099197EE63B7309F210F`
+- Smoke Ola 0 superado dentro de `build-rust.ps1` (Defender limpio,
+  ventana presente a los 10 s, `--exit` salida 0); 201 tests. El
+  paquete anterior se conserva en `Releases-rust\anteriores\` (rollback).
+
+## Paquete anterior (ShellIconRecovery)
 
 - `MacDock.exe` (1.560.064 B, opt `z`) SHA-256 `2BF3558695D4B849EB84D2301646EDADCC46821A0E97E57031C7DCC1B7094B87`
 - `MacDock-Portable.zip` (798.720 B) SHA-256 `FAEFFB74BDDE23F5D992DC1AB903085F61274860A0E0A1A75BCC2CD64A660A9D`
-- Smoke Ola 0 superado dentro de `build-rust.ps1` (Defender limpio,
-  ventana presente a los 10 s, `--exit` salida 0); 198 tests. El
-  paquete anterior se conserva en `Releases-rust\anteriores\` (rollback).
 
 ## Paquete anterior (AdminRestart)
 

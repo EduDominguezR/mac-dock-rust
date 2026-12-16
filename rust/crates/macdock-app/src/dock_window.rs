@@ -5255,9 +5255,14 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
         }
     }
     // 2) Lupa sobre el tercer elemento visible (cursor real en el icono).
+    // La puerta coloca el cursor lógico con [int](cx/escala) y Windows lo
+    // redondea a píxel físico; el ratón guionizado debe caer en el mismo.
     let mid_x = {
         let st = state.borrow();
-        st.placed.get(2).map_or(width as f32 / 2.0, |p| p.cx)
+        let cx = x + st.placed.get(2).map_or(width as f32 / 2.0, |p| p.cx) as i32;
+        let logical = ((cx as f64 / scale as f64) + 0.5).floor() as i32;
+        let physical = ((logical as f64 * scale as f64) + 0.5).floor() as i32;
+        (physical - x) as f32
     };
     win32::set_cursor_pos(x + mid_x as i32, y + height - 30);
     burst_loop(

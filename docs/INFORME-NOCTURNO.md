@@ -706,6 +706,20 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   `--exit` 0; 1.095.669.155 B de temporales propios borrados.
   HKLM y elevación sin tocar en pruebas (NO VERIFICADO en vivo).
 
+## Puerta del Dock: cursor guionizado y guarda de bloqueo (este commit)
+
+- El ratón guionizado de la prueba del Dock ahora cae en el mismo píxel
+  físico que el cursor real de la puerta (cuantización por escala).
+  Corrida completa válida con sesión activa: **reposo 0,322 % / lupa
+  0,972 % / vista 0,513 % / pila 0,899 %** (OK, tol ±3; lupa con alerta
+  >0,95 %, registrada). Las capturas con 0,000 % eran de la pantalla de
+  bloqueo y se descartaron; `visual-diff.ps1` detecta ahora
+  `LockApp`/`LogonUI` en primer plano y sale con código 2.
+- Tests reales: 201. Exe 1.560.064 B (B116F19F…A380); zip 798.888 B
+  (2EDBCF66…210F); build-rust.ps1 con Defender limpio, ventana y
+  `--exit` 0. `docs/img/rust-vs-original` actualizado con la corrida
+  válida.
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

@@ -1797,3 +1797,35 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   limpio, ventana y `--exit` 0. Borrados 1.095.669.155 B de
   `macdock-rust-target`. Ningún test escribió HKLM ni elevó
   privilegios: la restauración real queda NO VERIFICADA.
+
+## Puerta del Dock: cursor guionizado y guarda de bloqueo (este commit)
+
+- `run_dock_test` colocaba el ratón guionizado en `x + placed.cx` y la
+  puerta real en `[int](cx/escala)` redondeado por Windows al píxel
+  físico; a 125 % eso desplazaba la lupa 1 px (lupa 3,36 %, vista
+  1,65 %). El arnés ahora emula esa misma cuantización.
+- Corrida completa válida con el arnés corregido y sesión activa:
+  **reposo 0,322 % / lupa 0,972 % / vista 0,513 % / pila 0,899 %**,
+  todo OK con tolerancia ±3. La lupa supera la alerta de 0,95 %: el
+  residuo es AA de bordes de iconos y del borde del tooltip sobre un
+  área de captura menor (1189×217 a 125 %); no se toca la tolerancia.
+  Las corridas intermedias con «0,000 %» eran capturas de la pantalla
+  de bloqueo y se descartaron; `docs/img/rust-vs-original` contiene la
+  corrida válida completa.
+- `tools/visual-diff.ps1`: la guarda `OpenInputDesktop` no detectaba
+  la pantalla de bloqueo de Windows 11 (vive en el escritorio Default
+  con `LockApp` en primer plano y captura el fondo, no negro). Ahora
+  también comprueba el proceso en primer plano (`LockApp`/`LogonUI`) y
+  aborta con código 2; verificado en sesión bloqueada.
+- **Verificado**: fmt `--check`, clippy `-D warnings`, 201 tests reales
+  (el recuento de 198 anterior omitía 3), release 1.560.064 B SHA-256
+  `B116F19F268B8BBE8A5DDF5CBC1F58EF24EB4A776A20DC2A7A01A4372371A380`,
+  zip 798.888 B `2EDBCF669B57C2D91680B8B15F645DE7E6AD24B98A9B099197EE63B7309F210F`,
+  `build-rust.ps1` con Defender limpio, ventana y `--exit` 0.
+  Borrados 1.267.549.453 B de `macdock-rust-target` y 21.497.914 B de
+  copias temporales de la puerta en `%TEMP%`; 540.440.155 B más al
+  cerrar la corrida válida (target debug, datos de prueba y copias).
+  `docs/img/rust-vs-original` actualizado con la corrida válida
+  completa; la alerta de lupa (0,972 % > 0,95 %) queda registrada y la
+  pila ya está verificada. El resto de puertas siguen pendientes de
+  sesión activa (`PUERTAS-PENDIENTES.md`).

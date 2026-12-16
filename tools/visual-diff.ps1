@@ -33,6 +33,8 @@ public static class GateInput {
     [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
     [DllImport("user32.dll", SetLastError=true)] public static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint desiredAccess);
     [DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
 }
 '@
 
@@ -43,6 +45,14 @@ function Test-SessionActive {
     $h = [GateInput]::OpenInputDesktop(0, $false, 1)
     if ($h -eq [IntPtr]::Zero) { return $false }
     [void][GateInput]::CloseDesktop($h)
+    # En Windows 11 la pantalla de bloqueo vive en el escritorio Default
+    # (LockApp en primer plano): OpenInputDesktop no basta para detectarla.
+    $fg = [GateInput]::GetForegroundWindow()
+    if ($fg -eq [IntPtr]::Zero) { return $false }
+    [uint32]$fgPid = 0
+    [void][GateInput]::GetWindowThreadProcessId($fg, [ref]$fgPid)
+    $proc = Get-Process -Id $fgPid -ErrorAction SilentlyContinue
+    if ($proc -and ($proc.ProcessName -in @("LockApp", "LogonUI"))) { return $false }
     return $true
 }
 if (-not (Test-SessionActive)) {
