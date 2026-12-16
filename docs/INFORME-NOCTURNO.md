@@ -616,6 +616,17 @@ tras cada ola. Lo no medido o no probado es NO VERIFICADO.
   (59976DE6…B0EF); build-rust.ps1 con Defender limpio, ventana y
   `--exit` 0; 1.050.091.253 B de temporales propios borrados.
 
+## Trabajadores de volumen y brillo (este commit)
+
+- Volumen y brillo se aplican en trabajadores dedicados con último
+  valor ganador y mínimo de 50 ms entre aplicaciones (como el juez),
+  encolados en vivo durante los arrastres del Centro y la Isla.
+  Cápsulas: setter de panel WMI con caída a DDC/gamma si falla.
+  Tests: 187. Exe 1.492.992 B (FC088339…56EA); zip 765.417 B
+  (A04F3DE6…2472); build-rust.ps1 con Defender limpio, ventana y
+  `--exit` 0; 1.061.207.991 B de temporales propios borrados.
+  Aplicación real NO VERIFICADA (ningún test toca volumen/brillo).
+
 ## Estado final del puerto
 
 Todas las ventanas del original existen en runtime (Dock,

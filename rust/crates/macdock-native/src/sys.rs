@@ -1199,6 +1199,192 @@ pub fn set_master_volume(level: f32, mute: Option<bool>) -> bool {
     ok
 }
 
+/// Último valor gana con aplicación mínima cada 50 ms: la lógica
+/// común de los trabajadores de volumen y brillo del juez
+/// (`VolumeLoop` y `Loop` de DisplayBrightness, Saver.cs:526 y 689).
+/// Puro a propósito: los tests no tocan volumen ni brillo reales.
+pub struct Coalescer50<T> {
+    pending: Option<T>,
+    last_apply_ms: Option<i64>,
+}
+
+impl<T> Coalescer50<T> {
+    pub fn new() -> Self {
+        Self {
+            pending: None,
+            last_apply_ms: None,
+        }
+    }
+
+    pub fn offer(&mut self, value: T) {
+        self.pending = Some(value);
+    }
+
+    pub fn has_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// Extrae el pendiente si han pasado >= 50 ms desde la última
+    /// aplicación (la primera es inmediata, como `DateTime.MinValue`).
+    pub fn take_due(&mut self, now_ms: i64) -> Option<T> {
+        self.pending.as_ref()?;
+        let due = match self.last_apply_ms {
+            None => true,
+            Some(t) => now_ms - t >= 50,
+        };
+        if due {
+            self.last_apply_ms = Some(now_ms);
+            self.pending.take()
+        } else {
+            None
+        }
+    }
+
+    /// Ms hasta poder aplicar (0 si ya se puede).
+    pub fn wait_ms(&self, now_ms: i64) -> i64 {
+        match self.last_apply_ms {
+            None => 0,
+            Some(t) => (50 - (now_ms - t)).clamp(0, 50),
+        }
+    }
+}
+
+impl<T> Default for Coalescer50<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+struct WorkerSlot<T> {
+    coal: Coalescer50<T>,
+    started: bool,
+}
+
+type WorkerShared<T> = std::sync::Arc<(std::sync::Mutex<WorkerSlot<T>>, std::sync::Condvar)>;
+
+fn lock_unpoisoned<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    match m.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    }
+}
+
+fn now_ms_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Bucle del trabajador: espera señal, respeta el intervalo de 50 ms
+/// y aplica el último valor en un hilo dedicado (el COM del volumen
+/// se crea y se suelta en ese hilo, como en el juez).
+fn worker50<T: Send + 'static>(shared: WorkerShared<T>, apply: fn(T)) {
+    let (lock, cvar) = &*shared;
+    loop {
+        {
+            let mut st = lock_unpoisoned(lock);
+            while !st.coal.has_pending() {
+                let (guard, _) = cvar
+                    .wait_timeout(st, std::time::Duration::from_millis(250))
+                    .unwrap_or_else(|p| p.into_inner());
+                st = guard;
+            }
+        }
+        loop {
+            let wait = lock_unpoisoned(lock).coal.wait_ms(now_ms_unix());
+            if wait > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(wait as u64));
+            }
+            let due = lock_unpoisoned(lock).coal.take_due(now_ms_unix());
+            match due {
+                Some(v) => apply(v),
+                None => break,
+            }
+            if !lock_unpoisoned(lock).coal.has_pending() {
+                break;
+            }
+        }
+    }
+}
+
+fn offer_worker50<T: Send + 'static>(shared: &WorkerShared<T>, value: T, apply: fn(T)) {
+    let start = {
+        let mut st = lock_unpoisoned(&shared.0);
+        st.coal.offer(value);
+        let s = !st.started;
+        st.started = true;
+        s
+    };
+    if start {
+        let shared2 = shared.clone();
+        std::thread::spawn(move || worker50(shared2, apply));
+    }
+    shared.1.notify_one();
+}
+
+fn worker_slot<T>() -> WorkerShared<T> {
+    std::sync::Arc::new((
+        std::sync::Mutex::new(WorkerSlot {
+            coal: Coalescer50::new(),
+            started: false,
+        }),
+        std::sync::Condvar::new(),
+    ))
+}
+
+fn volume_slot() -> &'static WorkerShared<(f32, Option<bool>)> {
+    static SLOT: std::sync::OnceLock<WorkerShared<(f32, Option<bool>)>> =
+        std::sync::OnceLock::new();
+    SLOT.get_or_init(worker_slot)
+}
+
+/// `AudioSessions.SetMasterVolume`: encola en el trabajador (el
+/// slider responde al instante; el COM va en segundo plano).
+pub fn queue_master_volume(level: f32, mute: Option<bool>) {
+    offer_worker50(
+        volume_slot(),
+        (level.clamp(0.0, 1.0), mute),
+        |v: (f32, Option<bool>)| {
+            set_master_volume(v.0, v.1);
+        },
+    );
+}
+
+fn brightness_slot() -> &'static WorkerShared<(f32, bool)> {
+    static SLOT: std::sync::OnceLock<WorkerShared<(f32, bool)>> = std::sync::OnceLock::new();
+    SLOT.get_or_init(worker_slot)
+}
+
+/// Aplica brillo ya: DDC/CI del monitor primario y, si no responde,
+/// rampa gamma (como `apply_primary_brightness` del Centro).
+fn apply_brightness_now(value: f32) {
+    let hmon = crate::win32::monitor_from_point(crate::Point { x: 960, y: 540 }, 2);
+    if let Some((min, _cur, max)) = monitor_brightness(hmon).into_iter().next() {
+        let v = min + ((max - min) as f32 * value).round() as u32;
+        if set_monitor_brightness(hmon, v) {
+            return;
+        }
+    }
+    set_gamma_brightness(value);
+}
+
+/// `DisplayBrightness.Set`: encola en el trabajador de brillo
+/// (clamp del juez 0,10..=1). `panel_only` (cápsulas): panel WMI y,
+/// si no responde, DDC/gamma.
+pub fn queue_brightness(value: f32, panel_only: bool) {
+    offer_worker50(
+        brightness_slot(),
+        (value.clamp(0.10, 1.0), panel_only),
+        |(v, panel)| {
+            if panel && set_panel_brightness(v) {
+                return;
+            }
+            apply_brightness_now(v);
+        },
+    );
+}
+
 /// `IAudioMeterInformation` del endpoint de reproducción por defecto
 /// (`AudioSessions.PeakMeter` del juez): vivo mientras se muestrea el
 /// pico en bucle; `None` si no hay endpoint utilizable.
@@ -1364,6 +1550,138 @@ pub fn panel_brightness() -> Option<f32> {
             }
         }
     })
+}
+
+/// Fija el brillo del panel interno por WMI
+/// (`WmiMonitorBrightnessMethods.WmiSetBrightness`, timeout 0).
+/// Solo lo llama el trabajador de brillo ante la acción del usuario.
+pub fn set_panel_brightness(value: f32) -> bool {
+    let level = (value.clamp(0.0, 1.0) * 100.0).round() as u8;
+    radio_thread(move || {
+        use windows::core::{Interface, BSTR};
+        use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+        use windows::Win32::System::Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VT_UI1, VT_UI4};
+        use windows::Win32::System::Wmi::{
+            IWbemLocator, WbemLocator, WBEM_FLAG_FORWARD_ONLY, WBEM_INFINITE,
+        };
+        let locator: IWbemLocator =
+            unsafe { CoCreateInstance(&WbemLocator, None, CLSCTX_ALL) }.ok()?;
+        let services = unsafe {
+            locator.ConnectServer(
+                &BSTR::from("ROOT\\WMI"),
+                &BSTR::default(),
+                &BSTR::default(),
+                &BSTR::default(),
+                0,
+                &BSTR::default(),
+                None,
+            )
+        }
+        .ok()?;
+        {
+            if let Ok(unk) = services.cast::<windows::core::IUnknown>() {
+                unsafe {
+                    let _ = windows::Win32::System::Com::CoSetProxyBlanket(
+                        Some(&unk),
+                        10,
+                        0,
+                        None,
+                        windows::Win32::System::Com::RPC_C_AUTHN_LEVEL_CALL,
+                        windows::Win32::System::Com::RPC_C_IMP_LEVEL_IMPERSONATE,
+                        None,
+                        windows::Win32::System::Com::EOLE_AUTHENTICATION_CAPABILITIES(0),
+                    );
+                }
+            }
+        }
+        let iter = unsafe {
+            services.ExecQuery(
+                &BSTR::from("WQL"),
+                &BSTR::from("SELECT * FROM WmiMonitorBrightnessMethods WHERE Active = TRUE"),
+                WBEM_FLAG_FORWARD_ONLY,
+                None,
+            )
+        }
+        .ok()?;
+        let mut objects: [Option<windows::Win32::System::Wmi::IWbemClassObject>; 1] = [None];
+        let mut returned: u32 = 0;
+        if unsafe { iter.Next(WBEM_INFINITE, &mut objects, &mut returned) }.is_err()
+            || returned == 0
+        {
+            return Some(false);
+        }
+        let obj = objects.into_iter().next().flatten()?;
+        // Clase del método -> firma de entrada -> instancia de
+        // parámetros (patrón GetMethodParameters + InvokeMethod de .NET).
+        let mut class: Option<windows::Win32::System::Wmi::IWbemClassObject> = None;
+        unsafe {
+            services
+                .GetObject(
+                    &BSTR::from("WmiMonitorBrightnessMethods"),
+                    windows::Win32::System::Wmi::WBEM_GENERIC_FLAG_TYPE(0),
+                    None,
+                    Some(&mut class as *mut _),
+                    None,
+                )
+                .ok()?;
+        }
+        let class = class?;
+        let mut in_sig: Option<windows::Win32::System::Wmi::IWbemClassObject> = None;
+        let mut out_sig: Option<windows::Win32::System::Wmi::IWbemClassObject> = None;
+        unsafe {
+            class
+                .GetMethod(
+                    &BSTR::from("WmiSetBrightness"),
+                    0,
+                    std::ptr::addr_of_mut!(in_sig),
+                    std::ptr::addr_of_mut!(out_sig),
+                )
+                .ok()?;
+        }
+        let in_sig = in_sig?;
+        // SAFETY: SpawnInstance crea el objeto de parámetros desde la
+        // firma; los VARIANT son propios y viven durante Put/ExecMethod.
+        let params = unsafe { in_sig.SpawnInstance(0) }.ok()?;
+        let mut variant = VARIANT::default();
+        unsafe {
+            let mut inner = VARIANT_0_0 {
+                vt: VT_UI1,
+                ..Default::default()
+            };
+            inner.Anonymous.bVal = level;
+            variant.Anonymous = VARIANT_0 {
+                Anonymous: std::mem::ManuallyDrop::new(inner),
+            };
+            params.Put(&BSTR::from("Brightness"), 0, &variant, 0).ok()?;
+        }
+        let mut variant = VARIANT::default();
+        unsafe {
+            let mut inner = VARIANT_0_0 {
+                vt: VT_UI4,
+                ..Default::default()
+            };
+            inner.Anonymous.ulVal = 0;
+            variant.Anonymous = VARIANT_0 {
+                Anonymous: std::mem::ManuallyDrop::new(inner),
+            };
+            params.Put(&BSTR::from("Timeout"), 0, &variant, 0).ok()?;
+        }
+        let path = unsafe { obj.GetObjectText(0) }.ok()?;
+        unsafe {
+            services.ExecMethod(
+                &path,
+                &BSTR::from("WmiSetBrightness"),
+                windows::Win32::System::Wmi::WBEM_GENERIC_FLAG_TYPE(0),
+                None,
+                &params,
+                None,
+                None,
+            )
+        }
+        .ok()?;
+        Some(true)
+    })
+    .unwrap_or(false)
 }
 
 extern "system" {
@@ -2052,6 +2370,23 @@ mod tests {
         assert_eq!(std::mem::size_of::<BluetoothSearch>(), 40);
         assert_eq!(std::mem::size_of::<DevModeW>(), 220);
         assert_eq!(std::mem::size_of::<AvailableNetwork>(), 628);
+    }
+
+    #[test]
+    fn coalescer50_last_wins_and_throttles() {
+        let mut c: Coalescer50<i32> = Coalescer50::new();
+        assert!(!c.has_pending());
+        assert_eq!(c.take_due(0), None);
+        c.offer(1);
+        assert_eq!(c.take_due(0), Some(1));
+        c.offer(2);
+        c.offer(3);
+        assert_eq!(c.take_due(49), None);
+        assert_eq!(c.wait_ms(49), 1);
+        assert_eq!(c.take_due(50), Some(3));
+        assert!(!c.has_pending());
+        assert_eq!(c.wait_ms(50), 50);
+        assert_eq!(c.wait_ms(200), 0);
     }
 
     #[test]

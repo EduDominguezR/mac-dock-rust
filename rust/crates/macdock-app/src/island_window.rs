@@ -1722,10 +1722,9 @@ impl IslandRuntime {
                 } else if inr(self.rect_volbar) {
                     let v = ((px - self.rect_volbar.x) / self.rect_volbar.width.max(1.0))
                         .clamp(0.0, 1.0);
-                    if macdock_native::sys::set_master_volume(v, Some(false)) {
-                        self.vol_level = v;
-                        self.vol_muted = false;
-                    }
+                    macdock_native::sys::queue_master_volume(v, Some(false));
+                    self.vol_level = v;
+                    self.vol_muted = false;
                     toggle = false;
                 }
             }

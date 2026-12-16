@@ -1603,3 +1603,26 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   `build-rust.ps1` con Defender limpio, ventana y `--exit` 0.
   Borrados 1.050.091.253 B de `macdock-rust-target`. Sin captura en
   vivo con música/letras (prohibido lanzar audio en pruebas).
+
+## Trabajadores de volumen y brillo (50 ms) (este commit)
+
+- `Coalescer50<T>` (puro, último valor gana, aplicación mínima cada
+  50 ms) y un trabajador dedicado por destino en `macdock-native`:
+  `queue_master_volume` (el COM se crea y se suelta en el hilo,
+  como `VolumeLoop`) y `queue_brightness` (clamp 0,10..=1 del juez).
+  El Centro encola durante el arrastre (en vivo, como el juez) y al
+  soltar, y el botón de silencio; la barra de volumen de la Isla
+  también encola. Desaparece la aplicación síncrona al soltar.
+- `set_panel_brightness` (nuevo): `WmiSetBrightness` vía
+  GetMethodParameters + ExecMethod (Timeout 0). En cápsulas
+  (`panel_only`) el trabajador lo intenta y, si falla, cae a
+  DDC/gamma (el juez en ese modo no cae: desviación deliberada para
+  no dejar el slider muerto si el setter falla).
+- **Verificado**: fmt, clippy `-D warnings`, 187 tests (nuevo
+  `coalescer50_last_wins_and_throttles`, que además cazó un bug:
+  `take_due` sin pendiente no debe fijar la última aplicación),
+  release 1.492.992 B SHA-256 `FC088339…56EA`, zip 765.417 B
+  `A04F3DE6…2472`, `build-rust.ps1` con Defender limpio, ventana y
+  `--exit` 0. Borrados 1.061.207.991 B de `macdock-rust-target`.
+  Ningún test tocó volumen ni brillo reales (prohibido): la
+  aplicación en vivo y el setter WMI quedan NO VERIFICADOS.

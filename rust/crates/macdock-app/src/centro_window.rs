@@ -2386,6 +2386,7 @@ pub fn run_centro_window(
                     st.hover_part = part;
                     // Arrastre de sliders (brillo/sonido).
                     let drag = ui_h.borrow().drag_slider;
+                    let mut queued: Option<(bool, f32, f32, bool, bool)> = None;
                     if drag != 0 {
                         let (track, bright) = slider_track(&st, drag).unwrap_or((
                             R {
@@ -2403,8 +2404,18 @@ pub fn run_centro_window(
                             st.volume = v;
                             st.muted = v <= 0.005;
                         }
+                        queued = Some((bright, st.brightness, st.volume, st.muted, st.capsules));
                     }
                     drop(st);
+                    // En vivo como el juez: a la cola del trabajador
+                    // (50 ms), sin tocar el hardware en este hilo.
+                    if let Some((bright, b, v, m, caps)) = queued {
+                        if bright {
+                            macdock_native::sys::queue_brightness(b, caps);
+                        } else {
+                            macdock_native::sys::queue_master_volume(v, Some(m));
+                        }
+                    }
                     macdock_native::window::invalidate(hwnd);
                     Some(0)
                 }
@@ -2566,22 +2577,6 @@ fn slider_track(st: &CentroState, which: i32) -> Option<(R, bool)> {
     }
 }
 
-fn apply_primary_brightness(st: &CentroState) {
-    let hmon = win32::monitor_from_point(macdock_native::Point { x: 960, y: 540 }, 2);
-    let mut applied = false;
-    if let Some((min, _cur, max)) = macdock_native::sys::monitor_brightness(hmon)
-        .into_iter()
-        .next()
-    {
-        let v = min + ((max - min) as f32 * st.brightness).round() as u32;
-        applied = macdock_native::sys::set_monitor_brightness(hmon, v);
-    }
-    if !applied {
-        // Panel interno sin DDC: rampa gamma (respaldo de DisplayBrightness).
-        macdock_native::sys::set_gamma_brightness(st.brightness);
-    }
-}
-
 /// Relee GSMTC tras una tecla de transporte (RefreshSoon del juez,
 /// simplificado a una relectura tras la tecla).
 fn refresh_media(shared: &Rc<RefCell<CentroState>>) {
@@ -2632,15 +2627,15 @@ fn apply_click(
             100 | 101 => {
                 // Fin de arrastre de slider: aplicar al hardware.
                 if part == 100 {
-                    apply_primary_brightness(&st);
+                    macdock_native::sys::queue_brightness(st.brightness, st.capsules);
                 } else {
-                    let _ = macdock_native::sys::set_master_volume(st.volume, Some(st.muted));
+                    macdock_native::sys::queue_master_volume(st.volume, Some(st.muted));
                 }
             }
             20 => {
                 // Botón de silencio (track de sonido clásico).
                 st.muted = !st.muted;
-                let _ = macdock_native::sys::set_master_volume(st.volume, Some(st.muted));
+                macdock_native::sys::queue_master_volume(st.volume, Some(st.muted));
             }
             4 | 5 | 6 | 104 | 105 | 106 => {
                 // Transporte del juez: teclas multimedia + refresco.
