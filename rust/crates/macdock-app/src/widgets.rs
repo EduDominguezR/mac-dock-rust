@@ -209,6 +209,7 @@ enum Input {
     Menu(Point),
     Scroll(i16),
     Display,
+    Visibility,
 }
 
 struct WidgetWindow {
@@ -269,6 +270,7 @@ impl WidgetWindow {
                     0x0205 => Input::Menu(macdock_native::cursor_pos()),
                     0x020A if kind == Widget::Battery => Input::Scroll((w >> 16) as i16),
                     0x007E | 0x001A | 0x001E | 0x02E0 | 0x031A => Input::Display,
+                    0x0018 => Input::Visibility,
                     _ => return None,
                 };
                 queue.borrow_mut().push(event);
@@ -304,18 +306,26 @@ impl WidgetWindow {
         let hwnd = self.window.hwnd();
         if show {
             self.light = theme_light(self.options);
-            self.draw();
             win32::set_window_pos(hwnd, -2, 0, 0, 0, 0, NO_ACTIVATE | SHOW | 0x0003);
+            self.draw();
             self.refresh_glass();
         } else {
-            self.drag = None;
-            self.input.borrow_mut().clear();
-            win32::kill_timer(hwnd, INPUT);
-            win32::kill_timer(hwnd, TICK);
-            win32::kill_timer(hwnd, GLASS);
-            self.glass = appearance::Glass::default();
             win32::show_window(hwnd, 0);
+            self.stop_updates();
         }
+    }
+
+    fn is_shown(&self) -> bool {
+        self.visible && win32::is_window_visible(self.window.hwnd())
+    }
+
+    fn stop_updates(&mut self) {
+        self.drag = None;
+        self.input.borrow_mut().clear();
+        for id in [INPUT, TICK, GLASS] {
+            win32::kill_timer(self.window.hwnd(), id);
+        }
+        self.glass = appearance::Glass::default();
     }
 
     fn position(&mut self, pointer: Option<Point>, neighbors: &[Rect]) {
@@ -355,7 +365,7 @@ impl WidgetWindow {
     }
 
     fn draw(&self) {
-        if !self.visible {
+        if !self.is_shown() {
             return;
         }
         let Some(canvas) = self.window.dc().and_then(Canvas::from_hdc) else {
@@ -420,7 +430,7 @@ impl WidgetWindow {
     }
 
     fn refresh_glass(&mut self) {
-        if self.visible && self.drag.is_none() {
+        if self.is_shown() && self.drag.is_none() {
             let hwnd = self.window.hwnd();
             let (changed, delay) = self.glass.update(hwnd, self.rect, self.options, self.light);
             if let Some(delay) = delay {
@@ -514,7 +524,7 @@ pub fn battery_visible() -> bool {
     HOST.with_borrow(|host| {
         host.windows[Widget::Battery.index()]
             .as_ref()
-            .is_some_and(|w| w.visible)
+            .is_some_and(WidgetWindow::is_shown)
     })
 }
 
@@ -594,11 +604,15 @@ fn tick(host: &mut Host, hwnd: Hwnd, id: usize) {
         .windows
         .iter()
         .flatten()
-        .find(|w| w.window.hwnd() == hwnd && w.visible)
+        .find(|w| w.window.hwnd() == hwnd)
         .map(|w| w.kind)
     else {
         return;
     };
+    if !host.windows[kind.index()].as_ref().unwrap().is_shown() {
+        host.windows[kind.index()].as_mut().unwrap().stop_updates();
+        return;
+    }
     if id == GLASS {
         host.windows[kind.index()].as_mut().unwrap().refresh_glass();
         return;
@@ -661,6 +675,7 @@ fn tick(host: &mut Host, hwnd: Hwnd, id: usize) {
                 widget.light = theme_light(widget.options);
                 widget.position(None, &neighbors);
             }
+            Input::Visibility => widget.refresh_glass(),
             Input::Scroll(delta) => {
                 let steps = (i32::from(delta) / 120).abs().max(1) as usize;
                 widget.battery_offset = if delta > 0 {
