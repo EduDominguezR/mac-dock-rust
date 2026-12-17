@@ -3991,7 +3991,11 @@ fn burst_loop(
         if st.open_settings {
             st.open_settings = false;
             drop(st);
-            let settings_rc = crate::settings_window::run_settings_window(data_dir);
+            let state_s = state.clone();
+            let settings_rc = crate::settings_window::run_settings_window(data_dir, &move || {
+                let s = state_s.borrow();
+                s.open_launcher || s.open_centro
+            });
             if settings_rc == 77 {
                 // Reinicio como administrador/estándar ya lanzado: este
                 // Dock se cierra y la instancia nueva toma el puesto.

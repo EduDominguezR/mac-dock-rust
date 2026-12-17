@@ -2105,3 +2105,25 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   `926F5C08EFE8A601EAD2C403235C63104E4FDAF3BDDACAF46E185066A1043EA8`;
   conteo de cadenas del arnés en el exe empaquetado: 0 ASCII, 0
   UTF-16LE.
+
+## Ola S — P4 (modales restantes) (16/12/2026)
+
+- Medición (arnés `MACDOCK_TEST_STABILITY_SWITCH`, debug, salida en
+  `modal-switch.txt` de los datos de prueba): cada modal corre en su
+  hilo de bucle propio y responde a su cierre mientras el bucle del
+  Dock está bloqueado en la llamada. Salida tras `WM_CLOSE`/marca:
+  Ajustes 227 ms (por marca `other_open`,≤ su espera de 250 ms),
+  Finder 293 ms, Spotlight 32 ms, Periféricos 23 ms. Durante la
+  apertura el `burst_loop` no dibuja: lupa/hover del Dock, reloj de
+  la MenuBar e Isla quedan pausados hasta el cierre (efecto por
+  construcción, mismas líneas de llamada en `dock_window.rs`).
+- Fix aplicado a la más barata de alto impacto (Ajustes): su bucle
+  sondea `other_open` (Lanzador o Centro pedidos) y cede como
+  Lanzador/Centro; el Dock abre entonces la ventana esperada y
+  reanuda ticks. Se retira además su llamada repetida de DPI.
+- Finder, Spotlight y el popup de periféricos quedan como modales
+  conmutables solo por cierre (PENDIENTE): convertirlos a modeless
+  o darles el mismo sondeo exige tocar sus bucles (Finder 4909
+  líneas con OLE/arrastre; el popup se cierra solo). El efecto
+  medido para el usuario es el mismo mientras estén abiertos:
+  sin hover ni animaciones del Dock, sin ticks de reloj/isla.

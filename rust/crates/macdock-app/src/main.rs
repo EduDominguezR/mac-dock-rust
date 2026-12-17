@@ -2007,6 +2007,67 @@ fn test_stability_switch(data_dir: &str) -> i32 {
     let ms = t0.elapsed().as_millis();
     out(&format!("SWITCH centro salio en {ms} ms tema={changed}"));
     ok &= !changed && ms < 2500;
+    // P4: Ajustes cede a otra ventana; Finder/Spotlight/Periféricos
+    // responden a WM_CLOSE mientras el bucle del Dock está bloqueado
+    // en su llamada modal (el Dock no dibuja ni anima hasta cerrar).
+    let mut lines: Vec<String> = Vec::new();
+    let flag = Arc::new(AtomicBool::new(false));
+    let f2 = flag.clone();
+    let dd = data_dir.to_string();
+    let h = std::thread::spawn(move || {
+        settings_window::run_settings_window(&dd, &move || f2.load(Ordering::Relaxed))
+    });
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    let tpost = std::time::Instant::now();
+    flag.store(true, Ordering::Relaxed);
+    let rc = h.join().unwrap_or(-1);
+    let ms = tpost.elapsed().as_millis();
+    lines.push(format!("MODAL ajustes salio en {ms} ms rc={rc}"));
+    ok &= rc == 0 && ms < 2500;
+    fn close_by_title(title: &str, timeout: std::time::Duration) -> bool {
+        let t0 = std::time::Instant::now();
+        while t0.elapsed() < timeout {
+            if let Some(hwnd) = macdock_native::find_window(None, Some(title)) {
+                return macdock_native::post_message(hwnd, 0x0010, 0, 0);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        false
+    }
+    let mut modal_leg = |name: &str, title: &str, h: std::thread::JoinHandle<i32>| {
+        let t0 = std::time::Instant::now();
+        let found = close_by_title(title, std::time::Duration::from_secs(8));
+        let rc = h.join().unwrap_or(-1);
+        let ms = t0.elapsed().as_millis();
+        lines.push(format!(
+            "MODAL {name} ventana={found} salio en {ms} ms rc={rc}"
+        ));
+        found && rc == 0 && ms < 10000
+    };
+    let dd = data_dir.to_string();
+    ok &= modal_leg(
+        "finder",
+        "Finder",
+        std::thread::spawn(move || finder_window::run_finder_window(&dd)),
+    );
+    let dd = data_dir.to_string();
+    ok &= modal_leg(
+        "spotlight",
+        "Spotlight",
+        std::thread::spawn(move || run_spotlight_window(&dd)),
+    );
+    ok &= modal_leg(
+        "perifericos",
+        "Periféricos",
+        std::thread::spawn(move || {
+            let (_wl, _wt, _ww, _wh, scale) = primary_work();
+            battery_popup::run_battery_popup_window(&[], scale, true, (100, 100))
+        }),
+    );
+    let _ = std::fs::write(
+        std::path::Path::new(data_dir).join("modal-switch.txt"),
+        lines.join("\n"),
+    );
     if ok {
         0
     } else {

@@ -1481,8 +1481,7 @@ fn request_shell_icons(data_dir: &str) -> Result<(), String> {
 }
 
 /// Ventana de Ajustes del runtime (Ola G).
-pub fn run_settings_window(data_dir: &str) -> i32 {
-    macdock_native::set_process_dpi_awareness_per_monitor_v2();
+pub fn run_settings_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32 {
     let _ = std::fs::create_dir_all(data_dir);
     let cfg = crate::load_or_create_config(data_dir);
     let (wl, wt, ww, wh, scale) = crate::primary_work();
@@ -1901,6 +1900,11 @@ pub fn run_settings_window(data_dir: &str) -> i32 {
                 state.borrow_mut().windows.refresh();
                 state.borrow_mut().dirty = true;
             }
+        }
+        // Otra ventana pidió paso (P4): cerrar Ajustes y ceder el
+        // bucle al Dock, que abre la ventana esperada.
+        if other_open() {
+            break;
         }
         {
             let st = state.borrow();
