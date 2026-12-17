@@ -240,7 +240,7 @@ struct Drag {
 
 impl WidgetWindow {
     fn new(kind: Widget, options: WidgetOptions, dir: &Path, neighbors: &[Rect]) -> Option<Self> {
-        let path = dir.join(format!("widget-{}.layout", kind.key()));
+        let path = layout_path(dir, kind);
         let placement = std::fs::read_to_string(&path)
             .ok()
             .and_then(|text| Placement::parse(&text))
@@ -549,6 +549,24 @@ pub fn hide(hidden: bool) {
 
 pub fn close() {
     HOST.with_borrow_mut(|host| *host = Host::default());
+}
+
+fn layout_path(dir: &Path, kind: Widget) -> PathBuf {
+    dir.join(format!("widget-{}.layout", kind.key()))
+}
+
+pub fn reset_layout(data_dir: &str) {
+    for kind in Widget::ALL {
+        let path = layout_path(Path::new(data_dir), kind);
+        if let Err(err) = std::fs::remove_file(&path) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                crate::log_error(
+                    data_dir,
+                    &format!("No se pudo restablecer {}: {err}", path.display()),
+                );
+            }
+        }
+    }
 }
 
 fn schedule(hwnd: Hwnd, id: usize, interval: u32) {

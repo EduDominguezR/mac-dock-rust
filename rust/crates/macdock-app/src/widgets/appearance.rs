@@ -144,7 +144,7 @@ impl Glass {
         } else {
             let gray = if light { 250 } else { 22 };
             canvas.fill_rounded_rect(
-                gray * 0x010101 | (alpha(options.opacity) << 24),
+                (gray * 0x010101) | (alpha(options.opacity) << 24),
                 card,
                 radius,
             );

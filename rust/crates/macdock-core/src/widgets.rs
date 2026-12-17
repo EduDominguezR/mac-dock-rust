@@ -118,3 +118,34 @@ impl Default for ClockOptions {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Config;
+
+    #[test]
+    fn widgets_are_off_for_old_ini_and_options_round_trip() {
+        let old = Config::parse("IconSize=52\n");
+        assert!(old.widgets.iter().all(|w| !w.enabled));
+        let cfg = Config::parse("WidgetReloj=1,3,0,0,87,2,0\nWidgetRelojAnalogico=1\nWidgetReloj12h=1\nWidgetRelojSegundos=1\nWidgetRelojFecha=0\nWidgetBateria=1,2,1,1,10,0,1\n");
+        let clock = cfg.widgets[Widget::Clock.index()];
+        assert!(
+            clock.enabled
+                && cfg.widget_clock.analog
+                && cfg.widget_clock.twelve_hour
+                && cfg.widget_clock.seconds
+        );
+        assert!(!clock.corners && !clock.shadow && !clock.accent && !cfg.widget_clock.date);
+        assert_eq!(
+            (clock.glass, clock.opacity, clock.theme),
+            (GlassMode::Live, 87, 2)
+        );
+        assert_eq!(cfg.widgets[Widget::Battery.index()].opacity, 80);
+        let round_trip = Config::parse(&cfg.to_ini_text());
+        assert_eq!(
+            (round_trip.widgets, round_trip.widget_clock),
+            (cfg.widgets, cfg.widget_clock)
+        );
+    }
+}

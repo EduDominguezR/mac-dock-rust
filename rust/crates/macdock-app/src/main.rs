@@ -2018,7 +2018,12 @@ fn test_stability_switch(data_dir: &str) -> i32 {
     let f2 = flag.clone();
     let dd = data_dir.to_string();
     let h = std::thread::spawn(move || {
-        settings_window::run_settings_window(&dd, &move || f2.load(Ordering::Relaxed), &|_| {})
+        settings_window::run_settings_window(
+            &dd,
+            &move || f2.load(Ordering::Relaxed),
+            &|_| {},
+            &|_| {},
+        )
     });
     std::thread::sleep(std::time::Duration::from_millis(600));
     let tpost = std::time::Instant::now();

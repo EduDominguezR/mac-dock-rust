@@ -9,6 +9,7 @@
 use crate::settings_windows::{self, WindowsHit, WindowsUi};
 use macdock_core::config::Config;
 use macdock_core::power::{confirm_text, confirm_title, needs_confirm, PowerKind};
+use macdock_core::widgets::Widget;
 use macdock_installer::windows_tuning::OPTIONS;
 use macdock_native::gdiplus::RectF;
 use macdock_native::window::{activate_window, LayeredWindow};
@@ -44,9 +45,29 @@ enum Act {
     ResetAudio,
     HideCurrentApps,
     ShowAllHiddenApps,
+    ResetWidgets,
+}
+
+fn widget_field(field: &str) -> Option<(usize, &str)> {
+    let (key, property) = field.strip_prefix("widget.")?.split_once('.')?;
+    let kind = Widget::ALL.into_iter().find(|kind| kind.key() == key)?;
+    Some((kind.index(), property))
 }
 
 fn cfg_bool(cfg: &Config, field: &str) -> bool {
+    if let Some((idx, property)) = widget_field(field) {
+        let opts = cfg.widgets[idx];
+        return match property {
+            "enabled" => opts.enabled,
+            "corners" => opts.corners,
+            "shadow" => opts.shadow,
+            "accent" => opts.accent,
+            "12h" => cfg.widget_clock.twelve_hour,
+            "seconds" => cfg.widget_clock.seconds,
+            "date" => cfg.widget_clock.date,
+            _ => false,
+        };
+    }
     if let Some(key) = field.strip_prefix("hidden:") {
         return cfg
             .volumen_app_ocultas
@@ -115,6 +136,20 @@ fn set_hidden_app(cfg: &mut Config, key: &str, hidden: bool) {
 }
 
 fn set_cfg_bool(cfg: &mut Config, field: &str, v: bool) {
+    if let Some((idx, property)) = widget_field(field) {
+        let opts = &mut cfg.widgets[idx];
+        match property {
+            "enabled" => opts.enabled = v,
+            "corners" => opts.corners = v,
+            "shadow" => opts.shadow = v,
+            "accent" => opts.accent = v,
+            "12h" => cfg.widget_clock.twelve_hour = v,
+            "seconds" => cfg.widget_clock.seconds = v,
+            "date" => cfg.widget_clock.date = v,
+            _ => {}
+        }
+        return;
+    }
     match field {
         "menu_bar" => cfg.menu_bar = v,
         "isla" => cfg.isla = v,
@@ -162,6 +197,9 @@ fn set_cfg_bool(cfg: &mut Config, field: &str, v: bool) {
 }
 
 fn cfg_f32(cfg: &Config, field: &str) -> f32 {
+    if let Some((idx, "opacity")) = widget_field(field) {
+        return f32::from(cfg.widgets[idx].opacity);
+    }
     match field {
         "icon_size" => cfg.icon_size as f32,
         "magnification" => cfg.magnification * 100.0,
@@ -176,6 +214,10 @@ fn cfg_f32(cfg: &Config, field: &str) -> f32 {
 }
 
 fn set_cfg_f32(cfg: &mut Config, field: &str, v: f32) {
+    if let Some((idx, "opacity")) = widget_field(field) {
+        cfg.widgets[idx].opacity = v.round().clamp(80.0, 100.0) as u8;
+        return;
+    }
     match field {
         "icon_size" => cfg.icon_size = v.round() as i32,
         "magnification" => cfg.magnification = v / 100.0,
@@ -190,6 +232,14 @@ fn set_cfg_f32(cfg: &mut Config, field: &str, v: f32) {
 }
 
 fn cfg_int(cfg: &Config, field: &str) -> i32 {
+    if let Some((idx, property)) = widget_field(field) {
+        return match property {
+            "glass" => cfg.widgets[idx].glass as i32 - 1,
+            "theme" => i32::from(cfg.widgets[idx].theme),
+            "face" => i32::from(cfg.widget_clock.analog),
+            _ => 0,
+        };
+    }
     match field {
         "finder_default_view" => cfg.finder_default_view,
         "lanzador_atajo" => cfg.lanzador_atajo,
@@ -203,6 +253,19 @@ fn cfg_int(cfg: &Config, field: &str) -> i32 {
 }
 
 fn set_cfg_int(cfg: &mut Config, field: &str, v: i32) {
+    if let Some((idx, property)) = widget_field(field) {
+        match property {
+            "glass" => {
+                if let Some(mode) = macdock_core::glass::GlassMode::from_setting(v + 1) {
+                    cfg.widgets[idx].glass = mode;
+                }
+            }
+            "theme" => cfg.widgets[idx].theme = v.clamp(0, 2) as u8,
+            "face" => cfg.widget_clock.analog = v == 1,
+            _ => {}
+        }
+        return;
+    }
     match field {
         "finder_default_view" => cfg.finder_default_view = v,
         "lanzador_atajo" => cfg.lanzador_atajo = v,
@@ -466,6 +529,82 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 Button("Restablecer", Act::ResetPlayer),
             ],
         ),
+        (
+            "Widgets".into(),
+            vec![
+                Button("Restablecer widgets", Act::ResetWidgets),
+                Info("Arrastra para mover. Clic derecho para cambiar el tamaño.".into()),
+                Toggle("Mostrar reloj", "widget.reloj.enabled"),
+                Choice(
+                    "Esfera del reloj",
+                    "widget.reloj.face",
+                    &["Digital", "Analógica"],
+                ),
+                Toggle("Reloj de 12 horas", "widget.reloj.12h"),
+                Toggle("Segundos del reloj", "widget.reloj.seconds"),
+                Toggle("Fecha del reloj", "widget.reloj.date"),
+                Toggle("Acento del reloj", "widget.reloj.accent"),
+                Choice(
+                    "Tema del reloj",
+                    "widget.reloj.theme",
+                    &["Sistema", "Claro", "Oscuro"],
+                ),
+                Choice(
+                    "Cristal del reloj",
+                    "widget.reloj.glass",
+                    &["Static", "Frosted", "Live"],
+                ),
+                Toggle("Esquinas redondeadas del reloj", "widget.reloj.corners"),
+                Toggle("Sombra del reloj", "widget.reloj.shadow"),
+                Slider(
+                    "Opacidad del reloj (%)",
+                    "widget.reloj.opacity",
+                    80.0,
+                    100.0,
+                ),
+                Toggle("Mostrar calendario", "widget.calendario.enabled"),
+                Choice(
+                    "Tema del calendario",
+                    "widget.calendario.theme",
+                    &["Sistema", "Claro", "Oscuro"],
+                ),
+                Choice(
+                    "Cristal del calendario",
+                    "widget.calendario.glass",
+                    &["Static", "Frosted", "Live"],
+                ),
+                Toggle(
+                    "Esquinas redondeadas del calendario",
+                    "widget.calendario.corners",
+                ),
+                Toggle("Sombra del calendario", "widget.calendario.shadow"),
+                Slider(
+                    "Opacidad del calendario (%)",
+                    "widget.calendario.opacity",
+                    80.0,
+                    100.0,
+                ),
+                Toggle("Mostrar batería de periféricos", "widget.bateria.enabled"),
+                Choice(
+                    "Tema de batería",
+                    "widget.bateria.theme",
+                    &["Sistema", "Claro", "Oscuro"],
+                ),
+                Choice(
+                    "Cristal de batería",
+                    "widget.bateria.glass",
+                    &["Static", "Frosted", "Live"],
+                ),
+                Toggle("Esquinas redondeadas de batería", "widget.bateria.corners"),
+                Toggle("Sombra de batería", "widget.bateria.shadow"),
+                Slider(
+                    "Opacidad de batería (%)",
+                    "widget.bateria.opacity",
+                    80.0,
+                    100.0,
+                ),
+            ],
+        ),
     ];
     let cfg = crate::load_or_create_config(data_dir);
     let mut apps: Vec<(String, String)> = cfg
@@ -572,6 +711,8 @@ struct SettingsState {
     exit_code: i32,
     windows: WindowsUi,
     hidden_rx: Option<std::sync::mpsc::Receiver<Vec<String>>>,
+    reset_widget_layout: bool,
+    widget_focus: Option<usize>,
 }
 
 impl SettingsState {
@@ -579,6 +720,81 @@ impl SettingsState {
         let _ = std::fs::create_dir_all(&self.data_dir);
         let path = Path::new(&self.data_dir).join("config.ini");
         let _ = std::fs::write(path, self.cfg.to_ini_text());
+    }
+
+    fn reset_widgets(&mut self) {
+        self.cfg.widgets = Default::default();
+        self.cfg.widget_clock = Default::default();
+        self.reset_widget_layout = true;
+        self.save();
+    }
+
+    fn widget_key(&mut self, key: usize, backwards: bool, height: i32, scale: f32) -> bool {
+        if key == 0x1B && self.widget_focus.take().is_some() {
+            return true;
+        }
+        if key != 9 && self.widget_focus.is_none() {
+            return false;
+        }
+        let display = self.display_rows();
+        if key == 9 {
+            let rows: Vec<_> = display
+                .iter()
+                .enumerate()
+                .filter_map(|(index, (section, row))| {
+                    (self.sections[*section].0 == "Widgets" && !matches!(row, Row::Info(_)))
+                        .then_some(index)
+                })
+                .collect();
+            if rows.is_empty() {
+                return false;
+            }
+            let current = self
+                .widget_focus
+                .and_then(|index| rows.iter().position(|r| *r == index));
+            let next = match (current, backwards) {
+                (Some(i), true) => (i + rows.len() - 1) % rows.len(),
+                (Some(i), false) => (i + 1) % rows.len(),
+                (None, true) => rows.len() - 1,
+                (None, false) => 0,
+            };
+            let index = rows[next];
+            self.widget_focus = Some(index);
+            self.search_focus = false;
+            if !layout_rows(&display, self.scroll, height, scale)
+                .iter()
+                .any(|row| row.0 == index)
+            {
+                self.scroll = index.min(max_scroll_for(&display, height, scale));
+            }
+            return true;
+        }
+        let Some((_, row)) = self.widget_focus.and_then(|index| display.get(index)) else {
+            return false;
+        };
+        match row {
+            Row::Toggle(_, field) if matches!(key, 13 | 32) => {
+                let next = !cfg_bool(&self.cfg, field);
+                set_cfg_bool(&mut self.cfg, field, next);
+            }
+            Row::Choice(_, field, options) if matches!(key, 13 | 32 | 0x25 | 0x27) => {
+                let step = if key == 0x25 { -1 } else { 1 };
+                let next = (cfg_int(&self.cfg, field) + step).rem_euclid(options.len() as i32);
+                set_cfg_int(&mut self.cfg, field, next);
+            }
+            Row::Slider(_, field, min, max) if matches!(key, 0x25 | 0x27) => {
+                let step = if key == 0x25 { -1.0 } else { 1.0 };
+                let next = (cfg_f32(&self.cfg, field) + step).clamp(*min, *max);
+                set_cfg_f32(&mut self.cfg, field, next);
+            }
+            Row::Button(_, Act::ResetWidgets) if matches!(key, 13 | 32) => {
+                self.reset_widgets();
+                return true;
+            }
+            _ => return false,
+        }
+        self.save();
+        true
     }
 
     fn filtering(&self) -> bool {
@@ -1222,6 +1438,19 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
     let ctrl_x = width as f32 - 24.0 * s;
     let visible = layout_rows(&display, st.scroll, height, s);
     for (ri, row, ry, rh) in visible {
+        if st.widget_focus == Some(ri) {
+            canvas.stroke_rounded_rect(
+                fg,
+                s.max(1.0),
+                RectF {
+                    x: cx + 5.0 * s,
+                    y: ry + 2.0 * s,
+                    width: cw - 11.0 * s,
+                    height: rh - 4.0 * s,
+                },
+                6.0 * s,
+            );
+        }
         let label = match row {
             Row::Toggle(l, _) => l,
             Row::Slider(l, _, _, _) => l,
@@ -1632,10 +1861,12 @@ pub fn run_settings_window(
     data_dir: &str,
     other_open: &dyn Fn() -> bool,
     set_online_lyrics: &dyn Fn(bool),
+    apply_widgets: &dyn Fn(&Config),
 ) -> i32 {
     let _ = std::fs::create_dir_all(data_dir);
     let cfg = crate::load_or_create_config(data_dir);
     let mut online_lyrics = cfg.musica_letras_en_linea;
+    let mut widgets = (cfg.widgets, cfg.widget_clock);
     let (wl, wt, ww, wh, scale) = crate::primary_work();
     let width = (880.0 * scale).min(ww as f32) as i32;
     let height = (600.0 * scale).min(wh as f32) as i32;
@@ -1662,6 +1893,8 @@ pub fn run_settings_window(
         exit_code: 0,
         windows: WindowsUi::new(data_dir),
         hidden_rx: None,
+        reset_widget_layout: false,
+        widget_focus: None,
     }));
     let state_handler = state.clone();
     let Some(mut window) = LayeredWindow::create(
@@ -1681,6 +1914,7 @@ pub fn run_settings_window(
                     Some(0)
                 }
                 WM_LBUTTONDOWN => {
+                    st.widget_focus = None;
                     st.dirty = true;
                     activate_window(hwnd);
                     // Confirmación abierta: solo Sí/No.
@@ -1946,6 +2180,7 @@ pub fn run_settings_window(
                             st.cfg.lanzador_perfil_vidrio = None;
                             st.save();
                         }
+                        Row::Button(_, Act::ResetWidgets) => st.reset_widgets(),
                         Row::Info(_) => {}
                     }
                     Some(0)
@@ -2013,7 +2248,11 @@ pub fn run_settings_window(
                     }
                     // Ctrl+F enfoca el buscador (Ajustes.cs:1898).
                     if w == 0x46 && macdock_native::win32::key_down(0x11) {
+                        st.widget_focus = None;
                         st.search_focus = true;
+                        return Some(0);
+                    }
+                    if st.widget_key(w, macdock_native::win32::key_down(0x10), height, scale) {
                         return Some(0);
                     }
                     if st.search_focus && w == 0x08 {
@@ -2104,6 +2343,17 @@ pub fn run_settings_window(
             online_lyrics = enabled;
             set_online_lyrics(enabled);
         }
+        {
+            let mut st = state.borrow_mut();
+            let next = (st.cfg.widgets, st.cfg.widget_clock);
+            if next != widgets {
+                widgets = next;
+                apply_widgets(&st.cfg);
+            }
+            if std::mem::take(&mut st.reset_widget_layout) {
+                crate::widgets::reset_layout(&st.data_dir);
+            }
+        }
         if let Some(kind) = state.borrow_mut().pending_power.take() {
             let code = match kind {
                 PowerKind::Lock => 0,
@@ -2161,6 +2411,8 @@ mod tests {
     fn test_state() -> SettingsState {
         SettingsState {
             hidden_rx: None,
+            reset_widget_layout: false,
+            widget_focus: None,
             cfg: Config::default(),
             sections: sections(&std::env::temp_dir().to_string_lossy()),
             section: 0,
@@ -2212,6 +2464,26 @@ mod tests {
         st.query = "zzzsincoincidencias".into();
         assert!(st.visible_sections().is_empty());
         assert!(st.display_rows().is_empty());
+    }
+
+    #[test]
+    fn widgets_are_searchable_and_keyboard_reachable() {
+        let mut st = test_state();
+        st.query = "cristal del reloj".into();
+        st.search_focus = true;
+        let rows = st.display_rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(row_label_of(&rows[0].1), "Cristal del reloj");
+        assert!(st.widget_key(9, false, 600, 1.0));
+        assert_eq!(st.widget_focus, Some(0));
+        assert!(!st.search_focus);
+        assert!(st.widget_key(0x1B, false, 600, 1.0));
+        assert_eq!(st.widget_focus, None);
+        set_cfg_int(&mut st.cfg, "widget.reloj.glass", 2);
+        set_cfg_bool(&mut st.cfg, "widget.calendario.enabled", true);
+        assert_eq!(cfg_int(&st.cfg, "widget.reloj.glass"), 2);
+        assert!(cfg_bool(&st.cfg, "widget.calendario.enabled"));
+        assert!(!cfg_bool(&st.cfg, "widget.reloj.enabled"));
     }
 
     #[test]

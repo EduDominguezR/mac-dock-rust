@@ -4210,6 +4210,12 @@ fn burst_loop_inner(
                         island.set_online_lyrics(enabled);
                     }
                 },
+                &|cfg| {
+                    let mut st = state.borrow_mut();
+                    st.cfg.widgets = cfg.widgets;
+                    st.cfg.widget_clock = cfg.widget_clock;
+                    crate::widgets::apply(cfg, data_dir, &st.peripherals);
+                },
             );
             if settings_rc == 77 {
                 // Reinicio como administrador/estándar ya lanzado: este
