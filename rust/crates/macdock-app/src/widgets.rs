@@ -1,12 +1,14 @@
+mod battery;
 mod calendar;
 mod clock;
 
+use macdock_battery::PeripheralEntry;
 use macdock_core::widgets::{ClockOptions, Widget, WidgetOptions};
 use macdock_core::Config;
 use macdock_native::gdiplus::RectF;
 use macdock_native::window::LayeredWindow;
 use macdock_native::{win32, Hwnd, MonitorRaw, Point, Rect};
-use macdock_render::canvas::{Canvas, FontKind};
+use macdock_render::canvas::Canvas;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -203,6 +205,7 @@ fn place(
 enum Input {
     Press(Point),
     Menu(Point),
+    Scroll(i16),
     Display,
 }
 
@@ -213,6 +216,8 @@ struct WidgetWindow {
     options: WidgetOptions,
     clock: ClockOptions,
     calendar: calendar::Calendar,
+    batteries: Vec<PeripheralEntry>,
+    battery_offset: usize,
     path: PathBuf,
     placement: Placement,
     rect: Rect,
@@ -252,11 +257,12 @@ impl WidgetWindow {
             rect.top,
             rect.right - rect.left,
             rect.bottom - rect.top,
-            Box::new(move |hwnd, msg, _, _| {
+            Box::new(move |hwnd, msg, w, _| {
                 let event = match msg {
                     0x0021 => return Some(3), // MA_NOACTIVATE
                     0x0201 => Input::Press(macdock_native::cursor_pos()),
                     0x0205 => Input::Menu(macdock_native::cursor_pos()),
+                    0x020A if kind == Widget::Battery => Input::Scroll((w >> 16) as i16),
                     0x007E | 0x001A | 0x001E | 0x02E0 | 0x031A => Input::Display,
                     _ => return None,
                 };
@@ -272,6 +278,8 @@ impl WidgetWindow {
             options,
             clock: ClockOptions::default(),
             calendar: calendar::Calendar::default(),
+            batteries: Vec::new(),
+            battery_offset: 0,
             path,
             placement,
             rect,
@@ -387,15 +395,23 @@ impl WidgetWindow {
                     schedule(self.window.hwnd(), TICK, time.until_midnight());
                 }
             }
-            _ => {
-                canvas.draw_text(
-                    self.kind.label(),
-                    FontKind::SemiBold,
-                    16.0 * self.zoom,
-                    r,
+            Widget::Battery => {
+                let now = crate::anim_engine::now_ms();
+                battery::draw(
+                    &canvas,
+                    self.zoom,
+                    &self.batteries,
+                    self.battery_offset,
+                    now,
                     fg,
-                    true,
                 );
+                if self.drag.is_none() {
+                    if let Some(delay) = battery::next_update(&self.batteries, now) {
+                        schedule(self.window.hwnd(), TICK, delay);
+                    } else {
+                        win32::kill_timer(self.window.hwnd(), TICK);
+                    }
+                }
             }
         }
         drop(canvas);
@@ -424,7 +440,7 @@ impl Host {
     }
 }
 
-pub fn apply(cfg: &Config, data_dir: &str) {
+pub fn apply(cfg: &Config, data_dir: &str, entries: &[PeripheralEntry]) {
     HOST.with_borrow_mut(|host| {
         for kind in Widget::ALL {
             let index = kind.index();
@@ -438,15 +454,42 @@ pub fn apply(cfg: &Config, data_dir: &str) {
                     WidgetWindow::new(kind, options, Path::new(data_dir), &host.neighbors(kind));
             }
             if let Some(widget) = &mut host.windows[index] {
-                let changed = widget.options != options
+                let mut changed = widget.options != options
                     || (kind == Widget::Clock && widget.clock != cfg.widget_clock);
                 widget.options = options;
                 widget.clock = cfg.widget_clock;
+                if kind == Widget::Battery && widget.batteries != entries {
+                    widget.batteries = entries.to_vec();
+                    widget.battery_offset = widget
+                        .battery_offset
+                        .min(entries.len().saturating_sub(battery::ROWS));
+                    changed = true;
+                }
                 widget.show(!host.hidden);
                 if changed {
                     widget.draw();
                 }
             }
+        }
+    });
+}
+
+pub fn battery_visible() -> bool {
+    HOST.with_borrow(|host| {
+        host.windows[Widget::Battery.index()]
+            .as_ref()
+            .is_some_and(|w| w.visible)
+    })
+}
+
+pub fn update_batteries(entries: &[PeripheralEntry]) {
+    HOST.with_borrow_mut(|host| {
+        if let Some(widget) = &mut host.windows[Widget::Battery.index()] {
+            widget.batteries = entries.to_vec();
+            widget.battery_offset = widget
+                .battery_offset
+                .min(entries.len().saturating_sub(battery::ROWS));
+            widget.draw();
         }
     });
 }
@@ -517,6 +560,8 @@ fn tick(host: &mut Host, hwnd: Hwnd) {
                 ];
                 if kind == Widget::Calendar {
                     items.extend([("Mes anterior", 4), ("Hoy", 5), ("Mes siguiente", 6)]);
+                } else if kind == Widget::Battery && widget.batteries.len() > battery::ROWS {
+                    items.extend([("Periféricos anteriores", 7), ("Periféricos siguientes", 8)]);
                 }
                 match menu(hwnd, point, items) {
                     1 => widget.resize(widget.placement.size - 20, &neighbors),
@@ -535,10 +580,26 @@ fn tick(host: &mut Host, hwnd: Hwnd) {
                         };
                         widget.calendar.apply(action, clock::LocalTime::now());
                     }
+                    7 => {
+                        widget.battery_offset = widget.battery_offset.saturating_sub(battery::ROWS)
+                    }
+                    8 => {
+                        widget.battery_offset = (widget.battery_offset + battery::ROWS)
+                            .min(widget.batteries.len().saturating_sub(battery::ROWS))
+                    }
                     _ => {}
                 }
             }
             Input::Display => widget.position(None, &neighbors),
+            Input::Scroll(delta) => {
+                let steps = (i32::from(delta) / 120).abs().max(1) as usize;
+                widget.battery_offset = if delta > 0 {
+                    widget.battery_offset.saturating_sub(steps)
+                } else {
+                    (widget.battery_offset + steps)
+                        .min(widget.batteries.len().saturating_sub(battery::ROWS))
+                };
+            }
         }
     }
     if let Some(mut drag) = widget.drag {

@@ -4219,7 +4219,7 @@ fn burst_loop_inner(
             // Releer config/tema al cerrar (aplicación parcial en caliente).
             let mut st2 = state.borrow_mut();
             let fresh_cfg = crate::load_or_create_config(data_dir);
-            crate::widgets::apply(&fresh_cfg, data_dir);
+            crate::widgets::apply(&fresh_cfg, data_dir, &st2.peripherals);
             if let Some(mb) = st2.menubar.as_mut() {
                 mb.apply_config(&fresh_cfg);
             }
@@ -4884,7 +4884,8 @@ fn burst_loop_inner(
             let due = {
                 let st = state.borrow();
                 let now = std::time::Instant::now();
-                (battery_wanted(&st.cfg) && pnp_due(st.last_pnp_scan, now))
+                ((battery_wanted(&st.cfg) || crate::widgets::battery_visible())
+                    && pnp_due(st.last_pnp_scan, now))
                     || (st.cfg.battery_hub && reconnect_due(st.battery_reconnect_at, now))
             };
             if due {
@@ -4897,13 +4898,16 @@ fn burst_loop_inner(
                 st.battery_reconnect_at = None;
                 st.pstate.apply(&readings, now_ms);
                 let new_entries = st.pstate.entries.clone();
+                crate::widgets::update_batteries(&new_entries);
                 let changed =
                     peripheral_signature(&new_entries) != peripheral_signature(&st.peripherals);
                 if changed {
-                    st.peripherals = new_entries.clone();
                     if let Some(isl) = st.island.as_mut() {
-                        isl.set_peripherals(new_entries);
+                        isl.set_peripherals(new_entries.clone());
                     }
+                }
+                st.peripherals = new_entries;
+                if changed {
                     drop(st);
                     let mut st2 = state.borrow_mut();
                     draw_dock(canvas, window, &mut st2, stats);
@@ -5035,7 +5039,7 @@ fn burst_loop_inner(
                         w = Some(w.map_or(cm, |x| x.min(cm)));
                     }
                 }
-                if battery_wanted(&st.cfg) {
+                if battery_wanted(&st.cfg) || crate::widgets::battery_visible() {
                     if let Some(last) = st.last_pnp_scan {
                         let remain =
                             (BATTERY_REFRESH_MS.saturating_sub(last.elapsed().as_millis())) as u64;
@@ -6045,7 +6049,10 @@ pub fn run_dock_window(data_dir: &str) -> i32 {
     } = setup;
     let window = Rc::new(window);
     let canvas = Rc::new(canvas);
-    crate::widgets::apply(&state.borrow().cfg, data_dir);
+    {
+        let st = state.borrow();
+        crate::widgets::apply(&st.cfg, data_dir, &st.peripherals);
+    }
     let dock_service = {
         use std::ops::ControlFlow;
 
