@@ -11,6 +11,7 @@ pub mod geometry;
 pub mod glass;
 pub mod power;
 pub mod tokens;
+pub mod widgets;
 pub mod wintap;
 
 pub use config::Config;

@@ -26,6 +26,7 @@ mod settings_windows;
 mod taskbar;
 mod ui_worker;
 mod volume_popup;
+mod widgets;
 mod windows_tuning_backend;
 
 use macdock_battery::pnp::scan_pnp;

@@ -109,6 +109,8 @@ fn percent_encode(s: &str) -> String {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
+    pub widgets: [crate::widgets::WidgetOptions; 3],
+    pub widget_clock: crate::widgets::ClockOptions,
     pub icon_size: i32,
     pub magnification: f32,
     pub reserve_space: bool,
@@ -231,6 +233,8 @@ impl Default for Config {
     /// `LanzadorAncladosIniciales=true` antes de guardar (ver `load`).
     fn default() -> Self {
         Config {
+            widgets: Default::default(),
+            widget_clock: Default::default(),
             icon_size: 48,
             magnification: 1.8,
             reserve_space: false,
@@ -427,6 +431,19 @@ impl Config {
             let is1 = v == "1";
             let iv: Option<i32> = v.parse().ok();
             match k.as_str() {
+                "widgetreloj" | "widgetcalendario" | "widgetbateria" => {
+                    use crate::widgets::Widget::*;
+                    let widget = match k.as_str() {
+                        "widgetreloj" => Clock,
+                        "widgetcalendario" => Calendar,
+                        _ => Battery,
+                    };
+                    cfg.widgets[widget.index()] = crate::widgets::WidgetOptions::parse(v);
+                }
+                "widgetrelojanalogico" => cfg.widget_clock.analog = is1,
+                "widgetreloj12h" => cfg.widget_clock.twelve_hour = is1,
+                "widgetrelojsegundos" => cfg.widget_clock.seconds = is1,
+                "widgetrelojfecha" => cfg.widget_clock.date = is1,
                 "iconsize" => {
                     if let Some(i) = iv {
                         cfg.icon_size = i.clamp(24, 96)
@@ -920,6 +937,28 @@ impl Config {
             format!("{:.1}", self.volumen_app_osd_seg),
         );
         line("VolumenAppAgrupar", self.volumen_app_agrupar.to_string());
+        for widget in crate::widgets::Widget::ALL {
+            line(
+                &format!("Widget{}", widget.key()),
+                self.widgets[widget.index()].ini_value(),
+            );
+        }
+        line(
+            "WidgetRelojAnalogico",
+            u8::from(self.widget_clock.analog).to_string(),
+        );
+        line(
+            "WidgetReloj12h",
+            u8::from(self.widget_clock.twelve_hour).to_string(),
+        );
+        line(
+            "WidgetRelojSegundos",
+            u8::from(self.widget_clock.seconds).to_string(),
+        );
+        line(
+            "WidgetRelojFecha",
+            u8::from(self.widget_clock.date).to_string(),
+        );
         line("VolumenAppSistema", b(self.volumen_app_sistema).to_string());
         line("VolumenAppOcultas", self.volumen_app_ocultas.join("|"));
         line(

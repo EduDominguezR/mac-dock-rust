@@ -1,0 +1,531 @@
+use macdock_core::widgets::{Widget, WidgetOptions};
+use macdock_core::Config;
+use macdock_native::gdiplus::RectF;
+use macdock_native::window::LayeredWindow;
+use macdock_native::{win32, Hwnd, MonitorRaw, Point, Rect};
+use macdock_render::canvas::{Canvas, FontKind};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+const INPUT: usize = 1;
+const TICK: usize = 2;
+const NO_ACTIVATE: u32 = 0x0010;
+const SHOW: u32 = 0x0040;
+
+#[link(name = "user32")]
+extern "system" {
+    fn SetTimer(
+        hwnd: Hwnd,
+        id: usize,
+        interval: u32,
+        callback: unsafe extern "system" fn(Hwnd, u32, usize, u32),
+    ) -> usize;
+    fn GetAsyncKeyState(key: i32) -> i16;
+    fn CreatePopupMenu() -> isize;
+    fn AppendMenuW(menu: isize, flags: u32, id: usize, text: *const u16) -> i32;
+    fn TrackPopupMenu(
+        menu: isize,
+        flags: u32,
+        x: i32,
+        y: i32,
+        reserved: i32,
+        hwnd: Hwnd,
+        rect: *const Rect,
+    ) -> i32;
+    fn DestroyMenu(menu: isize) -> i32;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Placement {
+    origin: Option<(i32, i32)>,
+    size: i32,
+}
+
+impl Default for Placement {
+    fn default() -> Self {
+        Self {
+            origin: None,
+            size: 100,
+        }
+    }
+}
+
+impl Placement {
+    fn parse(text: &str) -> Option<Self> {
+        let mut parts = text.split_whitespace();
+        let x = parts.next()?.parse::<i32>().ok()?;
+        let y = parts.next()?.parse::<i32>().ok()?;
+        let size = parts.next()?.parse::<i32>().ok()?.clamp(80, 160);
+        Some(Self {
+            origin: Some((x, y)),
+            size,
+        })
+    }
+
+    fn save(self, path: &Path) {
+        if let Some((x, y)) = self.origin {
+            let temporary = path.with_extension("tmp");
+            if std::fs::write(&temporary, format!("{x} {y} {}\n", self.size)).is_ok() {
+                let _ = std::fs::rename(temporary, path);
+            }
+        }
+    }
+}
+
+fn base_size(kind: Widget) -> (i32, i32) {
+    match kind {
+        Widget::Clock => (256, 188),
+        Widget::Calendar => (292, 252),
+        Widget::Battery => (270, 200),
+    }
+}
+
+fn nearest_monitor(monitors: &[MonitorRaw], x: i32, y: i32) -> Option<&MonitorRaw> {
+    monitors.iter().min_by_key(|m| {
+        {
+            let dx = f64::from(x)
+                - f64::from(x.clamp(
+                    m.bounds.left,
+                    m.bounds.right.saturating_sub(1).max(m.bounds.left),
+                ));
+            let dy = f64::from(y)
+                - f64::from(y.clamp(
+                    m.bounds.top,
+                    m.bounds.bottom.saturating_sub(1).max(m.bounds.top),
+                ));
+            dx * dx + dy * dy
+        }
+        .to_bits()
+    })
+}
+
+fn settle_axis(
+    value: i32,
+    start: i32,
+    end: i32,
+    size: i32,
+    gap: i32,
+    neighbors: impl Iterator<Item = (i32, i32)>,
+) -> i32 {
+    let last = end - size;
+    [start + gap, last - gap]
+        .into_iter()
+        .chain(neighbors.flat_map(|(a, b)| [a - size - gap, b + gap, a, b - size]))
+        .filter(|target| (start..=last).contains(target))
+        .filter(|target| value.abs_diff(*target) <= (gap * 2) as u32)
+        .min_by_key(|target| value.abs_diff(*target))
+        .unwrap_or(value)
+        .clamp(start, last)
+}
+
+fn place(
+    kind: Widget,
+    pref: Placement,
+    monitors: &[MonitorRaw],
+    pointer: Option<Point>,
+    neighbors: &[Rect],
+) -> Option<(Rect, f32)> {
+    let monitor = pointer
+        .map(|p| (p.x, p.y))
+        .or(pref.origin)
+        .and_then(|(x, y)| nearest_monitor(monitors, x, y))
+        .or_else(|| monitors.iter().find(|m| m.primary))
+        .or_else(|| monitors.first())?;
+    let area = monitor.work;
+    let scale = monitor.dpi_x as f32 / 96.0;
+    let gap = (12.0 * scale).round() as i32;
+    let (base_w, base_h) = base_size(kind);
+    let zoom = (scale * pref.size as f32 / 100.0)
+        .min((area.right - area.left) as f32 / base_w as f32)
+        .min((area.bottom - area.top) as f32 / base_h as f32);
+    if zoom <= 0.0 {
+        return None;
+    }
+    let width = (base_w as f32 * zoom).floor().max(1.0) as i32;
+    let height = (base_h as f32 * zoom).floor().max(1.0) as i32;
+    let (x, y) = pref.origin.unwrap_or_else(|| {
+        let mut x = area.right - width - gap;
+        let mut y = area.top + gap;
+        for neighbor in neighbors {
+            if x < neighbor.right + gap
+                && x + width + gap > neighbor.left
+                && y < neighbor.bottom + gap
+                && y + height + gap > neighbor.top
+            {
+                y = neighbor.bottom + gap;
+                if y + height > area.bottom {
+                    x = neighbor.left - width - gap;
+                    y = area.top + gap;
+                }
+            }
+        }
+        (x, y)
+    });
+    let x = x.clamp(area.left, area.right - width);
+    let y = y.clamp(area.top, area.bottom - height);
+    let x = settle_axis(
+        x,
+        area.left,
+        area.right,
+        width,
+        gap,
+        neighbors
+            .iter()
+            .filter(|n| y < n.bottom && y + height > n.top)
+            .map(|n| (n.left, n.right)),
+    );
+    let y = settle_axis(
+        y,
+        area.top,
+        area.bottom,
+        height,
+        gap,
+        neighbors
+            .iter()
+            .filter(|n| x < n.right && x + width > n.left)
+            .map(|n| (n.top, n.bottom)),
+    );
+    Some((
+        Rect {
+            left: x,
+            top: y,
+            right: x + width,
+            bottom: y + height,
+        },
+        zoom,
+    ))
+}
+
+enum Input {
+    Press(Point),
+    Menu(Point),
+    Display,
+}
+
+struct WidgetWindow {
+    window: LayeredWindow,
+    input: Rc<RefCell<Vec<Input>>>,
+    kind: Widget,
+    options: WidgetOptions,
+    path: PathBuf,
+    placement: Placement,
+    rect: Rect,
+    zoom: f32,
+    drag: Option<(i32, i32)>,
+    visible: bool,
+}
+
+impl WidgetWindow {
+    fn new(kind: Widget, options: WidgetOptions, dir: &Path, neighbors: &[Rect]) -> Option<Self> {
+        let path = dir.join(format!("widget-{}.layout", kind.key()));
+        let placement = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| Placement::parse(&text))
+            .unwrap_or_default();
+        let (rect, zoom) = place(
+            kind,
+            placement,
+            &macdock_native::monitors(),
+            None,
+            neighbors,
+        )?;
+        let input = Rc::new(RefCell::new(Vec::new()));
+        let queue = Rc::clone(&input);
+        let window = LayeredWindow::create(
+            "MacDockWidget",
+            kind.label(),
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            Box::new(move |hwnd, msg, _, _| {
+                let event = match msg {
+                    0x0021 => return Some(3), // MA_NOACTIVATE
+                    0x0201 => Input::Press(macdock_native::cursor_pos()),
+                    0x0205 => Input::Menu(macdock_native::cursor_pos()),
+                    0x007E | 0x001A | 0x02E0 | 0x031A => Input::Display,
+                    _ => return None,
+                };
+                queue.borrow_mut().push(event);
+                schedule(hwnd, INPUT, 10);
+                Some(0)
+            }),
+        )?;
+        Some(Self {
+            window,
+            input,
+            kind,
+            options,
+            path,
+            placement,
+            rect,
+            zoom,
+            drag: None,
+            visible: false,
+        })
+    }
+
+    fn show(&mut self, show: bool) {
+        if self.visible == show {
+            return;
+        }
+        self.visible = show;
+        let hwnd = self.window.hwnd();
+        if show {
+            self.draw();
+            win32::set_window_pos(hwnd, -2, 0, 0, 0, 0, NO_ACTIVATE | SHOW | 0x0003);
+        } else {
+            self.drag = None;
+            self.input.borrow_mut().clear();
+            win32::kill_timer(hwnd, INPUT);
+            win32::kill_timer(hwnd, TICK);
+            win32::show_window(hwnd, 0);
+        }
+    }
+
+    fn position(&mut self, pointer: Option<Point>, neighbors: &[Rect]) {
+        let Some((rect, zoom)) = place(
+            self.kind,
+            self.placement,
+            &macdock_native::monitors(),
+            pointer,
+            neighbors,
+        ) else {
+            return;
+        };
+        let size = (rect.right - rect.left, rect.bottom - rect.top);
+        if size
+            != (
+                self.rect.right - self.rect.left,
+                self.rect.bottom - self.rect.top,
+            )
+        {
+            let Some(surface) =
+                macdock_native::LayeredSurface::create(self.window.hwnd(), size.0, size.1)
+            else {
+                return;
+            };
+            self.window.surface = Some(surface);
+        }
+        self.rect = rect;
+        self.zoom = zoom;
+    }
+
+    fn resize(&mut self, size: i32, neighbors: &[Rect]) {
+        self.placement.origin = Some((self.rect.left, self.rect.top));
+        self.placement.size = size.clamp(80, 160);
+        self.position(None, neighbors);
+        self.placement.origin = Some((self.rect.left, self.rect.top));
+        self.placement.save(&self.path);
+    }
+
+    fn draw(&self) {
+        if !self.visible {
+            return;
+        }
+        let Some(canvas) = self.window.dc().and_then(Canvas::from_hdc) else {
+            return;
+        };
+        let width = self.rect.right - self.rect.left;
+        let height = self.rect.bottom - self.rect.top;
+        let light = macdock_native::registry::system_uses_light_theme();
+        let bg = if light { 0xFFFAFAFA } else { 0xFF232323 };
+        let fg = if light { 0xFF181818 } else { 0xFFFAFAFA };
+        canvas.clear(0, width, height);
+        let r = RectF {
+            x: 0.0,
+            y: 0.0,
+            width: width as f32,
+            height: height as f32,
+        };
+        canvas.fill_rounded_rect(bg, r, 18.0 * self.zoom);
+        canvas.draw_text(
+            self.kind.label(),
+            FontKind::SemiBold,
+            16.0 * self.zoom,
+            r,
+            fg,
+            true,
+        );
+        drop(canvas);
+        self.window.present(self.rect.left, self.rect.top, 255);
+    }
+}
+
+#[derive(Default)]
+struct Host {
+    windows: [Option<WidgetWindow>; 3],
+    hidden: bool,
+}
+
+thread_local! {
+    static HOST: RefCell<Host> = RefCell::new(Host::default());
+}
+
+impl Host {
+    fn neighbors(&self, kind: Widget) -> Vec<Rect> {
+        self.windows
+            .iter()
+            .flatten()
+            .filter(|w| w.kind != kind)
+            .map(|w| w.rect)
+            .collect()
+    }
+}
+
+pub fn apply(cfg: &Config, data_dir: &str) {
+    HOST.with_borrow_mut(|host| {
+        for kind in Widget::ALL {
+            let index = kind.index();
+            let options = cfg.widgets[index];
+            if !options.enabled {
+                host.windows[index] = None;
+                continue;
+            }
+            if host.windows[index].is_none() {
+                host.windows[index] =
+                    WidgetWindow::new(kind, options, Path::new(data_dir), &host.neighbors(kind));
+            }
+            if let Some(widget) = &mut host.windows[index] {
+                let changed = widget.options != options;
+                widget.options = options;
+                widget.show(!host.hidden);
+                if changed {
+                    widget.draw();
+                }
+            }
+        }
+    });
+}
+
+pub fn hide(hidden: bool) {
+    HOST.with_borrow_mut(|host| {
+        host.hidden = hidden;
+        for window in host.windows.iter_mut().flatten() {
+            window.show(!hidden);
+        }
+    });
+}
+
+pub fn close() {
+    HOST.with_borrow_mut(|host| *host = Host::default());
+}
+
+fn schedule(hwnd: Hwnd, id: usize, interval: u32) {
+    unsafe { SetTimer(hwnd, id, interval, timer) };
+}
+
+unsafe extern "system" fn timer(hwnd: Hwnd, _: u32, id: usize, _: u32) {
+    HOST.with(|host| {
+        if let Ok(mut host) = host.try_borrow_mut() {
+            win32::kill_timer(hwnd, id);
+            tick(&mut host, hwnd);
+        }
+    });
+}
+
+fn tick(host: &mut Host, hwnd: Hwnd) {
+    let Some(kind) = host
+        .windows
+        .iter()
+        .flatten()
+        .find(|w| w.window.hwnd() == hwnd && w.visible)
+        .map(|w| w.kind)
+    else {
+        return;
+    };
+    let neighbors = host.neighbors(kind);
+    let widget = host.windows[kind.index()].as_mut().unwrap();
+    let inputs = std::mem::take(&mut *widget.input.borrow_mut());
+    for input in inputs {
+        match input {
+            Input::Press(point) => {
+                widget.drag = Some((point.x - widget.rect.left, point.y - widget.rect.top))
+            }
+            Input::Menu(point) => match menu(
+                hwnd,
+                point,
+                [
+                    ("Más pequeño", 1),
+                    ("Más grande", 2),
+                    ("Restablecer posición y tamaño", 3),
+                ],
+            ) {
+                1 => widget.resize(widget.placement.size - 20, &neighbors),
+                2 => widget.resize(widget.placement.size + 20, &neighbors),
+                3 => {
+                    widget.placement = Placement::default();
+                    let _ = std::fs::remove_file(&widget.path);
+                    widget.position(None, &neighbors);
+                }
+                _ => {}
+            },
+            Input::Display => widget.position(None, &neighbors),
+        }
+    }
+    if let Some((dx, dy)) = widget.drag {
+        let p = macdock_native::cursor_pos();
+        widget.placement.origin = Some((p.x - dx, p.y - dy));
+        widget.position(Some(p), &neighbors);
+        if unsafe { GetAsyncKeyState(1) } < 0 {
+            schedule(hwnd, TICK, 16);
+        } else {
+            widget.drag = None;
+            widget.placement.origin = Some((widget.rect.left, widget.rect.top));
+            widget.placement.save(&widget.path);
+        }
+    }
+    widget.draw();
+}
+
+fn menu(hwnd: Hwnd, point: Point, items: impl IntoIterator<Item = (&'static str, usize)>) -> i32 {
+    unsafe {
+        let menu = CreatePopupMenu();
+        if menu == 0 {
+            return 0;
+        }
+        for (label, id) in items {
+            let text: Vec<u16> = label.encode_utf16().chain([0]).collect();
+            AppendMenuW(menu, 0, id, text.as_ptr());
+        }
+        let selected = TrackPopupMenu(menu, 0x0182, point.x, point.y, 0, hwnd, std::ptr::null());
+        DestroyMenu(menu);
+        selected
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placement_clamps_to_negative_monitor_and_snaps_with_spacing() {
+        let work = Rect {
+            left: -1600,
+            top: 0,
+            right: 0,
+            bottom: 900,
+        };
+        let monitors = [MonitorRaw {
+            bounds: work,
+            work,
+            primary: true,
+            dpi_x: 120,
+        }];
+        let pref = Placement::parse("-1608 8 100").unwrap();
+        let (rect, zoom) = place(Widget::Clock, pref, &monitors, None, &[]).unwrap();
+        assert_eq!((rect.left, rect.top, zoom), (-1585, 15, 1.25));
+        let neighbor = Rect {
+            left: -1585,
+            top: 15,
+            right: -1265,
+            bottom: 250,
+        };
+        let pref = Placement::parse("-1255 15 100").unwrap();
+        let (rect, _) = place(Widget::Calendar, pref, &monitors, None, &[neighbor]).unwrap();
+        assert_eq!(rect.left, -1250);
+        assert_eq!(Placement::parse("12 34 900").unwrap().size, 160);
+        assert!(Placement::parse("12 invalid 100").is_none());
+    }
+}

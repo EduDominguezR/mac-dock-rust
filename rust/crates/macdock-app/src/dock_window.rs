@@ -4219,6 +4219,7 @@ fn burst_loop_inner(
             // Releer config/tema al cerrar (aplicación parcial en caliente).
             let mut st2 = state.borrow_mut();
             let fresh_cfg = crate::load_or_create_config(data_dir);
+            crate::widgets::apply(&fresh_cfg, data_dir);
             if let Some(mb) = st2.menubar.as_mut() {
                 mb.apply_config(&fresh_cfg);
             }
@@ -4505,6 +4506,7 @@ fn burst_loop_inner(
                 };
                 if full_now != state.borrow().full_app {
                     state.borrow_mut().full_app = full_now;
+                    crate::widgets::hide(full_now);
                     if let Some(mb) = state.borrow_mut().menubar.as_mut() {
                         mb.set_full(full_now);
                     }
@@ -6043,6 +6045,7 @@ pub fn run_dock_window(data_dir: &str) -> i32 {
     } = setup;
     let window = Rc::new(window);
     let canvas = Rc::new(canvas);
+    crate::widgets::apply(&state.borrow().cfg, data_dir);
     let dock_service = {
         use std::ops::ControlFlow;
 
@@ -6111,6 +6114,7 @@ pub fn run_dock_window(data_dir: &str) -> i32 {
         data_dir,
     );
     drop(dock_service);
+    crate::widgets::close();
     if let Some(mut mb) = state.borrow_mut().menubar.take() {
         mb.destroy();
     }
