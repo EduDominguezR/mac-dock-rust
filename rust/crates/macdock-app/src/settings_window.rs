@@ -42,6 +42,8 @@ enum Act {
     ResetPlayer,
     ResetGlass,
     ResetAudio,
+    HideCurrentApps,
+    ShowAllHiddenApps,
 }
 
 fn cfg_bool(cfg: &Config, field: &str) -> bool {
@@ -414,6 +416,8 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                     &["Unidas", "Por sesión"],
                 ),
                 Toggle("Incluir sonidos del sistema", "volumen_app_sistema"),
+                Button("Ocultar apps con sonido ahora", Act::HideCurrentApps),
+                Button("Mostrar todas las apps ocultas", Act::ShowAllHiddenApps),
                 Button("Restablecer", Act::ResetAudio),
             ],
         ),
@@ -496,6 +500,7 @@ struct SettingsState {
     admin_notice: Option<String>,
     exit_code: i32,
     windows: WindowsUi,
+    hidden_rx: Option<std::sync::mpsc::Receiver<Vec<String>>>,
 }
 
 impl SettingsState {
@@ -1585,6 +1590,7 @@ pub fn run_settings_window(
         admin_notice: None,
         exit_code: 0,
         windows: WindowsUi::new(data_dir),
+        hidden_rx: None,
     }));
     let state_handler = state.clone();
     let Some(mut window) = LayeredWindow::create(
@@ -1827,6 +1833,26 @@ pub fn run_settings_window(
                                 Config::default().musica_letras_en_linea;
                             st.save();
                         }
+                        Row::Button(_, Act::HideCurrentApps) => {
+                            st.hidden_rx = Some(crate::ui_worker::submit(|| {
+                                macdock_native::audio_service::query_sessions()
+                                    .into_iter()
+                                    .filter(|s| s.pid != 0)
+                                    .map(|s| {
+                                        if s.exe_path.is_empty() {
+                                            s.name
+                                        } else {
+                                            s.exe_path
+                                        }
+                                    })
+                                    .collect()
+                            }));
+                        }
+                        Row::Button(_, Act::ShowAllHiddenApps) => {
+                            st.cfg.volumen_app_ocultas.clear();
+                            st.save();
+                            st.dirty = true;
+                        }
                         Row::Button(_, Act::ResetAudio) => {
                             let defaults = Config::default();
                             st.cfg.volumen_app_dock = defaults.volumen_app_dock;
@@ -1977,6 +2003,27 @@ pub fn run_settings_window(
     state.borrow_mut().dirty = false;
     window.present(x, y, 255);
     loop {
+        let found = state
+            .borrow()
+            .hidden_rx
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok());
+        if let Some(names) = found {
+            let mut st = state.borrow_mut();
+            st.hidden_rx = None;
+            for name in names {
+                if !st
+                    .cfg
+                    .volumen_app_ocultas
+                    .iter()
+                    .any(|hidden| hidden.eq_ignore_ascii_case(&name))
+                {
+                    st.cfg.volumen_app_ocultas.push(name);
+                }
+            }
+            st.save();
+            st.dirty = true;
+        }
         let enabled = state.borrow().cfg.musica_letras_en_linea;
         if enabled != online_lyrics {
             online_lyrics = enabled;
@@ -2038,6 +2085,7 @@ mod tests {
 
     fn test_state() -> SettingsState {
         SettingsState {
+            hidden_rx: None,
             cfg: Config::default(),
             sections: sections(&std::env::temp_dir().to_string_lossy()),
             section: 0,

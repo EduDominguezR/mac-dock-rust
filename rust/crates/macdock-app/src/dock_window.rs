@@ -4004,12 +4004,12 @@ fn execute_menu_action(
             window.post(WM_CLOSE, 0, 0);
         }
         MenuAction::AppVolume => {
-            let (light, _) = {
+            let (light, cfg) = {
                 let st = state.borrow();
                 (st.light, st.cfg.clone())
             };
             let (_, _, ww, _) = crate::primary_bounds();
-            crate::volume_popup::run_volume_popup(ww - 8, light);
+            crate::volume_popup::run_volume_popup(ww - 8, light, &cfg);
         }
         MenuAction::AppToggleMute(idx) => {
             let (target, cfg) = {

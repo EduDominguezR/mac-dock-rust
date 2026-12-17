@@ -2817,7 +2817,7 @@ pub fn run_centro_window(
                 shared.borrow_mut().open_volume = false;
                 let anch_x = anchor.0 + width;
                 let light_v = shared.borrow().light;
-                crate::volume_popup::run_volume_popup(anch_x, light_v);
+                crate::volume_popup::run_volume_popup(anch_x, light_v, cfg);
                 if ui.borrow().closed {
                     break;
                 }

@@ -1067,6 +1067,21 @@ mod tests {
     }
 
     #[test]
+    fn per_app_volume_hidden_list_roundtrips_without_system() {
+        let cfg = Config::parse(
+            "VolumenAppOcultas=Juego.exe|C:\\Apps\\Notas.exe\nVolumenAppSistema=1\nVolumenAppPaso=99\nVolumenAppOSDSeg=99",
+        );
+        assert_eq!(cfg.volumen_app_paso, 10);
+        assert_eq!(cfg.volumen_app_osd_seg, 5.0);
+        assert!(cfg.volumen_app_sistema);
+        assert_eq!(cfg.volumen_app_ocultas.len(), 2);
+        let saved = Config::parse(&cfg.to_ini_text());
+        assert_eq!(saved.volumen_app_ocultas, cfg.volumen_app_ocultas);
+        assert!(!Config::default().volumen_app_sistema);
+        assert!(Config::default().volumen_app_ocultas.is_empty());
+    }
+
+    #[test]
     fn lyrics_lookup_requires_opt_in() {
         assert!(!Config::parse("IslaMedia=1").musica_letras_en_linea);
         let enabled = Config::parse("IslaMedia=1\nMusicaLetrasEnLinea=1");

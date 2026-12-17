@@ -20,6 +20,7 @@ struct VolState {
     light: bool,
     closed: bool,
     dirty: bool,
+    cfg: macdock_core::config::Config,
     _lease: macdock_native::audio_service::AudioLease,
 }
 
@@ -173,11 +174,34 @@ fn draw_volumes(canvas: &Canvas, st: &VolState, width: i32, height: i32, s: f32)
 /// Popup de volumen por app anclado bajo la barra (esquina
 /// superior derecha o junto al Centro). Bloqueante como el
 /// resto de popups: se destruye al cerrar.
-pub fn run_volume_popup(anchor_x: i32, light: bool) -> i32 {
+fn filter_sessions(
+    sessions: Vec<AudioSessionInfo>,
+    cfg: &macdock_core::config::Config,
+) -> Vec<AudioSessionInfo> {
+    let hidden: Vec<String> = cfg
+        .volumen_app_ocultas
+        .iter()
+        .map(|name| name.to_lowercase())
+        .collect();
+    sessions
+        .into_iter()
+        .filter(|s| cfg.volumen_app_sistema || s.pid != 0)
+        .filter(|s| {
+            let name = s.name.to_lowercase();
+            let path = s.exe_path.to_lowercase();
+            !hidden
+                .iter()
+                .any(|h| h == &name || (!path.is_empty() && h == &path))
+        })
+        .collect()
+}
+
+pub fn run_volume_popup(anchor_x: i32, light: bool, cfg: &macdock_core::config::Config) -> i32 {
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let (wl, wt, ww, _wh, scale) = crate::primary_work();
     let lease = macdock_native::audio_service::AudioLease::new();
-    let sessions = macdock_native::audio_service::query_sessions();
+    let cfg = cfg.clone();
+    let sessions = filter_sessions(macdock_native::audio_service::query_sessions(), &cfg);
     let generation = macdock_native::audio_service::snapshot().0;
     let width = (380.0 * scale) as i32;
     let rows = sessions.len().clamp(1, 6) as f32;
@@ -196,6 +220,7 @@ pub fn run_volume_popup(anchor_x: i32, light: bool) -> i32 {
         light,
         closed: false,
         dirty: true,
+        cfg,
         _lease: lease,
     }));
     let handler_state = state.clone();
@@ -292,7 +317,7 @@ pub fn run_volume_popup(anchor_x: i32, light: bool) -> i32 {
         if gen != state.borrow().generation {
             let mut st = state.borrow_mut();
             st.generation = gen;
-            st.sessions = latest;
+            st.sessions = filter_sessions(latest, &st.cfg);
             st.dirty = true;
             continue;
         }
