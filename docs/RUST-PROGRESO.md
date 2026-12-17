@@ -1,5 +1,61 @@
 # RUST-PROGRESO — Estado de las olas (persistencia entre contextos)
 
+## Continuación de MacDock 2.0
+
+| Paso | Estado | Auditoría al iniciar |
+|---|---|---|
+| Q1 · Memoria y CPU | NO VERIFICADA | Compiladas las 19 revisiones. Windows devolvió `WTS SessionFlags=0` (bloqueada) y ningún primer plano antes de ejecutar el lote. Sin medidas válidas ni primer commit atribuido. |
+| Q2 · Modales | NO VERIFICADA | Tick compartido integrado en Finder, Spotlight, Quick Look, Ajustes, Lanzador, Centro y popups propios. Los menús de la barra se abren después de soltar el estado del Dock. La prueba unitaria del plan de espera y cesión supera la comprobación. Faltan hover, reloj y 60 ciclos en escritorio activo. |
+| Q3 · Higiene | SUPERADA | `fmt --check` y Clippy con `-D warnings`; 219 pruebas aprobadas con y sin `test-harness`. Release GNU temporal: cero cadenas del arnés. |
+| K3 · Cristal por componente | PENDIENTE | Centro y Lanzador ya usan K2. Dock, barra e Isla aún son Static; reproductor flotante y widgets no existen. Falta compartir una captura entre superficies y exponer el material de cada una. |
+| L2–P2 | PENDIENTE | Sin cambios de esta tanda. |
+
+- Partida: `f50bac1`. Las tres detecciones preexistentes del 16/12/2026
+  (`Behavior:Win32/DefenseEvasion.A!ml`, UTC−08:00) se registraron antes de
+  compilar: 18:54:55 y 18:55:04, `C:\Windows\explorer.exe`, en `dist\MacDock.exe`;
+  18:54:16, `C:\Windows\System32\svchost.exe`, en
+  `%TEMP%\a0733879-a918-4de1-8131-76aedf743b0c_MacDock-Portable.zip.b0c\MacDock.exe`.
+  El usuario autorizó continuar el trabajo Rust al margen de esas detecciones.
+- Q1: compilaciones GNU release con manifiesto e icono en
+  `%TEMP%\opencode\Q1-20261216-202644\repro`. La primera tanda se
+  descartó: al llegar a `9b4a5f7`, Cargo reutilizó `macdock-installer`
+  de otra revisión pese a que el árbol exportado sí declaraba
+  `admin_restart`. La repetición usa un destino nuevo y `tar -m` para
+  invalidar las huellas locales de Cargo al extraer cada revisión.
+  Las 19 revisiones compilaron en la segunda tanda, incluida `9b4a5f7`.
+  Los SHA-256 de compilación están en `repro\binarios.txt`.
+  Los 39 `src\*.cs` coinciden por SHA-256 con la instantánea inicial.
+  El conductor temporal
+  `%TEMP%\opencode\Q1-medir.ps1` contrasta el historial de Defender
+  con `Q1-defender-inicio.json`. Medición con `tools\medir.ps1`, 36 muestras de
+  5 s por corrida, tres corridas por binario y la misma configuración.
+  Se conserva `HideTaskbar=1` para comparar el camino de P1; `DesktopMenu`
+  y `AppNap` quedan apagados. Cada corrida usa datos temporales nuevos.
+  Se registra el SHA-256, la CPU acumulada por ventana y la lista de
+  módulos. La política de ejecución de PowerShell frenó la primera
+  invocación del conductor antes de escanear o ejecutar MacDock; se
+  relanzó con `RemoteSigned` solo para el proceso de prueba.
+  La consola de Windows informó escritorio de entrada `Default` y
+  sesión desbloqueada (WTS), pero sin ventana en primer plano. El
+  lote acepta ese estado solo si WTS lo confirma y el primer plano
+  se mantiene igual; es una diferencia frente a P1, que usó OpenCode
+  en primer plano.
+  Al arrancar el lote real, WTS ya informó sesión bloqueada. El lote
+  terminó antes de escanear o ejecutar binarios; no se produjo una
+  detección nueva. Se pasó a los cambios de Q2 independientes de la
+  medición. Una detección nueva detiene el trabajo.
+- Q2: `modal_loop.rs` acorta la espera de las ventanas propias al
+  próximo plazo del Dock. El tick procesa hover, reloj, Isla y
+  solicitudes de apertura; la ventana actual cede antes de que el
+  bucle exterior consuma la solicitud. Los diálogos nativos del Shell,
+  OLE y `MessageBox` no pasan por este bucle de espera.
+- Q3: Defender escaneó cada ejecutable de pruebas antes de correrlo;
+  el historial no mostró detecciones nuevas después de las corridas.
+  SHA-256 del release temporal:
+  `C2FFBF0A33947A32E518383827F4094F6538B396F6C7C58003C13DFB66962B1A`.
+  Cero `MACDOCK_TEST_` y `PERF_TEST` en ASCII y UTF-16LE (ambas
+  alineaciones). El release no se ejecutó ni se empaquetó.
+
 Actualizado tras cada commit. Leer junto a RUST-DECISIONES.md,
 RUST-PARITY.md, RUST-MEMORIA.md y REPORT.md. Espacio libre al inicio
 del turno nocturno: 10.404.405.248 B.
