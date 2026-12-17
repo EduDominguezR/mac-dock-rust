@@ -263,6 +263,7 @@ impl WidgetWindow {
             rect.bottom - rect.top,
             Box::new(move |hwnd, msg, w, _| {
                 let event = match msg {
+                    0x0010 => return Some(0),
                     0x0021 => return Some(3), // MA_NOACTIVATE
                     0x0201 => Input::Press(macdock_native::cursor_pos()),
                     0x0205 => Input::Menu(macdock_native::cursor_pos()),
@@ -541,8 +542,14 @@ fn box_at(s: f32, x: f32, y: f32, w: f32, h: f32) -> RectF {
 pub fn hide(hidden: bool) {
     HOST.with_borrow_mut(|host| {
         host.hidden = hidden;
-        for window in host.windows.iter_mut().flatten() {
-            window.show(!hidden);
+        for kind in Widget::ALL {
+            let neighbors = host.neighbors(kind);
+            if let Some(window) = &mut host.windows[kind.index()] {
+                if !hidden {
+                    window.position(None, &neighbors);
+                }
+                window.show(!hidden);
+            }
         }
     });
 }
@@ -747,5 +754,83 @@ mod tests {
         assert_eq!(rect.left, -1250);
         assert_eq!(Placement::parse("12 34 900").unwrap().size, 160);
         assert!(Placement::parse("12 invalid 100").is_none());
+    }
+
+    #[test]
+    fn removed_monitor_falls_back_to_available_work_area() {
+        let work = Rect {
+            left: 0,
+            top: 30,
+            right: 1024,
+            bottom: 720,
+        };
+        let monitors = [MonitorRaw {
+            bounds: work,
+            work,
+            primary: true,
+            dpi_x: 96,
+        }];
+        let pref = Placement::parse("-1400 81 120").unwrap();
+        let (rect, _) = place(Widget::Calendar, pref, &monitors, None, &[]).unwrap();
+        assert!(rect.left >= work.left && rect.top >= work.top);
+        assert!(rect.right <= work.right && rect.bottom <= work.bottom);
+    }
+
+    #[test]
+    fn content_renders_offscreen_for_each_kind_theme_and_scale() {
+        use macdock_native::{capture, LayeredSurface};
+
+        let time = clock::LocalTime::now();
+        let now_ms = 10_000;
+        let entries = [PeripheralEntry {
+            name: "Ratón".into(),
+            percent: Some(60),
+            connected: true,
+            last_seen_ms: now_ms,
+            ..PeripheralEntry::new("fixture")
+        }];
+        let options = WidgetOptions {
+            opacity: 80,
+            shadow: false,
+            ..WidgetOptions::default()
+        };
+        for kind in Widget::ALL {
+            for (light, fg) in [(true, 0xFF181818), (false, 0xFFFAFAFA)] {
+                for s in [1.0, 1.25, 1.5] {
+                    let (w, h) = base_size(kind);
+                    let (w, h) = ((w as f32 * s) as i32, (h as f32 * s) as i32);
+                    let surface = LayeredSurface::create(0, w, h).unwrap();
+                    {
+                        let canvas = Canvas::from_hdc(surface.dc()).unwrap();
+                        canvas.clear(0, w, h);
+                        appearance::Glass::default().background(&canvas, w, h, s, options, light);
+                    }
+                    let (_, _, background) = capture::bitmap_to_argb(surface.dib_handle()).unwrap();
+                    assert_eq!(background[0] >> 24, 0);
+                    {
+                        let canvas = Canvas::from_hdc(surface.dc()).unwrap();
+                        match kind {
+                            Widget::Clock => {
+                                clock::draw(&canvas, s, ClockOptions::default(), time, fg, fg)
+                            }
+                            Widget::Calendar => {
+                                calendar::Calendar::default().draw(&canvas, s, time, fg, fg)
+                            }
+                            Widget::Battery => battery::draw(&canvas, s, &entries, 0, now_ms, fg),
+                        }
+                    }
+                    let (_, _, content) = capture::bitmap_to_argb(surface.dib_handle()).unwrap();
+                    assert!(
+                        content
+                            .iter()
+                            .zip(background)
+                            .filter(|(a, b)| **a != *b)
+                            .count()
+                            > 80
+                    );
+                    assert_eq!(content[0] >> 24, 0);
+                }
+            }
+        }
     }
 }
