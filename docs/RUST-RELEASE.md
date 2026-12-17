@@ -5,7 +5,16 @@ Base: commit anterior + Ola S (Stability). Salida:
 `dist\`/`Releases\` C#; `build-rust.ps1` se actualiza en la Ola 0 para
 escribir ahí).
 
-## Último paquete (Ola S P3: arnés tras feature, en `dist-rust\`/`Releases-rust\`)
+## Último paquete (Ola K2: motor de cristal ligero, en `dist-rust\`/`Releases-rust\`)
+
+- `MacDock.exe` (1.541.120 B) SHA-256 `B20AE4BBE3D36369EF23B6B5CCB53736B1C2F228DEEBF71B1E027A8EEB802E12`
+- `MacDock-Portable.zip` (784.997 B) SHA-256 `9A6BE26F272C0B19FA45A5DE4D79C669F2034B7E20575439159A903D93055A63`
+- Smoke Ola 0 (Defender limpio, ventana, `--exit` 0); 218 tests.
+  PE x64, manifiesto incrustado, exe del zip idéntico, MpCmdRun
+  limpio en ambos exe; cadenas del arnés 0 ASCII/UTF-16LE.
+  BASE 180 s con protocolo P1: 10,23 MiB (banda P1: 10,46-11,29).
+
+## Paquete anterior (Ola S P3: arnés tras feature)
 
 - `MacDock.exe` (1.533.440 B) SHA-256 `5CB3CA3F2EB38D05C9F2F9C4EA34A99D8B43ED59CD9D7C44D8A7249C92CC7EA4`
 - `MacDock-Portable.zip` (782.029 B) SHA-256 `926F5C08EFE8A601EAD2C403235C63104E4FDAF3BDDACAF46E185066A1043EA8`

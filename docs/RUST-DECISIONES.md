@@ -2168,7 +2168,15 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   cambia por construcción; con ventana abierta, fotograma del
   Centro ≈363×~360×4 ≈0,5 MiB y del Lanzador ≈128×100×4 ≈0,05 MiB
   (más copias transitorias del trabajador ya medidas en K0).
-  Remedido tras el paquete (ver commit de paquete).
+  Remedido tras el paquete: 10,23 MiB en 180 s con el protocolo P1
+  (dentro de la banda 10,46-11,29 de P1; CPU 0 % en esa corrida,
+  hilos 6: el trabajador no nace en reposo). Paquete K2: exe
+  1.541.120 B SHA-256
+  `B20AE4BBE3D36369EF23B6B5CCB53736B1C2F228DEEBF71B1E027A8EEB802E12`;
+  zip 784.997 B
+  `9A6BE26F272C0B19FA45A5DE4D79C669F2034B7E20575439159A903D93055A63`;
+  cadenas del arnés 0/0 y sin referencias `d3d11.dll`/`dxgi.dll`.
+  Borrados 1.523.016.555 B de temporales propios.
 - Tests: 218 (+2 del motor: saturación neutra/gris, Static no
   captura). Puertas numéricas de Centro/Lanzador siguen PENDIENTE
   (fondo vivo inestable entre capturas, igual que en K).
