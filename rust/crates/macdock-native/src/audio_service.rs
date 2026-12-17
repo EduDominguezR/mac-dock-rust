@@ -505,9 +505,18 @@ fn worker(shared: Arc<Shared>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Mutex, MutexGuard, OnceLock};
+
+    fn serial() -> MutexGuard<'static, ()> {
+        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        LOCK.get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
 
     #[test]
     fn releases_only_after_ten_seconds_without_consumers() {
+        let _guard = serial();
         let base = Instant::now();
         assert!(!idle_expired(None, base, IDLE_RELEASE));
         assert!(!idle_expired(
@@ -529,6 +538,7 @@ mod tests {
 
     #[test]
     fn acquire_release_resets_idle_and_generates_snapshot() {
+        let _guard = serial();
         acquire();
         let first = snapshot().0;
         acquire();
@@ -542,6 +552,7 @@ mod tests {
 
     #[test]
     fn query_returns_worker_snapshot_and_releases_consumer() {
+        let _guard = serial();
         acquire();
         let before = snapshot();
         release();
