@@ -1,4 +1,6 @@
-use macdock_core::widgets::{Widget, WidgetOptions};
+mod clock;
+
+use macdock_core::widgets::{ClockOptions, Widget, WidgetOptions};
 use macdock_core::Config;
 use macdock_native::gdiplus::RectF;
 use macdock_native::window::LayeredWindow;
@@ -208,6 +210,7 @@ struct WidgetWindow {
     input: Rc<RefCell<Vec<Input>>>,
     kind: Widget,
     options: WidgetOptions,
+    clock: ClockOptions,
     path: PathBuf,
     placement: Placement,
     rect: Rect,
@@ -244,7 +247,7 @@ impl WidgetWindow {
                     0x0021 => return Some(3), // MA_NOACTIVATE
                     0x0201 => Input::Press(macdock_native::cursor_pos()),
                     0x0205 => Input::Menu(macdock_native::cursor_pos()),
-                    0x007E | 0x001A | 0x02E0 | 0x031A => Input::Display,
+                    0x007E | 0x001A | 0x001E | 0x02E0 | 0x031A => Input::Display,
                     _ => return None,
                 };
                 queue.borrow_mut().push(event);
@@ -257,6 +260,7 @@ impl WidgetWindow {
             input,
             kind,
             options,
+            clock: ClockOptions::default(),
             path,
             placement,
             rect,
@@ -329,7 +333,11 @@ impl WidgetWindow {
         };
         let width = self.rect.right - self.rect.left;
         let height = self.rect.bottom - self.rect.top;
-        let light = macdock_native::registry::system_uses_light_theme();
+        let light = match self.options.theme {
+            1 => true,
+            2 => false,
+            _ => macdock_native::registry::system_uses_light_theme(),
+        };
         let bg = if light { 0xFFFAFAFA } else { 0xFF232323 };
         let fg = if light { 0xFF181818 } else { 0xFFFAFAFA };
         canvas.clear(0, width, height);
@@ -340,14 +348,38 @@ impl WidgetWindow {
             height: height as f32,
         };
         canvas.fill_rounded_rect(bg, r, 18.0 * self.zoom);
-        canvas.draw_text(
-            self.kind.label(),
-            FontKind::SemiBold,
-            16.0 * self.zoom,
-            r,
-            fg,
-            true,
-        );
+        let accent = if self.options.accent {
+            if light {
+                0xFF164DA3
+            } else {
+                0xFFA7CBFF
+            }
+        } else {
+            fg
+        };
+        match self.kind {
+            Widget::Clock => {
+                let time = clock::LocalTime::now();
+                clock::draw(&canvas, self.zoom, self.clock, time, fg, accent);
+                if self.drag.is_none() {
+                    schedule(
+                        self.window.hwnd(),
+                        TICK,
+                        clock::next_tick(time, self.clock.seconds),
+                    );
+                }
+            }
+            _ => {
+                canvas.draw_text(
+                    self.kind.label(),
+                    FontKind::SemiBold,
+                    16.0 * self.zoom,
+                    r,
+                    fg,
+                    true,
+                );
+            }
+        }
         drop(canvas);
         self.window.present(self.rect.left, self.rect.top, 255);
     }
@@ -388,8 +420,10 @@ pub fn apply(cfg: &Config, data_dir: &str) {
                     WidgetWindow::new(kind, options, Path::new(data_dir), &host.neighbors(kind));
             }
             if let Some(widget) = &mut host.windows[index] {
-                let changed = widget.options != options;
+                let changed = widget.options != options
+                    || (kind == Widget::Clock && widget.clock != cfg.widget_clock);
                 widget.options = options;
+                widget.clock = cfg.widget_clock;
                 widget.show(!host.hidden);
                 if changed {
                     widget.draw();
@@ -397,6 +431,15 @@ pub fn apply(cfg: &Config, data_dir: &str) {
             }
         }
     });
+}
+
+fn box_at(s: f32, x: f32, y: f32, w: f32, h: f32) -> RectF {
+    RectF {
+        x: x * s,
+        y: y * s,
+        width: w * s,
+        height: h * s,
+    }
 }
 
 pub fn hide(hidden: bool) {
