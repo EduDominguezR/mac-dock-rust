@@ -148,6 +148,8 @@ struct CentroState {
     // tema cambiado durante la sesión (para sincronizar el Dock)
     theme_changed: bool,
     hover_part: i32,
+    // Sin datos tras 3 s (Ola S/P2): se muestra aviso con reintento.
+    data_failed: bool,
 }
 
 struct CentroUi {
@@ -156,6 +158,7 @@ struct CentroUi {
     closed: bool,
     snip_at: Option<Instant>,
     media_at: Option<Instant>,
+    retry_data: bool,
 }
 
 /// Datos completos del Centro leídos fuera del hilo de UI (Ola S):
@@ -244,6 +247,7 @@ fn skeleton_state(
         share_avail: false,
         theme_changed: false,
         hover_part: -1,
+        data_failed: false,
     }
 }
 
@@ -418,6 +422,7 @@ fn apply_centro_data(st: &mut CentroState, d: &CentroData) {
     st.ram_total_gb = d.ram_total_gb;
     st.dnd_avail = d.dnd.is_some();
     st.dnd_on = d.dnd.unwrap_or(false);
+    st.data_failed = false;
     apply_media(st, &d.media);
 }
 
@@ -1446,6 +1451,21 @@ fn draw_classic(canvas: &Canvas, st: &CentroState) {
         &pal,
         s,
     );
+    if st.data_failed {
+        if let Some(r) = failed_rect(st) {
+            draw_pill_button(
+                canvas,
+                r,
+                "Sin datos · Reintentar",
+                pal.card_bg,
+                pal.card_border,
+                pal.fg,
+                st.hover_part == 30,
+                &pal,
+                s,
+            );
+        }
+    }
     if st.hover_part == 10 {
         canvas.fill_rect(
             pal.card_bg,
@@ -1942,6 +1962,29 @@ fn draw_capsules(canvas: &Canvas, st: &CentroState) {
         );
         draw_piece(canvas, st, l, i, r, ink);
     }
+    if st.data_failed {
+        if let Some(r) = failed_rect(st) {
+            draw_pill_button(
+                canvas,
+                r,
+                "Sin datos · Reintentar",
+                if st.light {
+                    argb(255, 250, 250, 252)
+                } else {
+                    argb(255, 48, 48, 56)
+                },
+                if st.light {
+                    argb(40, 44, 44, 48)
+                } else {
+                    argb(53, 255, 255, 255)
+                },
+                ink,
+                st.hover_part == 30,
+                &pal,
+                s,
+            );
+        }
+    }
     // Píldora de pie: Editar controles / Listo.
     let (top, bottom) = if st.glass_bg.is_some() {
         glass_veil(glass_tone(st, l.edit_pill), st.glass_intensity)
@@ -2258,8 +2301,32 @@ fn draw_centro(canvas: &Canvas, st: &CentroState) {
     }
 }
 
+/// Rectángulo del aviso «Sin datos» (clásico: sobre la tarjeta de
+/// medios; cápsulas: sobre la pieza de música).
+fn failed_rect(st: &CentroState) -> Option<R> {
+    let s = st.s;
+    let host = if st.capsules {
+        st.capsule_layout.as_ref().and_then(|l| l.pieces[P_MUSIC])
+    } else {
+        st.classic.as_ref().map(|l| l.media)
+    }?;
+    Some(R {
+        x: host.x + 8.0 * s,
+        y: host.y + host.h / 2.0 - 13.0 * s,
+        w: (host.w - 16.0 * s).max(0.0),
+        h: 26.0 * s,
+    })
+}
+
 fn classic_hit(st: &CentroState, px: f32, py: f32) -> i32 {
     let Some(l) = &st.classic else { return -1 };
+    if st.data_failed {
+        if let Some(r) = failed_rect(st) {
+            if r.contains(px, py) {
+                return 30;
+            }
+        }
+    }
     if l.wifi_chev.contains(px, py) {
         return 13;
     }
@@ -2323,6 +2390,13 @@ fn capsule_hit(st: &CentroState, px: f32, py: f32) -> i32 {
     }
     if l.next_btn.contains(px, py) {
         return 106;
+    }
+    if st.data_failed {
+        if let Some(r) = failed_rect(st) {
+            if r.contains(px, py) {
+                return 30;
+            }
+        }
     }
     for (i, piece) in l.pieces.iter().enumerate() {
         if let Some(r) = piece {
@@ -2439,6 +2513,7 @@ pub fn run_centro_window(
         closed: false,
         snip_at: None,
         media_at: None,
+        retry_data: false,
     }));
     let shared_h = shared.clone();
     let ui_h = ui.clone();
@@ -2593,6 +2668,8 @@ pub fn run_centro_window(
     let gd = gen_data;
     let mut data_rx: Option<std::sync::mpsc::Receiver<(u64, CentroData)>> =
         Some(crate::ui_worker::submit(move || (gd, load_centro_data())));
+    let mut data_at = Instant::now();
+    let mut retried_data = false;
     let mut media_rx: Option<std::sync::mpsc::Receiver<(u64, MediaData)>> = None;
     let mut was_down = false;
     loop {
@@ -2611,6 +2688,38 @@ pub fn run_centro_window(
         // el Dock abra la que espera (una sola abierta a la vez).
         if other_open() {
             break;
+        }
+        // Plazo de 3 s sin datos (P2): aviso, un reintento automático
+        // y luego el aviso queda con reintento manual. La ventana
+        // sigue respondiendo y cerrando con normalidad.
+        let want_retry = {
+            let mut u = ui.borrow_mut();
+            let v = u.retry_data;
+            u.retry_data = false;
+            v
+        };
+        if want_retry {
+            shared.borrow_mut().data_failed = false;
+            retried_data = false;
+            gen_data += 1;
+            let gd = gen_data;
+            data_rx = Some(crate::ui_worker::submit(move || (gd, load_centro_data())));
+            data_at = Instant::now();
+        }
+        if data_rx.is_some()
+            && crate::ui_worker::expired(data_at, std::time::Duration::from_secs(3))
+        {
+            shared.borrow_mut().data_failed = true;
+            if !retried_data {
+                retried_data = true;
+                gen_data += 1;
+                let gd = gen_data;
+                data_rx = Some(crate::ui_worker::submit(move || (gd, load_centro_data())));
+                data_at = Instant::now();
+            } else {
+                data_rx = None;
+            }
+            invalidate(window.hwnd());
         }
         // Datos del trabajador (Ola S): aplicar y repintar al llegar.
         if let Some(rx) = &data_rx {
@@ -2794,6 +2903,10 @@ fn apply_click(
                 } else {
                     macdock_native::sys::queue_master_volume(st.volume, Some(st.muted));
                 }
+            }
+            30 => {
+                // Aviso «Sin datos»: reintentar la lectura (P2).
+                ui.borrow_mut().retry_data = true;
             }
             20 => {
                 // Botón de silencio (track de sonido clásico).

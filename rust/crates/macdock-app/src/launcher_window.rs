@@ -449,6 +449,9 @@ struct LauncherState {
     pending_power_menu: Option<(i32, i32)>,
     pending_options_menu: Option<(i32, i32)>,
     pending_item_menu: Option<(i32, i32, MenuTarget)>,
+    // Sin catálogo tras 3 s (Ola S/P2): aviso «no disponible».
+    catalog_failed: bool,
+    pending_catalog_retry: bool,
 }
 
 impl LauncherState {
@@ -1546,6 +1549,23 @@ fn draw_launcher(
             );
         }
     }
+    if st.catalog_failed {
+        let nr = RectF {
+            x: width as f32 / 2.0 - 180.0 * s,
+            y: height as f32 / 2.0 - 16.0 * s,
+            width: 360.0 * s,
+            height: 32.0 * s,
+        };
+        canvas.fill_rounded_rect(box_bg, nr, 16.0 * s);
+        canvas.draw_text(
+            "Catálogo no disponible · Reintentar",
+            FontKind::SemiBold,
+            13.0 * s,
+            nr,
+            fg,
+            true,
+        );
+    }
 }
 
 /// Catálogo ya resuelto por el trabajador (Ola S): entradas
@@ -1685,6 +1705,8 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         selected: 0,
         scroll_row: 0,
         icons: HashMap::new(),
+        catalog_failed: false,
+        pending_catalog_retry: false,
         light: macdock_native::registry::system_uses_light_theme(),
         closed: false,
         dirty: true,
@@ -1755,6 +1777,19 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                 WM_LBUTTONDOWN => {
                     st.dirty = true;
                     activate_window(hwnd);
+                    // Aviso «no disponible» (P2): clic reintenta.
+                    if st.catalog_failed {
+                        let cx0 = width as f32 / 2.0 - 180.0 * scale;
+                        let cy0 = height as f32 / 2.0 - 16.0 * scale;
+                        if px >= cx0
+                            && px < cx0 + 360.0 * scale
+                            && py >= cy0
+                            && py < cy0 + 32.0 * scale
+                        {
+                            st.pending_catalog_retry = true;
+                            return Some(0);
+                        }
+                    }
                     // Confirmación de energía abierta: solo Sí/No.
                     if let Some(kind) = st.confirm {
                         let pw = 400.0 * scale;
@@ -2045,7 +2080,9 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
             ),
         );
     }
-    let gen_catalog = 1u64;
+    let mut gen_catalog = 1u64;
+    let mut catalog_at = std::time::Instant::now();
+    let mut retried_catalog = false;
     let mut catalog_rx: Option<std::sync::mpsc::Receiver<(u64, CatalogData)>> = {
         let dd = data_dir.to_string();
         Some(crate::ui_worker::submit(move || {
@@ -2060,6 +2097,39 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         if other_open() {
             break;
         }
+        // Plazo de 3 s sin catálogo (P2): aviso, un reintento
+        // automático y luego reintento manual desde el aviso.
+        if state.borrow().pending_catalog_retry {
+            state.borrow_mut().pending_catalog_retry = false;
+            state.borrow_mut().catalog_failed = false;
+            retried_catalog = false;
+            gen_catalog += 1;
+            let g = gen_catalog;
+            let dd = data_dir.to_string();
+            catalog_rx = Some(crate::ui_worker::submit(move || {
+                (g, load_catalog(&dd, cfg_glass))
+            }));
+            catalog_at = std::time::Instant::now();
+        }
+        if catalog_rx.is_some()
+            && crate::ui_worker::expired(catalog_at, std::time::Duration::from_secs(3))
+        {
+            if !retried_catalog {
+                retried_catalog = true;
+                gen_catalog += 1;
+                let g = gen_catalog;
+                let dd = data_dir.to_string();
+                catalog_rx = Some(crate::ui_worker::submit(move || {
+                    (g, load_catalog(&dd, cfg_glass))
+                }));
+                catalog_at = std::time::Instant::now();
+            } else {
+                catalog_rx = None;
+            }
+            let mut st = state.borrow_mut();
+            st.catalog_failed = true;
+            st.dirty = true;
+        }
         // Catálogo del trabajador (Ola S): aplicar y repintar.
         if let Some(rx) = &catalog_rx {
             match rx.try_recv() {
@@ -2070,6 +2140,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                         }
                         let seeded_pins = {
                             let mut st = state.borrow_mut();
+                            st.catalog_failed = false;
                             st.entries = data.entries;
                             st.groups = launcher_groups(&st.entries.clone());
                             st.recent = resolve_recent_paths(&st.entries.clone(), data_dir);
@@ -2413,6 +2484,8 @@ mod tests {
             selected: 0,
             scroll_row: 0,
             icons: HashMap::new(),
+            catalog_failed: false,
+            pending_catalog_retry: false,
             light: true,
             closed: false,
             dirty: false,
@@ -2669,6 +2742,8 @@ mod tests {
             selected: 0,
             scroll_row: 0,
             icons: HashMap::new(),
+            catalog_failed: false,
+            pending_catalog_retry: false,
             light: true,
             closed: false,
             dirty: false,

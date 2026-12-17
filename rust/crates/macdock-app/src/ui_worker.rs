@@ -37,6 +37,12 @@ pub fn submit<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> mpsc
     rx
 }
 
+/// ¿Venció el plazo desde el envío de una tarea? (plazo de la UI
+/// ante un proveedor lento: a los 3 s se muestra «no disponible»).
+pub fn expired(start: std::time::Instant, timeout: Duration) -> bool {
+    start.elapsed() >= timeout
+}
+
 /// Línea de registro para un paso que supera el umbral (100 ms), o
 /// None si el paso fue rápido o el registro está apagado.
 pub fn stall_line(label: &str, elapsed: Duration, enabled: bool) -> Option<String> {
@@ -83,6 +89,25 @@ mod tests {
         assert!(t0.elapsed() < Duration::from_millis(100));
         // El resultado llega cuando la tarea termina.
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(42));
+    }
+
+    #[test]
+    fn expired_after_three_seconds() {
+        // Proveedor simulado de 10 s: la UI decide con el reloj, sin
+        // esperar a la tarea; el sondeo regresa enseguida.
+        let start = std::time::Instant::now()
+            .checked_sub(Duration::from_secs(10))
+            .unwrap();
+        assert!(expired(start, Duration::from_secs(3)));
+        assert!(!expired(std::time::Instant::now(), Duration::from_secs(3)));
+        let rx = submit(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            7u32
+        });
+        let t0 = std::time::Instant::now();
+        assert_eq!(rx.try_recv(), Err(mpsc::TryRecvError::Empty));
+        assert!(t0.elapsed() < Duration::from_millis(100));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(7));
     }
 
     #[test]

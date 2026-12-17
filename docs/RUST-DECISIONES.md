@@ -2041,3 +2041,37 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   puerta del Dock OK (reposo 0,331 % / lupa 0,879 % / vista 0,487 % /
   pila 0,877 %). Borrados 1.447.714.186 B de temporales propios
   (target y datos); `RUST-prev` se conserva en `%TEMP%`.
+
+## Ola S — P1 (baseline BASE) y P2 (plazo de datos en la UI) (16/12/2026)
+
+- P1 protocolo: config recién generada por el exe + `Isla=1` (diff
+  contra la sembrada en S: solo esa clave), datos temporales sin
+  `Apps` (elementos por defecto), DPI del monitor 125 %, fondo
+  estático `dia.png`, OneDrive sin proceso, Defender en tiempo real
+  activo (sin cambios), primer plano = OpenCode. Alternado A,B,A,B,
+  A,B con 180 s de reposo por corrida y medianas `tools/medir.ps1`:
+  A (exe S): 11,25 / 11,22 / 11,29 MiB → **mediana 11,25**;
+  B (exe `698756c`): 11,28 / 11,23 / 10,46 → **mediana 11,23**.
+  Handles 368 = 368, hilos 6 = 6, GDI/USER 50/10 en ambos, módulos
+  61 = 61 (conjuntos idénticos), CPU ~1,0-1,5 % agregada en ambas.
+  Conclusión: **baseline BASE reproducible en esta sesión ≈11,24 MiB**
+  para ambas builds; la cifra 7,67 MiB del 16/12 no se reproduce con
+  este protocolo y su registro no conserva las variables que hoy
+  difieren (contenido de datos, sesión/carga, actividad Defender).
+  No se afirma regresión ni mejora: el protocolo solo muestra
+  igualdad dentro de ±0,8 MiB de varianza entre corridas. El
+  presupuesto K2-P2 se mide como delta contra este baseline con el
+  mismo protocolo. Hipótesis de CPU en reposo (sin instrumentar, en
+  ambas builds): despertares del bucle del Dock (vigía de barra
+  1 s con `HideTaskbar=1` por defecto y actividad de la Isla); queda
+  para la ola de rendimiento.
+- P2: si el catálogo del Lanzador o los datos del Centro no llegan
+  en 3 s, la ventana muestra «Sin datos · Reintentar» /
+  «Catálogo no disponible · Reintentar», se lanza un reintento
+  automático (misma generación) y el aviso acepta clic para
+  reintentar de nuevo; la ventana sigue cerrando/respondiendo
+  (el receptor se suelta si el segundo plazo vence). Lógica pura
+  `ui_worker::expired` + test con proveedor simulado de 10 s
+  (decisión por reloj y sondeo no bloqueante <100 ms; no se duerme
+  el arnés 10 s reales).
+- Tests: 216.
