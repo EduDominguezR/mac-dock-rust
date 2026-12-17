@@ -61,6 +61,12 @@ impl LocalTime {
         (len > 1).then(|| String::from_utf16_lossy(&text[..len as usize - 1]))
     }
 
+    pub fn until_midnight(self) -> u32 {
+        let seconds =
+            u32::from(self.hour) * 3600 + u32::from(self.minute) * 60 + u32::from(self.second);
+        ((86_400 - seconds) * 1000 - u32::from(self.milliseconds)).min(3_600_000)
+    }
+
     fn time(self, options: ClockOptions) -> String {
         let format = match (options.twelve_hour, options.seconds) {
             (true, true) => "h:mm:ss tt",

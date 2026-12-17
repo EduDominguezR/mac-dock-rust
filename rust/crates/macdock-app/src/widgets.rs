@@ -1,3 +1,4 @@
+mod calendar;
 mod clock;
 
 use macdock_core::widgets::{ClockOptions, Widget, WidgetOptions};
@@ -211,12 +212,21 @@ struct WidgetWindow {
     kind: Widget,
     options: WidgetOptions,
     clock: ClockOptions,
+    calendar: calendar::Calendar,
     path: PathBuf,
     placement: Placement,
     rect: Rect,
     zoom: f32,
-    drag: Option<(i32, i32)>,
+    drag: Option<Drag>,
     visible: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Drag {
+    start: Point,
+    dx: i32,
+    dy: i32,
+    moved: bool,
 }
 
 impl WidgetWindow {
@@ -261,6 +271,7 @@ impl WidgetWindow {
             kind,
             options,
             clock: ClockOptions::default(),
+            calendar: calendar::Calendar::default(),
             path,
             placement,
             rect,
@@ -367,6 +378,13 @@ impl WidgetWindow {
                         TICK,
                         clock::next_tick(time, self.clock.seconds),
                     );
+                }
+            }
+            Widget::Calendar => {
+                let time = clock::LocalTime::now();
+                self.calendar.draw(&canvas, self.zoom, time, fg, accent);
+                if self.drag.is_none() {
+                    schedule(self.window.hwnd(), TICK, time.until_midnight());
                 }
             }
             _ => {
@@ -484,39 +502,70 @@ fn tick(host: &mut Host, hwnd: Hwnd) {
     for input in inputs {
         match input {
             Input::Press(point) => {
-                widget.drag = Some((point.x - widget.rect.left, point.y - widget.rect.top))
+                widget.drag = Some(Drag {
+                    start: point,
+                    dx: point.x - widget.rect.left,
+                    dy: point.y - widget.rect.top,
+                    moved: false,
+                });
             }
-            Input::Menu(point) => match menu(
-                hwnd,
-                point,
-                [
+            Input::Menu(point) => {
+                let mut items = vec![
                     ("Más pequeño", 1),
                     ("Más grande", 2),
                     ("Restablecer posición y tamaño", 3),
-                ],
-            ) {
-                1 => widget.resize(widget.placement.size - 20, &neighbors),
-                2 => widget.resize(widget.placement.size + 20, &neighbors),
-                3 => {
-                    widget.placement = Placement::default();
-                    let _ = std::fs::remove_file(&widget.path);
-                    widget.position(None, &neighbors);
+                ];
+                if kind == Widget::Calendar {
+                    items.extend([("Mes anterior", 4), ("Hoy", 5), ("Mes siguiente", 6)]);
                 }
-                _ => {}
-            },
+                match menu(hwnd, point, items) {
+                    1 => widget.resize(widget.placement.size - 20, &neighbors),
+                    2 => widget.resize(widget.placement.size + 20, &neighbors),
+                    3 => {
+                        widget.placement = Placement::default();
+                        let _ = std::fs::remove_file(&widget.path);
+                        widget.position(None, &neighbors);
+                    }
+                    selected @ 4..=6 => {
+                        use calendar::Action::*;
+                        let action = match selected {
+                            4 => Previous,
+                            5 => Today,
+                            _ => Next,
+                        };
+                        widget.calendar.apply(action, clock::LocalTime::now());
+                    }
+                    _ => {}
+                }
+            }
             Input::Display => widget.position(None, &neighbors),
         }
     }
-    if let Some((dx, dy)) = widget.drag {
+    if let Some(mut drag) = widget.drag {
         let p = macdock_native::cursor_pos();
-        widget.placement.origin = Some((p.x - dx, p.y - dy));
-        widget.position(Some(p), &neighbors);
+        drag.moved |= p.x.abs_diff(drag.start.x).max(p.y.abs_diff(drag.start.y)) >= 4;
+        if drag.moved {
+            widget.placement.origin = Some((p.x - drag.dx, p.y - drag.dy));
+            widget.position(Some(p), &neighbors);
+        }
         if unsafe { GetAsyncKeyState(1) } < 0 {
+            widget.drag = Some(drag);
             schedule(hwnd, TICK, 16);
         } else {
             widget.drag = None;
-            widget.placement.origin = Some((widget.rect.left, widget.rect.top));
-            widget.placement.save(&widget.path);
+            if drag.moved {
+                widget.placement.origin = Some((widget.rect.left, widget.rect.top));
+                widget.placement.save(&widget.path);
+            } else if kind == Widget::Calendar {
+                let now = clock::LocalTime::now();
+                if let Some(action) = widget.calendar.hit(
+                    drag.dx as f32 / widget.zoom,
+                    drag.dy as f32 / widget.zoom,
+                    now,
+                ) {
+                    widget.calendar.apply(action, now);
+                }
+            }
         }
     }
     widget.draw();
