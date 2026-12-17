@@ -4112,6 +4112,7 @@ fn burst_loop_inner(
 ) -> Option<u32> {
     let started = std::time::Instant::now();
     loop {
+        let player_wake = crate::player_window::tick();
         let mut st = state.borrow_mut();
         if st.closed {
             break;
@@ -4203,12 +4204,17 @@ fn burst_loop_inner(
                     let s = state_s.borrow();
                     s.open_launcher || s.open_centro
                 },
-                &|enabled| {
+                &|options| {
                     let mut st = state.borrow_mut();
-                    st.cfg.musica_letras_en_linea = enabled;
+                    st.cfg.isla_media = options.island;
+                    st.cfg.musica_centro = options.center;
+                    st.cfg.musica_ventana = options.player;
+                    st.cfg.musica_visualizador = options.visualizer;
+                    st.cfg.musica_letras_en_linea = options.online;
                     if let Some(island) = st.island.as_mut() {
-                        island.set_online_lyrics(enabled);
+                        island.apply_music(options);
                     }
+                    crate::player_window::apply(options, data_dir, st.full_app);
                 },
                 &|cfg| {
                     let mut st = state.borrow_mut();
@@ -4228,9 +4234,6 @@ fn burst_loop_inner(
             crate::widgets::apply(&fresh_cfg, data_dir, &st2.peripherals);
             if let Some(mb) = st2.menubar.as_mut() {
                 mb.apply_config(&fresh_cfg);
-            }
-            if let Some(island) = st2.island.as_mut() {
-                island.set_online_lyrics(fresh_cfg.musica_letras_en_linea);
             }
             st2.cfg = fresh_cfg;
             st2.last_nap = None;
@@ -4513,6 +4516,7 @@ fn burst_loop_inner(
                 if full_now != state.borrow().full_app {
                     state.borrow_mut().full_app = full_now;
                     crate::widgets::hide(full_now);
+                    crate::player_window::apply((&state.borrow().cfg).into(), data_dir, full_now);
                     if let Some(mb) = state.borrow_mut().menubar.as_mut() {
                         mb.set_full(full_now);
                     }
@@ -5028,7 +5032,7 @@ fn burst_loop_inner(
             // (auto-ocultar/esquinas) despertares de 120 ms como el timer.
             let wake = {
                 let st = state.borrow();
-                let mut w: Option<u64> = None;
+                let mut w = player_wake;
                 if let Some(isl) = &st.island {
                     if let Some(iw) = isl.wake_ms() {
                         w = Some(w.map_or(iw, |x| x.min(iw)));
@@ -6058,6 +6062,7 @@ pub fn run_dock_window(data_dir: &str) -> i32 {
     {
         let st = state.borrow();
         crate::widgets::apply(&st.cfg, data_dir, &st.peripherals);
+        crate::player_window::apply((&st.cfg).into(), data_dir, false);
     }
     let dock_service = {
         use std::ops::ControlFlow;
@@ -6128,6 +6133,7 @@ pub fn run_dock_window(data_dir: &str) -> i32 {
     );
     drop(dock_service);
     crate::widgets::close();
+    crate::player_window::close();
     if let Some(mut mb) = state.borrow_mut().menubar.take() {
         mb.destroy();
     }

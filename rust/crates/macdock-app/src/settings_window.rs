@@ -90,6 +90,9 @@ fn cfg_bool(cfg: &Config, field: &str) -> bool {
         "barra_minima" => cfg.barra_minima,
         "isla_media" => cfg.isla_media,
         "musica_letras_en_linea" => cfg.musica_letras_en_linea,
+        "musica_centro" => cfg.musica_centro,
+        "musica_ventana" => cfg.musica_ventana,
+        "musica_visualizador" => cfg.musica_visualizador,
         "isla_bateria" => cfg.isla_bateria,
         "isla_parpadeo" => cfg.isla_parpadeo,
         "isla_panel_hoy" => cfg.isla_panel_hoy,
@@ -166,6 +169,9 @@ fn set_cfg_bool(cfg: &mut Config, field: &str, v: bool) {
         "barra_minima" => cfg.barra_minima = v,
         "isla_media" => cfg.isla_media = v,
         "musica_letras_en_linea" => cfg.musica_letras_en_linea = v,
+        "musica_centro" => cfg.musica_centro = v,
+        "musica_ventana" => cfg.musica_ventana = v,
+        "musica_visualizador" => cfg.musica_visualizador = v,
         "isla_bateria" => cfg.isla_bateria = v,
         "isla_parpadeo" => cfg.isla_parpadeo = v,
         "isla_panel_hoy" => cfg.isla_panel_hoy = v,
@@ -524,6 +530,10 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
         (
             "Reproductor".into(),
             vec![
+                Toggle("Música en la Isla", "isla_media"),
+                Toggle("Música en el Centro", "musica_centro"),
+                Toggle("Reproductor flotante", "musica_ventana"),
+                Toggle("Visualizador de música", "musica_visualizador"),
                 Toggle("Buscar letras en línea", "musica_letras_en_linea"),
                 Info("Al buscar letras se envían el título y el artista a LRCLIB.".into()),
                 Button("Restablecer", Act::ResetPlayer),
@@ -1860,12 +1870,12 @@ fn request_shell_icons(data_dir: &str) -> Result<(), String> {
 pub fn run_settings_window(
     data_dir: &str,
     other_open: &dyn Fn() -> bool,
-    set_online_lyrics: &dyn Fn(bool),
+    apply_music: &dyn Fn(crate::player_window::Surfaces),
     apply_widgets: &dyn Fn(&Config),
 ) -> i32 {
     let _ = std::fs::create_dir_all(data_dir);
     let cfg = crate::load_or_create_config(data_dir);
-    let mut online_lyrics = cfg.musica_letras_en_linea;
+    let mut music = crate::player_window::Surfaces::from(&cfg);
     let mut widgets = (cfg.widgets, cfg.widget_clock);
     let (wl, wt, ww, wh, scale) = crate::primary_work();
     let width = (880.0 * scale).min(ww as f32) as i32;
@@ -2138,8 +2148,12 @@ pub fn run_settings_window(
                             }
                         }
                         Row::Button(_, Act::ResetPlayer) => {
-                            st.cfg.musica_letras_en_linea =
-                                Config::default().musica_letras_en_linea;
+                            let defaults = Config::default();
+                            st.cfg.musica_letras_en_linea = defaults.musica_letras_en_linea;
+                            st.cfg.isla_media = defaults.isla_media;
+                            st.cfg.musica_centro = defaults.musica_centro;
+                            st.cfg.musica_ventana = defaults.musica_ventana;
+                            st.cfg.musica_visualizador = defaults.musica_visualizador;
                             st.save();
                         }
                         Row::Button(_, Act::HideCurrentApps) => {
@@ -2338,10 +2352,10 @@ pub fn run_settings_window(
             st.save();
             st.dirty = true;
         }
-        let enabled = state.borrow().cfg.musica_letras_en_linea;
-        if enabled != online_lyrics {
-            online_lyrics = enabled;
-            set_online_lyrics(enabled);
+        let next = crate::player_window::Surfaces::from(&state.borrow().cfg);
+        if next != music {
+            music = next;
+            apply_music(next);
         }
         {
             let mut st = state.borrow_mut();
@@ -2453,8 +2467,14 @@ mod tests {
         assert!(visible.contains(&0));
         assert!(visible.contains(&3));
         let rows = st.display_rows();
-        assert!(rows.iter().all(|(si, _)| *si == 0 || *si == 3));
+        assert!(rows.iter().all(|(si, _)| matches!(
+            st.sections[*si].0.as_str(),
+            "General" | "Isla dinámica" | "Reproductor"
+        )));
         assert!(rows.iter().any(|(_, r)| row_label_of(r) == "Isla dinámica"));
+        assert!(rows
+            .iter()
+            .any(|(_, r)| row_label_of(r) == "Música en la Isla"));
         // Por sección: "animaciones" trae todas sus filas.
         st.query = "animaciones".into();
         let rows = st.display_rows();

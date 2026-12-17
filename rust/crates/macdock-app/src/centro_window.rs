@@ -129,6 +129,8 @@ struct CentroState {
     media_title: String,
     media_app: String,
     media_playing: bool,
+    media_thumb: Option<std::sync::Arc<[u8]>>,
+    media_accent: u32,
     open_volume: bool,
     glass_bg: Option<macdock_native::gdiplus::BitmapImage>,
     glass_small: Option<(i32, i32, Vec<u32>)>,
@@ -201,7 +203,7 @@ pub(crate) struct MediaData {
     title: String,
     app: String,
     playing: bool,
-    thumb: Option<Vec<u8>>,
+    thumb: Option<std::sync::Arc<[u8]>>,
 }
 
 /// Estado esqueleto para mostrar la ventana al instante (Ola S):
@@ -237,6 +239,8 @@ fn skeleton_state(
         media_title: "Reproductor multimedia".into(),
         media_app: "Control de música y video".into(),
         media_playing: false,
+        media_thumb: None,
+        media_accent: 0,
         media_art: None,
         open_volume: false,
         glass_bg: None,
@@ -265,7 +269,7 @@ fn skeleton_state(
     }
 }
 
-fn load_centro_data() -> CentroData {
+fn load_centro_data(media_enabled: bool) -> CentroData {
     // Wi-Fi / Ethernet
     let (mut wifi_state, mut wifi_name, mut is_ethernet) = (-1i32, None, false);
     let net_on = win32::network_available();
@@ -350,7 +354,7 @@ fn load_centro_data() -> CentroData {
     let (cpu_pct, ram_used_gb, ram_total_gb) = footer_stats();
     // Medios: GSMTC compartido con la Isla (T5). Sin sesión, los
     // valores por defecto del ctor del juez.
-    let media = load_media_data();
+    let media = load_media_data(media_enabled);
     CentroData {
         wifi_state,
         wifi_name,
@@ -376,8 +380,8 @@ fn load_centro_data() -> CentroData {
 }
 
 /// Medios GSMTC en plano (para el trabajador; sin construir bitmap).
-pub(crate) fn load_media_data() -> MediaData {
-    match macdock_native::sys::now_playing() {
+fn load_media_data(enabled: bool) -> MediaData {
+    match enabled.then(macdock_native::sys::now_playing).flatten() {
         Some(np) => MediaData {
             title: if np.title.is_empty() {
                 "Reproductor multimedia".to_string()
@@ -407,10 +411,29 @@ fn apply_media(st: &mut CentroState, m: &MediaData) {
     st.media_title = m.title.clone();
     st.media_app = m.app.clone();
     st.media_playing = m.playing;
-    st.media_art = m
-        .thumb
-        .as_deref()
-        .and_then(macdock_native::gdiplus::BitmapImage::from_image_bytes);
+    let unchanged = match (&st.media_thumb, &m.thumb) {
+        (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    };
+    if !unchanged {
+        st.media_thumb = m.thumb.clone();
+        st.media_art = m
+            .thumb
+            .as_deref()
+            .and_then(macdock_native::gdiplus::BitmapImage::from_image_bytes);
+        st.media_accent = st
+            .media_art
+            .as_ref()
+            .and_then(|art| {
+                Some(crate::island_window::cover_glow_color(
+                    &art.read_argb_pixels()?,
+                    art.width as usize,
+                    art.height as usize,
+                ))
+            })
+            .unwrap_or(0);
+    }
 }
 
 fn apply_centro_data(st: &mut CentroState, d: &CentroData) {
@@ -473,7 +496,13 @@ fn footer_stats() -> (i32, f32, f32) {
     (cpu, used, total)
 }
 
-fn layout_classic(width: i32, s: f32, dnd_avail: bool, is_desktop: bool) -> ClassicLayout {
+fn layout_classic(
+    width: i32,
+    s: f32,
+    dnd_avail: bool,
+    is_desktop: bool,
+    media_enabled: bool,
+) -> ClassicLayout {
     let p = 12.0 * s;
     let gap = 9.0 * s;
     let width_f = width as f32;
@@ -598,14 +627,14 @@ fn layout_classic(width: i32, s: f32, dnd_avail: bool, is_desktop: bool) -> Clas
         h: 22.0 * s,
     };
     y += sl_h + gap;
-    let media_h = 58.0 * s;
+    let media_h = if media_enabled { 58.0 * s } else { 0.0 };
     let media = R {
         x: p,
         y,
         w: width_f - p * 2.0,
         h: media_h,
     };
-    let btn_sz = 28.0 * s;
+    let btn_sz = if media_enabled { 28.0 * s } else { 0.0 };
     let btn_y = media.y + (media_h - btn_sz) / 2.0;
     let next_btn = R {
         x: media.x + media.w - 10.0 * s - btn_sz,
@@ -632,7 +661,9 @@ fn layout_classic(width: i32, s: f32, dnd_avail: bool, is_desktop: bool) -> Clas
         w: d,
         h: d,
     };
-    y += media_h + gap;
+    if media_enabled {
+        y += media_h + gap;
+    }
     let foot_power = R {
         x: width_f - p - 154.0 * s,
         y: y + 1.0 * s,
@@ -1309,82 +1340,95 @@ fn draw_classic(canvas: &Canvas, st: &CentroState) {
         true,
     );
     // 6) ahora suena (GSMTC de T5; carátula o icono, como el juez)
-    draw_card(canvas, l.media, 12.0 * s, &pal, false, s);
-    if let Some(art) = &st.media_art {
-        canvas.draw_image_rect_f(art, l.media_icon.rectf());
-    } else {
-        canvas.fill_rounded_rect(
-            if st.media_playing {
-                argb(255, 255, 55, 95)
-            } else {
-                pal.off
-            },
-            l.media_icon.rectf(),
-            8.0 * s,
-        );
-        canvas.draw_text_named_styled(
-            "\u{EC4F}",
-            ICON,
-            13.5 * s,
-            0,
-            l.media_icon.rectf(),
-            if st.media_playing {
-                argb(255, 255, 255, 255)
-            } else {
-                pal.fg
-            },
-            true,
-            true,
-        );
-    }
-    let tx = l.media_icon.x + l.media_icon.w + 10.0 * s;
-    let max_tw = (l.prev_btn.x - tx - 6.0 * s).max(40.0 * s);
-    canvas.draw_text_named_default(
-        &st.media_title,
-        BOLD,
-        12.0 * s,
-        RectF {
-            x: tx,
-            y: l.media_icon.y + 2.0 * s,
-            width: max_tw,
-            height: 18.0 * s,
-        },
-        pal.fg,
-        false,
-        false,
-        true,
-    );
-    if !st.media_app.is_empty() {
+    if l.media.h > 0.0 {
+        draw_card(canvas, l.media, 12.0 * s, &pal, false, s);
+        if let Some(art) = &st.media_art {
+            canvas.fill_rounded_rect(
+                st.media_accent,
+                R {
+                    x: l.media_icon.x - 3.0 * s,
+                    y: l.media_icon.y - 3.0 * s,
+                    w: l.media_icon.w + 6.0 * s,
+                    h: l.media_icon.h + 6.0 * s,
+                }
+                .rectf(),
+                9.0 * s,
+            );
+            canvas.draw_image_rect_f(art, l.media_icon.rectf());
+        } else {
+            canvas.fill_rounded_rect(
+                if st.media_playing {
+                    argb(255, 255, 55, 95)
+                } else {
+                    pal.off
+                },
+                l.media_icon.rectf(),
+                8.0 * s,
+            );
+            canvas.draw_text_named_styled(
+                "\u{EC4F}",
+                ICON,
+                13.5 * s,
+                0,
+                l.media_icon.rectf(),
+                if st.media_playing {
+                    argb(255, 255, 255, 255)
+                } else {
+                    pal.fg
+                },
+                true,
+                true,
+            );
+        }
+        let tx = l.media_icon.x + l.media_icon.w + 10.0 * s;
+        let max_tw = (l.prev_btn.x - tx - 6.0 * s).max(40.0 * s);
         canvas.draw_text_named_default(
-            &st.media_app,
-            REG,
-            10.5 * s,
+            &st.media_title,
+            BOLD,
+            12.0 * s,
             RectF {
                 x: tx,
-                y: l.media_icon.y + 19.0 * s,
+                y: l.media_icon.y + 2.0 * s,
                 width: max_tw,
-                height: 16.0 * s,
+                height: 18.0 * s,
             },
-            pal.sub,
+            pal.fg,
             false,
             false,
             true,
         );
+        if !st.media_app.is_empty() {
+            canvas.draw_text_named_default(
+                &st.media_app,
+                REG,
+                10.5 * s,
+                RectF {
+                    x: tx,
+                    y: l.media_icon.y + 19.0 * s,
+                    width: max_tw,
+                    height: 16.0 * s,
+                },
+                pal.sub,
+                false,
+                false,
+                true,
+            );
+        }
+        draw_circle_btn(canvas, l.prev_btn, "\u{E892}", st.hover_part == 4, &pal, s);
+        draw_circle_btn(
+            canvas,
+            l.play_btn,
+            if st.media_playing {
+                "\u{E769}"
+            } else {
+                "\u{E768}"
+            },
+            st.hover_part == 5,
+            &pal,
+            s,
+        );
+        draw_circle_btn(canvas, l.next_btn, "\u{E893}", st.hover_part == 6, &pal, s);
     }
-    draw_circle_btn(canvas, l.prev_btn, "\u{E892}", st.hover_part == 4, &pal, s);
-    draw_circle_btn(
-        canvas,
-        l.play_btn,
-        if st.media_playing {
-            "\u{E769}"
-        } else {
-            "\u{E768}"
-        },
-        st.hover_part == 5,
-        &pal,
-        s,
-    );
-    draw_circle_btn(canvas, l.next_btn, "\u{E893}", st.hover_part == 6, &pal, s);
     // 7) pie
     if st.is_desktop {
         let foot = format!(
@@ -1536,7 +1580,7 @@ fn layout_capsules(
         .filter_map(|c| c.to_digit(10).map(|d| d as usize))
         .collect();
     for i in order {
-        if i >= 10 || (cfg.centro_piezas & (1 << i)) == 0 {
+        if i >= 10 || (cfg.centro_piezas & (1 << i)) == 0 || (i == P_MUSIC && !cfg.musica_centro) {
             continue;
         }
         let wide = cfg.centro_tamanos.chars().nth(i).is_some_and(|c| c == '1');
@@ -2682,6 +2726,7 @@ pub fn run_centro_window(
     let opened_at = Instant::now();
     let s = scale;
     let capsules = cfg.centro_estilo == 1;
+    let media_enabled = cfg.musica_centro;
     // Esqueleto inmediato (Ola S): los datos reales llegan del
     // trabajador único; la ventana se muestra sin esperar a WMI/DDC/BT.
     let mut state = skeleton_state(cfg, scale, light, capsules, devices_count);
@@ -2693,8 +2738,14 @@ pub fn run_centro_window(
         (w2, h2)
     } else {
         let w2 = sw.min((332.0 * s) as i32);
-        let h2 = sh.min((430.0 * s) as i32);
-        state.classic = Some(layout_classic(w2, s, state.dnd_avail, state.is_desktop));
+        let h2 = sh.min(((if media_enabled { 430.0 } else { 363.0 }) * s) as i32);
+        state.classic = Some(layout_classic(
+            w2,
+            s,
+            state.dnd_avail,
+            state.is_desktop,
+            media_enabled,
+        ));
         (w2, h2)
     };
     state.width = width;
@@ -2719,7 +2770,7 @@ pub fn run_centro_window(
         drag_slider: 0,
         closed: false,
         snip_at: None,
-        media_at: None,
+        media_at: media_enabled.then(|| Instant::now() + std::time::Duration::from_secs(2)),
         retry_data: false,
         mixer_rx: None,
         mixer_lease: None,
@@ -3018,7 +3069,9 @@ pub fn run_centro_window(
     gen_data += 1;
     let gd = gen_data;
     let mut data_rx: Option<std::sync::mpsc::Receiver<(u64, CentroData)>> =
-        Some(crate::ui_worker::submit(move || (gd, load_centro_data())));
+        Some(crate::ui_worker::submit(move || {
+            (gd, load_centro_data(media_enabled))
+        }));
     let mut glass_at = Instant::now();
     let mut data_at = Instant::now();
     let mut retried_data = false;
@@ -3055,7 +3108,9 @@ pub fn run_centro_window(
             retried_data = false;
             gen_data += 1;
             let gd = gen_data;
-            data_rx = Some(crate::ui_worker::submit(move || (gd, load_centro_data())));
+            data_rx = Some(crate::ui_worker::submit(move || {
+                (gd, load_centro_data(media_enabled))
+            }));
             data_at = Instant::now();
         }
         if data_rx.is_some()
@@ -3066,7 +3121,9 @@ pub fn run_centro_window(
                 retried_data = true;
                 gen_data += 1;
                 let gd = gen_data;
-                data_rx = Some(crate::ui_worker::submit(move || (gd, load_centro_data())));
+                data_rx = Some(crate::ui_worker::submit(move || {
+                    (gd, load_centro_data(media_enabled))
+                }));
                 data_at = Instant::now();
             } else {
                 data_rx = None;
@@ -3084,8 +3141,13 @@ pub fn run_centro_window(
                             st.capsule_layout =
                                 Some(layout_capsules(cfg, s, sw, st.capsule_brightness, false));
                         } else {
-                            st.classic =
-                                Some(layout_classic(width, s, st.dnd_avail, st.is_desktop));
+                            st.classic = Some(layout_classic(
+                                width,
+                                s,
+                                st.dnd_avail,
+                                st.is_desktop,
+                                media_enabled,
+                            ));
                         }
                         if cfg.diagnostico {
                             crate::log_error(
@@ -3146,17 +3208,25 @@ pub fn run_centro_window(
             .media_at
             .map(|t| Instant::now() >= t)
             .unwrap_or(false);
-        if media_due {
+        if media_due && media_enabled && media_rx.is_none() && data_rx.is_none() {
             ui.borrow_mut().media_at = None;
             gen_media += 1;
             let gm = gen_media;
-            media_rx = Some(crate::ui_worker::submit(move || (gm, load_media_data())));
+            media_rx = Some(crate::ui_worker::submit(move || {
+                (gm, load_media_data(media_enabled))
+            }));
         }
         if let Some(rx) = &media_rx {
             match rx.try_recv() {
                 Ok((g, m)) => {
                     if g == gen_media {
                         apply_media(&mut shared.borrow_mut(), &m);
+                        let refresh = if m.playing { 2 } else { 5 };
+                        let mut u = ui.borrow_mut();
+                        if u.media_at.is_none() {
+                            u.media_at =
+                                Some(Instant::now() + std::time::Duration::from_secs(refresh));
+                        }
                         invalidate(window.hwnd());
                     }
                     media_rx = None;
@@ -3582,13 +3652,13 @@ mod tests {
 
     #[test]
     fn classic_layout_rows_stack() {
-        let l = layout_classic(415, 1.25, true, true);
+        let l = layout_classic(415, 1.25, true, true, true);
         assert!((l.conn.h - 167.5).abs() < 0.01);
         assert!((l.wifi_row.y - l.conn.y).abs() < 0.01);
         assert!((l.bt_row.y - (l.conn.y + l.conn.h / 3.0)).abs() < 0.01);
         assert!(l.foot_snip.y > l.media.y);
         assert!(l.dnd.is_some());
-        let l2 = layout_classic(415, 1.25, false, true);
+        let l2 = layout_classic(415, 1.25, false, true, true);
         assert!(l2.dnd.is_none());
         assert!(l2.disp.w > l.disp.w);
     }
@@ -3597,7 +3667,7 @@ mod tests {
     fn load_centro_data_completes_off_ui_thread() {
         // Las lecturas pesadas (WMI/DDC/BT) terminan en el trabajador
         // sin bloquear a quien sondea; aquí se espera con plazo.
-        let rx = crate::ui_worker::submit(load_centro_data);
+        let rx = crate::ui_worker::submit(|| load_centro_data(false));
         let data = rx
             .recv_timeout(std::time::Duration::from_secs(30))
             .expect("datos del Centro sin entregar en 30 s");

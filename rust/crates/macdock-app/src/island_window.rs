@@ -290,6 +290,7 @@ pub struct IslandRuntime {
     peripherals: Vec<PeripheralEntry>,
     meter: Option<PeakMeter>,
     eq_running: bool,
+    visualizer: bool,
     bars: [f32; 5],
     bar_vel: [f32; 5],
     last_beat_ms: i64,
@@ -305,7 +306,7 @@ pub struct IslandRuntime {
 /// muestrea el pico del endpoint cada 33 ms (reabre cada 90 muestras
 /// para seguir el dispositivo por defecto); `stop` pone el pico a 0 y
 /// el trabajador sale a los 0,5 s sin nuevos arranques.
-struct PeakMeter {
+pub(crate) struct PeakMeter {
     state: std::sync::Arc<std::sync::Mutex<PeakMeterState>>,
     peak: std::sync::Arc<std::sync::atomic::AtomicU32>,
 }
@@ -326,7 +327,7 @@ fn lock_peak(
 }
 
 impl PeakMeter {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             state: std::sync::Arc::new(std::sync::Mutex::new(PeakMeterState {
                 active: false,
@@ -337,7 +338,7 @@ impl PeakMeter {
         }
     }
 
-    fn start(&self) {
+    pub(crate) fn start(&self) {
         let mut spawn = false;
         {
             let mut st = lock_peak(&self.state);
@@ -354,7 +355,7 @@ impl PeakMeter {
         }
     }
 
-    fn stop(&self) {
+    pub(crate) fn stop(&self) {
         {
             let mut st = lock_peak(&self.state);
             st.active = false;
@@ -364,7 +365,7 @@ impl PeakMeter {
             .store(0.0f32.to_bits(), std::sync::atomic::Ordering::SeqCst);
     }
 
-    fn peak(&self) -> f32 {
+    pub(crate) fn peak(&self) -> f32 {
         f32::from_bits(self.peak.load(std::sync::atomic::Ordering::SeqCst))
     }
 }
@@ -448,7 +449,7 @@ fn compact_cover_rect(boxr: RectF) -> RectF {
 }
 
 /// Línea LRC vigente para una posición (la última con `at <= pos`).
-fn lyric_at(lines: &[macdock_media::lyrics::Line], pos: f64) -> Option<&str> {
+pub(crate) fn lyric_at(lines: &[macdock_media::lyrics::Line], pos: f64) -> Option<&str> {
     lines
         .iter()
         .rev()
@@ -489,8 +490,13 @@ fn lyric_slide(animations: i32, index: usize, pos: f64, active_at: f64, h: f32) 
 
 /// Color de resplandor de la carátula (Island.cs:1944): media
 /// ponderada por saturación sobre una rejilla de hasta 8×8, alfa 45.
-fn cover_glow_color(pixels: &[u32], width: usize, height: usize) -> u32 {
-    if width == 0 || height == 0 || pixels.len() < width * height {
+pub(crate) fn cover_glow_color(pixels: &[u32], width: usize, height: usize) -> u32 {
+    if width == 0
+        || height == 0
+        || width
+            .checked_mul(height)
+            .is_none_or(|size| pixels.len() < size)
+    {
         return 0;
     }
     let (mut r, mut g, mut b, mut total) = (0u64, 0u64, 0u64, 0u64);
@@ -1312,6 +1318,24 @@ impl IslandRuntime {
         self.media_due_ms = now_ms();
     }
 
+    pub(crate) fn apply_music(&mut self, options: crate::player_window::Surfaces) {
+        self.style.media = options.island;
+        self.visualizer = options.visualizer;
+        self.set_online_lyrics(options.online);
+        if !options.island {
+            self.media_rx = None;
+            self.track_key.clear();
+            self.track_title.clear();
+            self.track_artist.clear();
+            self.track_playing = false;
+            self.track_art = None;
+            self.lyric_lines.clear();
+            self.lyric_rx = None;
+            self.lyric_key.clear();
+        }
+        self.media_due_ms = now_ms();
+    }
+
     /// Sondeo GSMTC en hilo corto (como el ThreadPool del juez):
     /// al vencer el plazo lanza una lectura y recoge la anterior.
     /// Intervalo: 2 s reproduciendo, 5 s en pausa/sin pista.
@@ -1475,7 +1499,8 @@ impl IslandRuntime {
             // Juez: sin temporizador de letras activo (`inView` compacto).
             self.compact_media_visible() && self.lyric_lines.is_empty()
         };
-        let animate = self.style.media
+        let animate = self.visualizer
+            && self.style.media
             && self.has_music()
             && self.track_playing
             && in_view
@@ -1998,6 +2023,7 @@ pub fn create_runtime(
         peripherals,
         meter: None,
         eq_running: false,
+        visualizer: cfg.musica_visualizador,
         bars: [0.0; 5],
         bar_vel: [0.0; 5],
         last_beat_ms: 0,
@@ -2129,6 +2155,7 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         peripherals: synthetic_peripherals(now_ms()),
         meter: None,
         eq_running: false,
+        visualizer: cfg.musica_visualizador,
         bars: [0.0; 5],
         bar_vel: [0.0; 5],
         last_beat_ms: 0,

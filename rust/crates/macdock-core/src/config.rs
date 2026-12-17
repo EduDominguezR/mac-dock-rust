@@ -182,6 +182,9 @@ pub struct Config {
     pub isla: bool,
     pub isla_media: bool,
     pub musica_letras_en_linea: bool,
+    pub musica_centro: bool,
+    pub musica_ventana: bool,
+    pub musica_visualizador: bool,
     pub isla_bateria: bool,
     pub isla_letras: bool,
     pub isla_prioridad: i32,
@@ -305,6 +308,9 @@ impl Default for Config {
             isla: false,
             isla_media: false,
             musica_letras_en_linea: false,
+            musica_centro: true,
+            musica_ventana: false,
+            musica_visualizador: true,
             isla_bateria: false,
             isla_letras: false,
             isla_prioridad: 0,
@@ -483,6 +489,9 @@ impl Config {
                     cfg.centro_perfil_vidrio = iv.and_then(crate::glass::GlassMode::from_setting);
                 }
                 "musicaletrasenlinea" => cfg.musica_letras_en_linea = is1,
+                "musicacentro" => cfg.musica_centro = is1,
+                "musicaventana" => cfg.musica_ventana = is1,
+                "musicavisualizador" => cfg.musica_visualizador = is1,
                 "volumenappdock" => cfg.volumen_app_dock = is1,
                 "volumenappmenu" => cfg.volumen_app_menu = is1,
                 "volumenappcentro" => cfg.volumen_app_centro = is1,
@@ -927,6 +936,12 @@ impl Config {
         );
         line("Isla", b(self.isla).to_string());
         line("IslaMedia", b(self.isla_media).to_string());
+        line("MusicaCentro", b(self.musica_centro).to_string());
+        line("MusicaVentana", b(self.musica_ventana).to_string());
+        line(
+            "MusicaVisualizador",
+            b(self.musica_visualizador).to_string(),
+        );
         line("VolumenAppDock", b(self.volumen_app_dock).to_string());
         line("VolumenAppMenu", b(self.volumen_app_menu).to_string());
         line("VolumenAppCentro", b(self.volumen_app_centro).to_string());

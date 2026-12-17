@@ -3040,7 +3040,15 @@ pub struct NowPlaying {
     pub playing: bool,
     pub position: f64,
     pub duration: f64,
-    pub thumb: Option<Vec<u8>>,
+    pub thumb: Option<std::sync::Arc<[u8]>>,
+}
+
+impl NowPlaying {
+    pub fn advance(&mut self, elapsed: std::time::Duration) {
+        if self.playing && self.position >= 0.0 && self.duration > 0.0 {
+            self.position = (self.position + elapsed.as_secs_f64()).min(self.duration);
+        }
+    }
 }
 
 /// Espera un IAsyncOperation por sondeo de estado (como las radios):
@@ -3059,83 +3067,160 @@ fn await_op<T: windows::core::RuntimeType>(op: windows_future::IAsyncOperation<T
     None
 }
 
-/// Lee la sesión GSMTC actual en el hilo MTA corto compartido.
-/// None si no hay sesión o no trae título/artista/álbum (como el juez).
+type MediaReply = std::sync::mpsc::Sender<Option<NowPlaying>>;
+type MediaManager = windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
+
+/// Lectura para trabajadores. El gestor WinRT y la última muestra viven
+/// en un solo MTA, independientemente de cuántas ventanas los consulten.
 pub fn now_playing() -> Option<NowPlaying> {
-    gsmc_now_playing().or_else(fallback_now_playing)
+    use std::sync::{mpsc, OnceLock};
+    static OWNER: OnceLock<Option<mpsc::SyncSender<MediaReply>>> = OnceLock::new();
+    let sender = OWNER
+        .get_or_init(|| {
+            let (tx, rx) = mpsc::sync_channel(8);
+            std::thread::Builder::new()
+                .name("macdock-media".into())
+                .spawn(move || media_owner(rx))
+                .ok()?;
+            Some(tx)
+        })
+        .as_ref()?;
+    let (reply, result) = mpsc::channel();
+    sender.try_send(reply).ok()?;
+    result
+        .recv_timeout(std::time::Duration::from_secs(18))
+        .ok()
+        .flatten()
 }
 
-fn gsmc_now_playing() -> Option<NowPlaying> {
-    radio_thread(|| {
-        use windows::Media::Control::{
-            GlobalSystemMediaTransportControlsSessionManager,
-            GlobalSystemMediaTransportControlsSessionPlaybackStatus,
-        };
-        let mgr = await_op(GlobalSystemMediaTransportControlsSessionManager::RequestAsync().ok()?)?;
-        // Sin sesión actual, GetCurrentSession devuelve error (nulo).
-        let session = mgr.GetCurrentSession().ok()?;
-        let playing = session
-            .GetPlaybackInfo()
-            .and_then(|i| i.PlaybackStatus())
-            .map(|s| s == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
-            .unwrap_or(false);
-        let mut position = -1.0f64;
-        let mut duration = -1.0f64;
-        if let Ok(tl) = session.GetTimelineProperties() {
-            let end = tl
-                .EndTime()
-                .map(|d| d.Duration as f64 / 10_000_000.0)
-                .unwrap_or(0.0);
-            if end > 0.0 {
-                let elapsed = tl
-                    .Position()
-                    .map(|d| d.Duration as f64 / 10_000_000.0)
-                    .unwrap_or(0.0);
-                let mut pos = elapsed;
-                if playing {
-                    if let Ok(upd) = tl.LastUpdatedTime() {
-                        let now_ft = {
-                            let unix = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .unwrap_or_default();
-                            (unix.as_secs() + 11_644_473_600) * 10_000_000
-                                + (unix.subsec_nanos() / 100) as u64
-                        } as i64;
-                        let delta = ((now_ft - upd.UniversalTime).max(0) as f64) / 10_000_000.0;
-                        pos += delta;
-                    }
+fn media_owner(requests: std::sync::mpsc::Receiver<MediaReply>) {
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::{Duration, Instant};
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+
+    let mut cached: Option<(Instant, Option<NowPlaying>)> = None;
+    let mut manager = None;
+    let mut initialized = false;
+    loop {
+        let request = match requests.recv_timeout(Duration::from_secs(10)) {
+            Ok(request) => request,
+            Err(RecvTimeoutError::Timeout) => {
+                cached = None;
+                manager = None;
+                if initialized {
+                    unsafe { CoUninitialize() };
+                    initialized = false;
                 }
-                position = pos.min(end).max(0.0);
-                duration = end;
+                let Ok(request) = requests.recv() else { break };
+                request
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        if let Some((sampled, track)) = &cached {
+            let age = sampled.elapsed();
+            if age < Duration::from_millis(750) {
+                let mut track = track.clone();
+                if let Some(track) = &mut track {
+                    track.advance(age);
+                }
+                let _ = request.send(track);
+                continue;
             }
         }
-        let props = await_op(session.TryGetMediaPropertiesAsync().ok()?)?;
-        let title = props.Title().map(|s| s.to_string()).unwrap_or_default();
-        let artist = props.Artist().map(|s| s.to_string()).unwrap_or_default();
-        let album = props
-            .AlbumTitle()
-            .map(|s| s.to_string())
-            .unwrap_or_default();
-        if title.is_empty() && artist.is_empty() && album.is_empty() {
-            return None;
+        if !initialized {
+            initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
         }
-        let source = session
-            .SourceAppUserModelId()
-            .map(|s| s.to_string())
-            .unwrap_or_default();
-        // Carátula: bytes del stream de miniatura (tope 8 MiB).
-        let thumb = read_thumb(&props);
-        Some(NowPlaying {
-            key: format!("{source}|{title}|{artist}|{album}"),
-            title,
-            artist,
-            album,
-            source,
-            playing,
-            position,
-            duration,
-            thumb,
-        })
+        if initialized && manager.is_none() {
+            manager = MediaManager::RequestAsync().ok().and_then(await_op);
+        }
+        let sampled = Instant::now();
+        let track = manager
+            .as_ref()
+            .and_then(|manager| {
+                gsmc_now_playing(manager, cached.as_ref().and_then(|(_, t)| t.as_ref()))
+            })
+            .or_else(fallback_now_playing);
+        let mut track = track;
+        if let Some(track) = &mut track {
+            track.advance(sampled.elapsed());
+        }
+        let _ = request.send(track.clone());
+        cached = Some((Instant::now(), track));
+    }
+    drop(manager);
+    if initialized {
+        unsafe { CoUninitialize() };
+    }
+}
+
+fn gsmc_now_playing(mgr: &MediaManager, previous: Option<&NowPlaying>) -> Option<NowPlaying> {
+    use windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus;
+    // Sin sesión actual, GetCurrentSession devuelve error (nulo).
+    let session = mgr.GetCurrentSession().ok()?;
+    let playing = session
+        .GetPlaybackInfo()
+        .and_then(|i| i.PlaybackStatus())
+        .map(|s| s == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+        .unwrap_or(false);
+    let mut position = -1.0f64;
+    let mut duration = -1.0f64;
+    if let Ok(tl) = session.GetTimelineProperties() {
+        let end = tl
+            .EndTime()
+            .map(|d| d.Duration as f64 / 10_000_000.0)
+            .unwrap_or(0.0);
+        if end > 0.0 {
+            let elapsed = tl
+                .Position()
+                .map(|d| d.Duration as f64 / 10_000_000.0)
+                .unwrap_or(0.0);
+            let mut pos = elapsed;
+            if playing {
+                if let Ok(upd) = tl.LastUpdatedTime() {
+                    let now_ft = {
+                        let unix = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default();
+                        (unix.as_secs() + 11_644_473_600) * 10_000_000
+                            + (unix.subsec_nanos() / 100) as u64
+                    } as i64;
+                    let delta = ((now_ft - upd.UniversalTime).max(0) as f64) / 10_000_000.0;
+                    pos += delta;
+                }
+            }
+            position = pos.min(end).max(0.0);
+            duration = end;
+        }
+    }
+    let props = await_op(session.TryGetMediaPropertiesAsync().ok()?)?;
+    let title = props.Title().map(|s| s.to_string()).unwrap_or_default();
+    let artist = props.Artist().map(|s| s.to_string()).unwrap_or_default();
+    let album = props
+        .AlbumTitle()
+        .map(|s| s.to_string())
+        .unwrap_or_default();
+    if title.is_empty() && artist.is_empty() && album.is_empty() {
+        return None;
+    }
+    let source = session
+        .SourceAppUserModelId()
+        .map(|s| s.to_string())
+        .unwrap_or_default();
+    let key = format!("{source}|{title}|{artist}|{album}");
+    let thumb = previous
+        .filter(|track| track.key == key)
+        .and_then(|track| track.thumb.clone())
+        .or_else(|| read_thumb(&props).map(Into::into));
+    Some(NowPlaying {
+        key,
+        title,
+        artist,
+        album,
+        source,
+        playing,
+        position,
+        duration,
+        thumb,
     })
 }
 
@@ -3273,9 +3358,15 @@ fn format_track(raw_title: &str, proc_name: &str) -> (String, String) {
         " \u{2014} Mozilla Firefox",
         " - VLC media player",
     ] {
-        if title.len() >= sf.len() && title[title.len() - sf.len()..].eq_ignore_ascii_case(sf) {
-            title = title[..title.len() - sf.len()].trim().to_string();
-            break;
+        if let Some(split) = title.len().checked_sub(sf.len()) {
+            if title
+                .get(split..)
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(sf))
+            {
+                title.truncate(split);
+                title = title.trim().to_string();
+                break;
+            }
         }
     }
     (title, app.to_string())
@@ -3581,10 +3672,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn read_only_media_query_does_not_crash() {
-        // Sin sesión GSMTC devuelve None; con sesión, la pista. Nunca panics.
-        let _ = now_playing();
-        let _ = active_audio_pids();
+    fn shared_timeline_advances_only_known_playing_positions() {
+        let mut track = NowPlaying {
+            duration: 6.0,
+            position: 4.0,
+            playing: true,
+            ..Default::default()
+        };
+        track.advance(std::time::Duration::from_secs(3));
+        assert_eq!(track.position, 6.0);
+        track.position = -1.0;
+        track.advance(std::time::Duration::from_secs(1));
+        assert_eq!(track.position, -1.0);
+        track.playing = false;
+        track.position = 2.0;
+        track.advance(std::time::Duration::from_secs(1));
+        assert_eq!(track.position, 2.0);
     }
 
     #[test]
