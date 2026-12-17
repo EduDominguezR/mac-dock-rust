@@ -14,6 +14,26 @@
 | O2 · Ajustes | PENDIENTE | Ctrl+F existía. Se añadieron secciones Liquid Glass y Reproductor aplicadas en caliente al abrir/cerrar o ajustar el reproductor; faltan Volumen por aplicación, Widgets y la aplicación completa en vivo del vidrio. |
 | P2 · Validación y paquete | PENDIENTE | Se añadió el lote de validación; no se ejecutó la puerta del Dock ni se midieron BASE/COMPLETO en esta tanda. No se generó paquete. |
 
+### Auditoría de pendientes del tramo final
+
+La tabla histórica conserva las mediciones de cada ola. Esta lista recoge
+lo que queda tras contrastarla con `RUST-PARITY.md` y los puntos de entrada
+actuales de Rust.
+
+| Ola | Hecho en código | Falta en código | Requiere escritorio o hardware |
+|---|---|---|---|
+| B/H · Isla y medios | Reloj, paneles, carátula con resplandor, PeakMeter, letras sincronizadas, volumen y navegación (`island_window.rs`). | Un propietario GSMTC, paleta compartida, reproductor flotante y ajustes de superficie/estados de letras (L2). Arrastre, mirada, gestos y movimiento reducido de Isla. | Reproducción, sincronía, gestos y paridad visual. |
+| C · MenuBar | Clics de reloj, sistema, app activa, Centro, Lanzador y bandeja (`menubar_window.rs`, `taskbar.rs`). | Abrir el cajón correspondiente desde Wi-Fi/volumen/batería cuando estén disponibles. | Bandeja y elección de destino en escritorio; puerta visual. |
+| BatteryHub | Popup, retención de estado, refresco y reconexión (`battery_popup.rs`, `dock_window.rs`), widget N2. | Lista de periféricos en el Centro, reutilizando la instantánea del Dock. | Lecturas y reconexión de periféricos reales. |
+| D · Centro | Clásico y Cápsulas, tarjeta de medios, controles de radio, brillo y mezcladores M2 (`centro_window.rs`). | Cajones Wi-Fi, Bluetooth, salidas y periféricos; tarjeta conectada al estado compartido L2. | Radio, brillo, audio, periféricos y paridad visual. |
+| E · Finder | Menús contextuales, etiquetas persistidas, filtros y vistas (`finder_window.rs`). | Ninguno en el alcance pedido para Finder. | Puerta visual y arrastres del Shell. |
+| F · Lanzador / Quick Look | Categorías, favoritos también para UWP, búsqueda web (`launcher_window.rs`) y «Abrir con» en Quick Look (`finder_window.rs`). | Revisar «Abrir con» para resultados de archivo del Lanzador. | Lanzamiento y asociaciones reales; puertas visuales. |
+| G/O2 · Ajustes | Buscador, radios/vista previa, secciones de audio y widgets con Restablecer; lectura de Windows y editor separado (`settings_window.rs`, `settings_windows.rs`). | Aplicación en vivo de los cambios restantes, valores Windows de consulta y Restablecer en las secciones nuevas. | Interacción y lectura del estado en escritorio. |
+| I · Instalador | Plan seco, guarda de `--datos` y reinicio administrador portado (`setup_plan.rs`, `main.rs`). | Ninguno dentro del alcance seco. | Elevación, instalación y desinstalación reales quedan fuera de esta tanda. |
+| K–O/K2 · Cristal | Un motor de render, perfiles en Centro/Lanzador/widgets; Dock, MenuBar e Isla en Static; M2 y N2 completos en código. | Captura compartida, perfiles/controles/diagnóstico en las superficies restantes, con Static por defecto en Dock, barra e Isla. | Captura, fidelidad y puertas numéricas. DXGI sigue descartado según K0. |
+| J/P y Q2 · Integración | Las ventanas propias de Finder, Spotlight, Quick Look, batería, Centro, Lanzador y Ajustes ya llaman al tick común (`modal_loop.rs`). | Revisar bucles propios restantes y añadir hover, reloj y 60 ciclos al lote `validar-rust.ps1`. | Ejecutar el lote en escritorio activo; P2 y paquete después de la validación del usuario. |
+| Q3 | `test-harness` separado del release por feature; línea base N2 de 242 pruebas por variante. | Repetir formato, Clippy, ambas suites, compilación limpia sin arnés y comprobar cadenas y Defender en el candidato exacto. | Ninguno para la higiene estática. |
+
 ### N2 · Widgets de escritorio
 
 - **Ajustes ▸ Widgets**: los tres empiezan apagados. La búsqueda encuentra
