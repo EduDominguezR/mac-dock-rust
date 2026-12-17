@@ -186,6 +186,7 @@ struct DockState {
     menubar_menu: Option<crate::menubar_window::MenuRequest>,
     open_battery: bool,
     open_centro: bool,
+    centro_target: Option<crate::centro_drawer::Target>,
     preview: Option<PreviewWin>,
     hover_since: Option<(usize, std::time::Instant)>,
     open_stack: Option<usize>,
@@ -4309,6 +4310,10 @@ fn burst_loop_inner(
         }
         if !modal && st.open_centro {
             st.open_centro = false;
+            let target = st
+                .centro_target
+                .take()
+                .unwrap_or(crate::centro_drawer::Target::Home);
             let anch = st.menubar.as_ref().map(|mb| mb.centro_anchor()).unwrap_or((
                 x + width - (12.0 * st.scale) as i32,
                 y + (6.0 * st.scale) as i32,
@@ -4331,6 +4336,7 @@ fn burst_loop_inner(
                 true,
                 screen,
                 &peripherals,
+                target,
                 &move || state_for_centro.borrow().closed,
                 data_dir,
                 &move || state_for_centro2.borrow().open_launcher,
@@ -4879,6 +4885,15 @@ fn burst_loop_inner(
             }
             if let Some(isl) = st.island.as_mut() {
                 isl.tick();
+                if let Some((dx, dy)) = isl.take_offset() {
+                    st.cfg.isla_dx = dx;
+                    st.cfg.isla_dy = dy;
+                    let mut cfg = crate::load_or_create_config(data_dir);
+                    cfg.isla_dx = dx;
+                    cfg.isla_dy = dy;
+                    let _ =
+                        std::fs::write(Path::new(data_dir).join("config.ini"), cfg.to_ini_text());
+                }
             }
             let (want_centro, want_launcher, want_settings, want_tray, menu) =
                 if let Some(mb) = st.menubar.as_mut() {
@@ -4891,13 +4906,14 @@ fn burst_loop_inner(
                         menu,
                     )
                 } else {
-                    (false, false, false, None, None)
+                    (None, false, false, None, None)
                 };
             if menu.is_some() {
                 st.menubar_menu = menu;
             }
-            if want_centro {
+            if let Some(target) = want_centro {
                 st.open_centro = true;
+                st.centro_target = Some(target);
             }
             if want_launcher {
                 st.open_launcher = true;
@@ -5382,6 +5398,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         menubar_menu: None,
         open_battery: false,
         open_centro: false,
+        centro_target: None,
         preview: None,
         hover_since: None,
         open_stack: None,
@@ -5534,6 +5551,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     menubar_menu: None,
                                     open_battery: false,
                                     open_centro: false,
+                                    centro_target: None,
                                     preview: None,
                                     hover_since: None,
                                     open_stack: None,

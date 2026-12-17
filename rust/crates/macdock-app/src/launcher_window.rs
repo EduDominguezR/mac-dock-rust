@@ -260,12 +260,14 @@ struct MenuTarget {
     packaged: bool,
     /// App real; false para el resultado web (Destination en el juez).
     app: bool,
+    file: bool,
 }
 
 /// Acción del menú contextual de celda.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum ItemCmd {
     Open,
+    OpenWith,
     RunAs,
     TogglePin,
     ShowLocation,
@@ -275,6 +277,9 @@ enum ItemCmd {
 /// Elementos del menú contextual de una celda, en el orden del juez.
 fn item_menu(target: &MenuTarget, pinned: bool) -> Vec<(ItemCmd, &'static str)> {
     let mut items = vec![(ItemCmd::Open, "Abrir")];
+    if target.file {
+        items.push((ItemCmd::OpenWith, "Abrir con…"));
+    }
     if target.app {
         if !target.packaged {
             items.push((ItemCmd::RunAs, "Ejecutar como administrador"));
@@ -289,6 +294,14 @@ fn item_menu(target: &MenuTarget, pinned: bool) -> Vec<(ItemCmd, &'static str)> 
         items.push((ItemCmd::Uninstall, "Desinstalar…"));
     }
     items
+}
+
+fn local_file(path: &str) -> bool {
+    use std::path::{Component, Prefix};
+    let path = Path::new(path);
+    path.is_absolute()
+        && matches!(path.components().next(), Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_)))
+        && path.is_file()
 }
 
 /// Botón «…» a la derecha del buscador (mismo alto que la caja).
@@ -473,7 +486,18 @@ impl LauncherState {
         }
         self.web = {
             let q = self.query.trim();
-            if q.is_empty() {
+            if local_file(q) {
+                Some((
+                    format!(
+                        "Abrir archivo: {}",
+                        Path::new(q)
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                    ),
+                    q.into(),
+                ))
+            } else if q.is_empty() {
                 None
             } else {
                 web_url(q, self.web_engine).map(|u| (format!("Buscar en la web: {q}"), u))
@@ -1888,6 +1912,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                         path: path.to_string(),
                         packaged: macdock_native::shell_com::packaged_path_valid(path),
                         app: true,
+                        file: false,
                     };
                     let mut target: Option<MenuTarget> = None;
                     for (path, tx0, ty0, tw0, th0) in fav_tile_rects(&st, width, scale) {
@@ -1914,6 +1939,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                                     path: url.clone(),
                                     packaged: false,
                                     app: false,
+                                    file: local_file(url),
                                 });
                             }
                         }
@@ -2357,6 +2383,11 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                     ItemCmd::Open => {
                         state.borrow_mut().pending_open = Some((target.path, target.app));
                     }
+                    ItemCmd::OpenWith => {
+                        if local_file(&target.path) {
+                            macdock_native::fileops::open_with_dialog(&target.path);
+                        }
+                    }
                     ItemCmd::RunAs => {
                         if launcher_app_path(&target.path) {
                             state.borrow_mut().pending_runas = Some(target.path);
@@ -2717,6 +2748,7 @@ mod tests {
             path: "C:\\Apps\\uno.lnk".into(),
             packaged: false,
             app: true,
+            file: false,
         };
         let labels = |t: &MenuTarget, pinned: bool| -> Vec<&'static str> {
             item_menu(t, pinned).into_iter().map(|(_, l)| l).collect()
@@ -2745,6 +2777,7 @@ mod tests {
             path: "shell:AppsFolder\\A!App".into(),
             packaged: true,
             app: true,
+            file: false,
         };
         assert_eq!(
             labels(&packaged, false),
@@ -2754,8 +2787,15 @@ mod tests {
             path: "https://www.bing.com/search?q=x".into(),
             packaged: false,
             app: false,
+            file: false,
         };
         assert_eq!(labels(&web, false), vec!["Abrir"]);
+        let local = MenuTarget {
+            path: "C:\\Datos\\nota.txt".into(),
+            file: true,
+            ..web
+        };
+        assert_eq!(labels(&local, false), vec!["Abrir", "Abrir con…"]);
     }
 
     #[test]

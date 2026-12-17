@@ -224,6 +224,16 @@ pub struct IslandUi {
     wheel: i32,
     arrow: i32,
     click: Option<(i32, i32)>,
+    down: Option<(i32, i32)>,
+    dragging: bool,
+    motion_changed: bool,
+    bounds: ((i32, i32), (i32, i32, i32, i32)),
+}
+
+struct Drag {
+    start: macdock_native::Point,
+    origin: (i32, i32),
+    work: (i32, i32, i32, i32),
 }
 
 pub struct IslandRuntime {
@@ -232,6 +242,14 @@ pub struct IslandRuntime {
     canvas: Canvas,
     style: IslandStyle,
     scale: f32,
+    reduced_motion: bool,
+    drag: Option<Drag>,
+    offset: (i32, i32),
+    persisted_offset: Option<(i32, i32)>,
+    work: (i32, i32, i32, i32),
+    hover_at: Option<i64>,
+    pressed: bool,
+    device_page: usize,
     motion: (i32, i32, i32, i32),
     compact: (i32, i32, i32, i32),
     expanded: (i32, i32, i32, i32),
@@ -587,11 +605,16 @@ impl IslandRuntime {
     }
 
     fn box_rel(&self) -> RectF {
+        let inset = if self.pressed && !self.reduced_motion {
+            1.5 * self.scale
+        } else {
+            0.0
+        };
         RectF {
-            x: self.x - self.motion.0 as f32,
-            y: self.y - self.motion.1 as f32,
-            width: self.w.max(2.0),
-            height: self.h.max(2.0),
+            x: self.x - self.motion.0 as f32 + inset,
+            y: self.y - self.motion.1 as f32 + inset,
+            width: (self.w - 2.0 * inset).max(2.0),
+            height: (self.h - 2.0 * inset).max(2.0),
         }
     }
 
@@ -1223,7 +1246,13 @@ impl IslandRuntime {
         let ring = ((cell - 4.0 * s).min(content.height - 22.0 * s)).max(18.0 * s);
         let block = ring + 17.0 * s;
         let top = content.y + ((content.height - block) / 2.0).max(0.0);
-        for (i, entry) in self.peripherals.iter().take(4).enumerate() {
+        for (i, entry) in self
+            .peripherals
+            .iter()
+            .skip(self.device_page * 4)
+            .take(4)
+            .enumerate()
+        {
             let x = content.x + margin + i as f32 * cell;
             draw_ring(
                 &self.canvas,
@@ -1366,6 +1395,15 @@ impl IslandRuntime {
                 match np {
                     Some(np) => {
                         if np.key != self.track_key {
+                            if self.style.event_expand
+                                && np.playing
+                                && !self.track_key.is_empty()
+                                && !self.expanded_flag
+                            {
+                                self.expanded_flag = true;
+                                self.nav.current = IslandPanel::Music;
+                                self.last_input_ms = now;
+                            }
                             self.track_key = np.key.clone();
                             self.lyric_lines.clear();
                             self.track_art = np
@@ -1453,9 +1491,9 @@ impl IslandRuntime {
     }
 
     pub fn wake_ms_at(&self, now: i64) -> Option<u64> {
-        let animating = !self.settled()
-            || self.nav.fading
-            || (self.expanded_flag && self.nav.current == IslandPanel::Music);
+        let animating = self.drag.is_some()
+            || (!self.reduced_motion
+                && (!self.settled() || self.nav.fading || self.eq_running || self.blink.active()));
         let mut blink_in: Option<u64> = None;
         if self.style.blink && !self.style.clock {
             if let Some(d) = self.blink.deadline_ms() {
@@ -1470,8 +1508,12 @@ impl IslandRuntime {
         } else {
             None
         };
-        let media_in = if self.style.media && self.media_rx.is_none() {
-            Some(((self.media_due_ms - now).max(16)) as u64)
+        let media_in = if self.style.media {
+            Some(if self.media_rx.is_some() || self.lyric_rx.is_some() {
+                50
+            } else {
+                ((self.media_due_ms - now).max(16)) as u64
+            })
         } else {
             None
         };
@@ -1483,7 +1525,14 @@ impl IslandRuntime {
         } else {
             None
         };
-        wake_from_parts(animating, blink_in, clock_in, auto_in, media_in)
+        [
+            wake_from_parts(animating, blink_in, clock_in, auto_in, media_in),
+            self.hover_at.map(|_| 120),
+            (self.track_playing && self.expanded_flag).then_some(250),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// `--trim`: soltar la captura retenida del fundido.
@@ -1497,6 +1546,9 @@ impl IslandRuntime {
     /// juez, al cambiar el snapshot de BatteryHub).
     pub fn set_peripherals(&mut self, entries: Vec<PeripheralEntry>) {
         self.peripherals = entries;
+        self.device_page = self
+            .device_page
+            .min(self.peripherals.len().div_ceil(4).saturating_sub(1));
     }
 
     /// `SyncPlayback` del juez (Island.cs:1773): en el panel Música
@@ -1509,7 +1561,8 @@ impl IslandRuntime {
             // Juez: sin temporizador de letras activo (`inView` compacto).
             self.compact_media_visible() && self.lyric_lines.is_empty()
         };
-        let animate = self.visualizer
+        let animate = !self.reduced_motion
+            && self.visualizer
             && self.style.media
             && self.has_music()
             && self.track_playing
@@ -1744,6 +1797,7 @@ impl IslandRuntime {
     /// (runtime real) y el arnés de prueba.
     pub fn tick(&mut self) {
         let now = now_ms();
+        self.pointer(now);
         if self.glass.is_some() {
             let (x, y, w, h, _) = self.target_rect();
             let rect =
@@ -1842,11 +1896,10 @@ impl IslandRuntime {
             }
             self.last_input_ms = now;
         }
-        if wheel != 0 {
-            // OnMouseWheel (Island.cs:571): solo pagina Dispositivos;
-            // con ≤4 periféricos (1 página) no hace nada. El cambio de
-            // panel es por flechas, como el original.
-            let _ = wheel;
+        if wheel != 0 && self.expanded_flag && self.nav.current == IslandPanel::Devices {
+            let pages = self.peripherals.len().div_ceil(4).max(1);
+            self.device_page = (self.device_page as i32 - wheel).rem_euclid(pages as i32) as usize;
+            self.last_input_ms = now;
         }
         if auto_contract_due(
             self.expanded_flag,
@@ -1857,11 +1910,22 @@ impl IslandRuntime {
         ) {
             self.expanded_flag = false;
         }
-        if !self.settled() {
+        if self.reduced_motion {
+            self.snap();
+        } else if !self.settled() {
             self.advance_spring(now);
         }
-        self.blink
-            .tick(now, true, self.style.blink, !self.expanded_flag, 0.3);
+        self.blink.tick(
+            now,
+            !self.reduced_motion,
+            self.style.blink,
+            !self.expanded_flag,
+            0.3,
+        );
+        if self.hover_at.is_some() && !self.reduced_motion && !self.expanded_flag {
+            self.blink.eyes.look =
+                macdock_island::model::gaze(macdock_native::cursor_pos().x as f32, self.x, self.w);
+        }
         if self.nav.fading && progress(self.fade_start, now, 0.24) >= 1.0 {
             let _ = self
                 .nav
@@ -1900,7 +1964,121 @@ impl IslandRuntime {
         );
     }
 
+    pub fn take_offset(&mut self) -> Option<(i32, i32)> {
+        self.persisted_offset.take()
+    }
+
+    fn pointer(&mut self, now: i64) {
+        let (down, motion_changed) = {
+            let mut ui = self.ui.borrow_mut();
+            (ui.down.take(), std::mem::take(&mut ui.motion_changed))
+        };
+        if motion_changed {
+            self.reduced_motion = self.style.animations == 0 || !win32::client_area_animation();
+        }
+        let cursor = macdock_native::cursor_pos();
+        let button_down = win32::key_down(1);
+        if let Some((_, py)) = down {
+            let header = py as f32 <= self.box_rel().y + 26.0 * self.scale;
+            self.pressed = !self.expanded_flag || header;
+            if self.pressed && self.style.movable && button_down {
+                let work = macdock_native::monitors()
+                    .into_iter()
+                    .find(|m| {
+                        cursor.x >= m.bounds.left
+                            && cursor.x < m.bounds.right
+                            && cursor.y >= m.bounds.top
+                            && cursor.y < m.bounds.bottom
+                    })
+                    .map(|m| {
+                        (
+                            m.work.left,
+                            m.work.top,
+                            m.work.right - m.work.left,
+                            m.work.bottom - m.work.top,
+                        )
+                    })
+                    .unwrap_or(self.work);
+                self.drag = Some(Drag {
+                    start: cursor,
+                    origin: self.offset,
+                    work,
+                });
+            }
+            if !self.reduced_motion && !self.style.clock && !self.expanded_flag {
+                self.blink
+                    .start(macdock_island::model::Gesture::Wink, now, 0.3);
+            }
+        }
+        if let Some(drag) = self.drag.take() {
+            let (dx, dy) = (cursor.x - drag.start.x, cursor.y - drag.start.y);
+            let mut ui = self.ui.borrow_mut();
+            if ui.dragging || (dx as f32).hypot(dy as f32) >= 5.0 * self.scale {
+                ui.dragging = true;
+                ui.toggle = false;
+                ui.click = None;
+                drop(ui);
+                let next = macdock_island::model::drag_offset(
+                    self.offset,
+                    (drag.origin.0 + dx, drag.origin.1 + dy),
+                    drag.work,
+                    self.compact,
+                    self.expanded,
+                );
+                let (dx, dy) = (next.0 - self.offset.0, next.1 - self.offset.1);
+                for bounds in [&mut self.compact, &mut self.expanded, &mut self.motion] {
+                    bounds.0 += dx;
+                    bounds.1 += dy;
+                }
+                self.offset = next;
+                self.snap();
+                self.ui.borrow_mut().bounds = ((self.motion.0, self.motion.1), self.expanded);
+                self.last_input_ms = now;
+                if !button_down {
+                    self.persisted_offset = Some((
+                        (next.0 as f32 / self.scale).round_ties_even() as i32,
+                        (next.1 as f32 / self.scale).round_ties_even() as i32,
+                    ));
+                }
+            }
+            if button_down {
+                self.drag = Some(drag);
+            }
+        }
+        if !button_down {
+            self.pressed = false;
+            self.ui.borrow_mut().dragging = false;
+        }
+        let inside = cursor.x as f32 >= self.x
+            && (cursor.x as f32) < self.x + self.w
+            && cursor.y as f32 >= self.y
+            && (cursor.y as f32) < self.y + self.h
+            && win32::window_from_point(cursor) == self.window.hwnd();
+        if inside {
+            let at = *self.hover_at.get_or_insert(now);
+            if self.style.hover_expand
+                && !self.expanded_flag
+                && !button_down
+                && now - at >= i64::from(self.style.hover_ms)
+                && self
+                    .nav
+                    .count(self.has_music(), !self.peripherals.is_empty(), &self.style)
+                    > 0
+            {
+                self.expanded_flag = true;
+                self.last_input_ms = now;
+            }
+        } else if self.hover_at.take().is_some() && !self.blink.active() {
+            self.blink.eyes.look = 0.0;
+        }
+    }
+
     fn begin_fade_to(&mut self, target: IslandPanel, dir: i32) {
+        if self.reduced_motion {
+            self.nav.current = target;
+            self.nav.fading = false;
+            return;
+        }
         if let Some(surf) = self.window.surface.as_ref() {
             if let Some((w, h)) =
                 capture::bitmap_to_argb_into(surf.dib_handle(), &mut self.fade_buf)
@@ -1938,14 +2116,30 @@ pub fn create_runtime(
     let rest = dimensions(&style, scale);
     let (compact, expanded, motion) =
         place_bounds(&style, scale, work, bar_hidden, bar_height_px, false, rest);
+    let (base, _, _) = place_bounds(
+        &IslandStyle {
+            offset: (0, 0),
+            ..style
+        },
+        scale,
+        work,
+        bar_hidden,
+        bar_height_px,
+        false,
+        rest,
+    );
     let ui = Rc::new(RefCell::new(IslandUi {
         toggle: false,
         wheel: 0,
         arrow: 0,
         click: None,
+        down: None,
+        dragging: false,
+        motion_changed: false,
+        bounds: ((motion.0, motion.1), expanded),
     }));
     let ui_handler = ui.clone();
-    let (cap_motion, cap_expanded, cap_scale) = (motion, expanded, scale);
+    let cap_scale = scale;
     let window = LayeredWindow::create(
         "MacDockIsland",
         "Isla dinámica",
@@ -1954,11 +2148,24 @@ pub fn create_runtime(
         motion.2,
         motion.3,
         Box::new(move |_hwnd, msg, w, l| match msg {
+            0x0201 => {
+                ui_handler.borrow_mut().down = Some((l as i16 as i32, (l >> 16) as i16 as i32));
+                Some(0)
+            }
+            0x001A => {
+                ui_handler.borrow_mut().motion_changed = true;
+                Some(0)
+            }
             0x0202 => {
                 // WM_LBUTTONUP: en las zonas de flecha manda la flecha
                 // (ArrowAt, Island.cs:698); fuera, expandir/contraer.
                 let px = (l & 0xFFFF) as i16 as i32;
                 let py = ((l >> 16) & 0xFFFF) as i16 as i32;
+                let mut ui = ui_handler.borrow_mut();
+                if ui.dragging {
+                    return Some(0);
+                }
+                let (cap_motion, cap_expanded) = ui.bounds;
                 let sx = px + cap_motion.0;
                 let sy = py + cap_motion.1;
                 let gutter = (26.0 * cap_scale).round_ties_even() as i32;
@@ -1966,7 +2173,6 @@ pub fn create_runtime(
                 let content_h = cap_expanded.3 - header_h;
                 let ah = content_h.min((36.0 * cap_scale).round_ties_even() as i32);
                 let atop = cap_expanded.1 + header_h + (content_h - ah) / 2;
-                let mut ui = ui_handler.borrow_mut();
                 if sy >= atop && sy < atop + ah && sx < cap_expanded.0 + gutter {
                     ui.arrow = -1;
                 } else if sy >= atop
@@ -2003,6 +2209,14 @@ pub fn create_runtime(
         canvas,
         style,
         scale,
+        reduced_motion: style.animations == 0 || !win32::client_area_animation(),
+        drag: None,
+        offset: (compact.0 - base.0, compact.1 - base.1),
+        persisted_offset: None,
+        work,
+        hover_at: None,
+        pressed: false,
+        device_page: 0,
         motion,
         compact,
         expanded,
@@ -2137,6 +2351,14 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         canvas,
         style,
         scale,
+        reduced_motion: false,
+        drag: None,
+        offset: (0, 0),
+        persisted_offset: None,
+        work: (wl, wt, ww, wh),
+        hover_at: None,
+        pressed: false,
+        device_page: 0,
         motion,
         compact,
         expanded,
@@ -2201,6 +2423,10 @@ pub fn run_island_test(data_dir: &str) -> i32 {
             wheel: 0,
             arrow: 0,
             click: None,
+            down: None,
+            dragging: false,
+            motion_changed: false,
+            bounds: ((motion.0, motion.1), expanded),
         })),
         last_input_ms: now_ms(),
         clock12: false,

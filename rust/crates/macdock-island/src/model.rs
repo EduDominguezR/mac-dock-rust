@@ -146,10 +146,10 @@ pub fn place_bounds(
             }) * scale)
                 .round_ties_even() as i32
     };
-    let compact = (work.0 + (work.2 - rest.0) / 2, top, rest.0, rest.1);
+    let mut compact = (work.0 + (work.2 - rest.0) / 2, top, rest.0, rest.1);
     let width = work.2.min((350.0 * scale).round_ties_even() as i32);
     let etop = compact.1 + (4.0 * scale).round_ties_even() as i32;
-    let expanded = (
+    let mut expanded = (
         work.0 + (work.2 - width) / 2,
         etop,
         width,
@@ -163,13 +163,72 @@ pub fn place_bounds(
     let ub = (compact.1 + compact.3).max(expanded.1 + expanded.3);
     let pad_x = (20.0 * scale).ceil() as i32;
     let pad_y = (12.0 * scale).ceil() as i32;
-    let motion = (
+    let mut motion = (
         ux - pad_x,
         uy - pad_y,
         (ur - ux) + 2 * pad_x,
         (ub - uy) + 2 * pad_y,
     );
+    if style.movable {
+        let desired = (
+            (style.offset.0 as f32 * scale).round_ties_even() as i32,
+            (style.offset.1 as f32 * scale).round_ties_even() as i32,
+        );
+        let (dx, dy) = drag_offset((0, 0), desired, work, compact, expanded);
+        for bounds in [&mut compact, &mut expanded, &mut motion] {
+            bounds.0 += dx;
+            bounds.1 += dy;
+        }
+    }
     (compact, expanded, motion)
+}
+
+pub fn drag_offset(
+    applied: (i32, i32),
+    desired: (i32, i32),
+    work: Rect4,
+    compact: Rect4,
+    expanded: Rect4,
+) -> (i32, i32) {
+    (
+        clip_axis(
+            desired.0,
+            applied.0,
+            work.0,
+            work.0 + work.2,
+            compact.0,
+            compact.2,
+            expanded.0,
+            expanded.2,
+        ),
+        clip_axis(
+            desired.1,
+            applied.1,
+            work.1,
+            work.1 + work.3,
+            compact.1,
+            compact.3,
+            expanded.1,
+            expanded.3,
+        ),
+    )
+}
+
+pub fn gaze(cursor_x: f32, left: f32, width: f32) -> f32 {
+    ((cursor_x - left - width / 2.0) / (width / 2.0).max(1.0)).clamp(-1.0, 1.0)
+}
+
+#[cfg(test)]
+#[test]
+fn island_offsets_are_bounded_and_gaze_does_not_overrun() {
+    let work = (-1600, 20, 1600, 900);
+    let compact = (-860, 25, 130, 28);
+    let expanded = (-975, 29, 350, 132);
+    assert_eq!(drag_offset((0, 0), (0, 0), work, compact, expanded), (0, 0));
+    let (_, y) = drag_offset((0, 0), (0, -5000), work, compact, expanded);
+    assert_eq!(y, -23);
+    assert_eq!(gaze(-700.0, -860.0, 130.0), 1.0);
+    assert_eq!(gaze(-795.0, -860.0, 130.0), 0.0);
 }
 
 /// `Island.ClipAxis`.

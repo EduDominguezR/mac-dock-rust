@@ -262,7 +262,7 @@ struct BarUi {
     hover: i32,
     click: Option<i32>,
     rects: HashMap<i32, (f32, f32, f32, f32)>,
-    open_centro: bool,
+    open_centro: Option<crate::centro_drawer::Target>,
     open_launcher: bool,
     open_settings: bool,
     open_tray: Option<(i32, i32)>,
@@ -327,7 +327,7 @@ impl MenuBarWin {
             hover: -1,
             click: None,
             rects: HashMap::new(),
-            open_centro: false,
+            open_centro: None,
             open_launcher: false,
             open_settings: false,
             open_tray: None,
@@ -1011,7 +1011,7 @@ impl MenuBarWin {
             }
             PART_WIFI | PART_VOLUME | PART_BATTERY | PART_CC => {
                 self.centro_anchor_ov = None;
-                self.ui.borrow_mut().open_centro = true;
+                self.ui.borrow_mut().open_centro = center_target(part);
             }
             PART_LAUNCHER => {
                 self.ui.borrow_mut().open_launcher = true;
@@ -1077,7 +1077,7 @@ impl MenuBarWin {
                     self.x + (200.0 * self.s) as i32,
                     self.y + self.h + (6.0 * self.s) as i32,
                 ));
-                self.ui.borrow_mut().open_centro = true;
+                self.ui.borrow_mut().open_centro = Some(crate::centro_drawer::Target::Home);
             }
             SystemAction::WindowsSettings => {
                 macdock_native::shell_execute_open(std::path::Path::new("ms-settings:"));
@@ -1090,11 +1090,8 @@ impl MenuBarWin {
     }
 
     /// ¿Se pidió abrir el Centro (clic en CC/Wi-Fi/Vol/Bat o menú)? Lo consume el Dock.
-    pub fn take_open_centro(&mut self) -> bool {
-        let mut u = self.ui.borrow_mut();
-        let v = u.open_centro;
-        u.open_centro = false;
-        v
+    pub fn take_open_centro(&mut self) -> Option<crate::centro_drawer::Target> {
+        self.ui.borrow_mut().open_centro.take()
     }
 
     /// ¿Se pidió el Lanzador (clic en el icono de cuadrícula)?
@@ -1224,9 +1221,35 @@ impl MenuBarWin {
     }
 }
 
+fn center_target(part: i32) -> Option<crate::centro_drawer::Target> {
+    use crate::centro_drawer::Target::*;
+    match part {
+        PART_WIFI => Some(Wifi),
+        PART_VOLUME => Some(Outputs),
+        PART_BATTERY => Some(Peripherals),
+        PART_CC => Some(Home),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_clicks_choose_the_matching_drawer() {
+        use crate::centro_drawer::Target::*;
+        assert_eq!(
+            [PART_WIFI, PART_VOLUME, PART_BATTERY, PART_CC, PART_CLOCK].map(center_target),
+            [
+                Some(Wifi),
+                Some(Outputs),
+                Some(Peripherals),
+                Some(Home),
+                None
+            ]
+        );
+    }
 
     #[test]
     fn clock_text_shape() {

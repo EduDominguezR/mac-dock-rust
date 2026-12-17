@@ -2756,6 +2756,7 @@ pub fn run_centro_window(
     from_top: bool,
     screen: (i32, i32, i32, i32),
     peripherals: &[macdock_battery::PeripheralEntry],
+    target: crate::centro_drawer::Target,
     dock_closed: &dyn Fn() -> bool,
     data_dir: &str,
     other_open: &dyn Fn() -> bool,
@@ -2769,6 +2770,7 @@ pub fn run_centro_window(
     // trabajador único; la ventana se muestra sin esperar a WMI/DDC/BT.
     let mut state = skeleton_state(cfg, scale, light, capsules, peripherals.len());
     state.peripherals = peripherals.to_vec();
+    state.drawer = target.drawer().map(|kind| Drawer::new(kind, peripherals));
     let (sw, sh) = (screen.2, screen.3);
     let (width, height) = if capsules {
         let l = layout_capsules(cfg, s, sw, state.capsule_brightness, false);
