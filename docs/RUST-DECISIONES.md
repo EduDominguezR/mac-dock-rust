@@ -2034,4 +2034,10 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   nunca bloquea el sondeo, 60 ciclos enviar/sondear/descartar,
   generación obsoleta descartable; +2 de finalización de
   `load_catalog`/`load_centro_data` en el trabajador). Sin tocar
-  volumen maestro ni hardware en pruebas.
+  volumen maestro ni hardware en pruebas. Paquete: exe 1.631.744 B
+  SHA-256 `DD41D5D660F3EC7EAD5B4AD3A7A87E211E865BA0D14477AE5EACFCCDA97D8636`;
+  zip 831.850 B
+  `7CE66F08817A09826015087D5FC695AEAF4C33259B4C39DCFACD84C88919B53F`;
+  puerta del Dock OK (reposo 0,331 % / lupa 0,879 % / vista 0,487 % /
+  pila 0,877 %). Borrados 1.447.714.186 B de temporales propios
+  (target y datos); `RUST-prev` se conserva en `%TEMP%`.

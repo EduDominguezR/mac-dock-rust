@@ -1,11 +1,25 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
-Base: commit anterior + bandeja del sistema (`ShowTray`). Salida:
+Base: commit anterior + Ola S (Stability). Salida:
 **`dist-rust\`** y **`Releases-rust\`** (nunca se mezclan con
 `dist\`/`Releases\` C#; `build-rust.ps1` se actualiza en la Ola 0 para
 escribir ahí).
 
-## Último paquete (bandeja del sistema: `ShowTray`, en `dist-rust\`/`Releases-rust\`)
+## Último paquete (Ola S Stability, en `dist-rust\`/`Releases-rust\`)
+
+- `MacDock.exe` (1.631.744 B) SHA-256 `DD41D5D660F3EC7EAD5B4AD3A7A87E211E865BA0D14477AE5EACFCCDA97D8636`
+- `MacDock-Portable.zip` (831.850 B) SHA-256 `7CE66F08817A09826015087D5FC695AEAF4C33259B4C39DCFACD84C88919B53F`
+- Smoke Ola 0 superado dentro de `build-rust.ps1` (Defender limpio,
+  ventana presente a los 10 s, `--exit` salida 0); 215 tests.
+  PE x64 (0x8664), manifiesto PerMonitorV2/asInvoker incrustado,
+  exe del zip idéntico al de `dist-rust\`; MpCmdRun limpio en ambos
+  exe. Paquete anterior en `%TEMP%\opencode\RUST-prev\` (hashes en
+  `hashes.txt`) y en `Releases-rust\anteriores\`. Puerta visual del
+  Dock tras la ola: reposo 0,331 % / lupa 0,879 % / vista 0,487 % /
+  pila 0,877 % (OK). Cadenas `MACDOCK_TEST_*`: 24 (preexistentes
+  del arnés, ver RUST-DECISIONES Ola S); `PERF_TEST`: 0.
+
+## Paquete anterior (bandeja del sistema: `ShowTray`)
 
 - `MacDock.exe` (1.585.664 B, opt `z`) SHA-256 `417E7823495DE297A79F20445756351BDED596960EFCB5239359A05000B00776`
 - `MacDock-Portable.zip` (811.617 B) SHA-256 `C0AB8FF9A5D32AA9532C6B33FE1BDC06A00A1FB107B22A7DB3B0C95945734A83`
