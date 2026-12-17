@@ -303,6 +303,66 @@ capturas. Las palancas no cambian píxeles (mismos buffers).
 
 ## NO VERIFICADO / pendiente
 
+### Q1: cierre NO VERIFICADA
+
+Último par alternado, con OpenCode en primer plano y el cursor en
+`(1103,548)` fuera del Dock al inicio y al final de ambas ventanas:
+
+| Binario | s | Private MiB | WS MiB | Handles | GDI/USER | Hilos | CPU equipo / 1 núcleo | Módulos |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `0c5e2b3` recompilado | 181,03 | 9,24 | 31,56 | 367 | 50/9 | 7 | 0,006 % / 0,052 % | 61 |
+| HEAD (`f50bac1`, mismo código que `795788c`) | 180,59 | 9,34 | 31,38 | 361 | 50/10 | 6 | 0,014 % / 0,112 % | 58 |
+
+**No reproducida en código; probablemente entorno o protocolo (no
+demostrado).** Los dos extremos coinciden dentro del ruido tanto en el
+par final como en las corridas anteriores, aunque el consumo de ambas
+versiones cambió entre tandas. Se cierra Q1 sin atribuir un commit
+culpable ni introducir un ajuste de rendimiento infundado. La retirada
+de tres importaciones en `453c5e5` sí está confirmada en PE.
+
+| Variable | Registro de 7,67 MiB | Último par |
+|---|---|---|
+| Ejecutable de `0c5e2b3` | SHA-256 `B01BF360…9ACA` | Recompilado, SHA-256 `47228469…20C7B` |
+| Ventana y primer plano | 3 × 60 s; primer plano no registrado | 180 s por versión; OpenCode |
+| Módulos | Referencia de 49 módulos sin DXGI/D3D11; el inventario dice Dock solo y no conserva lista exacta asociada a los 7,67 MiB | 61 en `0c5e2b3`; 58 en HEAD, sin `d3d11.dll`, `dxgi.dll` ni `PSAPI.DLL` |
+| Windows | Compilación no registrada | Windows 11 Pro `26300.10251` |
+| Controlador | Versión no registrada | Intel Iris Xe `32.0.101.7088` |
+| Configuración | `Isla=1`; no se conservó el `config.ini` exacto | `MenuBar=1`, `Isla=1`, `HideTaskbar=1`, `AppNap=0`, `DesktopMenu=0`, `Diagnostico=0`; sin carpeta `Apps` sembrada |
+| Cursor | Posición no registrada | `(1103,548)`, fuera del Dock en ambos extremos |
+
+Se mantiene **7,77 MiB como techo histórico**, sin declarar que se
+cumpla. El presupuesto de COMPLETO sigue pendiente de medición.
+Resultados en `%TEMP%\opencode\Q1-20261216-202644\repro`, subcarpetas
+`par-final-1` de ambas revisiones.
+
+- **Q1, reanudación en escritorio activo:** tres ventanas válidas
+  con OpenCode en primer plano. Una cuarta (`f50bac1`, corrida 2)
+  se descartó porque falló la guarda de `visual-diff.ps1` al terminar.
+  CPU acumulada de la ventana, normalizada al equipo y a un núcleo:
+
+  | Revisión / corrida | Private MiB | WS MiB | Handles | GDI/USER | Hilos | CPU equipo / 1 núcleo | Módulos |
+  |---|---:|---:|---:|---:|---:|---:|---:|
+  | `0c5e2b3` / 1 | 10,89 | 33,40 | 366 | 50/9 | 6 | 1,143 % / 9,142 % | 61 |
+  | `f50bac1` / 1 | 10,89 | 34,59 | 365 | 50/10 | 7 | 1,125 % / 9,002 % | 58 |
+  | `0c5e2b3` / 2 | 10,94 | 34,18 | 366 | 50/9 | 7 | 1,166 % / 9,325 % | 61 |
+
+  En estas tres ventanas el BASE recompilado ya ronda 10,9 MiB y
+  1,1 % de CPU del equipo. No se reprodujo el salto histórico
+  de 7,67 MiB / 0 % entre los extremos. Son resultados parciales:
+  faltan corridas y medir los puntos intermedios seleccionados.
+  HEAD cargó tres DLL menos (`d3d11`, `dxgi`, `PSAPI`). En las
+  tablas de importación PE, las tres están en `8f3ac59` y desaparecen
+  en su sucesor `453c5e5`, que separó el arnés. Falta verificar las
+  listas de módulos de ese par en ejecución.
+- **Q1 (continuación de 2.0): NO VERIFICADA.** Se compilaron las
+  19 revisiones de `0c5e2b3` a `f50bac1` seleccionadas para la
+  bisección. Los hashes de los ejecutables coinciden antes y después
+  del escaneo estático de Defender (sin detecciones nuevas); están en
+  `%TEMP%\opencode\Q1-20261216-202644\repro\escaneados.txt`.
+  WTS confirmó sesión bloqueada antes del primer intento.
+  No se cerró la regresión ni se cambió el techo. Se conservan
+  el objetivo de BASE ≤10 MiB y la meta de medir COMPLETO antes de
+  proponer su presupuesto.
 - Desglose por componente medido directamente (ETW/heap snapshot): no
   hecho; la tabla superior mezcla medidas A/B con tamaños teóricos.
 - Efecto de `--trim` (vaciar cachés) sobre Private: se medirá con el
