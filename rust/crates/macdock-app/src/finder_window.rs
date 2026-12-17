@@ -6,7 +6,9 @@
 
 use macdock_finder::model::*;
 use macdock_native::gdiplus::{BitmapImage, RectF};
-use macdock_native::window::{activate_window, pump_for, LayeredWindow, WM_DROPFILES};
+#[cfg(feature = "test-harness")]
+use macdock_native::window::pump_for;
+use macdock_native::window::{activate_window, LayeredWindow, WM_DROPFILES};
 use macdock_render::canvas::{Canvas, FontKind};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -3148,8 +3150,8 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
                 window.present(x, y, 255);
             }
         }
-        if macdock_native::window::wait_for_message(Some(250)) {
-            pump_for(0, &mut || {});
+        if !crate::modal_loop::pump(250) {
+            break;
         }
     }
     if *open_requested.borrow() {
@@ -4700,8 +4702,8 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
             }
         }
         let timeout = if state.borrow().searching { 40 } else { 250 };
-        if macdock_native::window::wait_for_message(Some(timeout)) {
-            pump_for(0, &mut || {});
+        if !crate::modal_loop::pump(timeout) {
+            break;
         }
     }
     window.destroy();

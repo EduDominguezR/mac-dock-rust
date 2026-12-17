@@ -637,10 +637,54 @@ extern "system" {
     fn SetWindowDisplayAffinity(hwnd: Hwnd, affinity: u32) -> i32;
 }
 
+#[repr(C)]
+struct OsVersionInfo {
+    size: u32,
+    major: u32,
+    minor: u32,
+    build: u32,
+    platform: u32,
+    service_pack: [u16; 128],
+}
+
+#[link(name = "ntdll")]
+extern "system" {
+    fn RtlGetVersion(version: *mut OsVersionInfo) -> i32;
+}
+
+fn supports_capture_exclusion(major: u32, build: u32) -> bool {
+    major > 10 || (major == 10 && build >= 19041)
+}
+
 /// `SetWindowDisplayAffinity`: WDA_NONE=0, WDA_MONITOR=1,
 /// WDA_EXCLUDEFROMCAPTURE=0x11 (Win10 ≥2004). Devuelve si tuvo éxito.
 pub fn set_window_display_affinity(hwnd: Hwnd, affinity: u32) -> bool {
+    if affinity == 0x11 {
+        let mut version = OsVersionInfo {
+            size: std::mem::size_of::<OsVersionInfo>() as u32,
+            major: 0,
+            minor: 0,
+            build: 0,
+            platform: 0,
+            service_pack: [0; 128],
+        };
+        // Older Windows can accept 0x11 but apply WDA_MONITOR instead.
+        if unsafe { RtlGetVersion(&mut version) } != 0
+            || !supports_capture_exclusion(version.major, version.build)
+        {
+            return false;
+        }
+    }
     unsafe { SetWindowDisplayAffinity(hwnd, affinity) != 0 }
+}
+
+#[cfg(test)]
+#[test]
+fn capture_exclusion_requires_windows_10_2004() {
+    assert!(!supports_capture_exclusion(6, 19041));
+    assert!(!supports_capture_exclusion(10, 19040));
+    assert!(supports_capture_exclusion(10, 19041));
+    assert!(supports_capture_exclusion(10, 22631));
 }
 
 extern "system" {

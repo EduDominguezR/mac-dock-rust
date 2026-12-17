@@ -19,6 +19,7 @@ mod glass_engine;
 mod island_window;
 mod launcher_window;
 mod menubar_window;
+mod modal_loop;
 mod power_ui;
 mod settings_window;
 mod settings_windows;
@@ -1609,7 +1610,7 @@ fn draw_spotlight_full(
 /// instante, archivos en hilo corto (índice del HOME), recientes
 /// persistidos. Esc limpia o cierra; perder el foco cierra (juez).
 pub fn run_spotlight_window(data_dir: &str) -> i32 {
-    use macdock_native::window::{pump_for, wait_for_message, LayeredWindow, WM_CLOSE};
+    use macdock_native::window::{LayeredWindow, WM_CLOSE};
     use std::cell::RefCell;
     use std::rc::Rc;
     const WM_KEYDOWN: u32 = 0x0100;
@@ -1858,8 +1859,8 @@ pub fn run_spotlight_window(data_dir: &str) -> i32 {
                 continue;
             }
         }
-        if wait_for_message(Some(120)) {
-            pump_for(0, &mut || {});
+        if !crate::modal_loop::pump(120) {
+            break;
         }
     }
     window.destroy();
@@ -2016,7 +2017,7 @@ fn test_stability_switch(data_dir: &str) -> i32 {
     let f2 = flag.clone();
     let dd = data_dir.to_string();
     let h = std::thread::spawn(move || {
-        settings_window::run_settings_window(&dd, &move || f2.load(Ordering::Relaxed))
+        settings_window::run_settings_window(&dd, &move || f2.load(Ordering::Relaxed), &|_| {})
     });
     std::thread::sleep(std::time::Duration::from_millis(600));
     let tpost = std::time::Instant::now();

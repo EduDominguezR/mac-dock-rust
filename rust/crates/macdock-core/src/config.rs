@@ -133,6 +133,7 @@ pub struct Config {
     pub lanzador_anclados_iniciales: bool,
     pub lanzador_herramientas: bool,
     pub lanzador_vidrio: bool,
+    pub lanzador_perfil_vidrio: Option<crate::glass::GlassMode>,
     pub lanzador_vidrio_intensidad: i32,
     pub lanzador_vidrio_desenfoque: i32,
     pub lanzador_esquina: i32,
@@ -169,6 +170,7 @@ pub struct Config {
     pub volume_hud_duration_ms: i32,
     pub isla: bool,
     pub isla_media: bool,
+    pub musica_letras_en_linea: bool,
     pub isla_bateria: bool,
     pub isla_letras: bool,
     pub isla_prioridad: i32,
@@ -203,6 +205,7 @@ pub struct Config {
     pub centro_estilo: i32,
     pub centro_piezas: i32,
     pub centro_vidrio: bool,
+    pub centro_perfil_vidrio: Option<crate::glass::GlassMode>,
     pub centro_vidrio_intensidad: i32,
     pub centro_vidrio_desenfoque: i32,
     pub centro_orden: String,
@@ -243,6 +246,7 @@ impl Default for Config {
             lanzador_anclados_iniciales: false,
             lanzador_herramientas: false,
             lanzador_vidrio: false,
+            lanzador_perfil_vidrio: None,
             lanzador_vidrio_intensidad: 65,
             lanzador_vidrio_desenfoque: 35,
             lanzador_esquina: 0,
@@ -278,6 +282,7 @@ impl Default for Config {
             volume_hud_duration_ms: 1500,
             isla: false,
             isla_media: false,
+            musica_letras_en_linea: false,
             isla_bateria: false,
             isla_letras: false,
             isla_prioridad: 0,
@@ -312,6 +317,7 @@ impl Default for Config {
             centro_estilo: 0,
             centro_piezas: 1023,
             centro_vidrio: true,
+            centro_perfil_vidrio: None,
             centro_vidrio_intensidad: 65,
             centro_vidrio_desenfoque: 35,
             centro_orden: DEFAULT_PIECE_ORDER.to_string(),
@@ -435,6 +441,13 @@ impl Config {
                 "diagnostico" => cfg.diagnostico = is1,
                 "isla" => cfg.isla = is1,
                 "islamedia" => cfg.isla_media = is1,
+                "lanzadorperfilvidrio" => {
+                    cfg.lanzador_perfil_vidrio = iv.and_then(crate::glass::GlassMode::from_setting);
+                }
+                "centroperfilvidrio" => {
+                    cfg.centro_perfil_vidrio = iv.and_then(crate::glass::GlassMode::from_setting);
+                }
+                "musicaletrasenlinea" => cfg.musica_letras_en_linea = is1,
                 "islabateria" => cfg.isla_bateria = is1,
                 "islaletras" => cfg.isla_letras = is1,
                 "islaprioridad" => {
@@ -846,6 +859,10 @@ impl Config {
         );
         line("Isla", b(self.isla).to_string());
         line("IslaMedia", b(self.isla_media).to_string());
+        line(
+            "MusicaLetrasEnLinea",
+            b(self.musica_letras_en_linea).to_string(),
+        );
         line("IslaBateria", b(self.isla_bateria).to_string());
         line("IslaLetras", b(self.isla_letras).to_string());
         line("IslaPrioridad", self.isla_prioridad.to_string());
@@ -892,6 +909,9 @@ impl Config {
             b(self.lanzador_anclados_iniciales).to_string(),
         );
         line("LanzadorVidrio", b(self.lanzador_vidrio).to_string());
+        if let Some(mode) = self.lanzador_perfil_vidrio {
+            line("LanzadorPerfilVidrio", (mode as i32).to_string());
+        }
         line(
             "LanzadorVidrioIntensidad",
             self.lanzador_vidrio_intensidad.to_string(),
@@ -917,6 +937,9 @@ impl Config {
         );
         line("CentroEstilo", self.centro_estilo.to_string());
         line("CentroVidrio", b(self.centro_vidrio).to_string());
+        if let Some(mode) = self.centro_perfil_vidrio {
+            line("CentroPerfilVidrio", (mode as i32).to_string());
+        }
         line(
             "CentroVidrioIntensidad",
             self.centro_vidrio_intensidad.to_string(),
@@ -978,6 +1001,34 @@ mod tests {
         assert_eq!(back.magnification, 1.8);
         assert_eq!(back.centro_orden, "0213456789");
         assert_eq!(back.to_ini_text(), text);
+    }
+
+    #[test]
+    fn lyrics_lookup_requires_opt_in() {
+        assert!(!Config::parse("IslaMedia=1").musica_letras_en_linea);
+        let enabled = Config::parse("IslaMedia=1\nMusicaLetrasEnLinea=1");
+        assert!(enabled.musica_letras_en_linea);
+        assert!(Config::parse(&enabled.to_ini_text()).musica_letras_en_linea);
+    }
+
+    #[test]
+    fn glass_profiles_override_legacy_without_rewriting_it() {
+        use crate::glass::GlassMode;
+
+        let cfg = Config::parse(
+            "CentroVidrio=1\nCentroPerfilVidrio=1\nLanzadorVidrio=0\nLanzadorPerfilVidrio=2",
+        );
+        let saved = Config::parse(&cfg.to_ini_text());
+        assert!(saved.centro_vidrio);
+        assert!(!saved.lanzador_vidrio);
+        assert_eq!(saved.centro_perfil_vidrio, Some(GlassMode::Static));
+        assert_eq!(saved.lanzador_perfil_vidrio, Some(GlassMode::Frosted));
+        assert_eq!(GlassMode::effective(None, true), GlassMode::Live);
+        assert_eq!(GlassMode::effective(None, false), GlassMode::Static);
+        assert_eq!(
+            Config::parse("CentroPerfilVidrio=99").centro_perfil_vidrio,
+            None
+        );
     }
 
     #[test]

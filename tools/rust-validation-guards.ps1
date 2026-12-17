@@ -1,0 +1,123 @@
+if (-not ('MacDockValidationInput' -as [type])) {
+    Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class MacDockValidationInput {
+    [DllImport("user32.dll")] public static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+    [DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out Point point);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr hwnd, ref Point point);
+    [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern uint RegisterWindowMessageW(string name);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassNameW(IntPtr hwnd, System.Text.StringBuilder name, int capacity);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowTextW(IntPtr hwnd, System.Text.StringBuilder text, int capacity);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr unused);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    delegate bool EnumProc(IntPtr hwnd, IntPtr unused);
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; public Point(int x, int y) { X = x; Y = y; } }
+
+    public static uint Owner(IntPtr hwnd) { uint pid; GetWindowThreadProcessId(hwnd, out pid); return pid; }
+    public static IntPtr OwnedWindow(uint pid, string windowClass) {
+        IntPtr result = IntPtr.Zero;
+        EnumWindows((hwnd, unused) => {
+            if (Owner(hwnd) != pid || !IsWindowVisible(hwnd)) return true;
+            var name = new System.Text.StringBuilder(128);
+            if (windowClass.Length == 0) {
+                GetWindowTextW(hwnd, name, name.Capacity);
+                if (name.ToString() != "MacDockWindow") return true;
+            } else {
+                GetClassNameW(hwnd, name, name.Capacity);
+                if (name.ToString() != windowClass) return true;
+            }
+            result = hwnd;
+            return false;
+        }, IntPtr.Zero);
+        return result;
+    }
+}
+'@
+}
+
+function Test-SessionActive {
+    $desktop = [MacDockValidationInput]::OpenInputDesktop(0, $false, 1)
+    if ($desktop -eq [IntPtr]::Zero) { return $false }
+    [void][MacDockValidationInput]::CloseDesktop($desktop)
+    $foreground = [MacDockValidationInput]::GetForegroundWindow()
+    if ($foreground -eq [IntPtr]::Zero) { return $false }
+    $owner = [MacDockValidationInput]::Owner($foreground)
+    $proc = Get-Process -Id $owner -ErrorAction SilentlyContinue
+    return ($null -ne $proc -and $proc.ProcessName -notin @('LockApp', 'LogonUI'))
+}
+
+function Assert-ValidationSession {
+    if (!(Test-SessionActive)) {
+        throw 'NO VERIFICADA: no hay una sesión de escritorio activa.'
+    }
+}
+
+function Assert-ValidationDefender([datetime]$Since, [string[]]$Binaries) {
+    $detections = @(Get-MpThreatDetection -ErrorAction Stop | Where-Object {
+        if ($_.InitialDetectionTime -ge $Since) { return $true }
+        foreach ($binary in $Binaries) {
+            foreach ($resource in $_.Resources) {
+                if ($resource.IndexOf($binary, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+            }
+        }
+        return $false
+    })
+    if (!$detections.Count) { return }
+    $names = @{}
+    Get-MpThreat -ErrorAction Stop | ForEach-Object { $names[[string]$_.ThreatID] = $_.ThreatName }
+    $report = $detections | Select-Object @{n='ThreatName';e={$names[[string]$_.ThreatID]}},
+        ThreatID,ProcessName,@{n='FechaHora';e={$_.InitialDetectionTime.ToString('yyyy-MM-dd HH:mm:ss K')}},Resources |
+        Format-List | Out-String
+    throw ("DEFENDER: parada obligatoria.`n" + $report.Trim())
+}
+
+function Test-ValidationBinary([string]$Path, [datetime]$Since, [string]$ExpectedHash = '') {
+    $file = Get-Item -LiteralPath $Path -ErrorAction Stop
+    $temp = [IO.Path]::GetFullPath((Join-Path $env:TEMP 'opencode')) + [IO.Path]::DirectorySeparatorChar
+    if ($file.PSIsContainer -or $file.Extension -ne '.exe' -or
+        !$file.FullName.StartsWith($temp, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "El ejecutable de pruebas debe estar bajo $temp"
+    }
+    for ($item = $file; $item; $item = $(if ($item -is [IO.FileInfo]) { $item.Directory } else { $item.Parent })) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Ruta de pruebas enlazada: $($item.FullName)" }
+    }
+    $exe = $file.FullName
+    Assert-ValidationDefender $Since @($exe)
+    $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    if ($ExpectedHash -and $hash -ne $ExpectedHash) { throw "SHA-256 inesperado: $exe" }
+    try {
+        Start-MpScan -ScanType CustomScan -ScanPath $exe -ErrorAction Stop | Out-Host
+    } catch {
+        Assert-ValidationDefender $Since @($exe)
+        if ($_ -notmatch '0x80070002' -and $_.Exception.HResult -ne -2147024894) { throw }
+        Get-MpComputerStatus | Select-Object AMServiceEnabled,AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureVersion |
+            Format-List | Out-Host
+        $mp = Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform" -Directory |
+            Sort-Object LastWriteTime -Descending |
+            ForEach-Object { Join-Path $_.FullName 'MpCmdRun.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+        if (!$mp) { throw 'No se encuentra MpCmdRun.exe.' }
+        & $mp -Scan -ScanType 3 -File $exe | Out-Host
+        $scanExit = $LASTEXITCODE
+        Assert-ValidationDefender $Since @($exe)
+        if ($scanExit -ne 0) { throw "MpCmdRun devolvió $scanExit para $exe" }
+    }
+    Start-Sleep -Seconds 20
+    Assert-ValidationDefender $Since @($exe)
+    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $hash) { throw "Cambió el SHA-256 durante el escaneo: $exe" }
+    [pscustomobject]@{ Path = $exe; Hash = $hash }
+}
+
+function Assert-ValidationNoMacDock {
+    if (Get-Process -Name '*MacDock*' -ErrorAction SilentlyContinue) {
+        throw 'Hay un proceso MacDock abierto. No se iniciará otro.'
+    }
+}

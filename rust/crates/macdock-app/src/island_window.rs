@@ -275,6 +275,7 @@ pub struct IslandRuntime {
     lyric_lines: Vec<macdock_media::lyrics::Line>,
     lyric_key: String,
     lyric_rx: Option<std::sync::mpsc::Receiver<(String, Vec<macdock_media::lyrics::Line>)>>,
+    online_lyrics: Option<std::sync::Arc<()>>,
     data_dir: String,
     track_art: Option<macdock_native::gdiplus::BitmapImage>,
     cover_glow: u32,
@@ -1300,6 +1301,17 @@ impl IslandRuntime {
         self.has_music() && self.lyric_line_now().is_none()
     }
 
+    pub(crate) fn set_online_lyrics(&mut self, enabled: bool) {
+        let enabled = enabled && self.style.media;
+        if self.online_lyrics.is_some() == enabled {
+            return;
+        }
+        self.online_lyrics = enabled.then(|| std::sync::Arc::new(()));
+        self.lyric_rx = None;
+        self.lyric_key.clear();
+        self.media_due_ms = now_ms();
+    }
+
     /// Sondeo GSMTC en hilo corto (como el ThreadPool del juez):
     /// al vencer el plazo lanza una lectura y recoge la anterior.
     /// Intervalo: 2 s reproduciendo, 5 s en pausa/sin pista.
@@ -1327,6 +1339,7 @@ impl IslandRuntime {
                     Some(np) => {
                         if np.key != self.track_key {
                             self.track_key = np.key.clone();
+                            self.lyric_lines.clear();
                             self.track_art = np
                                 .thumb
                                 .as_deref()
@@ -1351,22 +1364,27 @@ impl IslandRuntime {
                         self.track_pos_at = np.position;
                         self.track_poll_ms = now;
                         if np.key != self.lyric_key && self.lyric_rx.is_none() {
-                            let (tx, rx) = std::sync::mpsc::channel();
-                            self.lyric_rx = Some(rx);
                             let key = np.key.clone();
                             let dir = std::path::PathBuf::from(self.data_dir.clone());
                             let (title, artist) = (np.title.clone(), np.artist.clone());
-                            std::thread::spawn(move || {
+                            let permission =
+                                self.online_lyrics.as_ref().map(std::sync::Arc::downgrade);
+                            self.lyric_rx = Some(crate::ui_worker::submit(move || {
                                 let cache = macdock_media::lyrics::LyricsCache::new();
                                 let lines = cache.load(
                                     &dir,
                                     &title,
                                     &artist,
-                                    &|| false,
+                                    &|| {
+                                        permission
+                                            .as_ref()
+                                            .and_then(std::sync::Weak::upgrade)
+                                            .is_none()
+                                    },
                                     &macdock_media::lyrics::WinHttpLyricsFetcher,
                                 );
-                                let _ = tx.send((key, lines));
-                            });
+                                (key, lines)
+                            }));
                         }
                         self.media_due_ms = now + if np.playing { 2000 } else { 5000 };
                     }
@@ -1964,6 +1982,8 @@ pub fn create_runtime(
         lyric_lines: Vec::new(),
         lyric_key: String::new(),
         lyric_rx: None,
+        online_lyrics: (cfg.isla_media && cfg.musica_letras_en_linea)
+            .then(|| std::sync::Arc::new(())),
         data_dir: data_dir.to_string(),
         track_art: None,
         cover_glow: 0,
@@ -2094,6 +2114,7 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         lyric_lines: Vec::new(),
         lyric_key: String::new(),
         lyric_rx: None,
+        online_lyrics: None,
         data_dir: data_dir.to_string(),
         track_art: None,
         cover_glow: 0,

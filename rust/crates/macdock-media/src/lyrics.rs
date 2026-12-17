@@ -514,7 +514,7 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert!(cache.has_cache(&dir));
         // Segunda carga: desde caché (fetcher que fallaría).
-        let lines2 = cache.load(&dir, "Título", "Artista", &|| false, &NoFetcher);
+        let lines2 = cache.load(&dir, "Título", "Artista", &|| true, &NoFetcher);
         assert_eq!(lines2.len(), 1);
         cache.clear(&dir);
         assert!(!cache.has_cache(&dir));

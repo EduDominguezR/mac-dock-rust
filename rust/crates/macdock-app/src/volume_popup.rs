@@ -5,7 +5,7 @@
 
 use macdock_native::gdiplus::RectF;
 use macdock_native::sys::AudioSessionInfo;
-use macdock_native::window::{activate_window, pump_for, LayeredWindow};
+use macdock_native::window::{activate_window, LayeredWindow};
 use macdock_render::canvas::{Canvas, FontKind};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -282,8 +282,8 @@ pub fn run_volume_popup(anchor_x: i32, light: bool) -> i32 {
                 continue;
             }
         }
-        if macdock_native::window::wait_for_message(Some(250)) {
-            pump_for(0, &mut || {});
+        if !crate::modal_loop::pump(250) {
+            break;
         }
     }
     window.destroy();

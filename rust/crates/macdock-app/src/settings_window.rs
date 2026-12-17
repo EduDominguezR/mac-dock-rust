@@ -11,7 +11,7 @@ use macdock_core::config::Config;
 use macdock_core::power::{confirm_text, confirm_title, needs_confirm, PowerKind};
 use macdock_installer::windows_tuning::OPTIONS;
 use macdock_native::gdiplus::RectF;
-use macdock_native::window::{activate_window, pump_for, LayeredWindow};
+use macdock_native::window::{activate_window, LayeredWindow};
 use macdock_render::canvas::{Canvas, FontKind};
 use std::cell::RefCell;
 use std::path::Path;
@@ -39,6 +39,8 @@ enum Act {
     Power(u8),
     AdminRestart,
     RestoreShellIcons,
+    ResetPlayer,
+    ResetGlass,
 }
 
 fn cfg_bool(cfg: &Config, field: &str) -> bool {
@@ -57,6 +59,7 @@ fn cfg_bool(cfg: &Config, field: &str) -> bool {
         "menu_bar_auto_hide" => cfg.menu_bar_auto_hide,
         "barra_minima" => cfg.barra_minima,
         "isla_media" => cfg.isla_media,
+        "musica_letras_en_linea" => cfg.musica_letras_en_linea,
         "isla_bateria" => cfg.isla_bateria,
         "isla_parpadeo" => cfg.isla_parpadeo,
         "isla_panel_hoy" => cfg.isla_panel_hoy,
@@ -98,6 +101,7 @@ fn set_cfg_bool(cfg: &mut Config, field: &str, v: bool) {
         "menu_bar_auto_hide" => cfg.menu_bar_auto_hide = v,
         "barra_minima" => cfg.barra_minima = v,
         "isla_media" => cfg.isla_media = v,
+        "musica_letras_en_linea" => cfg.musica_letras_en_linea = v,
         "isla_bateria" => cfg.isla_bateria = v,
         "isla_parpadeo" => cfg.isla_parpadeo = v,
         "isla_panel_hoy" => cfg.isla_panel_hoy = v,
@@ -153,6 +157,8 @@ fn cfg_int(cfg: &Config, field: &str) -> i32 {
         "lanzador_atajo" => cfg.lanzador_atajo,
         "lanzador_buscador_web" => cfg.lanzador_buscador_web,
         "isla_tema" => cfg.isla_tema,
+        "centro_perfil_vidrio" => cfg.centro_perfil_vidrio.map_or(0, |mode| mode as i32),
+        "lanzador_perfil_vidrio" => cfg.lanzador_perfil_vidrio.map_or(0, |mode| mode as i32),
         _ => 0,
     }
 }
@@ -163,6 +169,12 @@ fn set_cfg_int(cfg: &mut Config, field: &str, v: i32) {
         "lanzador_atajo" => cfg.lanzador_atajo = v,
         "lanzador_buscador_web" => cfg.lanzador_buscador_web = v,
         "isla_tema" => cfg.isla_tema = v.clamp(0, 2),
+        "centro_perfil_vidrio" => {
+            cfg.centro_perfil_vidrio = macdock_core::glass::GlassMode::from_setting(v);
+        }
+        "lanzador_perfil_vidrio" => {
+            cfg.lanzador_perfil_vidrio = macdock_core::glass::GlassMode::from_setting(v);
+        }
         _ => {}
     }
 }
@@ -368,6 +380,30 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                     "lanzador_atajo",
                     &["Ctrl+Alt+Espacio", "Ctrl+Mayús+F12", "Ctrl+Mayús+F11"],
                 ),
+            ],
+        ),
+        (
+            "Liquid Glass".into(),
+            vec![
+                Choice(
+                    "Perfil del Centro (Cápsulas)",
+                    "centro_perfil_vidrio",
+                    &["Heredado", "Static", "Frosted", "Live"],
+                ),
+                Choice(
+                    "Perfil del Lanzador",
+                    "lanzador_perfil_vidrio",
+                    &["Heredado", "Static", "Frosted", "Live"],
+                ),
+                Button("Restablecer", Act::ResetGlass),
+            ],
+        ),
+        (
+            "Reproductor".into(),
+            vec![
+                Toggle("Buscar letras en línea", "musica_letras_en_linea"),
+                Info("Al buscar letras se envían el título y el artista a LRCLIB.".into()),
+                Button("Restablecer", Act::ResetPlayer),
             ],
         ),
     ]
@@ -1481,9 +1517,14 @@ fn request_shell_icons(data_dir: &str) -> Result<(), String> {
 }
 
 /// Ventana de Ajustes del runtime (Ola G).
-pub fn run_settings_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32 {
+pub fn run_settings_window(
+    data_dir: &str,
+    other_open: &dyn Fn() -> bool,
+    set_online_lyrics: &dyn Fn(bool),
+) -> i32 {
     let _ = std::fs::create_dir_all(data_dir);
     let cfg = crate::load_or_create_config(data_dir);
+    let mut online_lyrics = cfg.musica_letras_en_linea;
     let (wl, wt, ww, wh, scale) = crate::primary_work();
     let width = (880.0 * scale).min(ww as f32) as i32;
     let height = (600.0 * scale).min(wh as f32) as i32;
@@ -1746,6 +1787,16 @@ pub fn run_settings_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                                 Err(e) => st.admin_notice = Some(e),
                             }
                         }
+                        Row::Button(_, Act::ResetPlayer) => {
+                            st.cfg.musica_letras_en_linea =
+                                Config::default().musica_letras_en_linea;
+                            st.save();
+                        }
+                        Row::Button(_, Act::ResetGlass) => {
+                            st.cfg.centro_perfil_vidrio = None;
+                            st.cfg.lanzador_perfil_vidrio = None;
+                            st.save();
+                        }
                         Row::Info(_) => {}
                     }
                     Some(0)
@@ -1878,6 +1929,11 @@ pub fn run_settings_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
     state.borrow_mut().dirty = false;
     window.present(x, y, 255);
     loop {
+        let enabled = state.borrow().cfg.musica_letras_en_linea;
+        if enabled != online_lyrics {
+            online_lyrics = enabled;
+            set_online_lyrics(enabled);
+        }
         if let Some(kind) = state.borrow_mut().pending_power.take() {
             let code = match kind {
                 PowerKind::Lock => 0,
@@ -1919,8 +1975,8 @@ pub fn run_settings_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                 continue;
             }
         }
-        if macdock_native::window::wait_for_message(Some(250)) {
-            pump_for(0, &mut || {});
+        if !crate::modal_loop::pump(250) {
+            break;
         }
     }
     window.destroy();

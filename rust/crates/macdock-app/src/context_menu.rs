@@ -5,7 +5,7 @@
 //! cualquier superficie que necesite un menú rápido.
 
 use macdock_native::gdiplus::RectF;
-use macdock_native::window::{activate_window, pump_for, LayeredWindow};
+use macdock_native::window::{activate_window, LayeredWindow};
 use macdock_render::canvas::{Canvas, FontKind};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -296,8 +296,8 @@ pub fn run_context_menu(x: i32, y: i32, items: &[CtxItem], light: bool) -> Optio
                 continue;
             }
         }
-        if macdock_native::window::wait_for_message(Some(120)) {
-            pump_for(0, &mut || {});
+        if !crate::modal_loop::pump(120) {
+            break;
         }
     }
     let result = state.borrow().result;

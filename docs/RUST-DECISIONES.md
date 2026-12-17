@@ -2180,3 +2180,18 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 - Tests: 218 (+2 del motor: saturación neutra/gris, Static no
   captura). Puertas numéricas de Centro/Lanzador siguen PENDIENTE
   (fondo vivo inestable entre capturas, igual que en K).
+
+## K3: condición previa de exclusión
+
+- El Centro y el Lanzador encolan la primera captura solo después de
+  que Windows acepte `WDA_EXCLUDEFROMCAPTURE`. Antes, el Centro encolaba
+  antes de crear la ventana; el Lanzador encolaba aunque fallara WDA.
+  Una captura asíncrona podía encontrar la propia ventana ya visible.
+- Se usa Static si falla WDA o si la versión es anterior a Windows 10
+  2004 (build 19041), donde la API puede tratar `0x11` como
+  `WDA_MONITOR`. WDA es una exclusión de las API públicas de captura que
+  la respetan; no es DRM. La comprobación del fondo y de la propia
+  ventana en el escritorio queda NO VERIFICADA.
+- DXGI sigue fuera de la compilación de producto. No hay una
+  medición nueva que desplace K0 (+19,3 MiB de Private al crear
+  el dispositivo frente a +0,3–1,2 MiB de la ruta ligera).

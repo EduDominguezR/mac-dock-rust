@@ -2433,7 +2433,7 @@ pub fn run_centro_window(
     data_dir: &str,
     other_open: &dyn Fn() -> bool,
 ) -> bool {
-    use macdock_native::window::{begin_paint, end_paint, invalidate, pump_for, wait_for_message};
+    use macdock_native::window::{begin_paint, end_paint, invalidate};
     let opened_at = Instant::now();
     let s = scale;
     let capsules = cfg.centro_estilo == 1;
@@ -2468,31 +2468,6 @@ pub fn run_centro_window(
     };
     let x = x.clamp(sx, (sx + sw - width).max(sx));
     let y = y.clamp(sy, (sy + sh - height).max(sy));
-    // Cristal vivo de Cápsulas (K): la captura y el desenfoque van
-    // al trabajador único (Ola S); hasta que lleguen, las piezas se
-    // pintan con el tono neutro sin captura (material Static).
-    let mut glass_rx: Option<std::sync::mpsc::Receiver<Option<Vec<u32>>>> = None;
-    if capsules && cfg.centro_vidrio {
-        let rect = macdock_native::Rect {
-            left: x,
-            top: y,
-            right: x + width,
-            bottom: y + height,
-        };
-        let amount = (cfg.centro_vidrio_desenfoque.clamp(0, 100) as f64) / 100.0;
-        let factor = 1.0 + 7.0 * amount * amount;
-        let profile = crate::glass_engine::GlassProfile {
-            mode: crate::glass_engine::GlassMode::Frosted,
-            divisor: factor,
-            blur_radius: 0,
-            blur_passes: 0,
-            upscale: true,
-            saturation: 1.0,
-        };
-        glass_rx = Some(crate::ui_worker::submit(move || {
-            crate::glass_engine::capture_glass(rect, &profile).map(|f| f.px)
-        }));
-    }
     let shared = Rc::new(RefCell::new(state));
     let ui = Rc::new(RefCell::new(CentroUi {
         click: None,
@@ -2639,12 +2614,32 @@ pub fn run_centro_window(
     ) else {
         return false;
     };
-    // WDA: la propia ventana no debe salir en las recapturas (K2).
-    let glass_wda = if capsules && cfg.centro_vidrio {
-        win32::set_window_display_affinity(window.hwnd(), 0x11)
-    } else {
-        false
+    use crate::glass_engine::{GlassMode, GlassProfile};
+    let mode = GlassMode::effective(cfg.centro_perfil_vidrio, cfg.centro_vidrio);
+    let glass_wda = capsules
+        && mode != GlassMode::Static
+        && win32::set_window_display_affinity(window.hwnd(), 0x11);
+    let glass_rect = macdock_native::Rect {
+        left: x,
+        top: y,
+        right: x + width,
+        bottom: y + height,
     };
+    let amount = (cfg.centro_vidrio_desenfoque.clamp(0, 100) as f64) / 100.0;
+    let profile = GlassProfile {
+        mode,
+        divisor: 1.0 + 7.0 * amount * amount,
+        blur_radius: 0,
+        blur_passes: 0,
+        upscale: true,
+        saturation: 1.0,
+    };
+    let request_glass = move || {
+        crate::ui_worker::submit(move || {
+            crate::glass_engine::capture_glass(glass_rect, &profile).map(|f| f.px)
+        })
+    };
+    let mut glass_rx = glass_wda.then(request_glass);
     window.show_no_activate();
     let _ = win32::set_foreground_window(window.hwnd());
     invalidate(window.hwnd());
@@ -2661,7 +2656,7 @@ pub fn run_centro_window(
     let gd = gen_data;
     let mut data_rx: Option<std::sync::mpsc::Receiver<(u64, CentroData)>> =
         Some(crate::ui_worker::submit(move || (gd, load_centro_data())));
-    let mut glass_at: Option<Instant> = None;
+    let mut glass_at = Instant::now();
     let mut data_at = Instant::now();
     let mut retried_data = false;
     let mut media_rx: Option<std::sync::mpsc::Receiver<(u64, MediaData)>> = None;
@@ -2774,31 +2769,13 @@ pub fn run_centro_window(
         }
         // Recaptura viva a 1 Hz como máximo (K2) si WDA excluye esta
         // ventana; el fondo cambia detrás y las piezas se reentonan.
-        let glass_due = glass_wda
+        let glass_due = mode == GlassMode::Live
+            && glass_wda
             && glass_rx.is_none()
-            && glass_at
-                .map(|t| t.elapsed() >= std::time::Duration::from_secs(1))
-                .unwrap_or(true);
+            && glass_at.elapsed() >= std::time::Duration::from_secs(1);
         if glass_due {
-            let rect = macdock_native::Rect {
-                left: x,
-                top: y,
-                right: x + width,
-                bottom: y + height,
-            };
-            let amount = (cfg.centro_vidrio_desenfoque.clamp(0, 100) as f64) / 100.0;
-            let profile = crate::glass_engine::GlassProfile {
-                mode: crate::glass_engine::GlassMode::Live,
-                divisor: 1.0 + 7.0 * amount * amount,
-                blur_radius: 0,
-                blur_passes: 0,
-                upscale: true,
-                saturation: 1.0,
-            };
-            glass_rx = Some(crate::ui_worker::submit(move || {
-                crate::glass_engine::capture_glass(rect, &profile).map(|f| f.px)
-            }));
-            glass_at = Some(Instant::now());
+            glass_rx = Some(request_glass());
+            glass_at = Instant::now();
         }
         // Refresco de medios programado (tecla de transporte).
         let media_due = ui
@@ -2873,8 +2850,8 @@ pub fn run_centro_window(
             .map(|t| (180u128.saturating_sub(t.elapsed().as_millis())) as u32)
             .unwrap_or(250);
         let wake = if pending { wake0.min(50) } else { wake0 };
-        if wait_for_message(Some(wake.max(16))) {
-            pump_for(0, &mut || {});
+        if !crate::modal_loop::pump(wake.max(16)) {
+            break;
         }
     }
     let changed = shared.borrow().theme_changed;

@@ -182,6 +182,7 @@ struct DockState {
     open_launcher: bool,
     open_settings: bool,
     open_system_menu: Option<(i32, i32)>,
+    menubar_menu: Option<crate::menubar_window::MenuRequest>,
     open_battery: bool,
     open_centro: bool,
     preview: Option<PreviewWin>,
@@ -3915,16 +3916,58 @@ fn burst_loop(
     width: i32,
     height: i32,
     duration_ms: Option<u64>,
-    mut scripted_mouse: Option<&mut dyn FnMut(f32) -> f32>,
+    scripted_mouse: Option<&mut dyn FnMut(f32) -> f32>,
     data_dir: &str,
 ) {
+    burst_loop_inner(
+        state,
+        canvas,
+        window,
+        stats,
+        last_draw,
+        last_mag,
+        last_mx,
+        x,
+        y,
+        width,
+        height,
+        duration_ms,
+        scripted_mouse,
+        data_dir,
+        false,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn burst_loop_inner(
+    state: &Rc<RefCell<DockState>>,
+    canvas: &Canvas,
+    window: &LayeredWindow,
+    stats: &mut macdock_render::FrameStats,
+    last_draw: &mut std::time::Instant,
+    last_mag: &mut f32,
+    last_mx: &mut f32,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    duration_ms: Option<u64>,
+    mut scripted_mouse: Option<&mut dyn FnMut(f32) -> f32>,
+    data_dir: &str,
+    modal: bool,
+) -> Option<u32> {
     let started = std::time::Instant::now();
     loop {
         let mut st = state.borrow_mut();
         if st.closed {
             break;
         }
-        if st.open_finder {
+        if !modal && modal_switch_requested(&st) {
+            st.menu = None;
+            st.stack = None;
+            st.preview = None;
+        }
+        if !modal && st.open_finder {
             st.open_finder = false;
             let at = st.finder_at.take();
             drop(st);
@@ -3938,13 +3981,13 @@ fn burst_loop(
             }
             continue;
         }
-        if st.open_spotlight {
+        if !modal && st.open_spotlight {
             st.open_spotlight = false;
             drop(st);
             crate::run_spotlight_window(data_dir);
             continue;
         }
-        if st.open_launcher {
+        if !modal && st.open_launcher {
             st.open_launcher = false;
             let diag_l = st.cfg.diagnostico;
             drop(st);
@@ -3956,7 +3999,7 @@ fn burst_loop(
             crate::ui_worker::maybe_log_stall(data_dir, diag_l, "lanzador-modal", t0.elapsed());
             continue;
         }
-        if st.open_desktop_menu.is_some() {
+        if !modal && st.open_desktop_menu.is_some() {
             let (mx, my) = st.open_desktop_menu.take().unwrap();
             let light = st.light;
             let has_stack = st.items.iter().any(|it| it.kind == ItemKind::Stack);
@@ -3982,20 +4025,38 @@ fn burst_loop(
             }
             continue;
         }
-        if let Some((ax, ay)) = st.open_system_menu.take() {
-            if let Some(mb) = st.menubar.as_mut() {
-                mb.show_system_menu_at(ax, ay);
+        if !modal && (st.open_system_menu.is_some() || st.menubar_menu.is_some()) {
+            let menu = if let Some(anchor) = st.open_system_menu.take() {
+                st.menubar.as_ref().map(|mb| mb.system_menu_at(anchor))
+            } else {
+                st.menubar_menu.take()
+            };
+            drop(st);
+            if let Some(action) = menu.and_then(|menu| menu.run()) {
+                if let Some(mb) = state.borrow_mut().menubar.as_mut() {
+                    mb.do_system_action(action);
+                }
             }
             continue;
         }
-        if st.open_settings {
+        if !modal && st.open_settings {
             st.open_settings = false;
             drop(st);
             let state_s = state.clone();
-            let settings_rc = crate::settings_window::run_settings_window(data_dir, &move || {
-                let s = state_s.borrow();
-                s.open_launcher || s.open_centro
-            });
+            let settings_rc = crate::settings_window::run_settings_window(
+                data_dir,
+                &move || {
+                    let s = state_s.borrow();
+                    s.open_launcher || s.open_centro
+                },
+                &|enabled| {
+                    let mut st = state.borrow_mut();
+                    st.cfg.musica_letras_en_linea = enabled;
+                    if let Some(island) = st.island.as_mut() {
+                        island.set_online_lyrics(enabled);
+                    }
+                },
+            );
             if settings_rc == 77 {
                 // Reinicio como administrador/estándar ya lanzado: este
                 // Dock se cierra y la instancia nueva toma el puesto.
@@ -4006,6 +4067,9 @@ fn burst_loop(
             let fresh_cfg = crate::load_or_create_config(data_dir);
             if let Some(mb) = st2.menubar.as_mut() {
                 mb.apply_config(&fresh_cfg);
+            }
+            if let Some(island) = st2.island.as_mut() {
+                island.set_online_lyrics(fresh_cfg.musica_letras_en_linea);
             }
             st2.cfg = fresh_cfg;
             st2.last_nap = None;
@@ -4021,7 +4085,7 @@ fn burst_loop(
             }
             continue;
         }
-        if st.open_battery {
+        if !modal && st.open_battery {
             st.open_battery = false;
             let (entries, scale_b, light_b) = (st.peripherals.clone(), st.scale, st.light);
             let anchor = {
@@ -4039,7 +4103,7 @@ fn burst_loop(
             crate::battery_popup::run_battery_popup_window(&entries, scale_b, light_b, anchor);
             continue;
         }
-        if st.open_centro {
+        if !modal && st.open_centro {
             st.open_centro = false;
             let anch = st.menubar.as_ref().map(|mb| mb.centro_anchor()).unwrap_or((
                 x + width - (12.0 * st.scale) as i32,
@@ -4427,7 +4491,7 @@ fn burst_loop(
         }
         // Menú contextual: apertura por bandera (clic derecho) y cierre
         // por acción, Esc o clic fuera; la acción se ejecuta al cerrar.
-        {
+        if !modal {
             let flag = state.borrow_mut().open_menu.take();
             if let Some((hit, sx, sy)) = flag {
                 state.borrow_mut().preview = None;
@@ -4468,7 +4532,7 @@ fn burst_loop(
         }
         // Pila abierta: toggle por bandera (`activate` en Descargas/
         // Escritorio) y cierre/dibujo por dirty de su ventana.
-        {
+        if !modal {
             let flag = state.borrow_mut().open_stack.take();
             if let Some(idx) = flag {
                 let same = state.borrow().stack.as_ref().map(|sw| sw.item_idx) == Some(idx);
@@ -4589,18 +4653,22 @@ fn burst_loop(
             if let Some(isl) = st.island.as_mut() {
                 isl.tick();
             }
-            let (want_centro, want_launcher, want_settings, want_tray) =
+            let (want_centro, want_launcher, want_settings, want_tray, menu) =
                 if let Some(mb) = st.menubar.as_mut() {
-                    mb.tick(cursor);
+                    let menu = mb.tick(cursor);
                     (
                         mb.take_open_centro(),
                         mb.take_open_launcher(),
                         mb.take_open_settings(),
                         mb.take_tray_anchor(),
+                        menu,
                     )
                 } else {
-                    (false, false, false, None)
+                    (false, false, false, None, None)
                 };
+            if menu.is_some() {
+                st.menubar_menu = menu;
+            }
             if want_centro {
                 st.open_centro = true;
             }
@@ -4716,6 +4784,9 @@ fn burst_loop(
                 }
             }
         }
+        if !modal && modal_switch_requested(&state.borrow()) {
+            continue;
+        }
         if let Some(d) = duration_ms {
             if started.elapsed().as_millis() >= d as u128 {
                 break;
@@ -4809,6 +4880,9 @@ fn burst_loop(
                 "dock",
                 work_start.elapsed(),
             );
+            if modal {
+                return wake.map(|ms| ms as u32);
+            }
             let waited = match wake {
                 Some(ms) => wait_for_message(Some(ms as u32)),
                 None => wait_for_message(None),
@@ -4816,10 +4890,26 @@ fn burst_loop(
             if waited {
                 pump_for(0, &mut || {});
             }
+        } else if modal {
+            return Some(16);
         } else {
             pump_for(2, &mut || {});
         }
     }
+    None
+}
+
+fn modal_switch_requested(st: &DockState) -> bool {
+    st.closed
+        || st.open_finder
+        || st.open_spotlight
+        || st.open_launcher
+        || st.open_settings
+        || st.open_battery
+        || st.open_centro
+        || st.open_desktop_menu.is_some()
+        || st.open_system_menu.is_some()
+        || st.menubar_menu.is_some()
 }
 
 /// Artefactos de la ventana del Dock ya creada (setup compartido por el
@@ -4998,6 +5088,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         open_launcher: false,
         open_settings: false,
         open_system_menu: None,
+        menubar_menu: None,
         open_battery: false,
         open_centro: false,
         preview: None,
@@ -5148,6 +5239,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     open_launcher: false,
                                     open_settings: false,
                                     open_system_menu: None,
+                                    menubar_menu: None,
                                     open_battery: false,
                                     open_centro: false,
                                     preview: None,
@@ -5669,7 +5761,52 @@ pub fn run_dock_window(data_dir: &str) -> i32 {
         height,
         ..
     } = setup;
-    let mut window = window;
+    let window = Rc::new(window);
+    let canvas = Rc::new(canvas);
+    let dock_service = {
+        use std::ops::ControlFlow;
+
+        let state = state.clone();
+        let canvas = canvas.clone();
+        let window = window.clone();
+        let data_dir = data_dir.to_owned();
+        let mut stats = None;
+        let mut last_draw = std::time::Instant::now();
+        let mut last_mag = -1.0;
+        let mut last_mx = f32::MAX;
+        crate::modal_loop::DockServiceGuard::install(Box::new(move || {
+            let Ok(st) = state.try_borrow_mut() else {
+                return ControlFlow::Continue(None);
+            };
+            if modal_switch_requested(&st) || st.open_menu.is_some() || st.open_stack.is_some() {
+                return ControlFlow::Break(());
+            }
+            drop(st);
+            let wake = burst_loop_inner(
+                &state,
+                &canvas,
+                &window,
+                stats.get_or_insert_with(Box::<macdock_render::FrameStats>::default),
+                &mut last_draw,
+                &mut last_mag,
+                &mut last_mx,
+                x,
+                y,
+                width,
+                height,
+                None,
+                None,
+                &data_dir,
+                true,
+            );
+            let st = state.borrow();
+            if modal_switch_requested(&st) || st.open_menu.is_some() || st.open_stack.is_some() {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(wake)
+            }
+        }))
+    };
     let mut stats = macdock_render::FrameStats::default();
     let mut last_draw = std::time::Instant::now();
     let mut last_mag = -1.0f32;
@@ -5693,6 +5830,7 @@ pub fn run_dock_window(data_dir: &str) -> i32 {
         None,
         data_dir,
     );
+    drop(dock_service);
     if let Some(mut mb) = state.borrow_mut().menubar.take() {
         mb.destroy();
     }
@@ -5700,7 +5838,7 @@ pub fn run_dock_window(data_dir: &str) -> i32 {
         isl.destroy();
     }
     state.borrow_mut().taskbar.restore();
-    window.destroy();
+    drop(window);
     0
 }
 

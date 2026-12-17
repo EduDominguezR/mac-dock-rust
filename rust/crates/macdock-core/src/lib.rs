@@ -8,6 +8,7 @@ pub mod calc;
 pub mod config;
 pub mod datadir;
 pub mod geometry;
+pub mod glass;
 pub mod power;
 pub mod tokens;
 pub mod wintap;

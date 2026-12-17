@@ -7,6 +7,7 @@ use macdock_battery::ring::draw_ring;
 use macdock_battery::{scan_hub, PeripheralState};
 use macdock_native::gdiplus::RectF;
 #[cfg(feature = "test-harness")]
+#[cfg(feature = "test-harness")]
 use macdock_native::window::pump_for;
 use macdock_native::window::LayeredWindow;
 use macdock_render::canvas::{Canvas, FontKind};
@@ -492,8 +493,8 @@ pub fn run_battery_popup_window(
         if outside {
             break;
         }
-        if macdock_native::window::wait_for_message(Some(250)) {
-            macdock_native::window::pump_for(0, &mut || {});
+        if !crate::modal_loop::pump(250) {
+            break;
         }
     }
     window.destroy();

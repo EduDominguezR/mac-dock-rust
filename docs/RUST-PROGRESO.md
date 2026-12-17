@@ -4,11 +4,15 @@
 
 | Paso | Estado | Auditoría al iniciar |
 |---|---|---|
-| Q1 · Memoria y CPU | NO VERIFICADA | Compiladas las 19 revisiones. Windows devolvió `WTS SessionFlags=0` (bloqueada) y ningún primer plano antes de ejecutar el lote. Sin medidas válidas ni primer commit atribuido. |
+| Q1 · Memoria y CPU | NO VERIFICADA | Cerrado por plazo: último par 9,24/9,34 MiB y 0,006/0,014 % de CPU del equipo. No se reprodujo una regresión entre los extremos. Se conserva el techo histórico de 7,77 MiB sin declarar conformidad. |
 | Q2 · Modales | NO VERIFICADA | Tick compartido integrado en Finder, Spotlight, Quick Look, Ajustes, Lanzador, Centro y popups propios. Los menús de la barra se abren después de soltar el estado del Dock. La prueba unitaria del plan de espera y cesión supera la comprobación. Faltan hover, reloj y 60 ciclos en escritorio activo. |
-| Q3 · Higiene | SUPERADA | `fmt --check` y Clippy con `-D warnings`; 219 pruebas aprobadas con y sin `test-harness`. Release GNU temporal: cero cadenas del arnés. |
-| K3 · Cristal por componente | PENDIENTE | Centro y Lanzador ya usan K2. Dock, barra e Isla aún son Static; reproductor flotante y widgets no existen. Falta compartir una captura entre superficies y exponer el material de cada una. |
-| L2–P2 | PENDIENTE | Sin cambios de esta tanda. |
+| Q3 · Higiene | PENDIENTE | La instantánea de `795788c` tenía 219 pruebas con y sin arnés y release sin cadenas. Los cambios posteriores pasan `fmt --check`, Clippy y 76 pruebas de la app más los tests dirigidos de vidrio; falta repetir las variantes completas antes de volver a declararla superada. |
+| K3 · Cristal por componente | PENDIENTE | Centro y Lanzador tienen perfil propio Static/Frosted/Live en Ajustes ▸ Liquid Glass, con herencia de las claves existentes y Restablecer. La primera captura espera a WDA y cae a Static si falla o en Windows anterior a 2004. Siguen faltando intensidad/contraste/reflejo, diagnóstico, captura única compartida entre superficies, Dock/barra/Isla y los componentes aún inexistentes; no se marca terminada. |
+| L2 · Música | PENDIENTE | Isla y Centro consultan GSMTC; la Isla tiene letras y un medidor. La consulta en línea pasó a ser opcional en Ajustes ▸ Reproductor con Restablecer. Faltan el propietario único de sesión, paleta de carátula, reproductor flotante, letras con estados y presencia configurable. |
+| M2 · Volumen por aplicación | PENDIENTE | El popup enumera y modifica sesiones por PID y libera el nombre de Core Audio. La rueda del Dock **falta**. Faltan servicio persistente por eventos, mezclador en ambos estilos, menú/OSD y ajustes específicos. |
+| N2 · Widgets | PENDIENTE | Sin ventanas de widgets de reloj, calendario o batería. |
+| O2 · Ajustes | PENDIENTE | Ctrl+F existía. Se añadieron secciones Liquid Glass y Reproductor aplicadas en caliente al abrir/cerrar o ajustar el reproductor; faltan Volumen por aplicación, Widgets y la aplicación completa en vivo del vidrio. |
+| P2 · Validación y paquete | PENDIENTE | Se añadió el lote de validación; no se ejecutó la puerta del Dock ni se midieron BASE/COMPLETO en esta tanda. No se generó paquete. |
 
 - Partida: `f50bac1`. Las tres detecciones preexistentes del 16/12/2026
   (`Behavior:Win32/DefenseEvasion.A!ml`, UTC−08:00) se registraron antes de
@@ -24,6 +28,8 @@
   invalidar las huellas locales de Cargo al extraer cada revisión.
   Las 19 revisiones compilaron en la segunda tanda, incluida `9b4a5f7`.
   Los SHA-256 de compilación están en `repro\binarios.txt`.
+  `repro\escaneados.txt` confirma esos mismos 19 hashes tras el
+  escaneo estático de Defender, sin detecciones nuevas.
   Los 39 `src\*.cs` coinciden por SHA-256 con la instantánea inicial.
   El conductor temporal
   `%TEMP%\opencode\Q1-medir.ps1` contrasta el historial de Defender
@@ -55,6 +61,40 @@
   `C2FFBF0A33947A32E518383827F4094F6538B396F6C7C58003C13DFB66962B1A`.
   Cero `MACDOCK_TEST_` y `PERF_TEST` en ASCII y UTF-16LE (ambas
   alineaciones). El release no se ejecutó ni se empaquetó.
+  El escaneo estático de ese release también terminó sin detecciones nuevas.
+- K3: Clippy y las tres pruebas dirigidas de exclusión/cristal
+  superadas tras el cambio de WDA. La prueba real de captura
+  sigue NO VERIFICADA; esta comprobación no cierra K3.
+- L2: `MusicaLetrasEnLinea` viene apagada, también al cargar un
+  `config.ini` antiguo. Ajustes ▸ Reproductor aplica el cambio sin
+  cerrar la ventana y permite restablecerlo. El trabajador compartido
+  puede leer letras ya guardadas aun con la opción apagada. La
+  consulta a LRCLIB lleva título y artista; apagar la opción cancela
+  las consultas pendientes y descarta el resultado de una que ya
+  hubiera salido.
+  Clippy y cinco pruebas dirigidas de configuración, caché y Ajustes
+  superadas. Interacción en escritorio y consulta de red NO VERIFICADAS.
+- M2: `fmt --check` y Clippy superados con la liberación de la
+  cadena de Core Audio. Sin prueba en vivo del popup ni medición de
+  retención de COM. El último control de WTS seguía dando sesión
+  bloqueada; Defender no registró detecciones nuevas.
+- Q2: el script de escritorio solo cubre los dos arneses existentes
+  (ciclos de Centro/Lanzador y conmutación/cierre). Hover, reloj y
+  60 ciclos por ventana no están medidos; no se declara superada.
+- K3/L2/O2: perfiles de vidrio y la opción de letras en línea se
+  guardan en `config.ini` de forma aditiva y se pueden restablecer.
+  La validación unitaria de esa instantánea se está comprobando.
+- Lote de escritorio: `tools\validar-rust.ps1` y
+  `tools\rust-validation-guards.ps1`; uso y duración aproximada en
+  `docs\RUST-VALIDACION-2.0.md`. La puerta `tools\visual-diff.ps1` ya
+  no extrae ni ejecuta el paquete marcado: exige una copia autorizada
+  bajo `%TEMP%` y su SHA-256, y usa mensajes al Dock original en vez de
+  pulsaciones físicas tras verificar el destino.
+- Q1 no bloquea el trabajo restante. La comparación con los 7,67 MiB
+  originales, las variables no registradas y los datos de ambos
+  pares están en `RUST-MEMORIA.md`.
+  Los cambios parciales de Q2, K3, L2 y M2 están en el árbol de trabajo;
+  el commit de higiene corresponde a la instantánea probada en Q3.
 
 Actualizado tras cada commit. Leer junto a RUST-DECISIONES.md,
 RUST-PARITY.md, RUST-MEMORIA.md y REPORT.md. Espacio libre al inicio

@@ -6,7 +6,7 @@
 
 use macdock_core::power::{confirm_text, confirm_title, needs_confirm, PowerKind};
 use macdock_native::gdiplus::{BitmapImage, RectF};
-use macdock_native::window::{activate_window, pump_for, LayeredWindow};
+use macdock_native::window::{activate_window, LayeredWindow};
 use macdock_render::canvas::{Canvas, FontKind};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -1648,7 +1648,9 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
     // el desenfoque van al trabajador (Ola S); aquí solo van los
     // parámetros. Hasta que llegue, la ventana se pinta sólida.
     let cfg = crate::load_or_create_config(data_dir);
-    let glass_alpha: u8 = if cfg.lanzador_vidrio {
+    use crate::glass_engine::{GlassMode, GlassProfile};
+    let mode = GlassMode::effective(cfg.lanzador_perfil_vidrio, cfg.lanzador_vidrio);
+    let glass_alpha: u8 = if mode != GlassMode::Static {
         (cfg.lanzador_vidrio_intensidad.clamp(0, 100) as u32 * 255 / 100) as u8
     } else {
         0
@@ -2032,6 +2034,8 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         window.destroy();
         return 1;
     };
+    let glass_wda = mode != GlassMode::Static
+        && macdock_native::win32::set_window_display_affinity(window.hwnd(), 0x11);
     window.show_no_activate();
     window.activate();
     draw_launcher(
@@ -2061,15 +2065,8 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         let dd = data_dir.to_string();
         Some(crate::ui_worker::submit(move || (1u64, load_catalog(&dd))))
     };
-    // Cristal (K2): WDA excluye esta ventana de las recapturas y el
-    // fondo se refresca a 1 Hz como máximo solo si cambió.
-    let glass_wda = if cfg.lanzador_vidrio {
-        macdock_native::win32::set_window_display_affinity(window.hwnd(), 0x11)
-    } else {
-        false
-    };
-    let glass_profile = crate::glass_engine::GlassProfile {
-        mode: crate::glass_engine::GlassMode::Frosted,
+    let glass_profile = GlassProfile {
+        mode,
         divisor: 8.0,
         blur_radius: cfg.lanzador_vidrio_desenfoque.clamp(1, 24),
         blur_passes: 2,
@@ -2080,7 +2077,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         None;
     let mut glass_seen: Option<(i32, i32, Vec<u32>)> = None;
     let mut glass_at: Option<std::time::Instant> = None;
-    if cfg.lanzador_vidrio {
+    if glass_wda {
         let rect = macdock_native::Rect {
             left: x,
             top: y,
@@ -2211,7 +2208,8 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
-        if glass_wda
+        if mode == GlassMode::Live
+            && glass_wda
             && glass_rx.is_none()
             && glass_at
                 .map(|t| t.elapsed() >= std::time::Duration::from_secs(1))
@@ -2223,12 +2221,8 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                 right: x + width,
                 bottom: y + height,
             };
-            let live_profile = crate::glass_engine::GlassProfile {
-                mode: crate::glass_engine::GlassMode::Live,
-                ..glass_profile
-            };
             glass_rx = Some(crate::ui_worker::submit(move || {
-                crate::glass_engine::capture_glass(rect, &live_profile)
+                crate::glass_engine::capture_glass(rect, &glass_profile)
             }));
             glass_at = Some(std::time::Instant::now());
         }
@@ -2428,8 +2422,8 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
             }
         }
         let pending = catalog_rx.is_some() || icons_rx.is_some();
-        if macdock_native::window::wait_for_message(Some(if pending { 50 } else { 250 })) {
-            pump_for(0, &mut || {});
+        if !crate::modal_loop::pump(if pending { 50 } else { 250 }) {
+            break;
         }
     }
     window.destroy();

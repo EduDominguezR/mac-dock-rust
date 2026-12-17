@@ -3409,7 +3409,12 @@ pub fn audio_sessions() -> Vec<AudioSessionInfo> {
             let mut name = String::new();
             if let Ok(pw) = unsafe { s2.GetDisplayName() } {
                 if !pw.is_null() {
-                    name = unsafe { pw.to_string() }.unwrap_or_default();
+                    // SAFETY: Core Audio gives the caller a CoTaskMemAlloc string.
+                    name = unsafe {
+                        let name = pw.to_string().unwrap_or_default();
+                        windows::Win32::System::Com::CoTaskMemFree(Some(pw.0.cast()));
+                        name
+                    };
                 }
             }
             if name.is_empty() {

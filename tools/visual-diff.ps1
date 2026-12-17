@@ -1,35 +1,44 @@
-# Puerta visual del Dock: captura el ORIGINAL (portable de mac-os-main\Releases)
+# Puerta visual del Dock: captura un ejecutable original autorizado
 # y el RUST con el mismo --datos, mismo monitor/DPI y cursor en posiciones fijas,
 # y compara píxel a píxel con tools/visual_diff.py (tolerancia ±3, umbral 1 %).
 #
-# Uso:  .\tools\visual-diff.ps1
+# Uso: .\tools\visual-diff.ps1 -OriginalExe <exe temporal> -OriginalSha256 <SHA-256>
 # Requiere: build de Rust en %TEMP%\opencode\macdock-rust-target\debug\MacDock.exe
-# (cargo build -p macdock-app) y el zip portable original en
-# ..\mac-os-main\Releases\MacDock-Portable.zip (o -OriginalZip).
+# (cargo build -p macdock-app --features test-harness).
 # Las capturas y el mapa de calor quedan en docs\img\rust-vs-original\.
 # OJO: mueve el cursor real y lanza el MacDock original unos segundos; si
 # Defender marca algo, el script se detiene (parada obligatoria).
 param(
-    [string]$OriginalZip = "",
-    [string]$WorkDir = ""
+    [string]$WorkDir = "",
+    [string]$OriginalExe = "",
+    [string]$OriginalSha256 = "",
+    [string]$RustExePath = "",
+    [string]$OutDir = "",
+    [datetime]$ScanSince = (Get-Date)
 )
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 $root = Split-Path -Parent $PSScriptRoot
-if (-not $OriginalZip) { $OriginalZip = Join-Path (Split-Path $root -Parent) "mac-os-main\Releases\MacDock-Portable.zip" }
+. (Join-Path $PSScriptRoot 'rust-validation-guards.ps1')
+Assert-ValidationNoMacDock
+Assert-ValidationSession
+if (!$OriginalExe -or $OriginalSha256 -notmatch '^[a-f0-9]{64}$') {
+    throw 'NO VERIFICADA: indica el ejecutable original autorizado y su SHA-256.'
+}
 if (-not $WorkDir) { $WorkDir = Join-Path $env:TEMP "opencode\dock-gate" }
 $datos = Join-Path $WorkDir "datos"
-$rustExe = Join-Path $env:TEMP "opencode\macdock-rust-target\debug\MacDock.exe"
-$outDir = Join-Path $root "docs\img\rust-vs-original"
+if (-not $RustExePath) { $RustExePath = Join-Path $env:TEMP "opencode\macdock-rust-target\debug\MacDock.exe" }
+if (-not $OutDir) { $OutDir = Join-Path $root "docs\img\rust-vs-original" }
 New-Item -ItemType Directory -Force $datos, $outDir, $WorkDir | Out-Null
-if (-not (Test-Path $rustExe)) { throw "Falta el exe Rust de debug: $rustExe (cargo build -p macdock-app)" }
-if (-not (Test-Path $OriginalZip)) { throw "Falta el portable original: $OriginalZip" }
+$rust = Test-ValidationBinary $RustExePath $ScanSince
+$rustExe = $rust.Path
+Assert-ValidationSession
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 public static class GateInput {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
     [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
     [DllImport("user32.dll", SetLastError=true)] public static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint desiredAccess);
     [DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr h);
@@ -61,9 +70,18 @@ if (-not (Test-SessionActive)) {
 }
 
 function Capture-Rect([int]$X, [int]$Y, [int]$W, [int]$H, [string]$Path) {
+    Assert-ValidationSession
+    Assert-ValidationDefender $ScanSince @($rustExe, $origExe)
+    if ((Get-FileHash -LiteralPath $rustExe -Algorithm SHA256).Hash -ne $rust.Hash) { throw 'Cambió el binario Rust escaneado.' }
     $env:MACDOCK_TEST_CAPTURE_RECT = "$X,$Y,$W,$H,$Path"
-    & $rustExe --datos $datos | Out-Null
-    Remove-Item Env:MACDOCK_TEST_CAPTURE_RECT -ErrorAction SilentlyContinue
+    try {
+        $capture = Start-Process -FilePath $rustExe -ArgumentList @('--datos', ('"' + $datos + '"')) -Wait -PassThru
+        Assert-ValidationDefender $ScanSince @($rustExe, $origExe)
+        if ($capture.ExitCode -ne 0) { throw "El arnés de captura salió con $($capture.ExitCode)." }
+    } finally {
+        Remove-Item Env:MACDOCK_TEST_CAPTURE_RECT -ErrorAction SilentlyContinue
+    }
+    Assert-ValidationSession
     if (-not (Test-Path $Path)) { throw "Captura falló: $Path" }
 }
 
@@ -98,15 +116,26 @@ Set-Content -Encoding ASCII -LiteralPath (Join-Path $datos "config.ini") -Value 
 # (hold/medición) contamina el orden de esta puerta.
 Set-Content -Encoding ASCII -LiteralPath (Join-Path $datos "order.txt") -Value @("Explorador.lnk", "Bloc de notas.lnk", "Calculadora.lnk")
 $env:MACDOCK_TEST_DOCK_WINDOW = "1"
-$p = Start-Process -FilePath $rustExe -ArgumentList "--datos", $datos -Wait -PassThru -NoNewWindow
-Remove-Item Env:MACDOCK_TEST_DOCK_WINDOW -ErrorAction SilentlyContinue
+try {
+    Assert-ValidationSession
+    $p = Start-Process -FilePath $rustExe -ArgumentList @('--datos', ('"' + $datos + '"')) -Wait -PassThru -NoNewWindow
+} finally {
+    Remove-Item Env:MACDOCK_TEST_DOCK_WINDOW -ErrorAction SilentlyContinue
+}
+Assert-ValidationDefender $ScanSince @($rustExe)
+Assert-ValidationSession
 if ($p.ExitCode -ne 0) { throw "La prueba del Dock Rust salió con $($p.ExitCode)" }
 # Restaurar el orden inicial (la prueba reordenó una app al tercer lugar).
 Set-Content -Encoding ASCII -LiteralPath (Join-Path $datos "order.txt") -Value @("Explorador.lnk", "Bloc de notas.lnk", "Calculadora.lnk")
 # Geometría física desde el Rust (x,y,w,h,escala,centroExplorador,centroDescargas).
 $env:MACDOCK_TEST_DOCK_GEOMETRY = "1"
-$pGeo = Start-Process -FilePath $rustExe -ArgumentList "--datos", $datos -Wait -PassThru -NoNewWindow
-Remove-Item Env:MACDOCK_TEST_DOCK_GEOMETRY -ErrorAction SilentlyContinue
+try {
+    $pGeo = Start-Process -FilePath $rustExe -ArgumentList @('--datos', ('"' + $datos + '"')) -Wait -PassThru -NoNewWindow
+} finally {
+    Remove-Item Env:MACDOCK_TEST_DOCK_GEOMETRY -ErrorAction SilentlyContinue
+}
+Assert-ValidationDefender $ScanSince @($rustExe)
+if ($pGeo.ExitCode -ne 0) { throw "La sonda de geometría salió con $($pGeo.ExitCode)." }
 $geo = (Get-Content (Join-Path $datos "dock-geometry.txt") -Raw).Trim().Split(",")
 $winX = [int]$geo[0]; $winY = [int]$geo[1]; $W = [int]$geo[2]; $H = [int]$geo[3]
 $s = [double]::Parse($geo[4], [cultureinfo]::InvariantCulture)
@@ -119,19 +148,15 @@ $capX = $winX - 12; $capY = $winY - 12; $capW = $W + 24; $capH = $H + 24
 Write-Host "Geometría Dock: x=$winX y=$winY ${W}x${H} escala=$s exploradorCx=$explorerCx descargasCx=$downloadsCx iconY=$iconY"
 
 # --- 2) Original portable ---
-$origDir = Join-Path $WorkDir "orig"
-if (Test-Path $origDir) { Remove-Item $origDir -Recurse -Force }
-New-Item -ItemType Directory -Force $origDir | Out-Null
-Expand-Archive -LiteralPath $OriginalZip -DestinationPath $origDir -Force
-$origExe = Join-Path $origDir "MacDock.exe"
-if (-not (Test-Path $origExe)) { throw "El portable no trae MacDock.exe" }
-Write-Host "Original SHA-256: $((Get-FileHash -Algorithm SHA256 $origExe).Hash)"
-$gateStart = Get-Date
-$orig = Start-Process -FilePath $origExe -ArgumentList "--datos", $datos -PassThru
+$original = Test-ValidationBinary $OriginalExe $ScanSince $OriginalSha256
+$origExe = $original.Path
+Write-Host "Original SHA-256: $($original.Hash)"
+Assert-ValidationSession
+Assert-ValidationNoMacDock
+$orig = Start-Process -FilePath $origExe -ArgumentList @('--datos', ('"' + $datos + '"')) -PassThru
 try {
     Start-Sleep 6
-    $det = @(Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { $_.InitialDetectionTime -gt $gateStart })
-    if ($det.Count -gt 0) { throw "Defender marcó algo nuevo: PARADA OBLIGATORIA (ver Get-MpThreatDetection)" }
+    Assert-ValidationDefender $ScanSince @($rustExe, $origExe)
     # Reposo
     [void][GateInput]::SetCursorPos(10, 10); Start-Sleep -Milliseconds 900
     Capture-Rect $capX $capY $capW $capH "$outDir\reposo-original.bmp"
@@ -146,13 +171,31 @@ try {
     Capture-Rect ($winX - 12) ($winY - 240) ($W + 24) ($H + 240 + 12) "$outDir\vista-original.bmp"
     # Pila de Descargas (clic)
     [void][GateInput]::SetCursorPos($downloadsCxL, [int]($iconY / $s)); Start-Sleep -Milliseconds 500
-    [GateInput]::mouse_event(0x2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 120
-    [GateInput]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 900
+    Assert-ValidationSession
+    $point = [MacDockValidationInput+Point]::new($downloadsCxL, [int]($iconY / $s))
+    $originalDock = [MacDockValidationInput]::OwnedWindow($orig.Id, '')
+    if ($originalDock -eq [IntPtr]::Zero -or [MacDockValidationInput]::WindowFromPoint($point) -ne $originalDock -or
+        ![MacDockValidationInput]::ScreenToClient($originalDock, [ref]$point)) {
+        throw 'NO VERIFICADA: la posición de la pila no está sobre el proceso de prueba.'
+    }
+    $coordinates = [IntPtr]::new([long](($point.X -band 0xffff) -bor (($point.Y -band 0xffff) -shl 16)))
+    if (![MacDockValidationInput]::PostMessageW($originalDock, 0x201, [IntPtr]::new(1), $coordinates) -or
+        ![MacDockValidationInput]::PostMessageW($originalDock, 0x202, [IntPtr]::Zero, $coordinates)) {
+        throw 'FALLIDA: no se pudo enviar el clic al Dock original de prueba.'
+    }
+    Start-Sleep -Milliseconds 900
     Capture-Rect ($winX - 12) ($winY - 330) ($W + 24) ($H + 330 + 12) "$outDir\pila-original.bmp"
     [void][GateInput]::SetCursorPos(10, 10)
 }
 finally {
-    Stop-Process -Id $orig.Id -Force -ErrorAction SilentlyContinue
+    Assert-ValidationDefender $ScanSince @($rustExe, $origExe)
+    if (!$orig.HasExited) {
+        $originalDock = [MacDockValidationInput]::OwnedWindow($orig.Id, '')
+        if ($originalDock -eq [IntPtr]::Zero -or
+            ![MacDockValidationInput]::PostMessageW($originalDock, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) -or
+            !$orig.WaitForExit(10000)) { throw "No se pudo cerrar el PID original de prueba $($orig.Id)." }
+    }
+    Assert-ValidationDefender $ScanSince @($rustExe, $origExe)
 }
 
 # --- 3) Copias Rust a la carpeta de la puerta ---

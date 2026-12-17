@@ -80,7 +80,7 @@ fn clock_text(clock12: bool) -> String {
 
 /// Acciones del menú del sistema (`MenuBar.SystemMenuItems`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SystemAction {
+pub(crate) enum SystemAction {
     TaskManager,
     StartMenu,
     About,
@@ -182,6 +182,59 @@ enum AppAction {
     Minimize,
     ToggleZoom,
     Close,
+}
+
+pub(crate) enum MenuRequest {
+    System {
+        anchor: (i32, i32),
+        compact: bool,
+        light: bool,
+    },
+    App {
+        anchor: (i32, i32),
+        hwnd: isize,
+        light: bool,
+    },
+}
+
+impl MenuRequest {
+    pub(crate) fn run(self) -> Option<SystemAction> {
+        match self {
+            Self::System {
+                anchor: (x, y),
+                compact,
+                light,
+            } => {
+                let entries = system_menu_entries(compact, crate::power_ui::can_suspend(), true);
+                let items: Vec<_> = entries.iter().map(|entry| entry.1.clone()).collect();
+                let selected = run_context_menu(x, y, &items, light)?;
+                entries.get(selected).and_then(|entry| entry.0)
+            }
+            Self::App {
+                anchor: (x, y),
+                hwnd,
+                light,
+            } => {
+                let zoomed = win32::is_zoomed(hwnd);
+                let entries = app_menu_entries(zoomed);
+                let items: Vec<_> = entries.iter().map(|entry| entry.1.clone()).collect();
+                let selected = run_context_menu(x, y, &items, light)?;
+                match entries.get(selected).and_then(|entry| entry.0) {
+                    Some(AppAction::Minimize) => {
+                        win32::show_window(hwnd, 6);
+                    }
+                    Some(AppAction::ToggleZoom) => {
+                        win32::show_window(hwnd, if zoomed { 9 } else { 3 });
+                    }
+                    Some(AppAction::Close) => {
+                        macdock_native::post_message(hwnd, 0x10, 0, 0);
+                    }
+                    None => {}
+                }
+                None
+            }
+        }
+    }
 }
 
 /// `MenuBar.AppMenu`: ventana en primer plano.
@@ -926,14 +979,20 @@ impl MenuBarWin {
         win32::set_window_pos(h, 0, wl, wt, ww, wh, 0x0004 | 0x0010);
     }
 
-    fn handle_click(&mut self, part: i32) {
+    fn handle_click(&mut self, part: i32) -> Option<MenuRequest> {
         match part {
             PART_CLOCK => {
                 // N.PressKeys(0x5B, 0x4E): notificaciones y calendario.
                 win32::press_keys(&[0x5B, 0x4E]);
             }
-            PART_LOGO => self.show_system_menu(),
-            PART_APP => self.show_app_menu(),
+            PART_LOGO => return Some(self.system_menu_at(self.menu_anchor(PART_LOGO))),
+            PART_APP if self.fg_wnd != 0 && self.app_name != "Escritorio" => {
+                return Some(MenuRequest::App {
+                    anchor: self.menu_anchor(PART_APP),
+                    hwnd: self.fg_wnd,
+                    light: self.light,
+                });
+            }
             PART_WIFI | PART_VOLUME | PART_BATTERY | PART_CC => {
                 self.centro_anchor_ov = None;
                 self.ui.borrow_mut().open_centro = true;
@@ -955,6 +1014,7 @@ impl MenuBarWin {
             }
             _ => {}
         }
+        None
     }
 
     fn menu_anchor(&self, part: i32) -> (i32, i32) {
@@ -968,23 +1028,12 @@ impl MenuBarWin {
         (rx, self.y + self.h)
     }
 
-    fn show_system_menu(&mut self) {
-        let (ax, ay) = self.menu_anchor(PART_LOGO);
-        self.show_system_menu_at(ax, ay);
-    }
-
     /// Menú del sistema en una posición absoluta (logo de la barra o icono del Dock).
-    pub fn show_system_menu_at(&mut self, ax: i32, ay: i32) {
-        let entries = system_menu_entries(
-            self.compact_system_menu,
-            crate::power_ui::can_suspend(),
-            true,
-        );
-        let items: Vec<CtxItem> = entries.iter().map(|e| e.1.clone()).collect();
-        if let Some(idx) = run_context_menu(ax, ay, &items, self.light) {
-            if let Some(action) = entries.get(idx).and_then(|e| e.0) {
-                self.do_system_action(action);
-            }
+    pub(crate) fn system_menu_at(&self, anchor: (i32, i32)) -> MenuRequest {
+        MenuRequest::System {
+            anchor,
+            compact: self.compact_system_menu,
+            light: self.light,
         }
     }
 
@@ -997,7 +1046,7 @@ impl MenuBarWin {
         self.launcher_enabled = cfg.lanzador_en_barra;
     }
 
-    fn do_system_action(&mut self, action: SystemAction) {
+    pub(crate) fn do_system_action(&mut self, action: SystemAction) {
         match action {
             SystemAction::TaskManager => {
                 macdock_native::shell_execute_open(std::path::Path::new("taskmgr.exe"));
@@ -1019,31 +1068,6 @@ impl MenuBarWin {
             SystemAction::AppSettings => self.ui.borrow_mut().open_settings = true,
             SystemAction::Power(kind) => {
                 crate::power_ui::request(kind);
-            }
-        }
-    }
-
-    fn show_app_menu(&mut self) {
-        let h = self.fg_wnd;
-        if h == 0 || self.app_name == "Escritorio" {
-            return;
-        }
-        let zoomed = win32::is_zoomed(h);
-        let entries = app_menu_entries(zoomed);
-        let items: Vec<CtxItem> = entries.iter().map(|e| e.1.clone()).collect();
-        let (ax, ay) = self.menu_anchor(PART_APP);
-        if let Some(idx) = run_context_menu(ax, ay, &items, self.light) {
-            match entries.get(idx).and_then(|e| e.0) {
-                Some(AppAction::Minimize) => {
-                    win32::show_window(h, 6);
-                }
-                Some(AppAction::ToggleZoom) => {
-                    win32::show_window(h, if zoomed { 9 } else { 3 });
-                }
-                Some(AppAction::Close) => {
-                    macdock_native::post_message(h, 0x10, 0, 0);
-                }
-                None => {}
             }
         }
     }
@@ -1090,9 +1114,9 @@ impl MenuBarWin {
 
     /// Un paso: hover/clic, app activa, auto-ocultación, deslizamiento,
     /// `FixUnderMenuBar` (2 s) y repintado si cambió la clave.
-    pub fn tick(&mut self, cursor: (i32, i32)) {
+    pub(crate) fn tick(&mut self, cursor: (i32, i32)) -> Option<MenuRequest> {
         if self.full {
-            return;
+            return None;
         }
         let (hover, click) = {
             let u = self.ui.borrow();
@@ -1102,10 +1126,10 @@ impl MenuBarWin {
             self.hover_part = hover;
             self.redraw(true);
         }
-        if let Some(part) = click {
+        let menu = click.and_then(|part| {
             self.ui.borrow_mut().click = None;
-            self.handle_click(part);
-        }
+            self.handle_click(part)
+        });
         self.update_active();
         self.auto_tick(cursor);
         if self.slide != self.slide_target {
@@ -1121,6 +1145,7 @@ impl MenuBarWin {
         }
         self.fix_under_menubar();
         self.redraw(false);
+        menu
     }
 
     /// Un disparo al siguiente cambio visible: 16 ms deslizando; el

@@ -9,13 +9,7 @@
 //! DXGI/D3D11 queda fuera: en K0 midió +19,3 MiB frente a
 //! +0,3-1,2 MiB de esta vía con fidelidad equivalente para paneles.
 
-/// Perfil de cristal de una superficie.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum GlassMode {
-    Live,
-    Frosted,
-    Static,
-}
+pub use macdock_core::glass::GlassMode;
 
 /// Parámetros de captura de una superficie con vidrio.
 #[derive(Clone, Copy, Debug)]
