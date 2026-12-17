@@ -47,6 +47,12 @@ enum Act {
 }
 
 fn cfg_bool(cfg: &Config, field: &str) -> bool {
+    if let Some(key) = field.strip_prefix("hidden:") {
+        return cfg
+            .volumen_app_ocultas
+            .iter()
+            .any(|item| item.eq_ignore_ascii_case(key));
+    }
     match field {
         "menu_bar" => cfg.menu_bar,
         "isla" => cfg.isla,
@@ -90,6 +96,21 @@ fn cfg_bool(cfg: &Config, field: &str) -> bool {
         "lanzador_categorias" => cfg.lanzador_categorias,
         "lanzador_herramientas" => cfg.lanzador_herramientas,
         _ => false,
+    }
+}
+
+fn set_hidden_app(cfg: &mut Config, key: &str, hidden: bool) {
+    if hidden {
+        if !cfg
+            .volumen_app_ocultas
+            .iter()
+            .any(|item| item.eq_ignore_ascii_case(key))
+        {
+            cfg.volumen_app_ocultas.push(key.to_string());
+        }
+    } else {
+        cfg.volumen_app_ocultas
+            .retain(|item| !item.eq_ignore_ascii_case(key));
     }
 }
 
@@ -244,7 +265,7 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 .join(macdock_installer::shell_icon_recovery::BACKUP_NAME)
                 .exists()
     };
-    vec![
+    let mut sections = vec![
         (
             "General".into(),
             vec![
@@ -445,7 +466,57 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 Button("Restablecer", Act::ResetPlayer),
             ],
         ),
-    ]
+    ];
+    let cfg = crate::load_or_create_config(data_dir);
+    let mut apps: Vec<(String, String)> = cfg
+        .volumen_app_ocultas
+        .iter()
+        .map(|key| {
+            (
+                key.clone(),
+                key.rsplit(['\\', '/'])
+                    .next()
+                    .unwrap_or(key)
+                    .trim_end_matches(".exe")
+                    .to_string(),
+            )
+        })
+        .collect();
+    let (_, snapshot) = macdock_native::audio_service::snapshot();
+    for session in snapshot {
+        if session.pid == 0 {
+            continue;
+        }
+        let key = if session.exe_path.is_empty() {
+            session.name.clone()
+        } else {
+            session.exe_path.clone()
+        };
+        if !apps
+            .iter()
+            .any(|(existing, _)| existing.eq_ignore_ascii_case(&key))
+        {
+            apps.push((key, session.name));
+        }
+    }
+    if let Some((_, rows)) = sections
+        .iter_mut()
+        .find(|(name, _)| name == "Volumen por aplicación")
+    {
+        for (key, display) in apps {
+            let hidden = cfg
+                .volumen_app_ocultas
+                .iter()
+                .any(|item| item.eq_ignore_ascii_case(&key));
+            let label = Box::leak(
+                format!("{} {display}", if hidden { "Mostrar" } else { "Ocultar" })
+                    .into_boxed_str(),
+            );
+            let field = Box::leak(format!("hidden:{key}").into_boxed_str());
+            rows.push(Row::Toggle(label, field));
+        }
+    }
+    sections
 }
 
 /// `Matches` del juez: búsqueda sin mayúsculas ni espacios
@@ -1753,7 +1824,11 @@ pub fn run_settings_window(
                     match row {
                         Row::Toggle(_, field) => {
                             let v = !cfg_bool(&st.cfg, field);
-                            set_cfg_bool(&mut st.cfg, field, v);
+                            if let Some(key) = field.strip_prefix("hidden:") {
+                                set_hidden_app(&mut st.cfg, key, v);
+                            } else {
+                                set_cfg_bool(&mut st.cfg, field, v);
+                            }
                             st.save();
                         }
                         Row::Slider(_, field, min, max) => {
@@ -2195,5 +2270,36 @@ mod tests {
         assert_eq!(theme_tile_at(700.0, 210.0, 670.0, 1.0), Some(2));
         assert_eq!(theme_tile_at(227.0, 210.0, 670.0, 1.0), None);
         assert_eq!(theme_tile_at(862.1, 210.0, 670.0, 1.0), None);
+    }
+
+    #[test]
+    fn hidden_apps_are_listed_individually_even_without_sound() {
+        let dir = std::env::temp_dir().join(format!("macdock-hidden-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.ini"), "VolumenAppOcultas=C:\\Vieja.exe\n").unwrap();
+        let list = sections(&dir.to_string_lossy());
+        let (_, rows) = list
+            .iter()
+            .find(|(name, _)| name == "Volumen por aplicación")
+            .unwrap();
+        let row = rows
+            .iter()
+            .find(|row| matches!(row, Row::Toggle(label, _) if label.contains("Vieja")))
+            .expect("fila individual para app oculta sin sonido");
+        let Row::Toggle(label, field) = row else {
+            unreachable!()
+        };
+        assert!(label.starts_with("Mostrar"));
+        let mut cfg = Config {
+            volumen_app_ocultas: vec!["C:\\Vieja.exe".into()],
+            ..Config::default()
+        };
+        assert!(cfg_bool(&cfg, field));
+        set_hidden_app(&mut cfg, "C:\\Vieja.exe", false);
+        assert!(!cfg_bool(&cfg, field));
+        set_hidden_app(&mut cfg, "C:\\Vieja.exe", true);
+        assert!(cfg_bool(&cfg, field));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
