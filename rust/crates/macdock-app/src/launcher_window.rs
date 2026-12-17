@@ -1572,28 +1572,13 @@ fn draw_launcher(
 /// fusionadas y píxeles del cristal (se construye el bitmap en la UI).
 pub(crate) struct CatalogData {
     entries: Vec<(String, String, String)>,
-    glass_px: Option<(i32, i32, Vec<u32>)>,
 }
 
-fn load_catalog(data_dir: &str, glass: Option<(i32, i32, i32, i32, i32)>) -> CatalogData {
+fn load_catalog(data_dir: &str) -> CatalogData {
     let mut entries = crate::collect_shortcuts(data_dir);
     let packaged = macdock_native::shell_com::packaged_apps().unwrap_or_default();
     merge_packaged(&mut entries, &packaged);
-    let glass_px = glass.and_then(|(x, y, width, height, radius)| {
-        let rect = macdock_native::Rect {
-            left: x,
-            top: y,
-            right: x + width,
-            bottom: y + height,
-        };
-        let (sw, sh) = (((width + 7) / 8).max(1), ((height + 7) / 8).max(1));
-        let (_w, _h, mut px) = macdock_native::capture::capture_rect_scaled(rect, sw, sh)?;
-        for pxv in px.iter_mut() {
-            *pxv |= 0xFF00_0000;
-        }
-        Some((sw, sh, crate::glass_blur(&px, sw, sh, radius, 2)))
-    });
-    CatalogData { entries, glass_px }
+    CatalogData { entries }
 }
 
 /// Recientes resueltos contra el catálogo conocido (o el archivo si
@@ -1663,17 +1648,6 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
     // el desenfoque van al trabajador (Ola S); aquí solo van los
     // parámetros. Hasta que llegue, la ventana se pinta sólida.
     let cfg = crate::load_or_create_config(data_dir);
-    let cfg_glass = if cfg.lanzador_vidrio {
-        Some((
-            x,
-            y,
-            width,
-            height,
-            cfg.lanzador_vidrio_desenfoque.clamp(1, 24),
-        ))
-    } else {
-        None
-    };
     let glass_alpha: u8 = if cfg.lanzador_vidrio {
         (cfg.lanzador_vidrio_intensidad.clamp(0, 100) as u32 * 255 / 100) as u8
     } else {
@@ -2085,10 +2059,39 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
     let mut retried_catalog = false;
     let mut catalog_rx: Option<std::sync::mpsc::Receiver<(u64, CatalogData)>> = {
         let dd = data_dir.to_string();
-        Some(crate::ui_worker::submit(move || {
-            (1u64, load_catalog(&dd, cfg_glass))
-        }))
+        Some(crate::ui_worker::submit(move || (1u64, load_catalog(&dd))))
     };
+    // Cristal (K2): WDA excluye esta ventana de las recapturas y el
+    // fondo se refresca a 1 Hz como máximo solo si cambió.
+    let glass_wda = if cfg.lanzador_vidrio {
+        macdock_native::win32::set_window_display_affinity(window.hwnd(), 0x11)
+    } else {
+        false
+    };
+    let glass_profile = crate::glass_engine::GlassProfile {
+        mode: crate::glass_engine::GlassMode::Frosted,
+        divisor: 8.0,
+        blur_radius: cfg.lanzador_vidrio_desenfoque.clamp(1, 24),
+        blur_passes: 2,
+        upscale: false,
+        saturation: 1.0,
+    };
+    let mut glass_rx: Option<std::sync::mpsc::Receiver<Option<crate::glass_engine::GlassFrame>>> =
+        None;
+    let mut glass_seen: Option<(i32, i32, Vec<u32>)> = None;
+    let mut glass_at: Option<std::time::Instant> = None;
+    if cfg.lanzador_vidrio {
+        let rect = macdock_native::Rect {
+            left: x,
+            top: y,
+            right: x + width,
+            bottom: y + height,
+        };
+        glass_rx = Some(crate::ui_worker::submit(move || {
+            crate::glass_engine::capture_glass(rect, &glass_profile)
+        }));
+        glass_at = Some(std::time::Instant::now());
+    }
     let mut gen_icons = 0u64;
     type IconBatch = Vec<(String, i32, i32, Vec<u32>)>;
     let mut icons_rx: Option<std::sync::mpsc::Receiver<(u64, IconBatch)>> = None;
@@ -2106,9 +2109,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
             gen_catalog += 1;
             let g = gen_catalog;
             let dd = data_dir.to_string();
-            catalog_rx = Some(crate::ui_worker::submit(move || {
-                (g, load_catalog(&dd, cfg_glass))
-            }));
+            catalog_rx = Some(crate::ui_worker::submit(move || (g, load_catalog(&dd))));
             catalog_at = std::time::Instant::now();
         }
         if catalog_rx.is_some()
@@ -2119,9 +2120,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                 gen_catalog += 1;
                 let g = gen_catalog;
                 let dd = data_dir.to_string();
-                catalog_rx = Some(crate::ui_worker::submit(move || {
-                    (g, load_catalog(&dd, cfg_glass))
-                }));
+                catalog_rx = Some(crate::ui_worker::submit(move || (g, load_catalog(&dd))));
                 catalog_at = std::time::Instant::now();
             } else {
                 catalog_rx = None;
@@ -2135,9 +2134,6 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
             match rx.try_recv() {
                 Ok((g, data)) => {
                     if g == gen_catalog {
-                        if let Some((gw, gh, gpx)) = &data.glass_px {
-                            glass_img = BitmapImage::from_argb_pixels(*gw, *gh, gpx);
-                        }
                         let seeded_pins = {
                             let mut st = state.borrow_mut();
                             st.catalog_failed = false;
@@ -2195,6 +2191,46 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => catalog_rx = None,
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
+        }
+        if let Some(rx) = &glass_rx {
+            match rx.try_recv() {
+                Ok(Some(frame)) => {
+                    let changed = glass_seen
+                        .as_ref()
+                        .map(|(w, h, old)| *w != frame.w || *h != frame.h || old != &frame.px)
+                        .unwrap_or(true);
+                    if changed {
+                        glass_img = BitmapImage::from_argb_pixels(frame.w, frame.h, &frame.px);
+                        glass_seen = Some((frame.w, frame.h, frame.px));
+                        state.borrow_mut().dirty = true;
+                    }
+                    glass_rx = None;
+                }
+                Ok(None) => glass_rx = None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => glass_rx = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if glass_wda
+            && glass_rx.is_none()
+            && glass_at
+                .map(|t| t.elapsed() >= std::time::Duration::from_secs(1))
+                .unwrap_or(true)
+        {
+            let rect = macdock_native::Rect {
+                left: x,
+                top: y,
+                right: x + width,
+                bottom: y + height,
+            };
+            let live_profile = crate::glass_engine::GlassProfile {
+                mode: crate::glass_engine::GlassMode::Live,
+                ..glass_profile
+            };
+            glass_rx = Some(crate::ui_worker::submit(move || {
+                crate::glass_engine::capture_glass(rect, &live_profile)
+            }));
+            glass_at = Some(std::time::Instant::now());
         }
         if let Some(rx) = &icons_rx {
             match rx.try_recv() {
@@ -2414,7 +2450,7 @@ mod tests {
         // el catálogo del sistema de esta máquina.
         let dir = std::env::temp_dir().join(format!("macdock-s-catalog-{}", std::process::id()));
         let dir_s = dir.to_string_lossy().into_owned();
-        let rx = crate::ui_worker::submit(move || load_catalog(&dir_s, None));
+        let rx = crate::ui_worker::submit(move || load_catalog(&dir_s));
         let data = rx
             .recv_timeout(std::time::Duration::from_secs(30))
             .expect("catalogo sin entregar en 30 s");

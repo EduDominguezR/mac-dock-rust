@@ -2127,3 +2127,48 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   líneas con OLE/arrastre; el popup se cierra solo). El efecto
   medido para el usuario es el mismo mientras estén abiertos:
   sin hover ni animaciones del Dock, sin ticks de reloj/isla.
+
+## Ola K2 (Live Liquid Glass, ruta ligera) (16/12/2026)
+
+- Auditoría: solo el Centro (cápsulas) y el Lanzador capturaban el
+  fondo trasero (una vez al abrir, en el hilo de UI hasta la Ola S).
+  Isla, Dock y MenuBar dibujan sin captura (tintes sólidos; la
+  clave `IslaVidrio` existe en config pero hoy no pinta nada). No
+  hay reproductor desacoplado ni widgets todavía (olas L2/N2).
+- Motor único nuevo `glass_engine.rs` (módulo justificado en la app:
+  sirve a sus ventanas y reutiliza la vibración de
+  `macdock-control-center` y el desenfoque CPU de `main`):
+  captura 1:1 + bajada bicúbica GDI+ + desenfoque CPU opcional +
+  subida + vibración + saturación por perfil
+  (`GlassMode::{Live,Frosted,Static}`, divisor, radio/pases,
+  saturación). Centro usa divisor `1+7a²` sin desenfoque CPU y
+  subida; Lanzador divisor 8 con desenfoque y sin subida (como
+  hasta ahora). Corre en el trabajador único de la Ola S.
+- Live: Centro y Lanzador ponen `WDA_EXCLUDEFROMCAPTURE` (0x11) en
+  su ventana y recapturan a 1 Hz como máximo, aplicando solo si el
+  fondo cambió; la primera captura es Frosted (única). Si WDA no
+  se puede poner (Windows <2004) no hay recapturas: queda la
+  primera captura previa a mostrarse el contenido. Si la captura
+  falla, tinte plano (fallback Frosted/Static existente). Los
+  fotogramas viven solo en memoria.
+- Static documentado: Isla, Dock y MenuBar conservan su pintado
+  actual sin captura viva. Motivos: el Dock tiene puerta visual
+  contra el juez con fondo compuesto (cambiarlo rompería la
+  paridad medida) y la Isla compacta coincide píxel a píxel en
+  sólido; activar el motor ahí exige su propia puerta y medida.
+  El reproductor desacoplado y los widgets lo usarán al nacer
+  (L2/N2) compartiendo este motor y trabajador.
+- DXGI/D3D11: no se embarca. En K0 la vía GPU dio fidelidad 0,00 %
+  a costa de +19,3 MiB de dispositivo frente a +0,3-1,2 MiB de la
+  ligera (0,61 % de error): no bate a la ligera en memoria y la
+  fidelidad extra no compensa para paneles. `deskdup.rs` queda
+  solo para arneses, sin cargar DXGI en reposo.
+- Presupuesto: en reposo el motor está dormido (ni trabajador ni
+  buffers hasta abrir una ventana con vidrio), así que BASE no
+  cambia por construcción; con ventana abierta, fotograma del
+  Centro ≈363×~360×4 ≈0,5 MiB y del Lanzador ≈128×100×4 ≈0,05 MiB
+  (más copias transitorias del trabajador ya medidas en K0).
+  Remedido tras el paquete (ver commit de paquete).
+- Tests: 218 (+2 del motor: saturación neutra/gris, Static no
+  captura). Puertas numéricas de Centro/Lanzador siguen PENDIENTE
+  (fondo vivo inestable entre capturas, igual que en K).

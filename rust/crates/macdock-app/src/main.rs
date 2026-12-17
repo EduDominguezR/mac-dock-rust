@@ -15,6 +15,7 @@ mod context_menu;
 mod desktop_menu;
 mod dock_window;
 mod finder_window;
+mod glass_engine;
 mod island_window;
 mod launcher_window;
 mod menubar_window;
