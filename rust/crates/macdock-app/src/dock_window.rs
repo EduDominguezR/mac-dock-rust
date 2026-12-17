@@ -3357,6 +3357,8 @@ enum MenuAction {
     OpenSettings,
     OpenLauncher,
     CloseMacDock,
+    AppVolume,
+    AppToggleMute(usize),
 }
 
 #[derive(Clone)]
@@ -3457,6 +3459,40 @@ fn build_menu_items(state: &DockState, hit: Option<usize>) -> Vec<MenuItem> {
                             "Mantener en el dock",
                             MenuAction::KeepInDock(idx),
                         ));
+                    }
+                    if item.target.to_ascii_lowercase().ends_with(".exe") {
+                        let (_, snapshot) = macdock_native::audio_service::snapshot();
+                        let raw: Vec<macdock_media::volume::RawSession> = snapshot
+                            .into_iter()
+                            .map(|s| macdock_media::volume::RawSession {
+                                pid: s.pid,
+                                name: s.name,
+                                exe_path: s.exe_path,
+                                volume: s.volume,
+                                muted: s.muted,
+                                active: s.active,
+                            })
+                            .collect();
+                        let rows = macdock_media::volume::group_sessions(
+                            &raw,
+                            state.cfg.volumen_app_agrupar != 0,
+                            state.cfg.volumen_app_sistema,
+                            &state.cfg.volumen_app_ocultas,
+                        );
+                        if let Some(row) = macdock_media::volume::app_session(&rows, &item.target) {
+                            for (i, label) in
+                                macdock_media::volume::audio_menu_labels(true, row.muted)
+                                    .into_iter()
+                                    .enumerate()
+                            {
+                                let action = if i == 0 {
+                                    MenuAction::AppVolume
+                                } else {
+                                    MenuAction::AppToggleMute(idx)
+                                };
+                                items.push(MenuItem::new(label, action));
+                            }
+                        }
                     }
                     if item.running && !hwnds.is_empty() {
                         items.push(MenuItem::new(
@@ -3966,6 +4002,54 @@ fn execute_menu_action(
         }
         MenuAction::CloseMacDock => {
             window.post(WM_CLOSE, 0, 0);
+        }
+        MenuAction::AppVolume => {
+            let (light, _) = {
+                let st = state.borrow();
+                (st.light, st.cfg.clone())
+            };
+            let (_, _, ww, _) = crate::primary_bounds();
+            crate::volume_popup::run_volume_popup(ww - 8, light);
+        }
+        MenuAction::AppToggleMute(idx) => {
+            let (target, cfg) = {
+                let st = state.borrow();
+                (
+                    st.items
+                        .get(*idx)
+                        .map(|it| it.target.clone())
+                        .unwrap_or_default(),
+                    st.cfg.clone(),
+                )
+            };
+            if !target.is_empty() {
+                let _ = crate::ui_worker::submit(move || {
+                    use macdock_media::volume::{app_session, group_sessions, RawSession};
+                    let raw: Vec<RawSession> = macdock_native::audio_service::query_sessions()
+                        .into_iter()
+                        .map(|s| RawSession {
+                            pid: s.pid,
+                            name: s.name,
+                            exe_path: s.exe_path,
+                            volume: s.volume,
+                            muted: s.muted,
+                            active: s.active,
+                        })
+                        .collect();
+                    let rows = group_sessions(
+                        &raw,
+                        cfg.volumen_app_agrupar != 0,
+                        cfg.volumen_app_sistema,
+                        &cfg.volumen_app_ocultas,
+                    );
+                    if let Some(row) = app_session(&rows, &target) {
+                        let muted = !row.muted;
+                        for pid in &row.pids {
+                            macdock_native::sys::set_audio_session_volume(*pid, row.volume, muted);
+                        }
+                    }
+                });
+            }
         }
     }
 }

@@ -90,6 +90,23 @@ pub fn group_sessions(
     out
 }
 
+pub fn audio_menu_labels(has_session: bool, muted: bool) -> Vec<&'static str> {
+    if !has_session {
+        Vec::new()
+    } else {
+        vec![
+            "Volumen…",
+            if muted { "Activar sonido" } else { "Silenciar" },
+        ]
+    }
+}
+
+pub fn app_session<'a>(rows: &'a [AudioRow], target: &str) -> Option<&'a AudioRow> {
+    let target = target.trim().to_ascii_lowercase();
+    rows.iter()
+        .find(|row| !row.exe_path.is_empty() && row.exe_path.to_ascii_lowercase() == target)
+}
+
 pub fn wheel_step(volume: f32, delta: i32, step_percent: i32) -> f32 {
     if delta == 0 {
         return volume.clamp(0.0, 1.0);
@@ -146,6 +163,30 @@ mod tests {
         let hidden = group_sessions(&sessions, false, true, &["Juego".into()]);
         assert!(hidden.iter().all(|row| row.name != "Juego"));
         assert!(hidden.iter().any(|row| row.name == "Sistema"));
+    }
+
+    #[test]
+    fn context_menu_entries_require_an_active_app_session() {
+        assert!(audio_menu_labels(false, false).is_empty());
+        assert_eq!(
+            audio_menu_labels(true, false),
+            vec!["Volumen…", "Silenciar"]
+        );
+        assert_eq!(
+            audio_menu_labels(true, true),
+            vec!["Volumen…", "Activar sonido"]
+        );
+        let rows = group_sessions(
+            &[s(9, "Notas", "C:\\Apps\\notes.exe", 0.2, false, true)],
+            false,
+            false,
+            &[],
+        );
+        assert_eq!(
+            app_session(&rows, "c:\\apps\\notes.exe").map(|r| r.pids.clone()),
+            Some(vec![9])
+        );
+        assert!(app_session(&rows, "C:\\Apps\\otra.exe").is_none());
     }
 
     #[test]
