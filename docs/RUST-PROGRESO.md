@@ -10,9 +10,45 @@
 | K3 · Cristal por componente | PENDIENTE | Centro y Lanzador tienen perfil propio Static/Frosted/Live en Ajustes ▸ Liquid Glass, con herencia de las claves existentes y Restablecer. La primera captura espera a WDA y cae a Static si falla o en Windows anterior a 2004. Siguen faltando intensidad/contraste/reflejo, diagnóstico, captura única compartida entre superficies, Dock/barra/Isla y los componentes aún inexistentes; no se marca terminada. |
 | L2 · Música | PENDIENTE | Isla y Centro consultan GSMTC; la Isla tiene letras y un medidor. La consulta en línea pasó a ser opcional en Ajustes ▸ Reproductor con Restablecer. Faltan el propietario único de sesión, paleta de carátula, reproductor flotante, letras con estados y presencia configurable. |
 | M2 · Volumen por aplicación | SUPERADA (código y pruebas unitarias) | Servicio MTA persistente por eventos con liberación a 10 s (`8735641`), menú contextual Volumen/Silenciar (`b50188d`), filtro sistema/ocultas y gestión inicial (`5be9ee2`), cajón real Aplicaciones en Cápsulas con teclado/foco/seis filas y `VolumenAppAgrupar` en cajón y popup (`d9d8665`), gestión individual Ocultar/Mostrar por app incluidas ocultas sin sonido (`a903b63`). Pruebas del servicio serializadas para evitar la carrera que colgaba la suite nativa. `fmt --check`, Clippy `-D warnings`, 233 pruebas sin arnés y 233 con `macdock-app/test-harness`. NO VERIFICADA la interacción visual en escritorio y los reproductores reales. |
-| N2 · Widgets | PENDIENTE | Sin ventanas de widgets de reloj, calendario o batería. |
+| N2 · Widgets | SUPERADA (código y pruebas) | Host independiente (`6060890`), reloj (`248305f`), calendario (`7fe750f`), batería de periféricos (`64a223a`), cristal por widget (`53bc02d`) y Ajustes en vivo (`0c28166`). Recolocación al volver de pantalla completa y dibujo fuera de pantalla (`d0a4de6`); pausa cuando Windows oculta la ventana (`becb3e3`). 242 pruebas superadas por variante, con y sin `test-harness`. |
 | O2 · Ajustes | PENDIENTE | Ctrl+F existía. Se añadieron secciones Liquid Glass y Reproductor aplicadas en caliente al abrir/cerrar o ajustar el reproductor; faltan Volumen por aplicación, Widgets y la aplicación completa en vivo del vidrio. |
 | P2 · Validación y paquete | PENDIENTE | Se añadió el lote de validación; no se ejecutó la puerta del Dock ni se midieron BASE/COMPLETO en esta tanda. No se generó paquete. |
+
+### N2 · Widgets de escritorio
+
+- **Ajustes ▸ Widgets**: los tres empiezan apagados. La búsqueda encuentra
+  cada opción. Tab y Mayús+Tab recorren los controles de Widgets; Espacio
+  activa y las flechas cambian selecciones o valores. «Restablecer widgets»
+  recupera las opciones y borra las posiciones y tamaños guardados.
+- El host usa ventanas independientes sin activación. Arrastrar mueve el
+  widget; el menú contextual cambia tamaño o recupera su posición inicial.
+  El ajuste al área de trabajo y la separación usan los DPI del monitor.
+  Ocultar por pantalla completa detiene los temporizadores; desactivar
+  elimina la ventana.
+- El reloj redibuja al cambiar el minuto o el segundo según su opción.
+  El calendario calcula la cuadrícula localmente y toma los nombres del
+  idioma de la interfaz de Windows y el primer día de la región. La batería
+  usa la instantánea del Dock que también informa el indicador del Centro;
+  distingue una lectura ausente, antigua o de un periférico desconectado.
+- Cada widget tiene tema, esquinas, sombra, opacidad y perfil de cristal.
+  Static no captura; Frosted actualiza al mostrar o mover; Live vuelve a
+  muestrear hasta una vez por segundo mientras sea visible. El tinte neutro
+  mantiene legibles la hora y los estados sobre fondos claros u oscuros;
+  el acento distingue la hora y los días de interés.
+- **Validación GNU de Windows**: `fmt --check` y Clippy con `-D warnings`
+  en ambas variantes. `test --workspace --no-run` produjo 15 ejecutables
+  por variante. Luego se ejecutaron en tres lotes de cinco: 33,23/8,13/10,03 s
+  sin arnés y 33,28/8,12/9,98 s con arnés, con **242 superadas, 0 fallidas,
+  0 ignoradas** en cada variante. Los 14 grupos de documentación por
+  variante no contenían casos ejecutables. Cada ruta y SHA-256 de prueba
+  se escaneó antes de su primera ejecución; sin detecciones nuevas.
+- Las pruebas nuevas cubren configuración, posición en monitores con
+  coordenadas negativas y tras desconexión, cadencia y agujas, cambio de
+  mes, las lecturas de batería, búsqueda y foco en Ajustes y el dibujo
+  fuera de pantalla a 100/125/150 % en ambos temas.
+  **NO VERIFICADO**: interacción manual sobre el escritorio, cambios de
+  monitor y DPI físicos, cristal sobre un fondo real y periféricos reales.
+  Sin mediciones de rendimiento ni paquete.
 
 - Partida: `f50bac1`. Las tres detecciones preexistentes del 16/12/2026
   (`Behavior:Win32/DefenseEvasion.A!ml`, UTC−08:00) se registraron antes de
