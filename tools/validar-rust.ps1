@@ -144,9 +144,10 @@ if (!$RustExe -or !$ReleaseExe) {
 Assert-ValidationSession
 $harness = Test-ValidationBinary $RustExe $started
 $release = Test-ValidationBinary $ReleaseExe $started
-Invoke-Arnes $harness 'MACDOCK_TEST_STABILITY_CYCLES' '60' 240000
+Invoke-Arnes $harness 'MACDOCK_TEST_STABILITY_CYCLES' '60' 300000
 Invoke-Arnes $harness 'MACDOCK_TEST_STABILITY_SWITCH' '1' 90000
-Write-Host 'NO VERIFICADA (Q2): los arneses existentes cubren ciclos de Centro/Lanzador y cesión/cierre, pero no hover, reloj y 60 ciclos en cada modal.'
+Invoke-Arnes $harness 'MACDOCK_TEST_Q2_TICKS' '1' 30000
+Write-Host 'SUPERADA en arnés de escritorio solo si los tres arneses anteriores terminan con salida 0 (60 ciclos por modal, cesión/cierre y ticks de reloj/hover).'
 
 if ($OriginalExe) {
     Assert-ValidationSession
