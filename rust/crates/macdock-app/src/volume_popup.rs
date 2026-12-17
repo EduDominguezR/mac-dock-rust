@@ -16,9 +16,11 @@ const WM_KEYDOWN: u32 = 0x0100;
 
 struct VolState {
     sessions: Vec<AudioSessionInfo>,
+    generation: u64,
     light: bool,
     closed: bool,
     dirty: bool,
+    _lease: macdock_native::audio_service::AudioLease,
 }
 
 fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
@@ -174,9 +176,11 @@ fn draw_volumes(canvas: &Canvas, st: &VolState, width: i32, height: i32, s: f32)
 pub fn run_volume_popup(anchor_x: i32, light: bool) -> i32 {
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let (wl, wt, ww, _wh, scale) = crate::primary_work();
-    let sessions = macdock_native::sys::audio_sessions();
+    let lease = macdock_native::audio_service::AudioLease::new();
+    let sessions = macdock_native::audio_service::query_sessions();
+    let generation = macdock_native::audio_service::snapshot().0;
     let width = (380.0 * scale) as i32;
-    let rows = sessions.len().max(1) as f32;
+    let rows = sessions.len().clamp(1, 6) as f32;
     let height = ((HDR_H + rows * ROW_H + 12.0) * scale) as i32;
     let mut x = anchor_x - width;
     let y = wt + 8;
@@ -188,9 +192,11 @@ pub fn run_volume_popup(anchor_x: i32, light: bool) -> i32 {
     }
     let state = Rc::new(RefCell::new(VolState {
         sessions,
+        generation,
         light,
         closed: false,
         dirty: true,
+        _lease: lease,
     }));
     let handler_state = state.clone();
     let Some(mut window) = LayeredWindow::create(
@@ -281,6 +287,14 @@ pub fn run_volume_popup(anchor_x: i32, light: bool) -> i32 {
                 state.borrow_mut().dirty = false;
                 continue;
             }
+        }
+        let (gen, latest) = macdock_native::audio_service::snapshot();
+        if gen != state.borrow().generation {
+            let mut st = state.borrow_mut();
+            st.generation = gen;
+            st.sessions = latest;
+            st.dirty = true;
+            continue;
         }
         if !crate::modal_loop::pump(250) {
             break;

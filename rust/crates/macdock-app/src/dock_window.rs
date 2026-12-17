@@ -5470,7 +5470,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     group_sessions, wheel_step, RawSession,
                                 };
                                 let sessions: Vec<RawSession> =
-                                    macdock_native::sys::audio_sessions()
+                                    macdock_native::audio_service::query_sessions()
                                         .into_iter()
                                         .map(|s| RawSession {
                                             pid: s.pid,

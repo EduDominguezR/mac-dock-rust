@@ -5,6 +5,7 @@
 
 #![allow(clippy::missing_safety_doc)]
 
+pub mod audio_service;
 pub mod capture;
 pub mod deskdup;
 pub mod dwm;
