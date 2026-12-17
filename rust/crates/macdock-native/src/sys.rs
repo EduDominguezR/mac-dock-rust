@@ -3363,6 +3363,8 @@ fn fallback_now_playing() -> Option<NowPlaying> {
 pub struct AudioSessionInfo {
     pub pid: u32,
     pub name: String,
+    pub exe_path: String,
+    pub active: bool,
     pub volume: f32,
     pub muted: bool,
 }
@@ -3384,7 +3386,7 @@ pub fn audio_sessions() -> Vec<AudioSessionInfo> {
     radio_thread(|| {
         use windows::core::Interface;
         use windows::Win32::Media::Audio::{
-            AudioSessionStateExpired, IAudioSessionControl2, ISimpleAudioVolume,
+            AudioSessionState, AudioSessionStateExpired, IAudioSessionControl2, ISimpleAudioVolume,
         };
         let mgr = audio_session_manager()?;
         let sessions = unsafe { mgr.GetSessionEnumerator() }.ok()?;
@@ -3397,6 +3399,7 @@ pub fn audio_sessions() -> Vec<AudioSessionInfo> {
             if unsafe { s.GetState() } == Ok(AudioSessionStateExpired) {
                 continue;
             }
+            let active = unsafe { s.GetState() } == Ok(AudioSessionState(1));
             let Ok(s2) = s.cast::<IAudioSessionControl2>() else {
                 continue;
             };
@@ -3406,6 +3409,7 @@ pub fn audio_sessions() -> Vec<AudioSessionInfo> {
             if pid == 0 {
                 continue;
             }
+            let exe_path = crate::win32::process_path(pid).unwrap_or_default();
             let mut name = String::new();
             if let Ok(pw) = unsafe { s2.GetDisplayName() } {
                 if !pw.is_null() {
@@ -3418,7 +3422,7 @@ pub fn audio_sessions() -> Vec<AudioSessionInfo> {
                 }
             }
             if name.is_empty() {
-                let path = crate::win32::process_path(pid).unwrap_or_default();
+                let path = exe_path.clone();
                 name = path
                     .rsplit(['\\', '/'])
                     .next()
@@ -3447,6 +3451,8 @@ pub fn audio_sessions() -> Vec<AudioSessionInfo> {
             out.push(AudioSessionInfo {
                 pid,
                 name,
+                exe_path,
+                active,
                 volume,
                 muted,
             });

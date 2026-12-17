@@ -6,6 +6,7 @@
 pub mod json;
 pub mod lyrics;
 pub mod sha256;
+pub mod volume;
 pub mod weather;
 
 pub use lyrics::{Line, LyricWord, LyricsFetcher, MAX_LRC_BYTES};

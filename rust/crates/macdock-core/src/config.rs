@@ -165,6 +165,15 @@ pub struct Config {
     pub magnify: bool,
     pub diagnostico: bool,
     pub volume_hud: bool,
+    pub volumen_app_dock: bool,
+    pub volumen_app_menu: bool,
+    pub volumen_app_centro: bool,
+    pub volumen_app_paso: i32,
+    pub volumen_app_osd: bool,
+    pub volumen_app_osd_seg: f32,
+    pub volumen_app_agrupar: i32,
+    pub volumen_app_sistema: bool,
+    pub volumen_app_ocultas: Vec<String>,
     pub volume_hud_style: i32,
     pub volume_hud_position: i32,
     pub volume_hud_duration_ms: i32,
@@ -277,6 +286,15 @@ impl Default for Config {
             magnify: true,
             diagnostico: false,
             volume_hud: false,
+            volumen_app_dock: true,
+            volumen_app_menu: true,
+            volumen_app_centro: true,
+            volumen_app_paso: 5,
+            volumen_app_osd: true,
+            volumen_app_osd_seg: 1.5,
+            volumen_app_agrupar: 0,
+            volumen_app_sistema: false,
+            volumen_app_ocultas: Vec::new(),
             volume_hud_style: 0,
             volume_hud_position: 0,
             volume_hud_duration_ms: 1500,
@@ -448,6 +466,39 @@ impl Config {
                     cfg.centro_perfil_vidrio = iv.and_then(crate::glass::GlassMode::from_setting);
                 }
                 "musicaletrasenlinea" => cfg.musica_letras_en_linea = is1,
+                "volumenappdock" => cfg.volumen_app_dock = is1,
+                "volumenappmenu" => cfg.volumen_app_menu = is1,
+                "volumenappcentro" => cfg.volumen_app_centro = is1,
+                "volumenapppaso" => {
+                    if let Some(i) = iv {
+                        cfg.volumen_app_paso = i.clamp(1, 10);
+                    }
+                }
+                "volumenapposd" => cfg.volumen_app_osd = is1,
+                "volumenapposdseg" => {
+                    if let Ok(v) = v.replace(',', ".").parse::<f32>() {
+                        cfg.volumen_app_osd_seg = if v.is_finite() {
+                            v.clamp(0.5, 5.0)
+                        } else {
+                            1.5
+                        };
+                    }
+                }
+                "volumenappagrupar" => {
+                    if let Some(i) = iv {
+                        cfg.volumen_app_agrupar = i.clamp(0, 1);
+                    }
+                }
+                "volumenappsistema" => cfg.volumen_app_sistema = is1,
+                "volumenappocultas" => {
+                    cfg.volumen_app_ocultas = v
+                        .split(['|', ';'])
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .take(64)
+                        .map(str::to_string)
+                        .collect();
+                }
                 "islabateria" => cfg.isla_bateria = is1,
                 "islaletras" => cfg.isla_letras = is1,
                 "islaprioridad" => {
@@ -859,6 +910,18 @@ impl Config {
         );
         line("Isla", b(self.isla).to_string());
         line("IslaMedia", b(self.isla_media).to_string());
+        line("VolumenAppDock", b(self.volumen_app_dock).to_string());
+        line("VolumenAppMenu", b(self.volumen_app_menu).to_string());
+        line("VolumenAppCentro", b(self.volumen_app_centro).to_string());
+        line("VolumenAppPaso", self.volumen_app_paso.to_string());
+        line("VolumenAppOSD", b(self.volumen_app_osd).to_string());
+        line(
+            "VolumenAppOSDSeg",
+            format!("{:.1}", self.volumen_app_osd_seg),
+        );
+        line("VolumenAppAgrupar", self.volumen_app_agrupar.to_string());
+        line("VolumenAppSistema", b(self.volumen_app_sistema).to_string());
+        line("VolumenAppOcultas", self.volumen_app_ocultas.join("|"));
         line(
             "MusicaLetrasEnLinea",
             b(self.musica_letras_en_linea).to_string(),

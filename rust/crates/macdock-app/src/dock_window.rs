@@ -216,6 +216,17 @@ struct DockState {
     taskbar: crate::taskbar::TaskbarRuntime,
     taskbar_created: bool,
     last_taskbar_poll: Option<std::time::Instant>,
+    volume_osd: Option<VolumeOsd>,
+    volume_rx: Option<std::sync::mpsc::Receiver<Option<(String, f32, bool)>>>,
+    osd_painted: bool,
+}
+
+struct VolumeOsd {
+    name: String,
+    volume: f32,
+    muted: bool,
+    shown: std::time::Instant,
+    duration: std::time::Duration,
 }
 
 impl Drop for DockState {
@@ -1460,6 +1471,65 @@ fn draw_dock(
                 },
                 false,
             );
+        }
+    }
+    if let Some(osd) = &state.volume_osd {
+        let elapsed = osd.shown.elapsed().as_millis() as u64;
+        let duration = osd.duration.as_millis() as u64;
+        let alpha = macdock_media::volume::osd_alpha(elapsed, duration);
+        if alpha > 0 {
+            let pw = 210.0 * s;
+            let ph = 34.0 * s;
+            let px = (w as f32 - pw - 12.0 * s).max(4.0);
+            let py = 5.0 * s;
+            let rect = RectF {
+                x: px,
+                y: py,
+                width: pw,
+                height: ph,
+            };
+            canvas.fill_rounded_rect(
+                argb((alpha as u32 * 220 / 255) as u8, 30, 30, 34),
+                rect,
+                10.0 * s,
+            );
+            let pct = (osd.volume * 100.0).round() as i32;
+            let label = if osd.muted {
+                format!("{}  Silenciado", osd.name)
+            } else {
+                format!("{}  {pct}%", osd.name)
+            };
+            canvas.draw_text(
+                &label,
+                FontKind::SemiBold,
+                11.0 * s,
+                RectF {
+                    x: px + 10.0 * s,
+                    y: py + 5.0 * s,
+                    width: pw - 20.0 * s,
+                    height: 14.0 * s,
+                },
+                argb(alpha, 245, 245, 248),
+                false,
+            );
+            let track = RectF {
+                x: px + 10.0 * s,
+                y: py + 23.0 * s,
+                width: pw - 20.0 * s,
+                height: 4.0 * s,
+            };
+            canvas.fill_rounded_rect(
+                argb((alpha as u32 * 80 / 255) as u8, 255, 255, 255),
+                track,
+                2.0 * s,
+            );
+            let fill = RectF {
+                x: track.x,
+                y: track.y,
+                width: track.width * osd.volume.clamp(0.0, 1.0),
+                height: track.height,
+            };
+            canvas.fill_rounded_rect(argb(alpha, 236, 236, 240), fill, 2.0 * s);
         }
     }
     stats.push(started.elapsed().as_secs_f64() * 1000.0);
@@ -4787,6 +4857,54 @@ fn burst_loop_inner(
         if !modal && modal_switch_requested(&state.borrow()) {
             continue;
         }
+        {
+            let received = state
+                .borrow()
+                .volume_rx
+                .as_ref()
+                .and_then(|rx| rx.try_recv().ok());
+            if received.is_some() {
+                let mut st = state.borrow_mut();
+                st.volume_rx = None;
+                if let Some((name, volume, muted)) = received.flatten() {
+                    if st.cfg.volumen_app_osd {
+                        st.volume_osd = Some(VolumeOsd {
+                            name,
+                            volume,
+                            muted,
+                            shown: std::time::Instant::now(),
+                            duration: std::time::Duration::from_secs_f32(
+                                st.cfg.volumen_app_osd_seg.clamp(0.5, 5.0),
+                            ),
+                        });
+                    }
+                }
+            }
+            let (active, expired) = {
+                let st = state.borrow();
+                let active = st
+                    .volume_osd
+                    .as_ref()
+                    .is_some_and(|osd| osd.shown.elapsed() < osd.duration);
+                (active, st.osd_painted && !active)
+            };
+            if active || expired {
+                let mut st = state.borrow_mut();
+                if expired {
+                    st.volume_osd = None;
+                    st.osd_painted = false;
+                } else {
+                    st.osd_painted = true;
+                }
+                draw_dock(canvas, window, &mut st, stats);
+                let spy = {
+                    let m2 = dock_metrics(st.cfg.icon_size as f32, st.scale);
+                    (st.slide * (m2.bottom_m + m2.bar_h + 8.0 * st.scale)) as i32
+                };
+                drop(st);
+                window.present(x, y + spy, 255);
+            }
+        }
         if let Some(d) = duration_ms {
             if started.elapsed().as_millis() >= d as u128 {
                 break;
@@ -4845,6 +4963,11 @@ fn burst_loop_inner(
                             (BATTERY_RECONNECT_MS.saturating_sub(at.elapsed().as_millis())) as u64;
                         let remain = remain.max(16);
                         w = Some(w.map_or(remain, |x| x.min(remain)));
+                    }
+                }
+                if let Some(osd) = &st.volume_osd {
+                    if !osd.shown.elapsed().ge(&osd.duration) {
+                        w = Some(w.map_or(33, |x| x.min(33)));
                     }
                 }
                 if let Some(at) = st.frame_release_at {
@@ -5061,6 +5184,9 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         taskbar: crate::taskbar::TaskbarRuntime::new(data_dir, !seed_demo),
         taskbar_created: false,
         last_taskbar_poll: None,
+        volume_osd: None,
+        volume_rx: None,
+        osd_painted: false,
         scale,
         items,
         placed: Vec::new(),
@@ -5273,6 +5399,9 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     taskbar: crate::taskbar::TaskbarRuntime::new("", false),
                                     taskbar_created: false,
                                     last_taskbar_poll: None,
+                                    volume_osd: None,
+                                    volume_rx: None,
+                                    osd_painted: false,
                                 };
                                 drop(st);
                                 activate(&snapshot, idx);
@@ -5301,6 +5430,73 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                 }
                 m if m == msg_settings => {
                     st.open_settings = true;
+                    Some(0)
+                }
+                0x020A => {
+                    let delta = ((w >> 16) as i16) as i32;
+                    if delta != 0 && st.cfg.volumen_app_dock && st.volume_rx.is_none() {
+                        let cursor = macdock_native::cursor_pos();
+                        let mx = (cursor.x - win_x) as f32;
+                        let kinds: Vec<DockItemKind> =
+                            st.items.iter().map(|it| layout_kind(&it.kind)).collect();
+                        let hit = hit_index(&st.placed, &kinds, mx);
+                        let metrics = dock_metrics(st.cfg.icon_size as f32, st.scale);
+                        let top = st.window_h as f32 - metrics.bottom_m - metrics.bar_h;
+                        let bottom = st.window_h as f32 - metrics.bottom_m;
+                        let mut request = None;
+                        if hit >= 0 {
+                            let idx = hit as usize;
+                            let placed = st.placed[idx];
+                            let my = (cursor.y - win_y) as f32;
+                            if st.items[idx].kind == ItemKind::App
+                                && mx >= placed.x
+                                && mx <= placed.x + placed.w
+                                && my >= top
+                                && my <= bottom
+                                && st.items[idx].target.to_ascii_lowercase().ends_with(".exe")
+                            {
+                                request = Some((
+                                    st.items[idx].target.clone(),
+                                    st.cfg.volumen_app_paso,
+                                    st.cfg.volumen_app_agrupar != 0,
+                                    st.cfg.volumen_app_sistema,
+                                    st.cfg.volumen_app_ocultas.clone(),
+                                ));
+                            }
+                        }
+                        if let Some((path, step, per_session, system, hidden)) = request {
+                            st.volume_rx = Some(crate::ui_worker::submit(move || {
+                                use macdock_media::volume::{
+                                    group_sessions, wheel_step, RawSession,
+                                };
+                                let sessions: Vec<RawSession> =
+                                    macdock_native::sys::audio_sessions()
+                                        .into_iter()
+                                        .map(|s| RawSession {
+                                            pid: s.pid,
+                                            name: s.name,
+                                            exe_path: s.exe_path,
+                                            volume: s.volume,
+                                            muted: s.muted,
+                                            active: s.active,
+                                        })
+                                        .collect();
+                                let rows = group_sessions(&sessions, per_session, system, &hidden);
+                                let row = rows.into_iter().find(|row| {
+                                    row.exe_path.eq_ignore_ascii_case(&path)
+                                        || row.key.eq_ignore_ascii_case(&path)
+                                })?;
+                                let level = wheel_step(row.volume, delta, step);
+                                let muted = if level > 0.0 { false } else { row.muted };
+                                for pid in &row.pids {
+                                    macdock_native::sys::set_audio_session_volume(
+                                        *pid, level, muted,
+                                    );
+                                }
+                                Some((row.name, level, muted))
+                            }));
+                        }
+                    }
                     Some(0)
                 }
                 m if m == msg_trim => {

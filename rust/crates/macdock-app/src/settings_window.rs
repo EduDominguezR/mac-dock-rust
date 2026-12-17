@@ -41,6 +41,7 @@ enum Act {
     RestoreShellIcons,
     ResetPlayer,
     ResetGlass,
+    ResetAudio,
 }
 
 fn cfg_bool(cfg: &Config, field: &str) -> bool {
@@ -78,6 +79,11 @@ fn cfg_bool(cfg: &Config, field: &str) -> bool {
         "perifericos_centro" => cfg.perifericos_centro,
         "perifericos_dock" => cfg.perifericos_dock,
         "volume_hud" => cfg.volume_hud,
+        "volumen_app_dock" => cfg.volumen_app_dock,
+        "volumen_app_menu" => cfg.volumen_app_menu,
+        "volumen_app_centro" => cfg.volumen_app_centro,
+        "volumen_app_osd" => cfg.volumen_app_osd,
+        "volumen_app_sistema" => cfg.volumen_app_sistema,
         "lanzador_en_barra" => cfg.lanzador_en_barra,
         "lanzador_categorias" => cfg.lanzador_categorias,
         "lanzador_herramientas" => cfg.lanzador_herramientas,
@@ -120,6 +126,11 @@ fn set_cfg_bool(cfg: &mut Config, field: &str, v: bool) {
         "perifericos_centro" => cfg.perifericos_centro = v,
         "perifericos_dock" => cfg.perifericos_dock = v,
         "volume_hud" => cfg.volume_hud = v,
+        "volumen_app_dock" => cfg.volumen_app_dock = v,
+        "volumen_app_menu" => cfg.volumen_app_menu = v,
+        "volumen_app_centro" => cfg.volumen_app_centro = v,
+        "volumen_app_osd" => cfg.volumen_app_osd = v,
+        "volumen_app_sistema" => cfg.volumen_app_sistema = v,
         "lanzador_en_barra" => cfg.lanzador_en_barra = v,
         "lanzador_categorias" => cfg.lanzador_categorias = v,
         "lanzador_herramientas" => cfg.lanzador_herramientas = v,
@@ -135,6 +146,8 @@ fn cfg_f32(cfg: &Config, field: &str) -> f32 {
         "dark_from_h" => cfg.dark_from.0 as f32,
         "anim_genie_vel" => cfg.anim_genie_vel as f32,
         "volume_hud_duration_ms" => cfg.volume_hud_duration_ms as f32,
+        "volumen_app_paso" => cfg.volumen_app_paso as f32,
+        "volumen_app_osd_seg" => cfg.volumen_app_osd_seg,
         _ => 0.0,
     }
 }
@@ -147,6 +160,8 @@ fn set_cfg_f32(cfg: &mut Config, field: &str, v: f32) {
         "dark_from_h" => cfg.dark_from.0 = v.round() as i32,
         "anim_genie_vel" => cfg.anim_genie_vel = v.round() as i32,
         "volume_hud_duration_ms" => cfg.volume_hud_duration_ms = v.round() as i32,
+        "volumen_app_paso" => cfg.volumen_app_paso = (v.round() as i32).clamp(1, 10),
+        "volumen_app_osd_seg" => cfg.volumen_app_osd_seg = v.clamp(0.5, 5.0),
         _ => {}
     }
 }
@@ -157,6 +172,7 @@ fn cfg_int(cfg: &Config, field: &str) -> i32 {
         "lanzador_atajo" => cfg.lanzador_atajo,
         "lanzador_buscador_web" => cfg.lanzador_buscador_web,
         "isla_tema" => cfg.isla_tema,
+        "volumen_app_agrupar" => cfg.volumen_app_agrupar,
         "centro_perfil_vidrio" => cfg.centro_perfil_vidrio.map_or(0, |mode| mode as i32),
         "lanzador_perfil_vidrio" => cfg.lanzador_perfil_vidrio.map_or(0, |mode| mode as i32),
         _ => 0,
@@ -169,6 +185,7 @@ fn set_cfg_int(cfg: &mut Config, field: &str, v: i32) {
         "lanzador_atajo" => cfg.lanzador_atajo = v,
         "lanzador_buscador_web" => cfg.lanzador_buscador_web = v,
         "isla_tema" => cfg.isla_tema = v.clamp(0, 2),
+        "volumen_app_agrupar" => cfg.volumen_app_agrupar = v.clamp(0, 1),
         "centro_perfil_vidrio" => {
             cfg.centro_perfil_vidrio = macdock_core::glass::GlassMode::from_setting(v);
         }
@@ -380,6 +397,24 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                     "lanzador_atajo",
                     &["Ctrl+Alt+Espacio", "Ctrl+Mayús+F12", "Ctrl+Mayús+F11"],
                 ),
+            ],
+        ),
+        (
+            "Volumen por aplicación".into(),
+            vec![
+                Toggle("Rueda en el Dock", "volumen_app_dock"),
+                Toggle("Rueda en la barra superior", "volumen_app_menu"),
+                Toggle("Mezclador en el Centro", "volumen_app_centro"),
+                Slider("Paso de la rueda (%)", "volumen_app_paso", 1.0, 10.0),
+                Toggle("Aviso flotante", "volumen_app_osd"),
+                Slider("Duración del aviso (s)", "volumen_app_osd_seg", 0.5, 5.0),
+                Choice(
+                    "Agrupar sesiones",
+                    "volumen_app_agrupar",
+                    &["Unidas", "Por sesión"],
+                ),
+                Toggle("Incluir sonidos del sistema", "volumen_app_sistema"),
+                Button("Restablecer", Act::ResetAudio),
             ],
         ),
         (
@@ -1790,6 +1825,19 @@ pub fn run_settings_window(
                         Row::Button(_, Act::ResetPlayer) => {
                             st.cfg.musica_letras_en_linea =
                                 Config::default().musica_letras_en_linea;
+                            st.save();
+                        }
+                        Row::Button(_, Act::ResetAudio) => {
+                            let defaults = Config::default();
+                            st.cfg.volumen_app_dock = defaults.volumen_app_dock;
+                            st.cfg.volumen_app_menu = defaults.volumen_app_menu;
+                            st.cfg.volumen_app_centro = defaults.volumen_app_centro;
+                            st.cfg.volumen_app_paso = defaults.volumen_app_paso;
+                            st.cfg.volumen_app_osd = defaults.volumen_app_osd;
+                            st.cfg.volumen_app_osd_seg = defaults.volumen_app_osd_seg;
+                            st.cfg.volumen_app_agrupar = defaults.volumen_app_agrupar;
+                            st.cfg.volumen_app_sistema = defaults.volumen_app_sistema;
+                            st.cfg.volumen_app_ocultas = defaults.volumen_app_ocultas;
                             st.save();
                         }
                         Row::Button(_, Act::ResetGlass) => {
