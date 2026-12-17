@@ -4316,7 +4316,7 @@ fn burst_loop_inner(
             let cfg_c = st.cfg.clone();
             let scale_c = st.scale;
             let light_c = st.light;
-            let devices_n = st.peripherals.len();
+            let peripherals = st.peripherals.clone();
             drop(st);
             let screen = crate::primary_bounds();
             let state_for_centro = state.clone();
@@ -4330,7 +4330,7 @@ fn burst_loop_inner(
                 anch,
                 true,
                 screen,
-                devices_n,
+                &peripherals,
                 &move || state_for_centro.borrow().closed,
                 data_dir,
                 &move || state_for_centro2.borrow().open_launcher,

@@ -3,9 +3,9 @@
 //! abrir y destruida al cerrar; se pinta en `WM_PAINT` directo sobre el
 //! DC real (ClearTypeGridFit, como el original). Las cápsulas usan el
 //! material Static neutro (sin captura trasera; el Live es la Ola K).
-//! Pendiente documentado: cajones (Wi-Fi/Bluetooth/audio/dispositivos),
-//! editor de piezas con arrastre y la música real (GSMTC, Ola H).
+//! Cajones de conexiones y dispositivos dentro de la misma ventana.
 
+use crate::centro_drawer::{Drawer, Hit as DrawerHit, Kind as DrawerKind};
 use macdock_core::Config;
 use macdock_native::gdiplus::RectF;
 use macdock_native::win32;
@@ -147,6 +147,9 @@ struct CentroState {
     ram_total_gb: f32,
     // dispositivos (detalle de la pieza)
     devices_count: usize,
+    peripherals: Vec<macdock_battery::PeripheralEntry>,
+    drawer: Option<Drawer>,
+    drawer_mixer: bool,
     // tema cambiado durante la sesión (para sincronizar el Dock)
     theme_changed: bool,
     hover_part: i32,
@@ -255,6 +258,9 @@ fn skeleton_state(
         ram_used_gb: 0.0,
         ram_total_gb: 0.0,
         devices_count,
+        peripherals: Vec::new(),
+        drawer: None,
+        drawer_mixer: cfg.volumen_app_centro,
         share_on: false,
         share_avail: false,
         theme_changed: false,
@@ -2310,6 +2316,25 @@ fn draw_piece(canvas: &Canvas, st: &CentroState, l: &CapsuleLayout, i: usize, r:
                 true,
             );
             let tx = x + d + 6.0 * s;
+            let arrow = matches!(i, P_WIFI | P_BLUETOOTH);
+            let right = r.x + r.w - if arrow { 24.0 * s } else { 5.0 * s };
+            if arrow {
+                canvas.draw_text_named_default(
+                    "›",
+                    BOLD,
+                    16.0 * s,
+                    RectF {
+                        x: right,
+                        y: r.y,
+                        width: 24.0 * s,
+                        height: r.h,
+                    },
+                    ink,
+                    true,
+                    true,
+                    true,
+                );
+            }
             canvas.draw_text_named_default(
                 names[i],
                 BOLD,
@@ -2317,7 +2342,7 @@ fn draw_piece(canvas: &Canvas, st: &CentroState, l: &CapsuleLayout, i: usize, r:
                 RectF {
                     x: tx,
                     y: y + if detail.is_some() { -2.0 * s } else { 6.0 * s },
-                    width: (r.x + r.w - tx - 5.0 * s).max(1.0),
+                    width: (right - tx).max(1.0),
                     height: 17.0 * s,
                 },
                 ink,
@@ -2333,7 +2358,7 @@ fn draw_piece(canvas: &Canvas, st: &CentroState, l: &CapsuleLayout, i: usize, r:
                     RectF {
                         x: tx,
                         y: y + 13.0 * s,
-                        width: (r.x + r.w - tx - 5.0 * s).max(1.0),
+                        width: (right - tx).max(1.0),
                         height: 16.0 * s,
                     },
                     ink,
@@ -2579,6 +2604,16 @@ fn ensure_mixer_visible(st: &mut CentroState) {
 }
 
 fn draw_centro(canvas: &Canvas, st: &CentroState) {
+    if let Some(drawer) = &st.drawer {
+        drawer.draw(
+            canvas,
+            (st.width, st.height),
+            st.s,
+            st.light,
+            st.drawer_mixer,
+        );
+        return;
+    }
     canvas.graphics().set_text_rendering_hint(5);
     if st.capsules {
         draw_capsules(canvas, st);
@@ -2690,6 +2725,9 @@ fn capsule_hit(st: &CentroState, px: f32, py: f32) -> i32 {
     for (i, piece) in l.pieces.iter().enumerate() {
         if let Some(r) = piece {
             if r.contains(px, py) {
+                if matches!(i, P_WIFI | P_BLUETOOTH) && px >= r.x + r.w - 24.0 * st.s {
+                    return if i == P_WIFI { 111 } else { 112 };
+                }
                 return i as i32;
             }
         }
@@ -2717,7 +2755,7 @@ pub fn run_centro_window(
     anchor: (i32, i32),
     from_top: bool,
     screen: (i32, i32, i32, i32),
-    devices_count: usize,
+    peripherals: &[macdock_battery::PeripheralEntry],
     dock_closed: &dyn Fn() -> bool,
     data_dir: &str,
     other_open: &dyn Fn() -> bool,
@@ -2729,7 +2767,8 @@ pub fn run_centro_window(
     let media_enabled = cfg.musica_centro;
     // Esqueleto inmediato (Ola S): los datos reales llegan del
     // trabajador único; la ventana se muestra sin esperar a WMI/DDC/BT.
-    let mut state = skeleton_state(cfg, scale, light, capsules, devices_count);
+    let mut state = skeleton_state(cfg, scale, light, capsules, peripherals.len());
+    state.peripherals = peripherals.to_vec();
     let (sw, sh) = (screen.2, screen.3);
     let (width, height) = if capsules {
         let l = layout_capsules(cfg, s, sw, state.capsule_brightness, false);
@@ -2804,6 +2843,47 @@ pub fn run_centro_window(
             match msg {
                 macdock_native::window::WM_CLOSE => {
                     ui_h.borrow_mut().closed = true;
+                    Some(0)
+                }
+                0x0100 | 0x0200 | 0x0201 | 0x0202 | 0x020A
+                    if shared_h.borrow().drawer.is_some() =>
+                {
+                    let mut st = shared_h.borrow_mut();
+                    let s = st.s;
+                    let width = st.width as f32 / s;
+                    let height = st.height as f32 / s;
+                    let mixer = st.drawer_mixer;
+                    let mut drawer = st.drawer.take().unwrap();
+                    let hit = match msg {
+                        0x0100 => drawer.key(w, win32::key_down(0x10), height, mixer),
+                        0x0202 => drawer.hit(px / s, py / s, width, height, mixer),
+                        0x020A => {
+                            drawer.scroll(if (w >> 16) as i16 > 0 { -1 } else { 1 }, height);
+                            None
+                        }
+                        _ => {
+                            st.drawer = Some(drawer);
+                            return Some(0);
+                        }
+                    };
+                    match hit {
+                        Some(DrawerHit::Back) => {}
+                        Some(DrawerHit::Apps) => {
+                            if st.capsules {
+                                ui_h.borrow_mut().click = Some(110);
+                            } else {
+                                st.open_volume = true;
+                            }
+                        }
+                        _ => {
+                            if let Some(hit) = hit {
+                                drawer.activate(hit, &st.peripherals);
+                            }
+                            st.drawer = Some(drawer);
+                        }
+                    }
+                    drop(st);
+                    macdock_native::window::invalidate(hwnd);
                     Some(0)
                 }
                 0x0100 => {
@@ -2926,6 +3006,9 @@ pub fn run_centro_window(
                 }
                 0x0201 => {
                     let st = shared_h.borrow();
+                    if st.mixer_open {
+                        return Some(0);
+                    }
                     let (track_b, track_s) = slider_tracks(&st);
                     let mut u = ui_h.borrow_mut();
                     if let Some(t) = track_b {
@@ -2994,11 +3077,11 @@ pub fn run_centro_window(
                     if st.capsules {
                         if let Some(l) = &st.capsule_layout {
                             if l.mute_btn.w > 0.0 && l.mute_btn.contains(px, py) {
-                                ui_h.borrow_mut().click = Some(20);
+                                u.click = Some(20);
                                 return Some(0);
                             }
                             if l.audio_out.w > 0.0 && l.audio_out.contains(px, py) {
-                                ui_h.borrow_mut().click = Some(110);
+                                u.click = Some(110);
                                 return Some(0);
                             }
                         }
@@ -3330,7 +3413,19 @@ pub fn run_centro_window(
                 invalidate(window.hwnd());
             }
         }
-        let pending = data_rx.is_some()
+        let (drawer_changed, drawer_pending) = {
+            let mut state = shared.borrow_mut();
+            state
+                .drawer
+                .as_mut()
+                .map(|drawer| (drawer.poll(), drawer.pending()))
+                .unwrap_or_default()
+        };
+        if drawer_changed {
+            invalidate(window.hwnd());
+        }
+        let pending = drawer_pending
+            || data_rx.is_some()
             || media_rx.is_some()
             || glass_rx.is_some()
             || ui.borrow().mixer_rx.is_some();
@@ -3394,6 +3489,19 @@ fn apply_click(
     let mut snip = false;
     {
         let mut st = shared.borrow_mut();
+        let kind = match part {
+            111 | 13 if part == 111 || !st.capsules => Some(DrawerKind::Wifi),
+            112 | 14 if part == 112 || !st.capsules => Some(DrawerKind::Bluetooth),
+            10 if !st.capsules => Some(DrawerKind::Audio),
+            3 if st.capsules => Some(DrawerKind::Peripherals),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            st.drawer = Some(Drawer::new(kind, &st.peripherals));
+            drop(st);
+            macdock_native::window::invalidate(window.hwnd());
+            return false;
+        }
         match part {
             100 | 101 => {
                 // Fin de arrastre de slider: aplicar al hardware.
@@ -3427,9 +3535,6 @@ fn apply_click(
                     Some(Instant::now() + std::time::Duration::from_millis(300));
                 return theme_changed;
             }
-            10 if !st.capsules => {
-                st.open_volume = true;
-            }
             110 if st.capsules && cfg.volumen_app_centro => {
                 if st.mixer_open {
                     st.mixer_open = false;
@@ -3449,7 +3554,7 @@ fn apply_click(
                     u.mixer_rx = Some(crate::ui_worker::submit(raw_from_audio_service));
                 }
             }
-            1 | 13 if !st.capsules => {
+            1 if !st.capsules => {
                 if st.wifi_state == -1 && st.is_ethernet {
                     close_after = true;
                     macdock_native::shell_execute_open(std::path::Path::new(
@@ -3477,7 +3582,7 @@ fn apply_click(
                     return theme_changed;
                 }
             }
-            2 | 14 if !st.capsules => {
+            2 if !st.capsules => {
                 if st.bt_state == -1 {
                     close_after = true;
                     macdock_native::shell_execute_open(std::path::Path::new(
@@ -3598,9 +3703,6 @@ fn apply_click(
                             };
                             return theme_changed;
                         }
-                    }
-                    3 => {
-                        st.open_volume = true;
                     }
                     5 => {
                         theme_changed = true;

@@ -10,6 +10,7 @@
 
 mod anim_engine;
 mod battery_popup;
+mod centro_drawer;
 mod centro_window;
 mod context_menu;
 mod desktop_menu;
@@ -1942,7 +1943,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
             (screen.0 + screen.2 - 10, screen.1 + 40),
             true,
             screen,
-            0,
+            &[],
             &|| false,
             data_dir,
             &|| false,
@@ -1999,7 +2000,7 @@ fn test_stability_switch(data_dir: &str) -> i32 {
             (screen.0 + screen.2 - 10, screen.1 + 40),
             true,
             screen,
-            0,
+            &[],
             &|| false,
             &dd,
             &move || f2.load(Ordering::Relaxed),
