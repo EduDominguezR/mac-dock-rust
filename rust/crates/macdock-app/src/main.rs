@@ -624,6 +624,9 @@ fn main() {
         if std::env::var_os("MACDOCK_TEST_STABILITY_SWITCH").is_some() {
             exit(test_stability_switch(&data_dir));
         }
+        if std::env::var_os("MACDOCK_TEST_Q2_TICKS").is_some() {
+            exit(test_q2_modal_ticks(&data_dir));
+        }
         if let Ok(stage) = std::env::var("MACDOCK_TEST_FLOOR") {
             exit(test_floor_stage(&stage));
         }
@@ -1904,7 +1907,12 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
             let mut seen: Option<(macdock_native::Hwnd, std::time::Instant)> = None;
             while !done.load(Ordering::Relaxed) {
                 let found = macdock_native::find_window(None, Some("Lanzador"))
-                    .or_else(|| macdock_native::find_window(None, Some("Centro de Control")));
+                    .or_else(|| macdock_native::find_window(None, Some("Centro de Control")))
+                    .or_else(|| macdock_native::find_window(None, Some("Finder")))
+                    .or_else(|| macdock_native::find_window(None, Some("Spotlight")))
+                    .or_else(|| macdock_native::find_window(None, Some("Ajustes")))
+                    .or_else(|| macdock_native::find_window(None, Some("Quick Look")))
+                    .or_else(|| macdock_native::find_window(None, Some("Periféricos")));
                 match found {
                     Some(h) => match seen {
                         Some((hh, t)) if hh == h => {
@@ -1953,11 +1961,94 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         worst_c = worst_c.max(ms);
         emit(&format!("STABILITY centro {i} {ms} ms tema={changed}"));
     }
+    let mut worst_settings = 0u128;
+    for i in 0..cycles {
+        let t0 = std::time::Instant::now();
+        let rc = settings_window::run_settings_window(data_dir, &|| false, &|_| {});
+        let ms = t0.elapsed().as_millis();
+        worst_settings = worst_settings.max(ms);
+        emit(&format!("STABILITY ajustes {i} {ms} ms rc={rc}"));
+    }
+    let mut worst_finder = 0u128;
+    for i in 0..cycles {
+        let t0 = std::time::Instant::now();
+        let rc = finder_window::run_finder_window(data_dir);
+        let ms = t0.elapsed().as_millis();
+        worst_finder = worst_finder.max(ms);
+        emit(&format!("STABILITY finder {i} {ms} ms rc={rc}"));
+    }
+    let mut worst_spot = 0u128;
+    for i in 0..cycles {
+        let t0 = std::time::Instant::now();
+        let rc = run_spotlight_window(data_dir);
+        let ms = t0.elapsed().as_millis();
+        worst_spot = worst_spot.max(ms);
+        emit(&format!("STABILITY spotlight {i} {ms} ms rc={rc}"));
+    }
+    let quick_path = std::path::Path::new(data_dir).join("q2-quicklook.txt");
+    let _ = std::fs::write(&quick_path, "MacDock Q2");
+    let mut worst_quick = 0u128;
+    for i in 0..cycles {
+        let t0 = std::time::Instant::now();
+        let rc = finder_window::run_quicklook(&quick_path.to_string_lossy(), true);
+        let ms = t0.elapsed().as_millis();
+        worst_quick = worst_quick.max(ms);
+        emit(&format!("STABILITY quicklook {i} {ms} ms rc={rc}"));
+    }
+    let mut worst_battery = 0u128;
+    for i in 0..cycles {
+        let t0 = std::time::Instant::now();
+        let rc = battery_popup::run_battery_popup_window(&[], scale, true, (100, 100));
+        let ms = t0.elapsed().as_millis();
+        worst_battery = worst_battery.max(ms);
+        emit(&format!("STABILITY perifericos {i} {ms} ms rc={rc}"));
+    }
+    let _ = worst_settings;
+    let _ = worst_finder;
+    let _ = worst_spot;
+    let _ = worst_quick;
+    let _ = worst_battery;
     done.store(true, Ordering::Relaxed);
     let _ = closer.join();
     emit(&format!(
-        "STABILITY ciclos={cycles} peor-lanzador={worst_l} ms peor-centro={worst_c} ms"
+        "STABILITY ciclos={cycles} peor-lanzador={worst_l} ms peor-centro={worst_c} ms peor-ajustes={worst_settings} ms peor-finder={worst_finder} ms peor-spotlight={worst_spot} ms peor-quicklook={worst_quick} ms peor-perifericos={worst_battery} ms"
     ));
+    0
+}
+
+#[cfg(feature = "test-harness")]
+fn test_q2_modal_ticks(data_dir: &str) -> i32 {
+    use std::ops::ControlFlow;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    let ticks = Arc::new(AtomicUsize::new(0));
+    let clocks = Arc::new(AtomicUsize::new(0));
+    let hovers = Arc::new(AtomicUsize::new(0));
+    let (t, c, h) = (ticks.clone(), clocks.clone(), hovers.clone());
+    let guard = crate::modal_loop::DockServiceGuard::install(Box::new(move || {
+        let n = t.fetch_add(1, Ordering::Relaxed);
+        if n % 2 == 0 {
+            c.fetch_add(1, Ordering::Relaxed);
+        } else {
+            h.fetch_add(1, Ordering::Relaxed);
+        }
+        ControlFlow::Continue(Some(1))
+    }));
+    for _ in 0..60 {
+        if !crate::modal_loop::pump(16) {
+            return 1;
+        }
+    }
+    drop(guard);
+    let line = format!(
+        "Q2_TICKS ciclos=60 ticks={} reloj={} hover={}",
+        ticks.load(Ordering::Relaxed),
+        clocks.load(Ordering::Relaxed),
+        hovers.load(Ordering::Relaxed)
+    );
+    out(&line);
+    let _ = std::fs::create_dir_all(data_dir);
+    let _ = std::fs::write(std::path::Path::new(data_dir).join("q2-ticks.txt"), &line);
     0
 }
 
@@ -2022,12 +2113,7 @@ fn test_stability_switch(data_dir: &str) -> i32 {
     let f2 = flag.clone();
     let dd = data_dir.to_string();
     let h = std::thread::spawn(move || {
-        settings_window::run_settings_window(
-            &dd,
-            &move || f2.load(Ordering::Relaxed),
-            &|_| {},
-            &|_| {},
-        )
+        settings_window::run_settings_window(&dd, &move || f2.load(Ordering::Relaxed), &|_| {})
     });
     std::thread::sleep(std::time::Duration::from_millis(600));
     let tpost = std::time::Instant::now();
@@ -2067,6 +2153,14 @@ fn test_stability_switch(data_dir: &str) -> i32 {
         "spotlight",
         "Spotlight",
         std::thread::spawn(move || run_spotlight_window(&dd)),
+    );
+    let quick_path = std::path::Path::new(data_dir).join("modal-quicklook.txt");
+    let _ = std::fs::write(&quick_path, "MacDock");
+    let quick_path = quick_path.to_string_lossy().into_owned();
+    ok &= modal_leg(
+        "quicklook",
+        "Quick Look",
+        std::thread::spawn(move || finder_window::run_quicklook(&quick_path, true)),
     );
     ok &= modal_leg(
         "perifericos",

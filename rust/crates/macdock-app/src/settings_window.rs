@@ -46,6 +46,7 @@ enum Act {
     HideCurrentApps,
     ShowAllHiddenApps,
     ResetWidgets,
+    ResetSection(usize),
 }
 
 fn widget_field(field: &str) -> Option<(usize, &str)> {
@@ -667,6 +668,23 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
             ],
         ),
     ];
+    for (index, (_, rows)) in sections.iter_mut().enumerate() {
+        let editable = rows
+            .iter()
+            .any(|row| matches!(row, Toggle(..) | Slider(..) | Choice(..)));
+        let resets = rows.iter().any(|row| {
+            matches!(
+                row,
+                Button(
+                    _,
+                    Act::ResetWidgets | Act::ResetAudio | Act::ResetGlass | Act::ResetPlayer
+                )
+            )
+        });
+        if editable && !resets {
+            rows.insert(0, Button("Restablecer", Act::ResetSection(index)));
+        }
+    }
     let cfg = crate::load_or_create_config(data_dir);
     let mut apps: Vec<(String, String)> = cfg
         .volumen_app_ocultas
@@ -780,7 +798,13 @@ impl SettingsState {
     fn save(&self) {
         let _ = std::fs::create_dir_all(&self.data_dir);
         let path = Path::new(&self.data_dir).join("config.ini");
-        let _ = std::fs::write(path, self.cfg.to_ini_text());
+        let mut cfg = self.cfg.clone();
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let saved = Config::parse(&text);
+            cfg.isla_dx = saved.isla_dx;
+            cfg.isla_dy = saved.isla_dy;
+        }
+        let _ = std::fs::write(path, cfg.to_ini_text());
     }
 
     fn reset_widgets(&mut self) {
@@ -788,6 +812,24 @@ impl SettingsState {
         self.cfg.widget_clock = Default::default();
         self.reset_widget_layout = true;
         self.save();
+    }
+
+    fn reset_section(&mut self, index: usize) {
+        let defaults = Config::default();
+        for row in &self.sections[index].1 {
+            match row {
+                Row::Toggle(_, field) => {
+                    set_cfg_bool(&mut self.cfg, field, cfg_bool(&defaults, field))
+                }
+                Row::Slider(_, field, ..) => {
+                    set_cfg_f32(&mut self.cfg, field, cfg_f32(&defaults, field))
+                }
+                Row::Choice(_, field, _) => {
+                    set_cfg_int(&mut self.cfg, field, cfg_int(&defaults, field))
+                }
+                _ => {}
+            }
+        }
     }
 
     fn widget_key(&mut self, key: usize, backwards: bool, height: i32, scale: f32) -> bool {
@@ -1921,23 +1963,11 @@ fn request_shell_icons(data_dir: &str) -> Result<(), String> {
 pub fn run_settings_window(
     data_dir: &str,
     other_open: &dyn Fn() -> bool,
-    apply_music: &dyn Fn(crate::player_window::Surfaces),
-    apply_appearance: &dyn Fn(&Config),
+    apply_config: &dyn Fn(&Config),
 ) -> i32 {
     let _ = std::fs::create_dir_all(data_dir);
     let cfg = crate::load_or_create_config(data_dir);
-    let mut music = crate::player_window::Surfaces::from(&cfg);
-    let appearance = |cfg: &Config| {
-        (
-            cfg.widgets,
-            cfg.widget_clock,
-            cfg.glass_surfaces,
-            cfg.centro_perfil_vidrio,
-            cfg.lanzador_perfil_vidrio,
-            cfg.diagnostico,
-        )
-    };
-    let mut current_appearance = appearance(&cfg);
+    let mut applied = cfg.clone();
     let (wl, wt, ww, wh, scale) = crate::primary_work();
     let width = (880.0 * scale).min(ww as f32) as i32;
     let height = (600.0 * scale).min(wh as f32) as i32;
@@ -2257,6 +2287,10 @@ pub fn run_settings_window(
                             st.save();
                         }
                         Row::Button(_, Act::ResetWidgets) => st.reset_widgets(),
+                        Row::Button(_, Act::ResetSection(index)) => {
+                            st.reset_section(index);
+                            st.save();
+                        }
                         Row::Info(_) => {}
                     }
                     Some(0)
@@ -2414,17 +2448,11 @@ pub fn run_settings_window(
             st.save();
             st.dirty = true;
         }
-        let next = crate::player_window::Surfaces::from(&state.borrow().cfg);
-        if next != music {
-            music = next;
-            apply_music(next);
-        }
         {
             let mut st = state.borrow_mut();
-            let next = appearance(&st.cfg);
-            if next != current_appearance {
-                current_appearance = next;
-                apply_appearance(&st.cfg);
+            if st.cfg != applied {
+                applied = st.cfg.clone();
+                apply_config(&applied);
             }
             if std::mem::take(&mut st.reset_widget_layout) {
                 crate::widgets::reset_layout(&st.data_dir);
@@ -2566,6 +2594,23 @@ mod tests {
         assert_eq!(cfg_int(&st.cfg, "widget.reloj.glass"), 2);
         assert!(cfg_bool(&st.cfg, "widget.calendario.enabled"));
         assert!(!cfg_bool(&st.cfg, "widget.reloj.enabled"));
+    }
+
+    #[test]
+    fn resetting_dock_restores_its_options_without_changing_other_sections() {
+        let mut st = test_state();
+        st.cfg.icon_size = 90;
+        st.cfg.magnify = false;
+        st.cfg.isla = false;
+        let dock = st
+            .sections
+            .iter()
+            .position(|(name, _)| name == "Dock")
+            .unwrap();
+        st.reset_section(dock);
+        assert_eq!(st.cfg.icon_size, Config::default().icon_size);
+        assert_eq!(st.cfg.magnify, Config::default().magnify);
+        assert!(!st.cfg.isla);
     }
 
     #[test]

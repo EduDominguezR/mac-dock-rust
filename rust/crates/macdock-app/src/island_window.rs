@@ -247,6 +247,8 @@ pub struct IslandRuntime {
     offset: (i32, i32),
     persisted_offset: Option<(i32, i32)>,
     work: (i32, i32, i32, i32),
+    bar_hidden: bool,
+    bar_height_px: i32,
     hover_at: Option<i64>,
     pressed: bool,
     device_page: usize,
@@ -1351,6 +1353,47 @@ impl IslandRuntime {
         self.media_due_ms = now_ms();
     }
 
+    pub(crate) fn apply_config(&mut self, cfg: &Config, light: bool) {
+        self.style = IslandStyle::from_config(cfg, light, self.scale);
+        self.clock12 = cfg.clock12h;
+        self.visualizer = cfg.musica_visualizador;
+        self.set_glass(cfg);
+        let rest = dimensions(&self.style, self.scale);
+        let (compact, expanded, motion) = place_bounds(
+            &self.style,
+            self.scale,
+            self.work,
+            self.bar_hidden,
+            self.bar_height_px,
+            false,
+            rest,
+        );
+        let (base, _, _) = place_bounds(
+            &IslandStyle {
+                offset: (0, 0),
+                ..self.style
+            },
+            self.scale,
+            self.work,
+            self.bar_hidden,
+            self.bar_height_px,
+            false,
+            rest,
+        );
+        self.compact = compact;
+        self.expanded = expanded;
+        self.motion = motion;
+        self.offset = (compact.0 - base.0, compact.1 - base.1);
+        self.x = compact.0 as f32;
+        self.y = compact.1 as f32;
+        self.w = compact.2 as f32;
+        self.h = compact.3 as f32;
+        self.radius = (compact.3 as f32 - 1.0) / 2.0;
+        self.ui.borrow_mut().bounds = ((motion.0, motion.1), expanded);
+        self.snap();
+        self.media_due_ms = now_ms();
+    }
+
     pub(crate) fn apply_music(&mut self, options: crate::player_window::Surfaces) {
         self.style.media = options.island;
         self.visualizer = options.visualizer;
@@ -2214,6 +2257,8 @@ pub fn create_runtime(
         offset: (compact.0 - base.0, compact.1 - base.1),
         persisted_offset: None,
         work,
+        bar_hidden,
+        bar_height_px,
         hover_at: None,
         pressed: false,
         device_page: 0,
@@ -2356,6 +2401,8 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         offset: (0, 0),
         persisted_offset: None,
         work: (wl, wt, ww, wh),
+        bar_hidden: false,
+        bar_height_px: 0,
         hover_at: None,
         pressed: false,
         device_page: 0,

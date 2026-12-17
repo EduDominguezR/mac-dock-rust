@@ -174,6 +174,7 @@ struct DockState {
     icon_bitmaps: IconCache,
     bg_column: Option<BgColumnCache>,
     glass: Option<Box<crate::glass_engine::Layer>>,
+    reflow: Option<Rc<DockRender>>,
     closed: bool,
     open_finder: bool,
     finder_at: Option<String>,
@@ -221,6 +222,12 @@ struct DockState {
     volume_osd: Option<VolumeOsd>,
     volume_rx: Option<std::sync::mpsc::Receiver<Option<(String, f32, bool)>>>,
     osd_painted: bool,
+}
+
+struct DockRender {
+    canvas: Canvas,
+    surface: macdock_native::LayeredSurface,
+    bounds: (i32, i32, i32, i32),
 }
 
 struct VolumeOsd {
@@ -465,6 +472,127 @@ fn load_items(
     }
     let _ = scale;
     items
+}
+
+/// Aplica una configuración nueva mientras Ajustes sigue abierto:
+/// actualiza las superficies afectadas y recompone el Dock si cambió su tamaño.
+fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, cfg: Config) {
+    st.cfg = cfg;
+    st.last_nap = None;
+    st.last_cursor = (i32::MIN, i32::MIN);
+    st.light = macdock_native::registry::system_uses_light_theme();
+    let options: crate::player_window::Surfaces = (&st.cfg).into();
+    crate::glass_engine::Layer::apply(
+        &mut st.glass,
+        &st.cfg,
+        macdock_core::glass::Surface::Dock,
+        window.hwnd(),
+    );
+    if let Some(isl) = st.island.as_mut() {
+        isl.apply_config(&st.cfg, st.light);
+        isl.apply_music(options);
+    }
+    if st.cfg.isla && st.island.is_none() {
+        let (wl, wt, ww, wh) = crate::primary_bounds();
+        let weather = macdock_media::weather::read_cache(&macdock_media::weather::cache_path(
+            std::path::Path::new(data_dir),
+        ))
+        .map(|(_, temp, code, _)| (temp, code));
+        st.island = crate::island_window::create_runtime(
+            &st.cfg,
+            st.scale,
+            st.light,
+            (wl, wt, ww, wh),
+            st.peripherals.clone(),
+            weather,
+            false,
+            if st.cfg.menu_bar {
+                crate::menubar_window::bar_height(st.scale)
+            } else {
+                0
+            },
+            data_dir,
+        );
+        if let Some(isl) = st.island.as_mut() {
+            isl.apply_music(options);
+        }
+    } else if !st.cfg.isla {
+        if let Some(mut isl) = st.island.take() {
+            isl.destroy();
+        }
+    }
+    if let Some(mb) = st.menubar.as_mut() {
+        mb.apply_config(&st.cfg);
+    }
+    if !st.cfg.menu_bar {
+        if let Some(mut mb) = st.menubar.take() {
+            mb.destroy();
+        }
+    } else if st.menubar.is_none() {
+        let (bx, by, bw, _bh) = crate::primary_bounds();
+        st.menubar =
+            crate::menubar_window::MenuBarWin::create(&st.cfg, st.scale, st.light, (bx, by, bw));
+    }
+    if st.cfg.desktop_menu && st.desktop_hook.is_none() {
+        let msg = macdock_native::register_window_message("MacDockDesktopMenu");
+        st.desktop_hook = install_desktop_hook(window.hwnd(), msg);
+    } else if !st.cfg.desktop_menu {
+        st.desktop_hook = None;
+    }
+    crate::widgets::apply(&st.cfg, data_dir, &st.peripherals);
+    crate::player_window::apply(options, data_dir, st.full_app);
+    st.taskbar
+        .update_policy(st.cfg.hide_taskbar, st.cfg.diagnostico, st.full_app);
+    st.items = load_items(&st.cfg, data_dir, st.scale, &st.peripherals);
+    st.icon_bitmaps.clear();
+    st.bg_column = None;
+    let metrics = dock_metrics(st.cfg.icon_size as f32, st.scale);
+    let peripheral_count = if st.cfg.perifericos_dock {
+        st.peripherals.len().min(4)
+    } else {
+        0
+    };
+    let peripheral_more = if st.peripherals.len() > 4 {
+        metrics.peripheral_ring * 0.55 + metrics.peripheral_gap
+    } else {
+        0.0
+    };
+    let rest: f32 = st
+        .items
+        .iter()
+        .map(|it| {
+            slot_width(
+                layout_kind(&it.kind),
+                &metrics,
+                peripheral_count,
+                peripheral_more,
+            )
+        })
+        .sum();
+    let max_mag = if st.cfg.magnify {
+        st.cfg.magnification
+    } else {
+        1.0
+    };
+    let (wl, wt, ww, wh, _scale) = crate::primary_work();
+    let (width, height) = dock_window_size(rest, &metrics, st.scale, max_mag, ww);
+    let x = wl + (ww - width) / 2;
+    let y = wt + wh - height;
+    st.window_w = width;
+    st.window_h = height;
+    if let Some(surface) = macdock_native::LayeredSurface::create(window.hwnd(), width, height) {
+        if let Some(canvas) = Canvas::from_hdc(surface.dc()) {
+            st.reflow = Some(Rc::new(DockRender {
+                canvas,
+                surface,
+                bounds: (x, y, width, height),
+            }));
+            win32::set_window_pos(window.hwnd(), 0, x, y, width, height, 0x0004 | 0x0010);
+        }
+    }
+    st.hover = None;
+    st.mag = 0.0;
+    st.mag_x = -1000.0;
 }
 
 fn relayout(state: &mut DockState) {
@@ -716,7 +844,7 @@ fn release_frame_idle(scratch: &mut Vec<u32>) {
 #[allow(clippy::too_many_arguments)] // espejo de DrawDockBackgroundLayered
 fn draw_background_layered(
     canvas: &Canvas,
-    window: &LayeredWindow,
+    surface: Option<&macdock_native::LayeredSurface>,
     cache: &mut Option<BgColumnCache>,
     scratch: &mut Option<BitmapImage>,
     frame_scratch: &mut Vec<u32>,
@@ -775,7 +903,7 @@ fn draw_background_layered(
             }
         };
         if let Some(column) = column {
-            if let Some(surface) = window.surface.as_ref() {
+            if let Some(surface) = surface {
                 // Copia por bytes solo del cuerpo (TileColumn). El clear
                 // del fotograma (SourceCopy) dejó el DIB a cero: no hace
                 // falta releerlo; se reutiliza el buffer entre fotogramas.
@@ -910,7 +1038,11 @@ fn draw_dock(
 
     draw_background_layered(
         canvas,
-        window,
+        state
+            .reflow
+            .as_ref()
+            .map(|view| &view.surface)
+            .or(window.surface.as_ref()),
         &mut state.bg_column,
         &mut state.caps_scratch,
         &mut state.frame_scratch,
@@ -4129,6 +4261,15 @@ fn burst_loop_inner(
     let started = std::time::Instant::now();
     loop {
         let player_wake = crate::player_window::tick();
+        let reflow = state.borrow().reflow.clone();
+        let (x, y, width, height) = reflow
+            .as_ref()
+            .map_or((x, y, width, height), |view| view.bounds);
+        let canvas = reflow.as_ref().map_or(canvas, |view| &view.canvas);
+        let present = |x, y| match &reflow {
+            Some(view) => view.surface.present_existing(x, y, 255),
+            None => window.present(x, y, 255),
+        };
         let mut st = state.borrow_mut();
         if st.closed {
             break;
@@ -4220,73 +4361,14 @@ fn burst_loop_inner(
                     let s = state_s.borrow();
                     s.open_launcher || s.open_centro
                 },
-                &|options| {
-                    let mut st = state.borrow_mut();
-                    st.cfg.isla_media = options.island;
-                    st.cfg.musica_centro = options.center;
-                    st.cfg.musica_ventana = options.player;
-                    st.cfg.musica_visualizador = options.visualizer;
-                    st.cfg.musica_letras_en_linea = options.online;
-                    if let Some(island) = st.island.as_mut() {
-                        island.apply_music(options);
-                    }
-                    crate::player_window::apply(options, data_dir, st.full_app);
-                },
                 &|cfg| {
-                    let mut st = state.borrow_mut();
-                    st.cfg.widgets = cfg.widgets;
-                    st.cfg.widget_clock = cfg.widget_clock;
-                    st.cfg.glass_surfaces = cfg.glass_surfaces;
-                    st.cfg.centro_perfil_vidrio = cfg.centro_perfil_vidrio;
-                    st.cfg.lanzador_perfil_vidrio = cfg.lanzador_perfil_vidrio;
-                    st.cfg.diagnostico = cfg.diagnostico;
-                    crate::glass_engine::Layer::apply(
-                        &mut st.glass,
-                        cfg,
-                        macdock_core::glass::Surface::Dock,
-                        window.hwnd(),
-                    );
-                    if let Some(isl) = &mut st.island {
-                        isl.set_glass(cfg);
-                    }
-                    if let Some(mb) = &mut st.menubar {
-                        mb.apply_config(cfg);
-                    }
-                    crate::widgets::apply(cfg, data_dir, &st.peripherals);
+                    apply_settings(&mut state.borrow_mut(), window, data_dir, cfg.clone());
                 },
             );
             if settings_rc == 77 {
                 // Reinicio como administrador/estándar ya lanzado: este
                 // Dock se cierra y la instancia nueva toma el puesto.
                 state.borrow_mut().closed = true;
-            }
-            // Releer config/tema al cerrar (aplicación parcial en caliente).
-            let mut st2 = state.borrow_mut();
-            let fresh_cfg = crate::load_or_create_config(data_dir);
-            crate::widgets::apply(&fresh_cfg, data_dir, &st2.peripherals);
-            crate::glass_engine::Layer::apply(
-                &mut st2.glass,
-                &fresh_cfg,
-                macdock_core::glass::Surface::Dock,
-                window.hwnd(),
-            );
-            if let Some(isl) = &mut st2.island {
-                isl.set_glass(&fresh_cfg);
-            }
-            if let Some(mb) = st2.menubar.as_mut() {
-                mb.apply_config(&fresh_cfg);
-            }
-            st2.cfg = fresh_cfg;
-            st2.last_nap = None;
-            st2.light = macdock_native::registry::system_uses_light_theme();
-            st2.last_cursor = (i32::MIN, i32::MIN);
-            // Gancho del menú de escritorio según la config nueva.
-            if st2.cfg.desktop_menu && st2.desktop_hook.is_none() {
-                let msg_dm = macdock_native::register_window_message("MacDockDesktopMenu");
-                let hook = install_desktop_hook(window.hwnd(), msg_dm);
-                st2.desktop_hook = hook;
-            } else if !st2.cfg.desktop_menu {
-                st2.desktop_hook = None;
             }
             continue;
         }
@@ -4446,7 +4528,7 @@ fn burst_loop_inner(
             *last_mx = st2.mag_x;
             let m2 = dock_metrics(st2.cfg.icon_size as f32, st2.scale);
             let spy = (st2.slide * (m2.bottom_m + m2.bar_h + 8.0 * st2.scale)) as i32;
-            window.present(x, y + spy, 255);
+            present(x, y + spy);
         }
         // Vista previa DWM: abrir tras 400 ms de hover (Dock.cs:4393) y
         // cerrar al salir del icono/area; clic enfoca la ventana destino.
@@ -4877,7 +4959,7 @@ fn burst_loop_inner(
                     });
                 if st.glass.as_mut().is_some_and(|glass| glass.tick(bar)) {
                     draw_dock(canvas, window, &mut st, stats);
-                    window.present(x, y, 255);
+                    present(x, y);
                 }
             }
             if st.cfg.diagnostico {
@@ -5000,7 +5082,7 @@ fn burst_loop_inner(
                     draw_dock(canvas, window, &mut st2, stats);
                     let m2 = dock_metrics(st2.cfg.icon_size as f32, st2.scale);
                     let spy = (st2.slide * (m2.bottom_m + m2.bar_h + 8.0 * st2.scale)) as i32;
-                    window.present(x, y + spy, 255);
+                    present(x, y + spy);
                 }
             }
         }
@@ -5079,7 +5161,7 @@ fn burst_loop_inner(
                     (st.slide * (m2.bottom_m + m2.bar_h + 8.0 * st.scale)) as i32
                 };
                 drop(st);
-                window.present(x, y + spy, 255);
+                present(x, y + spy);
             }
         }
         if let Some(d) = duration_ms {
@@ -5386,6 +5468,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         icon_bitmaps: IconCache::new(),
         bg_column: None,
         glass: None,
+        reflow: None,
         closed: false,
         open_finder: false,
         finder_at: None,
@@ -5451,6 +5534,10 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
             let Ok(mut st) = handler_state.try_borrow_mut() else {
                 return Some(0);
             };
+            let (win_x, win_y) = st
+                .reflow
+                .as_ref()
+                .map_or((win_x, win_y), |view| (view.bounds.0, view.bounds.1));
             let px = (l & 0xFFFF) as i16 as i32 as f32;
             match msg {
                 WM_MOUSEMOVE => {
@@ -5539,6 +5626,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     icon_bitmaps: IconCache::new(),
                                     bg_column: None,
                                     glass: None,
+                                    reflow: None,
                                     closed: false,
                                     open_finder: false,
                                     finder_at: None,

@@ -1,8 +1,6 @@
 //! Sección «Windows y energía» de Ajustes (`WindowsPreferences.cs`):
-//! plan activo, siete ajustes con editor numérico/elección, Aplicar y
-//! Restaurar con confirmación, y enlaces a Preferencias de Windows.
-//! La lógica de lectura/escritura vive en `macdock-installer`
-//! (`WindowsTuning`); aquí solo hay estado de UI, dibujo y hit-test.
+//! Plan activo y valores de solo lectura; los cambios se hacen desde
+//! los enlaces a Preferencias de Windows.
 
 use crate::windows_tuning_backend::{
     active_plan_label, open_windows_preference, NativeTuningBackend, PREFERENCE_GROUPS,
@@ -43,6 +41,7 @@ pub struct WindowsUi {
     pub edit_text: String,
     pub confirm_restore: Option<usize>,
     pub loaded: bool,
+    read_only: bool,
     tuning: WindowsTuning,
 }
 
@@ -81,7 +80,10 @@ fn numeric_max(id: usize) -> u32 {
 impl WindowsUi {
     pub fn new(data_dir: &str) -> Self {
         let tuning = WindowsTuning::new(Path::new(data_dir), NativeTuningBackend);
-        Self::with_tuning(tuning)
+        let mut ui = Self::with_tuning(tuning);
+        ui.read_only = true;
+        ui.status = "Solo lectura. Para cambiar un valor, abre Configuración de Windows.".into();
+        ui
     }
 
     pub fn with_tuning(tuning: WindowsTuning) -> Self {
@@ -99,6 +101,7 @@ impl WindowsUi {
             edit_text: String::new(),
             confirm_restore: None,
             loaded: false,
+            read_only: false,
             tuning,
         }
     }
@@ -245,6 +248,9 @@ impl WindowsUi {
     }
 
     pub fn click(&mut self, hit: WindowsHit) {
+        if self.read_only && !matches!(hit, WindowsHit::Battery(_) | WindowsHit::Link(_)) {
+            return;
+        }
         match hit {
             WindowsHit::Battery(battery) => self.set_battery(battery),
             WindowsHit::NumericFocus(id) => {
@@ -518,6 +524,20 @@ fn build_layout(ui: &WindowsUi, cx: f32, cw: f32, s: f32) -> Layout {
         }
         let left_h = (line_y - block_y) + 4.0 * s;
         let editor_box = rect(right_x, block_y, right_w, 32.0 * s);
+        if ui.read_only {
+            let value = match state.value {
+                Some(value) if id == LID || id == EXTENSIONS => choice_label(state, Some(value)),
+                Some(value) if id == CPU || id == SAVER => format!("{value} %"),
+                Some(value) => format!("{value} s"),
+                None => "Sin valor configurado".into(),
+            };
+            tmp.push(Item {
+                rect: editor_box,
+                kind: ItemKind::Label(value),
+            });
+            iy = block_y + left_h.max(32.0 * s) + 14.0 * s;
+            continue;
+        }
         if id == LID || id == EXTENSIONS {
             tmp.push(Item {
                 rect: editor_box,
@@ -1102,6 +1122,26 @@ mod tests {
         assert_eq!(ui.link_status, "No se pudo abrir Configuración de Windows.");
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn read_only_values_cannot_write_or_open_an_editor() {
+        let (backend, mut ui, _) = mock_ui();
+        ui.read_only = true;
+        let layout = build_layout(&ui, 210.0, 670.0, 1.0);
+        assert!(layout
+            .items
+            .iter()
+            .any(|item| matches!(&item.kind, ItemKind::Label(value) if value == "99 %")));
+        assert!(!layout.items.iter().any(|item| matches!(
+            item.kind,
+            ItemKind::Numeric { .. } | ItemKind::Apply { .. } | ItemKind::Restore { .. }
+        )));
+        ui.click(WindowsHit::NumericFocus(CPU));
+        ui.click(WindowsHit::Apply(CPU));
+        ui.click(WindowsHit::Restore(CPU));
+        assert!(ui.focus.is_none() && ui.confirm_restore.is_none());
+        assert!(backend.borrow().writes.is_empty());
     }
 
     #[test]
