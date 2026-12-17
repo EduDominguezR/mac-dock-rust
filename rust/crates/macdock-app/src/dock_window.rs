@@ -173,6 +173,7 @@ struct DockState {
     battery_reconnect_at: Option<std::time::Instant>,
     icon_bitmaps: IconCache,
     bg_column: Option<BgColumnCache>,
+    glass: Option<Box<crate::glass_engine::Layer>>,
     closed: bool,
     open_finder: bool,
     finder_at: Option<String>,
@@ -923,6 +924,20 @@ fn draw_dock(
         w,
         h,
     );
+    if let Some(glass) = &state.glass {
+        let tint = if light { 0xFFF4F4F6 } else { 0xFF232326 };
+        glass.draw(
+            canvas,
+            RectF {
+                x: left,
+                y: top,
+                width: right - left,
+                height: bottom - top,
+            },
+            18.0 * s,
+            tint,
+        );
+    }
 
     let hover_idx = state.hover;
     let now = crate::anim_engine::now_ms();
@@ -4220,6 +4235,22 @@ fn burst_loop_inner(
                     let mut st = state.borrow_mut();
                     st.cfg.widgets = cfg.widgets;
                     st.cfg.widget_clock = cfg.widget_clock;
+                    st.cfg.glass_surfaces = cfg.glass_surfaces;
+                    st.cfg.centro_perfil_vidrio = cfg.centro_perfil_vidrio;
+                    st.cfg.lanzador_perfil_vidrio = cfg.lanzador_perfil_vidrio;
+                    st.cfg.diagnostico = cfg.diagnostico;
+                    crate::glass_engine::Layer::apply(
+                        &mut st.glass,
+                        cfg,
+                        macdock_core::glass::Surface::Dock,
+                        window.hwnd(),
+                    );
+                    if let Some(isl) = &mut st.island {
+                        isl.set_glass(cfg);
+                    }
+                    if let Some(mb) = &mut st.menubar {
+                        mb.apply_config(cfg);
+                    }
                     crate::widgets::apply(cfg, data_dir, &st.peripherals);
                 },
             );
@@ -4232,6 +4263,15 @@ fn burst_loop_inner(
             let mut st2 = state.borrow_mut();
             let fresh_cfg = crate::load_or_create_config(data_dir);
             crate::widgets::apply(&fresh_cfg, data_dir, &st2.peripherals);
+            crate::glass_engine::Layer::apply(
+                &mut st2.glass,
+                &fresh_cfg,
+                macdock_core::glass::Surface::Dock,
+                window.hwnd(),
+            );
+            if let Some(isl) = &mut st2.island {
+                isl.set_glass(&fresh_cfg);
+            }
             if let Some(mb) = st2.menubar.as_mut() {
                 mb.apply_config(&fresh_cfg);
             }
@@ -4816,6 +4856,27 @@ fn burst_loop_inner(
         // MenuBar (Ola C): app activa, auto-ocultación y repintado por clave.
         {
             let mut st = state.borrow_mut();
+            if st.glass.is_some() {
+                let metrics = dock_metrics(st.cfg.icon_size as f32, st.scale);
+                let bar = st
+                    .placed
+                    .first()
+                    .zip(st.placed.last())
+                    .filter(|_| !st.full_app && st.slide == 0.0)
+                    .map(|(first, last)| macdock_native::Rect {
+                        left: x + (first.x - metrics.pad_x).floor() as i32,
+                        top: y + (height as f32 - metrics.bottom_m - metrics.bar_h).floor() as i32,
+                        right: x + (last.x + last.w + metrics.pad_x).ceil() as i32,
+                        bottom: y + (height as f32 - metrics.bottom_m).ceil() as i32,
+                    });
+                if st.glass.as_mut().is_some_and(|glass| glass.tick(bar)) {
+                    draw_dock(canvas, window, &mut st, stats);
+                    window.present(x, y, 255);
+                }
+            }
+            if st.cfg.diagnostico {
+                crate::glass_engine::log_stats(data_dir);
+            }
             if let Some(isl) = st.island.as_mut() {
                 isl.tick();
             }
@@ -5033,6 +5094,9 @@ fn burst_loop_inner(
             let wake = {
                 let st = state.borrow();
                 let mut w = player_wake;
+                if let Some(gw) = st.glass.as_ref().and_then(|glass| glass.wake()) {
+                    w = Some(w.map_or(gw, |current| current.min(gw)));
+                }
                 if let Some(isl) = &st.island {
                     if let Some(iw) = isl.wake_ms() {
                         w = Some(w.map_or(iw, |x| x.min(iw)));
@@ -5305,6 +5369,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         battery_reconnect_at: None,
         icon_bitmaps: IconCache::new(),
         bg_column: None,
+        glass: None,
         closed: false,
         open_finder: false,
         finder_at: None,
@@ -5456,6 +5521,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                     battery_reconnect_at: None,
                                     icon_bitmaps: IconCache::new(),
                                     bg_column: None,
+                                    glass: None,
                                     closed: false,
                                     open_finder: false,
                                     finder_at: None,
@@ -6060,9 +6126,21 @@ pub fn run_dock_window(data_dir: &str) -> i32 {
     let window = Rc::new(window);
     let canvas = Rc::new(canvas);
     {
-        let st = state.borrow();
+        let mut st = state.borrow_mut();
         crate::widgets::apply(&st.cfg, data_dir, &st.peripherals);
         crate::player_window::apply((&st.cfg).into(), data_dir, false);
+        let DockState {
+            cfg, glass, island, ..
+        } = &mut *st;
+        crate::glass_engine::Layer::apply(
+            glass,
+            cfg,
+            macdock_core::glass::Surface::Dock,
+            window.hwnd(),
+        );
+        if let Some(isl) = island {
+            isl.set_glass(cfg);
+        }
     }
     let dock_service = {
         use std::ops::ControlFlow;

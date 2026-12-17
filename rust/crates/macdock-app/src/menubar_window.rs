@@ -284,6 +284,7 @@ impl BarUi {
 pub struct MenuBarWin {
     window: LayeredWindow,
     canvas: Canvas,
+    glass: Option<Box<crate::glass_engine::Layer>>,
     s: f32,
     light: bool,
     x: i32,
@@ -374,6 +375,7 @@ impl MenuBarWin {
         let mut mb = MenuBarWin {
             window,
             canvas,
+            glass: None,
             s: scale,
             light,
             x,
@@ -403,6 +405,7 @@ impl MenuBarWin {
             ui,
         };
         mb.window.show_no_activate();
+        mb.set_glass(cfg);
         mb.register_appbar();
         mb.update_active();
         mb.redraw(true);
@@ -545,6 +548,19 @@ impl MenuBarWin {
                 argb(150, 18, 18, 22)
             };
             canvas.fill_rect(bg, 0, 0, self.w, self.h);
+            if let Some(glass) = &self.glass {
+                glass.draw(
+                    canvas,
+                    macdock_native::gdiplus::RectF {
+                        x: 0.0,
+                        y: 0.0,
+                        width: w,
+                        height: h,
+                    },
+                    0.0,
+                    bg,
+                );
+            }
             let sheen = if self.light {
                 argb(30, 255, 255, 255)
             } else {
@@ -1039,6 +1055,7 @@ impl MenuBarWin {
 
     /// Reaplica los ajustes que el original cambia en caliente.
     pub fn apply_config(&mut self, cfg: &Config) {
+        self.set_glass(cfg);
         self.minimal = cfg.barra_minima;
         self.compact_system_menu = cfg.menu_sistema_compacto;
         self.auto_hide = cfg.menu_bar_auto_hide;
@@ -1115,6 +1132,19 @@ impl MenuBarWin {
     /// Un paso: hover/clic, app activa, auto-ocultación, deslizamiento,
     /// `FixUnderMenuBar` (2 s) y repintado si cambió la clave.
     pub(crate) fn tick(&mut self, cursor: (i32, i32)) -> Option<MenuRequest> {
+        if let Some(glass) = &mut self.glass {
+            let rect = (!self.full && !self.auto_hidden && self.slide == 0.0).then_some(
+                macdock_native::Rect {
+                    left: self.x,
+                    top: self.y,
+                    right: self.x + self.w,
+                    bottom: self.y + self.h,
+                },
+            );
+            if glass.tick(rect) {
+                self.redraw(true);
+            }
+        }
         if self.full {
             return None;
         }
@@ -1160,6 +1190,9 @@ impl MenuBarWin {
         let mut consider = |v: u64| {
             best = Some(best.map_or(v, |b| b.min(v)));
         };
+        if let Some(wake) = self.glass.as_ref().and_then(|glass| glass.wake()) {
+            consider(wake);
+        }
         if self.slide != self.slide_target {
             consider(16);
         }
@@ -1179,6 +1212,15 @@ impl MenuBarWin {
             consider(ms_to_next_minute(sec as i32, ms));
         }
         best.map(|v| v.max(1))
+    }
+
+    fn set_glass(&mut self, cfg: &Config) {
+        crate::glass_engine::Layer::apply(
+            &mut self.glass,
+            cfg,
+            macdock_core::glass::Surface::Bar,
+            self.window.hwnd(),
+        );
     }
 }
 

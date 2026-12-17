@@ -3029,8 +3029,9 @@ pub fn run_centro_window(
         return false;
     };
     use crate::glass_engine::{GlassMode, GlassProfile};
-    let mode = GlassMode::effective(cfg.centro_perfil_vidrio, cfg.centro_vidrio);
-    let glass_wda = capsules
+    let mode = crate::glass_engine::mode(cfg, macdock_core::glass::Surface::Center);
+    let optics = crate::glass_engine::optics(cfg, macdock_core::glass::Surface::Center);
+    let glass_wda = (capsules || optics.mode.is_some())
         && mode != GlassMode::Static
         && win32::set_window_display_affinity(window.hwnd(), 0x11);
     let glass_rect = macdock_native::Rect {
@@ -3039,7 +3040,9 @@ pub fn run_centro_window(
         right: x + width,
         bottom: y + height,
     };
-    let amount = (cfg.centro_vidrio_desenfoque.clamp(0, 100) as f64) / 100.0;
+    let amount = (f64::from(cfg.centro_vidrio_desenfoque.clamp(0, 100)) / 100.0
+        * (0.5 + f64::from(optics.intensity) / 100.0))
+        .min(1.0);
     let profile = GlassProfile {
         mode,
         divisor: 1.0 + 7.0 * amount * amount,
@@ -3047,12 +3050,9 @@ pub fn run_centro_window(
         blur_passes: 0,
         upscale: true,
         saturation: 1.0,
+        optics,
     };
-    let request_glass = move || {
-        crate::ui_worker::submit(move || {
-            crate::glass_engine::capture_glass(glass_rect, &profile).map(|f| f.px)
-        })
-    };
+    let request_glass = || crate::glass_engine::request_glass(glass_rect, profile);
     let mut glass_rx = glass_wda.then(request_glass);
     window.show_no_activate();
     let _ = win32::set_foreground_window(window.hwnd());
@@ -3168,7 +3168,8 @@ pub fn run_centro_window(
         }
         if let Some(rx) = &glass_rx {
             match rx.try_recv() {
-                Ok(Some(rp)) => {
+                Ok(Some(frame)) => {
+                    let rp = frame.px;
                     let mut st = shared.borrow_mut();
                     let changed = st
                         .glass_small

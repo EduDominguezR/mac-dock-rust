@@ -228,6 +228,7 @@ pub struct IslandUi {
 
 pub struct IslandRuntime {
     window: LayeredWindow,
+    glass: Option<Box<crate::glass_engine::Layer>>,
     canvas: Canvas,
     style: IslandStyle,
     scale: f32,
@@ -600,6 +601,9 @@ impl IslandRuntime {
         let boxr = self.box_rel();
         self.canvas.clear(0, self.motion.2, self.motion.3);
         draw_capsule(&self.canvas, boxr, self.radius, &self.style);
+        if let Some(glass) = &self.glass {
+            glass.draw(&self.canvas, boxr, self.radius, pal.fill);
+        }
         if !self.expanded_flag {
             if self.compact_lyrics_visible() {
                 self.draw_compact_lyrics(boxr);
@@ -1439,7 +1443,13 @@ impl IslandRuntime {
     }
 
     pub fn wake_ms(&self) -> Option<u64> {
-        self.wake_ms_at(now_ms())
+        [
+            self.wake_ms_at(now_ms()),
+            self.glass.as_ref().and_then(|f| f.wake()),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     pub fn wake_ms_at(&self, now: i64) -> Option<u64> {
@@ -1734,6 +1744,19 @@ impl IslandRuntime {
     /// (runtime real) y el arnés de prueba.
     pub fn tick(&mut self) {
         let now = now_ms();
+        if self.glass.is_some() {
+            let (x, y, w, h, _) = self.target_rect();
+            let rect =
+                win32::is_window_visible(self.window.hwnd()).then_some(macdock_native::Rect {
+                    left: x as i32,
+                    top: y as i32,
+                    right: (x + w) as i32,
+                    bottom: (y + h) as i32,
+                });
+            if self.glass.as_mut().is_some_and(|glass| glass.tick(rect)) {
+                self.draw(now);
+            }
+        }
         self.poll_media(now);
         self.sync_equalizer(now);
         let (mut toggle, wheel, arrow, click) = {
@@ -1868,6 +1891,15 @@ impl IslandRuntime {
         }
     }
 
+    pub fn set_glass(&mut self, cfg: &Config) {
+        crate::glass_engine::Layer::apply(
+            &mut self.glass,
+            cfg,
+            macdock_core::glass::Surface::Island,
+            self.window.hwnd(),
+        );
+    }
+
     fn begin_fade_to(&mut self, target: IslandPanel, dir: i32) {
         if let Some(surf) = self.window.surface.as_ref() {
             if let Some((w, h)) =
@@ -1966,6 +1998,7 @@ pub fn create_runtime(
         blink.arm(now_ms(), 3000);
     }
     let mut rt = IslandRuntime {
+        glass: None,
         window,
         canvas,
         style,
@@ -2099,6 +2132,7 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         return 1;
     };
     let mut rt = IslandRuntime {
+        glass: None,
         window,
         canvas,
         style,

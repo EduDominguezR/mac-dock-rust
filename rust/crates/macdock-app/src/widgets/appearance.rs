@@ -3,22 +3,14 @@ use macdock_core::widgets::WidgetOptions;
 use macdock_native::gdiplus::{BitmapImage, RectF};
 use macdock_native::{win32, Hwnd, Rect};
 use macdock_render::canvas::Canvas;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 type Capture = mpsc::Receiver<Option<GlassFrame>>;
 
 struct Pending {
     rx: Capture,
-    cancel: Arc<AtomicBool>,
     started: Instant,
-}
-
-impl Drop for Pending {
-    fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Relaxed);
-    }
 }
 
 #[derive(Default)]
@@ -49,7 +41,8 @@ impl Glass {
                 return (false, Some(50));
             }
             self.pending = None;
-            if let Ok(Some(frame)) = result {
+            if let Ok(Some(mut frame)) = result {
+                tint(&mut frame.px, light, options.opacity);
                 if self.pixels != frame.px {
                     if let Some(image) = BitmapImage::from_argb_pixels(frame.w, frame.h, &frame.px)
                     {
@@ -73,29 +66,20 @@ impl Glass {
         if !win32::set_window_display_affinity(hwnd, 0x11) {
             return (false, None);
         }
-        let cancel = Arc::new(AtomicBool::new(false));
-        let active = Arc::clone(&cancel);
-        let rx = crate::ui_worker::submit(move || {
-            if active.load(Ordering::Relaxed) {
-                return None;
-            }
-            let mut frame = glass_engine::capture_glass(
-                rect,
-                &GlassProfile {
-                    mode,
-                    divisor: 6.0,
-                    blur_radius: 3,
-                    blur_passes: 2,
-                    upscale: false,
-                    saturation: 1.0,
-                },
-            )?;
-            tint(&mut frame.px, light, options.opacity);
-            Some(frame)
-        });
+        let rx = glass_engine::request_glass(
+            rect,
+            GlassProfile {
+                mode,
+                divisor: 6.0,
+                blur_radius: 3,
+                blur_passes: 2,
+                upscale: false,
+                saturation: 1.0,
+                optics: Default::default(),
+            },
+        );
         self.pending = Some(Pending {
             rx,
-            cancel,
             started: Instant::now(),
         });
         (false, Some(50))

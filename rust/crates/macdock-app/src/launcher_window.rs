@@ -1649,7 +1649,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
     // parámetros. Hasta que llegue, la ventana se pinta sólida.
     let cfg = crate::load_or_create_config(data_dir);
     use crate::glass_engine::{GlassMode, GlassProfile};
-    let mode = GlassMode::effective(cfg.lanzador_perfil_vidrio, cfg.lanzador_vidrio);
+    let mode = crate::glass_engine::mode(&cfg, macdock_core::glass::Surface::Launcher);
     let glass_alpha: u8 = if mode != GlassMode::Static {
         (cfg.lanzador_vidrio_intensidad.clamp(0, 100) as u32 * 255 / 100) as u8
     } else {
@@ -2065,13 +2065,16 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         let dd = data_dir.to_string();
         Some(crate::ui_worker::submit(move || (1u64, load_catalog(&dd))))
     };
+    let optics = crate::glass_engine::optics(&cfg, macdock_core::glass::Surface::Launcher);
     let glass_profile = GlassProfile {
         mode,
         divisor: 8.0,
-        blur_radius: cfg.lanzador_vidrio_desenfoque.clamp(1, 24),
+        blur_radius: (cfg.lanzador_vidrio_desenfoque * (50 + i32::from(optics.intensity)) / 100)
+            .clamp(1, 24),
         blur_passes: 2,
         upscale: false,
         saturation: 1.0,
+        optics,
     };
     let mut glass_rx: Option<std::sync::mpsc::Receiver<Option<crate::glass_engine::GlassFrame>>> =
         None;
@@ -2084,9 +2087,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
             right: x + width,
             bottom: y + height,
         };
-        glass_rx = Some(crate::ui_worker::submit(move || {
-            crate::glass_engine::capture_glass(rect, &glass_profile)
-        }));
+        glass_rx = Some(crate::glass_engine::request_glass(rect, glass_profile));
         glass_at = Some(std::time::Instant::now());
     }
     let mut gen_icons = 0u64;
@@ -2221,9 +2222,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                 right: x + width,
                 bottom: y + height,
             };
-            glass_rx = Some(crate::ui_worker::submit(move || {
-                crate::glass_engine::capture_glass(rect, &glass_profile)
-            }));
+            glass_rx = Some(crate::glass_engine::request_glass(rect, glass_profile));
             glass_at = Some(std::time::Instant::now());
         }
         if let Some(rx) = &icons_rx {

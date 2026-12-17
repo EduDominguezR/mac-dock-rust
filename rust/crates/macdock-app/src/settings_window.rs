@@ -54,6 +54,14 @@ fn widget_field(field: &str) -> Option<(usize, &str)> {
     Some((kind.index(), property))
 }
 
+fn glass_field(field: &str) -> Option<(macdock_core::glass::Surface, &str)> {
+    let (key, property) = field.strip_prefix("vidrio.")?.split_once('.')?;
+    macdock_core::glass::Surface::ALL
+        .into_iter()
+        .find(|surface| surface.key() == key)
+        .map(|surface| (surface, property))
+}
+
 fn cfg_bool(cfg: &Config, field: &str) -> bool {
     if let Some((idx, property)) = widget_field(field) {
         let opts = cfg.widgets[idx];
@@ -203,6 +211,15 @@ fn set_cfg_bool(cfg: &mut Config, field: &str, v: bool) {
 }
 
 fn cfg_f32(cfg: &Config, field: &str) -> f32 {
+    if let Some((surface, property)) = glass_field(field) {
+        let optics = cfg.glass_surfaces[surface as usize];
+        return f32::from(match property {
+            "intensidad" => optics.intensity,
+            "contraste" => optics.contrast,
+            "reflejo" => optics.reflection,
+            _ => 0,
+        });
+    }
     if let Some((idx, "opacity")) = widget_field(field) {
         return f32::from(cfg.widgets[idx].opacity);
     }
@@ -220,6 +237,17 @@ fn cfg_f32(cfg: &Config, field: &str) -> f32 {
 }
 
 fn set_cfg_f32(cfg: &mut Config, field: &str, v: f32) {
+    if let Some((surface, property)) = glass_field(field) {
+        let optics = &mut cfg.glass_surfaces[surface as usize];
+        let value = v.round().clamp(0.0, 100.0) as u8;
+        match property {
+            "intensidad" => optics.intensity = value,
+            "contraste" => optics.contrast = value,
+            "reflejo" => optics.reflection = value,
+            _ => {}
+        }
+        return;
+    }
     if let Some((idx, "opacity")) = widget_field(field) {
         cfg.widgets[idx].opacity = v.round().clamp(80.0, 100.0) as u8;
         return;
@@ -238,6 +266,18 @@ fn set_cfg_f32(cfg: &mut Config, field: &str, v: f32) {
 }
 
 fn cfg_int(cfg: &Config, field: &str) -> i32 {
+    if let Some((surface, "modo")) = glass_field(field) {
+        use macdock_core::glass::Surface;
+        let fallback = match surface {
+            Surface::Center => cfg.centro_perfil_vidrio,
+            Surface::Launcher => cfg.lanzador_perfil_vidrio,
+            _ => None,
+        };
+        return cfg.glass_surfaces[surface as usize]
+            .mode
+            .or(fallback)
+            .map_or(0, |mode| mode as i32);
+    }
     if let Some((idx, property)) = widget_field(field) {
         return match property {
             "glass" => cfg.widgets[idx].glass as i32 - 1,
@@ -259,6 +299,16 @@ fn cfg_int(cfg: &Config, field: &str) -> i32 {
 }
 
 fn set_cfg_int(cfg: &mut Config, field: &str, v: i32) {
+    if let Some((surface, "modo")) = glass_field(field) {
+        cfg.glass_surfaces[surface as usize].mode = macdock_core::glass::GlassMode::from_setting(v);
+        use macdock_core::glass::Surface;
+        match surface {
+            Surface::Center => cfg.centro_perfil_vidrio = None,
+            Surface::Launcher => cfg.lanzador_perfil_vidrio = None,
+            _ => {}
+        }
+        return;
+    }
     if let Some((idx, property)) = widget_field(field) {
         match property {
             "glass" => {
@@ -322,6 +372,18 @@ fn data_size_text(data_dir: &str) -> String {
 
 fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
     use Row::*;
+    macro_rules! glass_rows {
+        ($($key:literal => $label:literal),+ $(,)?) => { vec![
+            Button("Restablecer cristal", Act::ResetGlass),
+            Toggle("Diagnóstico", "diagnostico"),
+            $(
+                Choice(concat!("Perfil de ", $label), concat!("vidrio.", $key, ".modo"), &["Predeterminado", "Static", "Frosted", "Live"]),
+                Slider(concat!("Intensidad de ", $label), concat!("vidrio.", $key, ".intensidad"), 0.0, 100.0),
+                Slider(concat!("Contraste de ", $label), concat!("vidrio.", $key, ".contraste"), 0.0, 100.0),
+                Slider(concat!("Reflejo de ", $label), concat!("vidrio.", $key, ".reflejo"), 0.0, 100.0),
+            )+
+        ] };
+    }
     let admin = macdock_native::sys::is_elevated();
     let admin_same = macdock_native::sys::same_user();
     let shell_icons_available = {
@@ -513,19 +575,8 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
         ),
         (
             "Liquid Glass".into(),
-            vec![
-                Choice(
-                    "Perfil del Centro (Cápsulas)",
-                    "centro_perfil_vidrio",
-                    &["Heredado", "Static", "Frosted", "Live"],
-                ),
-                Choice(
-                    "Perfil del Lanzador",
-                    "lanzador_perfil_vidrio",
-                    &["Heredado", "Static", "Frosted", "Live"],
-                ),
-                Button("Restablecer", Act::ResetGlass),
-            ],
+            glass_rows!("dock" => "Dock", "barra" => "barra", "isla" => "Isla",
+                "centro" => "Centro", "lanzador" => "Lanzador", "reproductor" => "reproductor"),
         ),
         (
             "Reproductor".into(),
@@ -1871,12 +1922,22 @@ pub fn run_settings_window(
     data_dir: &str,
     other_open: &dyn Fn() -> bool,
     apply_music: &dyn Fn(crate::player_window::Surfaces),
-    apply_widgets: &dyn Fn(&Config),
+    apply_appearance: &dyn Fn(&Config),
 ) -> i32 {
     let _ = std::fs::create_dir_all(data_dir);
     let cfg = crate::load_or_create_config(data_dir);
     let mut music = crate::player_window::Surfaces::from(&cfg);
-    let mut widgets = (cfg.widgets, cfg.widget_clock);
+    let appearance = |cfg: &Config| {
+        (
+            cfg.widgets,
+            cfg.widget_clock,
+            cfg.glass_surfaces,
+            cfg.centro_perfil_vidrio,
+            cfg.lanzador_perfil_vidrio,
+            cfg.diagnostico,
+        )
+    };
+    let mut current_appearance = appearance(&cfg);
     let (wl, wt, ww, wh, scale) = crate::primary_work();
     let width = (880.0 * scale).min(ww as f32) as i32;
     let height = (600.0 * scale).min(wh as f32) as i32;
@@ -2190,6 +2251,7 @@ pub fn run_settings_window(
                             st.save();
                         }
                         Row::Button(_, Act::ResetGlass) => {
+                            st.cfg.glass_surfaces = Default::default();
                             st.cfg.centro_perfil_vidrio = None;
                             st.cfg.lanzador_perfil_vidrio = None;
                             st.save();
@@ -2359,10 +2421,10 @@ pub fn run_settings_window(
         }
         {
             let mut st = state.borrow_mut();
-            let next = (st.cfg.widgets, st.cfg.widget_clock);
-            if next != widgets {
-                widgets = next;
-                apply_widgets(&st.cfg);
+            let next = appearance(&st.cfg);
+            if next != current_appearance {
+                current_appearance = next;
+                apply_appearance(&st.cfg);
             }
             if std::mem::take(&mut st.reset_widget_layout) {
                 crate::widgets::reset_layout(&st.data_dir);
@@ -2467,10 +2529,10 @@ mod tests {
         assert!(visible.contains(&0));
         assert!(visible.contains(&3));
         let rows = st.display_rows();
-        assert!(rows.iter().all(|(si, _)| matches!(
-            st.sections[*si].0.as_str(),
-            "General" | "Isla dinámica" | "Reproductor"
-        )));
+        assert!(rows
+            .iter()
+            .all(|(si, row)| settings_matches(&st.sections[*si].0, "isla")
+                || settings_matches(row_label_of(row), "isla")));
         assert!(rows.iter().any(|(_, r)| row_label_of(r) == "Isla dinámica"));
         assert!(rows
             .iter()

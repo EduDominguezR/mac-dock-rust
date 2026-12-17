@@ -110,6 +110,7 @@ fn percent_encode(s: &str) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub widgets: [crate::widgets::WidgetOptions; 3],
+    pub glass_surfaces: [crate::glass::Optics; 6],
     pub widget_clock: crate::widgets::ClockOptions,
     pub icon_size: i32,
     pub magnification: f32,
@@ -237,6 +238,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             widgets: Default::default(),
+            glass_surfaces: Default::default(),
             widget_clock: Default::default(),
             icon_size: 48,
             magnification: 1.8,
@@ -436,6 +438,14 @@ impl Config {
             let v = line[eq + 1..].trim();
             let is1 = v == "1";
             let iv: Option<i32> = v.parse().ok();
+            if let Some(surface) = k.strip_prefix("vidrio.").and_then(|key| {
+                crate::glass::Surface::ALL
+                    .into_iter()
+                    .find(|surface| surface.key() == key)
+            }) {
+                cfg.glass_surfaces[surface as usize] = crate::glass::Optics::parse(v);
+                continue;
+            }
             match k.as_str() {
                 "widgetreloj" | "widgetcalendario" | "widgetbateria" => {
                     use crate::widgets::Widget::*;
@@ -936,6 +946,12 @@ impl Config {
         );
         line("Isla", b(self.isla).to_string());
         line("IslaMedia", b(self.isla_media).to_string());
+        for surface in crate::glass::Surface::ALL {
+            let optics = self.glass_surfaces[surface as usize];
+            if optics != crate::glass::Optics::default() {
+                line(&format!("Vidrio.{}", surface.key()), optics.ini_value());
+            }
+        }
         line("MusicaCentro", b(self.musica_centro).to_string());
         line("MusicaVentana", b(self.musica_ventana).to_string());
         line(

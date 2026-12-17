@@ -18,6 +18,7 @@ pub(crate) struct Surfaces {
     pub player: bool,
     pub visualizer: bool,
     pub online: bool,
+    pub glass: macdock_core::glass::Optics,
 }
 
 impl From<&Config> for Surfaces {
@@ -28,6 +29,7 @@ impl From<&Config> for Surfaces {
             player: cfg.musica_ventana,
             visualizer: cfg.musica_visualizador,
             online: cfg.musica_letras_en_linea,
+            glass: crate::glass_engine::optics(cfg, macdock_core::glass::Surface::Player),
         }
     }
 }
@@ -78,6 +80,7 @@ struct Player {
     metering: bool,
     options: Surfaces,
     hidden: bool,
+    glass: Option<Box<crate::glass_engine::Layer>>,
 }
 
 impl Player {
@@ -152,6 +155,7 @@ impl Player {
             metering: false,
             options,
             hidden: false,
+            glass: None,
         })
     }
 
@@ -168,6 +172,11 @@ impl Player {
             return 1000;
         }
         let now = Instant::now();
+        if let Some(glass) = &mut self.glass {
+            if glass.tick(macdock_native::win32::get_window_rect(self.window.hwnd())) {
+                self.draw_at = now;
+            }
+        }
         if let Some(key) = self.command.take() {
             if self.sample.is_some() {
                 macdock_native::sys::media_key(&[key]);
@@ -260,7 +269,10 @@ impl Player {
             self.draw(now);
             self.draw_at = now + Duration::from_millis(delay);
         }
-        delay
+        self.glass
+            .as_ref()
+            .and_then(|layer| layer.wake())
+            .map_or(delay, |wake| delay.min(wake))
     }
 
     fn draw(&self, now: Instant) {
@@ -281,6 +293,9 @@ impl Player {
         let c = &self.canvas;
         c.clear(0, w, h);
         c.fill_rounded_rect(bg, r(0.0, 0.0, 336.0, 186.0), 18.0 * s);
+        if let Some(glass) = &self.glass {
+            glass.draw(c, r(0.0, 0.0, 336.0, 186.0), 18.0 * s, bg);
+        }
         c.fill_rounded_rect(self.accent, r(10.0, 26.0, 68.0, 68.0), 13.0 * s);
         if let Some(art) = &self.art {
             c.draw_image_rect_f(art, r(14.0, 30.0, 60.0, 60.0));
@@ -397,10 +412,18 @@ pub(crate) fn apply(options: Surfaces, dir: &str, hidden: bool) {
             player.lyrics = Lyrics::Waiting;
         }
         player.options = options;
+        crate::glass_engine::Layer::apply_style(
+            &mut player.glass,
+            options.glass,
+            player.window.hwnd(),
+        );
         if player.hidden != hidden {
             player.hidden = hidden;
             if hidden {
                 player.stop();
+                if let Some(glass) = &mut player.glass {
+                    glass.tick(None);
+                }
                 macdock_native::win32::show_window(player.window.hwnd(), 0);
             } else {
                 player.window.show_no_activate();

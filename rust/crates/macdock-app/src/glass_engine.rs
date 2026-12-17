@@ -10,6 +10,19 @@
 //! +0,3-1,2 MiB de esta vía con fidelidad equivalente para paneles.
 
 pub use macdock_core::glass::GlassMode;
+use macdock_core::{
+    glass::{Optics, Surface},
+    Config,
+};
+use macdock_native::Rect;
+use macdock_native::{
+    gdiplus::{BitmapImage, RectF},
+    win32, Hwnd,
+};
+use macdock_render::canvas::Canvas;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, OnceLock};
+use std::time::{Duration, Instant};
 
 /// Parámetros de captura de una superficie con vidrio.
 #[derive(Clone, Copy, Debug)]
@@ -25,6 +38,7 @@ pub struct GlassProfile {
     pub upscale: bool,
     /// Saturación posterior a la vibración (1.0 = neutra).
     pub saturation: f32,
+    pub optics: Optics,
 }
 
 /// Fotograma capturado (píxeles ARGB, tamaño destino o bajado).
@@ -32,6 +46,141 @@ pub struct GlassFrame {
     pub w: i32,
     pub h: i32,
     pub px: Vec<u32>,
+}
+
+struct CaptureRequest {
+    rect: Rect,
+    profile: GlassProfile,
+    reply: mpsc::Sender<Option<GlassFrame>>,
+}
+
+static REQUESTS: AtomicU64 = AtomicU64::new(0);
+static CAPTURES: AtomicU64 = AtomicU64::new(0);
+static FAILED: AtomicU64 = AtomicU64::new(0);
+
+pub fn log_stats(data_dir: &str) {
+    static LAST: std::sync::Mutex<Option<(Instant, u64)>> = std::sync::Mutex::new(None);
+    let captures = CAPTURES.load(Ordering::Relaxed);
+    if captures == 0 {
+        return;
+    }
+    let Ok(mut last) = LAST.try_lock() else {
+        return;
+    };
+    if last.is_some_and(|(at, previous)| {
+        previous == captures || at.elapsed() < Duration::from_secs(60)
+    }) {
+        return;
+    }
+    *last = Some((Instant::now(), captures));
+    crate::log_error(
+        data_dir,
+        &format!(
+            "cristal solicitudes={} capturas={captures} fallos={}",
+            REQUESTS.load(Ordering::Relaxed),
+            FAILED.load(Ordering::Relaxed)
+        ),
+    );
+}
+
+pub fn request_glass(rect: Rect, profile: GlassProfile) -> mpsc::Receiver<Option<GlassFrame>> {
+    static CAPTURE: OnceLock<Option<mpsc::SyncSender<CaptureRequest>>> = OnceLock::new();
+    let (reply, rx) = mpsc::channel();
+    if profile.mode == GlassMode::Static || area(rect) == 0 {
+        let _ = reply.send(None);
+        return rx;
+    }
+    if let Some(sender) = CAPTURE.get_or_init(|| {
+        let (tx, pending) = mpsc::sync_channel(16);
+        std::thread::Builder::new()
+            .name("macdock-glass".into())
+            .spawn(move || capture_worker(pending))
+            .ok()?;
+        Some(tx)
+    }) {
+        let _ = sender.try_send(CaptureRequest {
+            rect,
+            profile,
+            reply,
+        });
+    }
+    rx
+}
+
+fn area(rect: Rect) -> u64 {
+    let width = i64::from(rect.right) - i64::from(rect.left);
+    let height = i64::from(rect.bottom) - i64::from(rect.top);
+    (width.max(0) as u64) * (height.max(0) as u64)
+}
+
+fn batch_union(a: Rect, b: Rect) -> Option<Rect> {
+    let merged = Rect {
+        left: a.left.min(b.left),
+        top: a.top.min(b.top),
+        right: a.right.max(b.right),
+        bottom: a.bottom.max(b.bottom),
+    };
+    let pixels = area(merged);
+    (pixels <= 4_194_304 && pixels <= area(a).saturating_add(area(b)).saturating_add(260_000))
+        .then_some(merged)
+}
+
+fn capture_worker(pending: mpsc::Receiver<CaptureRequest>) {
+    while let Ok(first) = pending.recv() {
+        let mut requests = vec![first];
+        let until = Instant::now() + Duration::from_millis(8);
+        while requests.len() < 16 {
+            let Ok(next) = pending.recv_timeout(until.saturating_duration_since(Instant::now()))
+            else {
+                break;
+            };
+            requests.push(next);
+        }
+        while let Some(first) = requests.pop() {
+            let mut rect = first.rect;
+            let mut group = vec![first];
+            let mut i = 0;
+            while i < requests.len() {
+                if let Some(merged) = batch_union(rect, requests[i].rect) {
+                    rect = merged;
+                    group.push(requests.swap_remove(i));
+                } else {
+                    i += 1;
+                }
+            }
+            let captured = macdock_native::capture::capture_rect(rect);
+            REQUESTS.fetch_add(group.len() as u64, Ordering::Relaxed);
+            CAPTURES.fetch_add(1, Ordering::Relaxed);
+            if captured.is_none() {
+                FAILED.fetch_add(1, Ordering::Relaxed);
+            }
+            for request in group {
+                let frame = captured.as_ref().and_then(|(stride, _, texels)| {
+                    let px = crop(rect, *stride as usize, texels, request.rect)?;
+                    process_glass(
+                        px,
+                        request.rect.right - request.rect.left,
+                        request.rect.bottom - request.rect.top,
+                        &request.profile,
+                    )
+                });
+                let _ = request.reply.send(frame);
+            }
+        }
+    }
+}
+
+fn crop(capture: Rect, stride: usize, pixels: &[u32], rect: Rect) -> Option<Vec<u32>> {
+    let x = usize::try_from(rect.left - capture.left).ok()?;
+    let y = usize::try_from(rect.top - capture.top).ok()?;
+    let width = usize::try_from(rect.right - rect.left).ok()?;
+    let height = usize::try_from(rect.bottom - rect.top).ok()?;
+    let mut out = Vec::with_capacity(width.checked_mul(height)?);
+    for row in y..y + height {
+        let start = row.checked_mul(stride)?.checked_add(x)?;
+        out.extend_from_slice(pixels.get(start..start + width)?);
+    }
+    Some(out)
 }
 
 /// Ajuste de saturación por mezcla con la luminancia (1.0 = neutro).
@@ -53,19 +202,12 @@ pub fn adjust_saturation(px: &mut [u32], factor: f32) {
     }
 }
 
-/// Captura y procesa la región `rect` según el perfil (K2). Pensado
-/// para correr en el trabajador; `None` = sin captura (fallback a
-/// tinte plano del llamante). En `Static` devuelve None sin capturar.
-pub fn capture_glass(rect: macdock_native::Rect, profile: &GlassProfile) -> Option<GlassFrame> {
-    if profile.mode == GlassMode::Static {
-        return None;
-    }
-    let width = rect.right - rect.left;
-    let height = rect.bottom - rect.top;
-    if width <= 0 || height <= 0 {
-        return None;
-    }
-    let (_w, _h, mut px) = macdock_native::capture::capture_rect(rect)?;
+fn process_glass(
+    mut px: Vec<u32>,
+    width: i32,
+    height: i32,
+    profile: &GlassProfile,
+) -> Option<GlassFrame> {
     for p in px.iter_mut() {
         *p |= 0xFF00_0000;
     }
@@ -94,6 +236,7 @@ pub fn capture_glass(rect: macdock_native::Rect, profile: &GlassProfile) -> Opti
         // Lanzador: la imagen bajada con desenfoque CPU es el fondo
         // (sin vibración, como hasta K2).
         adjust_saturation(&mut small_px, profile.saturation);
+        apply_optics(&mut small_px, sw as usize, sh as usize, profile.optics);
         return Some(GlassFrame {
             w: sw,
             h: sh,
@@ -110,11 +253,173 @@ pub fn capture_glass(rect: macdock_native::Rect, profile: &GlassProfile) -> Opti
     // La vibración va también sobre el resultado final (como el
     // juez, que la aplica al bitmap dibujado y a los tonos).
     macdock_control_center::glass_vibrance_argb(&mut rp);
+    apply_optics(&mut rp, width as usize, height as usize, profile.optics);
     Some(GlassFrame {
         w: width,
         h: height,
         px: rp,
     })
+}
+
+fn apply_optics(px: &mut [u32], width: usize, height: usize, optics: Optics) {
+    if optics.contrast == 50 && optics.reflection == 0 {
+        return;
+    }
+    let contrast = 0.5 + f32::from(optics.contrast) / 100.0;
+    for (y, row) in px.chunks_exact_mut(width).enumerate() {
+        let reflection =
+            f32::from(optics.reflection) * 0.0025 * (1.0 - 2.0 * y as f32 / height as f32).max(0.0);
+        for p in row {
+            let channel = |shift: u32| {
+                let centered = (((*p >> shift) & 255) as f32 - 128.0) * contrast + 128.0;
+                (centered + (255.0 - centered) * reflection)
+                    .round()
+                    .clamp(0.0, 255.0) as u32
+            };
+            *p = 0xFF00_0000 | channel(16) << 16 | channel(8) << 8 | channel(0);
+        }
+    }
+}
+
+pub fn optics(cfg: &Config, surface: Surface) -> Optics {
+    cfg.glass_surfaces[surface as usize]
+}
+
+pub fn mode(cfg: &Config, surface: Surface) -> GlassMode {
+    let opt = optics(cfg, surface);
+    match surface {
+        Surface::Center => {
+            GlassMode::effective(opt.mode.or(cfg.centro_perfil_vidrio), cfg.centro_vidrio)
+        }
+        Surface::Launcher => {
+            GlassMode::effective(opt.mode.or(cfg.lanzador_perfil_vidrio), cfg.lanzador_vidrio)
+        }
+        _ => opt.mode.unwrap_or(GlassMode::Static),
+    }
+}
+
+pub struct Layer {
+    optics: Optics,
+    source: Option<Rect>,
+    frame: Option<BitmapImage>,
+    pixels: Vec<u32>,
+    rx: Option<mpsc::Receiver<Option<GlassFrame>>>,
+    due: Instant,
+}
+
+impl Layer {
+    pub fn apply(slot: &mut Option<Box<Self>>, cfg: &Config, surface: Surface, hwnd: Hwnd) {
+        let mode = mode(cfg, surface);
+        let optics = Optics {
+            mode: Some(mode),
+            ..optics(cfg, surface)
+        };
+        Self::apply_style(slot, optics, hwnd);
+    }
+
+    pub fn apply_style(slot: &mut Option<Box<Self>>, optics: Optics, hwnd: Hwnd) {
+        let mode = optics.mode.unwrap_or(GlassMode::Static);
+        if mode == GlassMode::Static {
+            if slot.take().is_some() {
+                win32::set_window_display_affinity(hwnd, 0);
+            }
+            return;
+        }
+        if slot.as_ref().is_some_and(|old| old.optics == optics) {
+            return;
+        }
+        if win32::set_window_display_affinity(hwnd, 0x11) {
+            *slot = Some(Box::new(Self {
+                optics,
+                source: None,
+                frame: None,
+                pixels: Vec::new(),
+                rx: None,
+                due: Instant::now(),
+            }));
+        } else {
+            *slot = None;
+        }
+    }
+
+    pub fn tick(&mut self, rect: Option<Rect>) -> bool {
+        let changed_rect = self.source != rect;
+        if changed_rect {
+            self.source = rect;
+            self.frame = None;
+            self.pixels.clear();
+            self.rx = None;
+            self.due = Instant::now();
+        }
+        let Some(rect) = rect else { return false };
+        let mut changed = changed_rect;
+        if let Some(rx) = &self.rx {
+            match rx.try_recv() {
+                Ok(frame) => {
+                    if let Some(frame) = frame {
+                        if self.pixels != frame.px {
+                            self.frame = BitmapImage::from_argb_pixels(frame.w, frame.h, &frame.px);
+                            self.pixels = frame.px;
+                            changed = true;
+                        }
+                    }
+                    self.rx = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.rx = None,
+                Err(mpsc::TryRecvError::Empty) => return changed,
+            }
+        }
+        let mode = self.optics.mode.unwrap_or(GlassMode::Static);
+        if Instant::now() >= self.due && (changed_rect || mode == GlassMode::Live) {
+            self.rx = Some(request_glass(
+                rect,
+                GlassProfile {
+                    mode,
+                    divisor: 6.0,
+                    blur_radius: i32::from(self.optics.intensity) / 15,
+                    blur_passes: 2,
+                    upscale: false,
+                    saturation: 1.0,
+                    optics: self.optics,
+                },
+            ));
+            self.due = Instant::now() + Duration::from_secs(1);
+        }
+        changed
+    }
+
+    pub fn wake(&self) -> Option<u64> {
+        if self.rx.is_some() {
+            Some(50)
+        } else if self.source.is_some() && self.optics.mode == Some(GlassMode::Live) {
+            Some(
+                self.due
+                    .saturating_duration_since(Instant::now())
+                    .as_millis()
+                    .max(1) as u64,
+            )
+        } else {
+            None
+        }
+    }
+
+    pub fn draw(&self, canvas: &Canvas, rect: RectF, corners: f32, tint: u32) {
+        let Some(frame) = &self.frame else { return };
+        let clip = canvas.save();
+        if let Some(path) = canvas.rounded_rect_path(rect, corners) {
+            canvas.clip_path_intersect(&path);
+            canvas.draw_image_rect_f(frame, rect);
+            let opacity = 230 - u32::from(self.optics.intensity);
+            canvas.fill_rect_f(
+                (tint & 0x00FF_FFFF) | (opacity << 24),
+                rect.x,
+                rect.y,
+                rect.width,
+                rect.height,
+            );
+        }
+        canvas.restore(clip);
+    }
 }
 
 #[cfg(test)]
@@ -144,6 +449,7 @@ mod tests {
             blur_passes: 2,
             upscale: true,
             saturation: 1.0,
+            optics: Optics::default(),
         };
         let rect = macdock_native::Rect {
             left: 0,
@@ -151,6 +457,51 @@ mod tests {
             right: 0,
             bottom: 0,
         };
-        assert!(capture_glass(rect, &profile).is_none());
+        assert!(request_glass(rect, profile).recv().unwrap().is_none());
+    }
+
+    #[test]
+    fn nearby_surfaces_share_one_capture_with_source_coordinates() {
+        let original = Rect {
+            left: -4,
+            top: 18,
+            right: 0,
+            bottom: 21,
+        };
+        let tile = Rect {
+            left: -3,
+            top: 19,
+            right: -1,
+            bottom: 21,
+        };
+        assert_eq!(batch_union(original, tile), Some(original));
+        assert_eq!(
+            crop(original, 4, &(0..12).collect::<Vec<_>>(), tile),
+            Some(vec![5, 6, 9, 10])
+        );
+        let distant = Rect {
+            left: 4000,
+            top: 4000,
+            right: 4020,
+            bottom: 4020,
+        };
+        assert_eq!(batch_union(original, distant), None);
+    }
+
+    #[test]
+    fn initial_modes_preserve_static_surfaces_and_legacy_preferences() {
+        let cfg = Config::parse("CentroPerfilVidrio=2\nVidrio.barra=3,80,65,12\n");
+        for surface in [Surface::Dock, Surface::Island] {
+            assert_eq!(mode(&cfg, surface), GlassMode::Static);
+        }
+        assert_eq!(mode(&cfg, Surface::Center), GlassMode::Frosted);
+        assert_eq!(mode(&cfg, Surface::Bar), GlassMode::Live);
+        assert_eq!(
+            Config::parse(&cfg.to_ini_text()).glass_surfaces,
+            cfg.glass_surfaces
+        );
+        let mut texels = [0xFF606060, 0xFF606060];
+        apply_optics(&mut texels, 1, 2, optics(&cfg, Surface::Bar));
+        assert!(texels[0] > texels[1]);
     }
 }
