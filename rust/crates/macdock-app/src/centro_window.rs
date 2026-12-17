@@ -155,15 +155,99 @@ struct CentroUi {
     drag_slider: i32,
     closed: bool,
     snip_at: Option<Instant>,
+    media_at: Option<Instant>,
 }
 
-fn read_state(
+/// Datos completos del Centro leídos fuera del hilo de UI (Ola S):
+/// radios, brillo WMI/LCD/DDC, BT y medios pueden tardar; la ventana
+/// se muestra primero con el esqueleto y estos datos se aplican al
+/// llegar. `brightness=None` = sin panel legible (pieza desactivada).
+pub(crate) struct CentroData {
+    wifi_state: i32,
+    wifi_name: Option<String>,
+    is_ethernet: bool,
+    net_on: bool,
+    bt_state: i32,
+    bt_name: Option<String>,
+    share_avail: bool,
+    share_on: bool,
+    brightness: Option<f32>,
+    volume: f32,
+    muted: bool,
+    has_battery: bool,
+    battery_pct: f32,
+    charging: bool,
+    high_perf: bool,
+    cpu_pct: i32,
+    ram_used_gb: f32,
+    ram_total_gb: f32,
+    dnd: Option<bool>,
+    media: MediaData,
+}
+
+/// Medios (GSMTC) en plano, sin bitmap (se construye en la UI).
+pub(crate) struct MediaData {
+    title: String,
+    app: String,
+    playing: bool,
+    thumb: Option<Vec<u8>>,
+}
+
+/// Estado esqueleto para mostrar la ventana al instante (Ola S):
+/// valores por defecto de las ramas «sin datos» de `read_state`.
+fn skeleton_state(
     cfg: &Config,
     scale: f32,
     light: bool,
     capsules: bool,
     devices_count: usize,
 ) -> CentroState {
+    CentroState {
+        s: scale,
+        light,
+        capsules,
+        width: 0,
+        height: 0,
+        classic: None,
+        capsule_layout: None,
+        editing_pieces: false,
+        wifi_state: -1,
+        wifi_name: None,
+        is_ethernet: false,
+        net_on: false,
+        bt_state: -1,
+        bt_name: None,
+        dnd_avail: false,
+        dnd_on: false,
+        brightness: 0.65,
+        capsule_brightness: false,
+        volume: 0.45,
+        muted: false,
+        media_title: "Reproductor multimedia".into(),
+        media_app: "Control de música y video".into(),
+        media_playing: false,
+        media_art: None,
+        open_volume: false,
+        glass_bg: None,
+        glass_small: None,
+        glass_intensity: cfg.centro_vidrio_intensidad,
+        has_battery: false,
+        battery_pct: 1.0,
+        charging: false,
+        is_desktop: true,
+        high_perf: false,
+        cpu_pct: 0,
+        ram_used_gb: 0.0,
+        ram_total_gb: 0.0,
+        devices_count,
+        share_on: false,
+        share_avail: false,
+        theme_changed: false,
+        hover_part: -1,
+    }
+}
+
+fn load_centro_data() -> CentroData {
     // Wi-Fi / Ethernet
     let (mut wifi_state, mut wifi_name, mut is_ethernet) = (-1i32, None, false);
     let net_on = win32::network_available();
@@ -234,7 +318,6 @@ fn read_state(
                     }
                 })
         });
-    let capsule_brightness = bright_read.is_some();
     let (battery_pct, charging, has_battery) = match macdock_native::sys::system_battery() {
         Some((pct, ch, present)) if present && pct >= 0 => (pct as f32 / 100.0, ch, true),
         _ => (1.0, false, false),
@@ -249,92 +332,117 @@ fn read_state(
     let (cpu_pct, ram_used_gb, ram_total_gb) = footer_stats();
     // Medios: GSMTC compartido con la Isla (T5). Sin sesión, los
     // valores por defecto del ctor del juez.
-    let np = macdock_native::sys::now_playing();
-    let (media_title, media_app, media_playing, media_art) = match &np {
-        Some(np) => (
-            if np.title.is_empty() {
-                "Reproductor multimedia".to_string()
-            } else {
-                np.title.clone()
-            },
-            if !np.artist.is_empty() {
-                np.artist.clone()
-            } else if !np.source.is_empty() {
-                np.source.clone()
-            } else {
-                "Ahora suena".to_string()
-            },
-            np.playing,
-            np.thumb
-                .as_deref()
-                .and_then(macdock_native::gdiplus::BitmapImage::from_image_bytes),
-        ),
-        None => (
-            "Reproductor multimedia".to_string(),
-            "Control de música y video".to_string(),
-            false,
-            None,
-        ),
-    };
-    CentroState {
-        s: scale,
-        light,
-        capsules,
-        width: 0,
-        height: 0,
-        classic: None,
-        capsule_layout: None,
-        editing_pieces: false,
+    let media = load_media_data();
+    CentroData {
         wifi_state,
         wifi_name,
         is_ethernet,
         net_on,
         bt_state,
         bt_name,
-        dnd_avail: dnd.is_some(),
-        dnd_on: dnd.unwrap_or(false),
-        brightness: bright_read.unwrap_or(0.65).clamp(0.10, 1.0),
-        capsule_brightness,
+        share_avail,
+        share_on,
+        brightness: bright_read,
         volume,
         muted,
-        media_title,
-        media_app,
-        media_playing,
-        media_art,
-        open_volume: false,
-        glass_bg: None,
-        glass_small: None,
-        glass_intensity: cfg.centro_vidrio_intensidad,
         has_battery,
         battery_pct,
         charging,
-        is_desktop: !has_battery,
         high_perf,
         cpu_pct,
         ram_used_gb,
         ram_total_gb,
-        devices_count,
-        share_on,
-        share_avail,
-        theme_changed: false,
-        hover_part: -1,
+        dnd,
+        media,
     }
 }
 
-fn footer_stats() -> (i32, f32, f32) {
-    let t0 = win32::system_times();
-    std::thread::sleep(std::time::Duration::from_millis(120));
-    let cpu = match (t0, win32::system_times()) {
-        (Some((i0, k0, u0)), Some((i1, k1, u1))) => {
-            let dt = (k1 + u1).saturating_sub(k0 + u0) as f64;
-            let di = i1.saturating_sub(i0) as f64;
-            if dt > 0.0 {
-                ((dt - di) / dt * 100.0).clamp(0.0, 100.0).round() as i32
+/// Medios GSMTC en plano (para el trabajador; sin construir bitmap).
+pub(crate) fn load_media_data() -> MediaData {
+    match macdock_native::sys::now_playing() {
+        Some(np) => MediaData {
+            title: if np.title.is_empty() {
+                "Reproductor multimedia".to_string()
             } else {
-                0
+                np.title
+            },
+            app: if !np.artist.is_empty() {
+                np.artist
+            } else if !np.source.is_empty() {
+                np.source
+            } else {
+                "Ahora suena".to_string()
+            },
+            playing: np.playing,
+            thumb: np.thumb,
+        },
+        None => MediaData {
+            title: "Reproductor multimedia".to_string(),
+            app: "Control de música y video".to_string(),
+            playing: false,
+            thumb: None,
+        },
+    }
+}
+
+fn apply_media(st: &mut CentroState, m: &MediaData) {
+    st.media_title = m.title.clone();
+    st.media_app = m.app.clone();
+    st.media_playing = m.playing;
+    st.media_art = m
+        .thumb
+        .as_deref()
+        .and_then(macdock_native::gdiplus::BitmapImage::from_image_bytes);
+}
+
+fn apply_centro_data(st: &mut CentroState, d: &CentroData) {
+    st.wifi_state = d.wifi_state;
+    st.wifi_name = d.wifi_name.clone();
+    st.is_ethernet = d.is_ethernet;
+    st.net_on = d.net_on;
+    st.bt_state = d.bt_state;
+    st.bt_name = d.bt_name.clone();
+    st.share_avail = d.share_avail;
+    st.share_on = d.share_on;
+    st.brightness = d.brightness.unwrap_or(0.65).clamp(0.10, 1.0);
+    st.capsule_brightness = d.brightness.is_some();
+    st.volume = d.volume;
+    st.muted = d.muted;
+    st.has_battery = d.has_battery;
+    st.battery_pct = d.battery_pct;
+    st.charging = d.charging;
+    st.is_desktop = !d.has_battery;
+    st.high_perf = d.high_perf;
+    st.cpu_pct = d.cpu_pct;
+    st.ram_used_gb = d.ram_used_gb;
+    st.ram_total_gb = d.ram_total_gb;
+    st.dnd_avail = d.dnd.is_some();
+    st.dnd_on = d.dnd.unwrap_or(false);
+    apply_media(st, &d.media);
+}
+
+fn footer_stats() -> (i32, f32, f32) {
+    // CPU como delta contra la muestra anterior (Ola S): sin dormir
+    // 120 ms; la primera lectura devuelve 0 y la siguiente el delta
+    // real desde la anterior apertura del Centro.
+    static PREV: std::sync::Mutex<Option<(u64, u64, u64)>> = std::sync::Mutex::new(None);
+    let now = win32::system_times();
+    let cpu = {
+        let mut prev = PREV.lock().unwrap_or_else(|e| e.into_inner());
+        let cpu = match (*prev, now) {
+            (Some((i0, k0, u0)), Some((i1, k1, u1))) => {
+                let dt = (k1 + u1).saturating_sub(k0 + u0) as f64;
+                let di = i1.saturating_sub(i0) as f64;
+                if dt > 0.0 {
+                    ((dt - di) / dt * 100.0).clamp(0.0, 100.0).round() as i32
+                } else {
+                    0
+                }
             }
-        }
-        _ => 0,
+            _ => 0,
+        };
+        *prev = now;
+        cpu
     };
     let (used, total) = win32::memory_status()
         .map(|m| {
@@ -2248,12 +2356,16 @@ pub fn run_centro_window(
     screen: (i32, i32, i32, i32),
     devices_count: usize,
     dock_closed: &dyn Fn() -> bool,
+    data_dir: &str,
+    other_open: &dyn Fn() -> bool,
 ) -> bool {
     use macdock_native::window::{begin_paint, end_paint, invalidate, pump_for, wait_for_message};
-    macdock_native::set_process_dpi_awareness_per_monitor_v2();
+    let opened_at = Instant::now();
     let s = scale;
     let capsules = cfg.centro_estilo == 1;
-    let mut state = read_state(cfg, scale, light, capsules, devices_count);
+    // Esqueleto inmediato (Ola S): los datos reales llegan del
+    // trabajador único; la ventana se muestra sin esperar a WMI/DDC/BT.
+    let mut state = skeleton_state(cfg, scale, light, capsules, devices_count);
     let (sw, sh) = (screen.2, screen.3);
     let (width, height) = if capsules {
         let l = layout_capsules(cfg, s, sw, state.capsule_brightness, false);
@@ -2282,9 +2394,10 @@ pub fn run_centro_window(
     };
     let x = x.clamp(sx, (sx + sw - width).max(sx));
     let y = y.clamp(sy, (sy + sh - height).max(sy));
-    // Cristal vivo de Cápsulas (K): captura ligera del fondo
-    // ANTES de crear la ventana (como el Snip del juez), solo
-    // con CentroVidrio activo. Nada queda residente al cerrar.
+    // Cristal vivo de Cápsulas (K): la captura y el desenfoque van
+    // al trabajador único (Ola S); hasta que lleguen, las piezas se
+    // pintan con el tono neutro sin captura (material Static).
+    let mut glass_rx: Option<std::sync::mpsc::Receiver<Option<Vec<u32>>>> = None;
     if capsules && cfg.centro_vidrio {
         let rect = macdock_native::Rect {
             left: x,
@@ -2292,47 +2405,32 @@ pub fn run_centro_window(
             right: x + width,
             bottom: y + height,
         };
-        // BlurGlassInto del juez: captura 1:1, bajada bicúbica
-        // al factor 1+7*(desenfoque/100)^2, subida bicúbica y
-        // matriz GlassVibrance sobre los píxeles resultantes.
         let amount = (cfg.centro_vidrio_desenfoque.clamp(0, 100) as f64) / 100.0;
         let factor = 1.0 + 7.0 * amount * amount;
-        let (sw2, sh2) = (
-            ((width as f64 / factor) as i32).max(1),
-            ((height as f64 / factor) as i32).max(1),
-        );
-        if let Some((_w, _h, mut px)) = macdock_native::capture::capture_rect(rect) {
+        glass_rx = Some(crate::ui_worker::submit(move || {
+            let (sw2, sh2) = (
+                ((width as f64 / factor) as i32).max(1),
+                ((height as f64 / factor) as i32).max(1),
+            );
+            let (_w, _h, mut px) = macdock_native::capture::capture_rect(rect)?;
             for p in px.iter_mut() {
                 *p |= 0xFF00_0000;
             }
-            let sharp = macdock_native::gdiplus::BitmapImage::from_argb_pixels(width, height, &px);
-            let blurred = sharp.and_then(|sharp_bmp| {
-                let small = macdock_native::gdiplus::BitmapImage::new_argb_allocated(sw2, sh2)?;
-                let g1 = macdock_native::gdiplus::Graphics::from_image(&small)?;
-                g1.set_interpolation_high_quality_bicubic();
-                g1.draw_image_full(&sharp_bmp, (0, 0, sw2, sh2));
-                drop(g1);
-                let result =
-                    macdock_native::gdiplus::BitmapImage::new_argb_allocated(width, height)?;
-                let g2 = macdock_native::gdiplus::Graphics::from_image(&result)?;
-                g2.set_interpolation_high_quality_bicubic();
-                g2.draw_image_full(&small, (0, 0, width, height));
-                drop(g2);
-                result.read_argb_pixels().map(|mut rp| {
-                    // La matriz va en los píxeles y en el bitmap
-                    // dibujado (el juez usa éste para ambas cosas).
-                    macdock_control_center::glass_vibrance_argb(&mut rp);
-                    let bmp =
-                        macdock_native::gdiplus::BitmapImage::from_argb_pixels(width, height, &rp)
-                            .unwrap_or(result);
-                    (bmp, rp)
-                })
-            });
-            if let Some((bmp, rp)) = blurred {
-                state.glass_small = Some((width, height, rp));
-                state.glass_bg = Some(bmp);
-            }
-        }
+            let sharp = macdock_native::gdiplus::BitmapImage::from_argb_pixels(width, height, &px)?;
+            let small = macdock_native::gdiplus::BitmapImage::new_argb_allocated(sw2, sh2)?;
+            let g1 = macdock_native::gdiplus::Graphics::from_image(&small)?;
+            g1.set_interpolation_high_quality_bicubic();
+            g1.draw_image_full(&sharp, (0, 0, sw2, sh2));
+            drop(g1);
+            let result = macdock_native::gdiplus::BitmapImage::new_argb_allocated(width, height)?;
+            let g2 = macdock_native::gdiplus::Graphics::from_image(&result)?;
+            g2.set_interpolation_high_quality_bicubic();
+            g2.draw_image_full(&small, (0, 0, width, height));
+            drop(g2);
+            let mut rp = result.read_argb_pixels()?;
+            macdock_control_center::glass_vibrance_argb(&mut rp);
+            Some(rp)
+        }));
     }
     let shared = Rc::new(RefCell::new(state));
     let ui = Rc::new(RefCell::new(CentroUi {
@@ -2340,6 +2438,7 @@ pub fn run_centro_window(
         drag_slider: 0,
         closed: false,
         snip_at: None,
+        media_at: None,
     }));
     let shared_h = shared.clone();
     let ui_h = ui.clone();
@@ -2481,6 +2580,20 @@ pub fn run_centro_window(
     window.show_no_activate();
     let _ = win32::set_foreground_window(window.hwnd());
     invalidate(window.hwnd());
+    if cfg.diagnostico {
+        crate::log_error(
+            data_dir,
+            &format!("centro paso mostrar {} ms", opened_at.elapsed().as_millis()),
+        );
+    }
+    // Datos al trabajador único (Ola S); el bucle sondea sin bloquear.
+    let mut gen_data = 0u64;
+    let mut gen_media = 0u64;
+    gen_data += 1;
+    let gd = gen_data;
+    let mut data_rx: Option<std::sync::mpsc::Receiver<(u64, CentroData)>> =
+        Some(crate::ui_worker::submit(move || (gd, load_centro_data())));
+    let mut media_rx: Option<std::sync::mpsc::Receiver<(u64, MediaData)>> = None;
     let mut was_down = false;
     loop {
         // Snip diferido (180 ms como el original).
@@ -2493,6 +2606,83 @@ pub fn run_centro_window(
             ui.borrow_mut().snip_at = None;
             ui.borrow_mut().closed = true;
             win32::press_keys(&[0x5B, 0x10, 0x53]);
+        }
+        // Otra ventana modal pidió paso (Ola S): cerrar y dejar que
+        // el Dock abra la que espera (una sola abierta a la vez).
+        if other_open() {
+            break;
+        }
+        // Datos del trabajador (Ola S): aplicar y repintar al llegar.
+        if let Some(rx) = &data_rx {
+            match rx.try_recv() {
+                Ok((g, d)) => {
+                    if g == gen_data {
+                        let mut st = shared.borrow_mut();
+                        apply_centro_data(&mut st, &d);
+                        if st.capsules {
+                            st.capsule_layout =
+                                Some(layout_capsules(cfg, s, sw, st.capsule_brightness, false));
+                        } else {
+                            st.classic =
+                                Some(layout_classic(width, s, st.dnd_avail, st.is_desktop));
+                        }
+                        if cfg.diagnostico {
+                            crate::log_error(
+                                data_dir,
+                                &format!(
+                                    "centro paso datos {} ms",
+                                    opened_at.elapsed().as_millis()
+                                ),
+                            );
+                        }
+                    }
+                    data_rx = None;
+                    invalidate(window.hwnd());
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => data_rx = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if let Some(rx) = &glass_rx {
+            match rx.try_recv() {
+                Ok(Some(rp)) => {
+                    let mut st = shared.borrow_mut();
+                    st.glass_small = Some((width, height, rp.clone()));
+                    st.glass_bg =
+                        macdock_native::gdiplus::BitmapImage::from_argb_pixels(width, height, &rp);
+                    glass_rx = None;
+                    drop(st);
+                    invalidate(window.hwnd());
+                }
+                Ok(None) => glass_rx = None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => glass_rx = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        // Refresco de medios programado (tecla de transporte).
+        let media_due = ui
+            .borrow()
+            .media_at
+            .map(|t| Instant::now() >= t)
+            .unwrap_or(false);
+        if media_due {
+            ui.borrow_mut().media_at = None;
+            gen_media += 1;
+            let gm = gen_media;
+            media_rx = Some(crate::ui_worker::submit(move || (gm, load_media_data())));
+        }
+        if let Some(rx) = &media_rx {
+            match rx.try_recv() {
+                Ok((g, m)) => {
+                    if g == gen_media {
+                        apply_media(&mut shared.borrow_mut(), &m);
+                        invalidate(window.hwnd());
+                    }
+                    media_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => media_rx = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
         }
         if dock_closed() {
             break;
@@ -2535,11 +2725,13 @@ pub fn run_centro_window(
         if outside {
             break;
         }
-        let wake = ui
+        let pending = data_rx.is_some() || media_rx.is_some() || glass_rx.is_some();
+        let wake0 = ui
             .borrow()
             .snip_at
             .map(|t| (180u128.saturating_sub(t.elapsed().as_millis())) as u32)
             .unwrap_or(250);
+        let wake = if pending { wake0.min(50) } else { wake0 };
         if wait_for_message(Some(wake.max(16))) {
             pump_for(0, &mut || {});
         }
@@ -2576,37 +2768,6 @@ fn slider_track(st: &CentroState, which: i32) -> Option<(R, bool)> {
         b.map(|t| (t, true))
     } else {
         s.map(|t| (t, false))
-    }
-}
-
-/// Relee GSMTC tras una tecla de transporte (RefreshSoon del juez,
-/// simplificado a una relectura tras la tecla).
-fn refresh_media(shared: &Rc<RefCell<CentroState>>) {
-    let np = macdock_native::sys::now_playing();
-    let mut st = shared.borrow_mut();
-    match np {
-        Some(np) => {
-            if !np.title.is_empty() {
-                st.media_title = np.title.clone();
-            }
-            if !np.artist.is_empty() {
-                st.media_app = np.artist.clone();
-            } else if !np.source.is_empty() {
-                st.media_app = np.source.clone();
-            }
-            st.media_playing = np.playing;
-            if let Some(bytes) = &np.thumb {
-                if let Some(img) = macdock_native::gdiplus::BitmapImage::from_image_bytes(bytes) {
-                    st.media_art = Some(img);
-                }
-            }
-        }
-        None => {
-            st.media_title = "Reproductor multimedia".into();
-            st.media_app = "Control de música y video".into();
-            st.media_playing = false;
-            st.media_art = None;
-        }
     }
 }
 
@@ -2648,8 +2809,10 @@ fn apply_click(
                 };
                 drop(st);
                 macdock_native::sys::media_key(&[vk]);
-                std::thread::sleep(std::time::Duration::from_millis(300));
-                refresh_media(shared);
+                // Refresco a los 300 ms sin dormir la UI (Ola S): el
+                // bucle lo lanza al trabajador cuando vence el plazo.
+                ui.borrow_mut().media_at =
+                    Some(Instant::now() + std::time::Duration::from_millis(300));
                 return theme_changed;
             }
             10 if !st.capsules => {
@@ -2868,6 +3031,18 @@ mod tests {
         let l2 = layout_classic(415, 1.25, false, true);
         assert!(l2.dnd.is_none());
         assert!(l2.disp.w > l.disp.w);
+    }
+
+    #[test]
+    fn load_centro_data_completes_off_ui_thread() {
+        // Las lecturas pesadas (WMI/DDC/BT) terminan en el trabajador
+        // sin bloquear a quien sondea; aquí se espera con plazo.
+        let rx = crate::ui_worker::submit(load_centro_data);
+        let data = rx
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("datos del Centro sin entregar en 30 s");
+        assert!(data.volume >= 0.0 && data.volume <= 1.0);
+        assert!(data.battery_pct >= 0.0 && data.battery_pct <= 1.0);
     }
 
     #[test]

@@ -1958,3 +1958,80 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   nueva en reposo; BASE no re-medida (vigente 7,67 MiB, techo 7,77). Clic en
   bandeja/Win+B/flyout NO VERIFICADO en vivo; cajones del Centro siguen
   pendientes. Borrados 1.170.031.795 B de `macdock-rust-target`.
+
+## Ola S (Stability): Lanzador y Centro no bloqueantes (16/12/2026)
+
+- Causa raíz medida (antes): el Lanzador cargaba catálogo, apps
+  empaquetadas, cristal e iconos de la primera pantalla en el hilo de
+  UI antes de mostrar; el Centro leía BT dos veces, brillo
+  WMI/LCD/DDC, radios, batería y dormía 120 ms (CPU) antes de crear la
+  ventana, y 300 ms tras cada tecla de transporte. Arnés propio
+  (`MACDOCK_TEST_STABILITY_CYCLES`, cierre automático a los 200 ms de
+  ver la ventana): primera ventana aprox. 370-660 ms (Lanzador) y
+  210-266 ms (Centro) en release.
+- Fix: un único trabajador reutilizable (`ui_worker.rs`, hilo
+  `macdock-ui-worker` creado al primer envío, nunca por apertura) con
+  tareas `FnOnce` y canal por tarea; la UI sondea con `try_recv` cada
+  50 ms mientras hay trabajo pendiente y nunca bloquea. Generación
+  por ventana: el resultado viejo se descarta. Si una tarea del
+  sistema se cuelga, la ventana queda con el esqueleto/datos en caché
+  y el paso se registra; el trabajador es sacrificable (shortcut:
+  sin plazo duro por tarea porque no se puede matar un hilo ajeno
+  con seguridad; elevar a proceso auxiliar solo si se mide un cuelgue
+  real repetido).
+- Lanzador: esqueleto vacío (buscador y marco) visible al instante;
+  catálogo+cristal al trabajador (`load_catalog`), recientes se
+  re-resuelven y la siembra de anclados se difiere a la llegada;
+  iconos de las primeras 96 entradas en una segunda tarea. Centro:
+  esqueleto con «sin datos» (defaults de las ramas None del juez);
+  datos completos (`load_centro_data`) y cristal vivo al trabajador;
+  al llegar se recalculan los layouts clásico/cápsulas.
+- `footer_stats` ya no duerme: delta contra la muestra anterior en
+  un `Mutex` estático (primera lectura 0). Teclas de transporte:
+  refresco de medios a los 300 ms programado en el bucle y ejecutado
+  en el trabajador, sin `sleep` en la UI.
+- Bucles anidados: conversión completa a ventanas modeless queda
+  PENDIENTE (Finder/Spotlight/Ajustes/popup de batería siguen
+  modales, y la animación del Dock no corre mientras un modal está
+  abierto). Sí se implementa la conmutación determinista entre
+  Lanzador y Centro (`other_open` sondeado en cada vuelta de su
+  bucle): abrir uno cierra el otro y la bandera pendiente del Dock
+  abre el esperado; una sola ventana de este par abierta a la vez.
+- DPI: se retiran las llamadas en caliente de Lanzador y Centro; la
+  conciencia se fija una vez en `main` (las demás ventanas conservan
+  su llamada redundante preexistente, inofensiva porque la API es
+  de un solo uso por proceso).
+- Instrumentación (solo con `Diagnostico=1`, coste cero en caso
+  contrario): pasos `mostrar/catalogo/iconos/datos` en Lanzador y
+  Centro a `error.log` (dedup/rotación existentes) y vigilante en el
+  bucle del Dock (`stall paso=dock/lanzador-modal/centro-modal N ms`
+  si el segmento de trabajo supera 100 ms). Medido en vivo:
+  `lanzador paso mostrar 40 ms`, `lanzador paso catalogo 330 ms`,
+  `centro paso mostrar 12 ms`.
+- Después: 60 ciclos de cada ventana en release, peor ciclo
+  Lanzador 255 ms y Centro 229 ms (mediana 224 ms en ambas; el
+  closer espera 200 ms, así que la primera ventana llega en
+  ≲55 ms). Conmutación en vivo verificada por arnés
+  (`MACDOCK_TEST_STABILITY_SWITCH`, salida 0 en ambas direcciones).
+- Memoria BASE (3×60 s, config recién generada + `Isla=1`): nuevo
+  10,47/10,49/11,34 MiB (mediana 10,49); exe anterior
+  (`698756c`) con el mismo protocolo y config: 11,31 MiB. Sin
+  regresión atribuible a esta ola (el trabajador no nace en reposo);
+  el techo absoluto de 7,77 MiB NO se reproduce en esta sesión con
+  ninguna de las dos builds (condiciones distintas a la remedición
+  del 16/12: misma config por diff, CPU ~1 % en ambas, handles 366
+  en ambas). Estado: techo NO VERIFICADO en esta sesión; A/B sin
+  regresión SUPERADO. CPU de reposo ~1 % en ambas builds.
+- Desviación S5: `Start-MpScan` (cmdlet) falla en esta máquina con
+  0x80070002; se usó `MpCmdRun.exe -Scan -ScanType 3` sobre cada
+  binario exacto (sin amenazas). Las cadenas `MACDOCK_TEST_*`
+  preexistentes del arnés (22 antes) permanecen porque
+  `tools/visual-diff.ps1` y el banco dependen de ellas; esta ola
+  añade 2 (`..._STABILITY_CYCLES`, `..._STABILITY_SWITCH`).
+  `PERF_TEST`: 0. Retirar el arnés a un binario de pruebas aparte
+  queda para una ola de higiene si se exige cero a cero.
+- Tests: 215 (+4 del trabajador: umbral de paso, proveedor lento que
+  nunca bloquea el sondeo, 60 ciclos enviar/sondear/descartar,
+  generación obsoleta descartable; +2 de finalización de
+  `load_catalog`/`load_centro_data` en el trabajador). Sin tocar
+  volumen maestro ni hardware en pruebas.

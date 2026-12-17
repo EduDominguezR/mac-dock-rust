@@ -18,6 +18,7 @@ mod power_ui;
 mod settings_window;
 mod settings_windows;
 mod taskbar;
+mod ui_worker;
 mod volume_popup;
 mod windows_tuning_backend;
 
@@ -599,6 +600,13 @@ fn main() {
     }
     if std::env::var_os("MACDOCK_TEST_IDLE").is_some() {
         exit(test_idle_window());
+    }
+    if let Ok(n) = std::env::var("MACDOCK_TEST_STABILITY_CYCLES") {
+        let cycles: usize = n.parse().unwrap_or(0);
+        exit(test_stability_cycles(cycles, &data_dir));
+    }
+    if std::env::var_os("MACDOCK_TEST_STABILITY_SWITCH").is_some() {
+        exit(test_stability_switch(&data_dir));
     }
     if let Ok(stage) = std::env::var("MACDOCK_TEST_FLOOR") {
         exit(test_floor_stage(&stage));
@@ -1847,6 +1855,149 @@ pub fn run_spotlight_window(data_dir: &str) -> i32 {
         finder_window::run_quicklook(&p, light);
     }
     0
+}
+
+/// Ola S: ciclos de apertura/cierre del Lanzador y del Centro con
+/// cierre automático (WM_CLOSE tras ver la ventana 200 ms). Imprime
+/// el tiempo de cada ciclo; el máximo es el coste de apertura.
+fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    if cycles == 0 {
+        return 2;
+    }
+    macdock_native::set_process_dpi_awareness_per_monitor_v2();
+    let log_path = std::path::Path::new(data_dir).join("stability.txt");
+    let emit = |line: &str| {
+        out(line);
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+        {
+            let _ = writeln!(f, "{line}");
+        }
+    };
+    let done = Arc::new(AtomicBool::new(false));
+    let closer = {
+        let done = done.clone();
+        std::thread::spawn(move || {
+            let mut seen: Option<(macdock_native::Hwnd, std::time::Instant)> = None;
+            while !done.load(Ordering::Relaxed) {
+                let found = macdock_native::find_window(None, Some("Lanzador"))
+                    .or_else(|| macdock_native::find_window(None, Some("Centro de Control")));
+                match found {
+                    Some(h) => match seen {
+                        Some((hh, t)) if hh == h => {
+                            if t.elapsed().as_millis() >= 200 {
+                                macdock_native::post_message(h, 0x0010, 0, 0);
+                                seen = None;
+                            }
+                        }
+                        _ => seen = Some((h, std::time::Instant::now())),
+                    },
+                    None => seen = None,
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        })
+    };
+    let mut worst_l = 0u128;
+    for i in 0..cycles {
+        let t0 = std::time::Instant::now();
+        let rc = launcher_window::run_launcher_window(data_dir, &|| false);
+        let ms = t0.elapsed().as_millis();
+        worst_l = worst_l.max(ms);
+        emit(&format!("STABILITY lanzador {i} {ms} ms rc={rc}"));
+    }
+    let cfg = load_or_create_config(data_dir);
+    let (_wl, _wt, _ww, _wh, scale) = primary_work();
+    let light = macdock_native::registry::system_uses_light_theme();
+    let screen = primary_bounds();
+    let mut worst_c = 0u128;
+    for i in 0..cycles {
+        let t0 = std::time::Instant::now();
+        let changed = crate::centro_window::run_centro_window(
+            &cfg,
+            scale,
+            light,
+            (screen.0 + screen.2 - 10, screen.1 + 40),
+            true,
+            screen,
+            0,
+            &|| false,
+            data_dir,
+            &|| false,
+        );
+        let ms = t0.elapsed().as_millis();
+        worst_c = worst_c.max(ms);
+        emit(&format!("STABILITY centro {i} {ms} ms tema={changed}"));
+    }
+    done.store(true, Ordering::Relaxed);
+    let _ = closer.join();
+    emit(&format!(
+        "STABILITY ciclos={cycles} peor-lanzador={worst_l} ms peor-centro={worst_c} ms"
+    ));
+    0
+}
+
+/// Ola S: conmutación entre modales. Cada ventana corre en su hilo
+/// (como el bucle del Dock) con `other_open` vigilado por una marca;
+/// al activarla, la ventana debe salir sola en su siguiente vuelta.
+fn test_stability_switch(data_dir: &str) -> i32 {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    macdock_native::set_process_dpi_awareness_per_monitor_v2();
+    let mut ok = true;
+    // Lanzador cede al Centro.
+    let flag = Arc::new(AtomicBool::new(false));
+    let f2 = flag.clone();
+    let dd = data_dir.to_string();
+    let t0 = std::time::Instant::now();
+    let h = std::thread::spawn(move || {
+        launcher_window::run_launcher_window(&dd, &move || f2.load(Ordering::Relaxed))
+    });
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    flag.store(true, Ordering::Relaxed);
+    let rc = h.join().unwrap_or(-1);
+    let ms = t0.elapsed().as_millis();
+    out(&format!("SWITCH lanzador salio en {ms} ms rc={rc}"));
+    ok &= rc == 0 && ms < 2500;
+    // Centro cede al Lanzador.
+    let flag = Arc::new(AtomicBool::new(false));
+    let f2 = flag.clone();
+    let dd = data_dir.to_string();
+    let t0 = std::time::Instant::now();
+    let h = std::thread::spawn(move || {
+        let cfg = load_or_create_config(&dd);
+        let (_wl, _wt, _ww, _wh, scale) = primary_work();
+        let light = macdock_native::registry::system_uses_light_theme();
+        let screen = primary_bounds();
+        crate::centro_window::run_centro_window(
+            &cfg,
+            scale,
+            light,
+            (screen.0 + screen.2 - 10, screen.1 + 40),
+            true,
+            screen,
+            0,
+            &|| false,
+            &dd,
+            &move || f2.load(Ordering::Relaxed),
+        )
+    });
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    flag.store(true, Ordering::Relaxed);
+    let changed = h.join().unwrap_or(true);
+    let ms = t0.elapsed().as_millis();
+    out(&format!("SWITCH centro salio en {ms} ms tema={changed}"));
+    ok &= !changed && ms < 2500;
+    if ok {
+        0
+    } else {
+        1
+    }
 }
 
 /// Ola 2: ventana Spotlight en capa con GDI+, banco de 60 fotogramas y

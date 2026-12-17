@@ -3946,8 +3946,14 @@ fn burst_loop(
         }
         if st.open_launcher {
             st.open_launcher = false;
+            let diag_l = st.cfg.diagnostico;
             drop(st);
-            crate::launcher_window::run_launcher_window(data_dir);
+            let t0 = std::time::Instant::now();
+            let state_l = state.clone();
+            crate::launcher_window::run_launcher_window(data_dir, &move || {
+                state_l.borrow().open_centro
+            });
+            crate::ui_worker::maybe_log_stall(data_dir, diag_l, "lanzador-modal", t0.elapsed());
             continue;
         }
         if st.open_desktop_menu.is_some() {
@@ -4042,6 +4048,9 @@ fn burst_loop(
             drop(st);
             let screen = crate::primary_bounds();
             let state_for_centro = state.clone();
+            let state_for_centro2 = state.clone();
+            let t0 = std::time::Instant::now();
+            let diag_c = cfg_c.diagnostico;
             let theme_changed = crate::centro_window::run_centro_window(
                 &cfg_c,
                 scale_c,
@@ -4051,7 +4060,10 @@ fn burst_loop(
                 screen,
                 devices_n,
                 &move || state_for_centro.borrow().closed,
+                data_dir,
+                &move || state_for_centro2.borrow().open_launcher,
             );
+            crate::ui_worker::maybe_log_stall(data_dir, diag_c, "centro-modal", t0.elapsed());
             if theme_changed {
                 let mut st2 = state.borrow_mut();
                 st2.cfg.auto_theme = false;
@@ -4066,6 +4078,7 @@ fn burst_loop(
             }
             continue;
         }
+        let work_start = std::time::Instant::now();
         let cursor = match &mut scripted_mouse {
             Some(f) => {
                 let mx = f(started.elapsed().as_secs_f32());
@@ -4786,6 +4799,12 @@ fn burst_loop(
                 }
                 w
             };
+            crate::ui_worker::maybe_log_stall(
+                data_dir,
+                state.borrow().cfg.diagnostico,
+                "dock",
+                work_start.elapsed(),
+            );
             let waited = match wake {
                 Some(ms) => wait_for_message(Some(ms as u32)),
                 None => wait_for_message(None),

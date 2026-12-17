@@ -782,3 +782,21 @@ puertas numéricas pendientes.
   (C0AB8FF9…4A83); build-rust.ps1 con Defender limpio, ventana y
   `--exit` 0. Sin retencion nueva; BASE no re-medida (7,67 MiB, techo
   7,77). Bandeja real sin probar en vivo. Siguiente: cajones del Centro.
+
+## Ola S (Stability): Lanzador y Centro no bloqueantes (este commit)
+
+- Causa medida: catálogo/cristal/iconos (Lanzador) y BT/WMI/DDC/
+  radios/batería + `sleep(120 ms)` (Centro) en el hilo de UI antes de
+  mostrar. Primera ventana antes: 370-660 ms (Lanzador) y
+  210-266 ms (Centro). Después: mostrar 40 ms y 12 ms (con
+  `Diagnostico=1` en `error.log`); 60 ciclos sin cuelgues, peor
+  255/229 ms incluyendo los 200 ms de espera del arnés.
+- Un solo trabajador reutilizable con generación por ventana;
+  esqueleto inmediato; `footer_stats` por delta entre muestras;
+  medios a los 300 ms sin dormir la UI; conmutación determinista
+  Lanzador↔Centro. Finder/Spotlight/Ajustes/popup siguen modales
+  (modeless completo PENDIENTE, documentado).
+- Tests: 215. BASE 3×60 s: 10,49 MiB (exe anterior: 11,31 MiB con el
+  mismo protocolo; sin regresión, techo 7,77 no reproducido en esta
+  sesión). Escaneos con MpCmdRun limpios (`Start-MpScan` roto en
+  esta máquina, 0x80070002). Siguiente: Ola K2 (Live Glass).

@@ -1548,10 +1548,66 @@ fn draw_launcher(
     }
 }
 
+/// Catálogo ya resuelto por el trabajador (Ola S): entradas
+/// fusionadas y píxeles del cristal (se construye el bitmap en la UI).
+pub(crate) struct CatalogData {
+    entries: Vec<(String, String, String)>,
+    glass_px: Option<(i32, i32, Vec<u32>)>,
+}
+
+fn load_catalog(data_dir: &str, glass: Option<(i32, i32, i32, i32, i32)>) -> CatalogData {
+    let mut entries = crate::collect_shortcuts(data_dir);
+    let packaged = macdock_native::shell_com::packaged_apps().unwrap_or_default();
+    merge_packaged(&mut entries, &packaged);
+    let glass_px = glass.and_then(|(x, y, width, height, radius)| {
+        let rect = macdock_native::Rect {
+            left: x,
+            top: y,
+            right: x + width,
+            bottom: y + height,
+        };
+        let (sw, sh) = (((width + 7) / 8).max(1), ((height + 7) / 8).max(1));
+        let (_w, _h, mut px) = macdock_native::capture::capture_rect_scaled(rect, sw, sh)?;
+        for pxv in px.iter_mut() {
+            *pxv |= 0xFF00_0000;
+        }
+        Some((sw, sh, crate::glass_blur(&px, sw, sh, radius, 2)))
+    });
+    CatalogData { entries, glass_px }
+}
+
+/// Recientes resueltos contra el catálogo conocido (o el archivo si
+/// existe), en orden guardado. Con catálogo vacío (esqueleto inicial)
+/// solo entran los que existen en disco.
+fn resolve_recent_paths(
+    entries: &[(String, String, String)],
+    data_dir: &str,
+) -> Vec<(String, String)> {
+    read_recent_paths(data_dir)
+        .into_iter()
+        .filter_map(|p| {
+            if let Some((n, ep, _)) = entries
+                .iter()
+                .find(|(_, ep, _)| ep.eq_ignore_ascii_case(&p))
+            {
+                Some((n.clone(), ep.clone()))
+            } else if Path::new(&p).exists() {
+                let n = Path::new(&p)
+                    .file_stem()
+                    .map(|v| v.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| p.clone());
+                Some((n, p))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 /// Lanzador del runtime: panel centrado (`layout_bounds` del
 /// modelo) con buscador y cuadrícula; Enter/clic abre y cierra.
-pub fn run_launcher_window(data_dir: &str) -> i32 {
-    macdock_native::set_process_dpi_awareness_per_monitor_v2();
+pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32 {
+    let opened_at = std::time::Instant::now();
     let _ = std::fs::create_dir_all(data_dir);
     let monitors: Vec<macdock_core::geometry::MonitorGeometry> = macdock_native::monitors()
         .iter()
@@ -1583,70 +1639,43 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
         let h = (640.0 * scale0) as i32;
         (wl + (ww - w) / 2, wt + (wh - h) / 2, w, h)
     };
-    // Cristal líquido del Lanzador (config del juez): captura
-    // ligera del fondo (1/8 + blur CPU, ruta de K0) una sola vez
-    // al abrir, antes de mostrar la ventana. Sin config, sólido.
+    // Cristal líquido del Lanzador (config del juez): la captura y
+    // el desenfoque van al trabajador (Ola S); aquí solo van los
+    // parámetros. Hasta que llegue, la ventana se pinta sólida.
     let cfg = crate::load_or_create_config(data_dir);
-    let (glass_img, glass_alpha) = if cfg.lanzador_vidrio {
-        let rect = macdock_native::Rect {
-            left: x,
-            top: y,
-            right: x + width,
-            bottom: y + height,
-        };
-        let (sw, sh) = (((width + 7) / 8).max(1), ((height + 7) / 8).max(1));
-        let img = macdock_native::capture::capture_rect_scaled(rect, sw, sh).and_then(
-            |(_w, _h, mut px)| {
-                for p in px.iter_mut() {
-                    *p |= 0xFF00_0000;
-                }
-                let radius = cfg.lanzador_vidrio_desenfoque.clamp(1, 24);
-                let blurred = crate::glass_blur(&px, sw, sh, radius, 2);
-                BitmapImage::from_argb_pixels(sw, sh, &blurred)
-            },
-        );
-        let alpha = (cfg.lanzador_vidrio_intensidad.clamp(0, 100) as u32 * 255 / 100) as u8;
-        (img, alpha)
+    let cfg_glass = if cfg.lanzador_vidrio {
+        Some((
+            x,
+            y,
+            width,
+            height,
+            cfg.lanzador_vidrio_desenfoque.clamp(1, 24),
+        ))
     } else {
-        (None, 0)
+        None
     };
-    let mut entries = crate::collect_shortcuts(data_dir);
-    let packaged = macdock_native::shell_com::packaged_apps().unwrap_or_default();
-    merge_packaged(&mut entries, &packaged);
-    let groups = launcher_groups(&entries);
-    // Recientes del juez: rutas guardadas resueltas contra el
-    // catálogo (o el archivo si existe), en orden guardado.
-    let recent: Vec<(String, String)> = read_recent_paths(data_dir)
-        .into_iter()
-        .filter_map(|p| {
-            if let Some((n, ep, _)) = entries
-                .iter()
-                .find(|(_, ep, _)| ep.eq_ignore_ascii_case(&p))
-            {
-                Some((n.clone(), ep.clone()))
-            } else if Path::new(&p).exists() {
-                let n = Path::new(&p)
-                    .file_stem()
-                    .map(|v| v.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| p.clone());
-                Some((n, p))
-            } else {
-                None
-            }
-        })
-        .collect();
+    let glass_alpha: u8 = if cfg.lanzador_vidrio {
+        (cfg.lanzador_vidrio_intensidad.clamp(0, 100) as u32 * 255 / 100) as u8
+    } else {
+        0
+    };
+    let mut glass_img: Option<BitmapImage> = None;
+    // Esqueleto (Ola S): el catálogo se carga en el trabajador tras
+    // mostrar la ventana; recientes/favoritos se resuelven al llegar.
+    let entries: Vec<(String, String, String)> = Vec::new();
+    let groups: Vec<String> = Vec::new();
+    let recent: Vec<(String, String)> = resolve_recent_paths(&entries, data_dir);
     let hidden_recent = Path::new(data_dir)
         .join("lanzador-ocultar-recientes.txt")
         .exists();
     // Anclados: siembra única si el juez la tenía activa y aún
     // no hay archivo; si no, lectura del guardado.
     let pins_file = Path::new(data_dir).join("lanzador-anclados.txt");
-    let pins = if cfg.lanzador_anclados_iniciales && !pins_file.exists() {
-        let seeded = seed_pins(&entries);
-        write_path_list(data_dir, "lanzador-anclados.txt", &seeded);
-        seeded
-    } else {
+    let mut pending_seed = cfg.lanzador_anclados_iniciales && !pins_file.exists();
+    let pins = if pins_file.exists() {
         read_path_list(data_dir, "lanzador-anclados.txt", 96)
+    } else {
+        Vec::new()
     };
     let show_categories = cfg.lanzador_categorias;
     let mut state = LauncherState {
@@ -2007,7 +2036,122 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
     );
     state.borrow_mut().dirty = false;
     window.present(x, y, 255);
+    if cfg.diagnostico {
+        crate::log_error(
+            data_dir,
+            &format!(
+                "lanzador paso mostrar {} ms",
+                opened_at.elapsed().as_millis()
+            ),
+        );
+    }
+    let gen_catalog = 1u64;
+    let mut catalog_rx: Option<std::sync::mpsc::Receiver<(u64, CatalogData)>> = {
+        let dd = data_dir.to_string();
+        Some(crate::ui_worker::submit(move || {
+            (1u64, load_catalog(&dd, cfg_glass))
+        }))
+    };
+    let mut gen_icons = 0u64;
+    type IconBatch = Vec<(String, i32, i32, Vec<u32>)>;
+    let mut icons_rx: Option<std::sync::mpsc::Receiver<(u64, IconBatch)>> = None;
     loop {
+        // Otra ventana modal pidió paso (Ola S): cerrar y ceder.
+        if other_open() {
+            break;
+        }
+        // Catálogo del trabajador (Ola S): aplicar y repintar.
+        if let Some(rx) = &catalog_rx {
+            match rx.try_recv() {
+                Ok((g, data)) => {
+                    if g == gen_catalog {
+                        if let Some((gw, gh, gpx)) = &data.glass_px {
+                            glass_img = BitmapImage::from_argb_pixels(*gw, *gh, gpx);
+                        }
+                        let seeded_pins = {
+                            let mut st = state.borrow_mut();
+                            st.entries = data.entries;
+                            st.groups = launcher_groups(&st.entries.clone());
+                            st.recent = resolve_recent_paths(&st.entries.clone(), data_dir);
+                            let mut seeded = None;
+                            if pending_seed {
+                                pending_seed = false;
+                                let sp = seed_pins(&st.entries.clone());
+                                st.pins = sp.clone();
+                                seeded = Some(sp);
+                            }
+                            st.refilter();
+                            st.dirty = true;
+                            seeded
+                        };
+                        if let Some(sp) = seeded_pins {
+                            write_path_list(data_dir, "lanzador-anclados.txt", &sp);
+                        }
+                        if cfg.diagnostico {
+                            crate::log_error(
+                                data_dir,
+                                &format!(
+                                    "lanzador paso catalogo {} ms",
+                                    opened_at.elapsed().as_millis()
+                                ),
+                            );
+                        }
+                        // Iconos de la primera pantalla al trabajador.
+                        let first_paths: Vec<String> = {
+                            let st = state.borrow();
+                            st.filtered
+                                .iter()
+                                .take(96)
+                                .filter_map(|&idx| st.entries.get(idx).map(|e| e.1.clone()))
+                                .collect()
+                        };
+                        gen_icons += 1;
+                        let gi = gen_icons;
+                        icons_rx = Some(crate::ui_worker::submit(move || {
+                            let mut out = Vec::new();
+                            for pth in first_paths {
+                                if let Some((iw, ih, px)) =
+                                    macdock_native::shell_com::shell_icon(&pth, 48, 4)
+                                {
+                                    out.push((pth, iw, ih, px));
+                                }
+                            }
+                            (gi, out)
+                        }));
+                    }
+                    catalog_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => catalog_rx = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if let Some(rx) = &icons_rx {
+            match rx.try_recv() {
+                Ok((g, icons)) => {
+                    if g == gen_icons {
+                        let mut st = state.borrow_mut();
+                        for (pth, iw, ih, px) in icons {
+                            if let Some(img) = BitmapImage::from_argb_pixels(iw, ih, &px) {
+                                st.icons.insert(pth, img);
+                            }
+                        }
+                        st.dirty = true;
+                        if cfg.diagnostico {
+                            crate::log_error(
+                                data_dir,
+                                &format!(
+                                    "lanzador paso iconos {} ms",
+                                    opened_at.elapsed().as_millis()
+                                ),
+                            );
+                        }
+                    }
+                    icons_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => icons_rx = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
         // Menú Energía (modal propio, con la guarda del estado
         // suelta para no reentrar en el manejador). El `take` va
         // en una sentencia aparte: en `if let` el RefMut temporal
@@ -2176,7 +2320,8 @@ pub fn run_launcher_window(data_dir: &str) -> i32 {
                 continue;
             }
         }
-        if macdock_native::window::wait_for_message(Some(250)) {
+        let pending = catalog_rx.is_some() || icons_rx.is_some();
+        if macdock_native::window::wait_for_message(Some(if pending { 50 } else { 250 })) {
             pump_for(0, &mut || {});
         }
     }
@@ -2190,6 +2335,20 @@ mod tests {
 
     fn entry(folder: &str) -> (String, String, String) {
         (format!("App{folder}"), String::new(), folder.to_string())
+    }
+
+    #[test]
+    fn load_catalog_completes_off_ui_thread() {
+        // El trabajo del trabajador termina (no cuelga) y devuelve
+        // el catálogo del sistema de esta máquina.
+        let dir = std::env::temp_dir().join(format!("macdock-s-catalog-{}", std::process::id()));
+        let dir_s = dir.to_string_lossy().into_owned();
+        let rx = crate::ui_worker::submit(move || load_catalog(&dir_s, None));
+        let data = rx
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("catalogo sin entregar en 30 s");
+        assert!(!data.entries.is_empty(), "sin entradas del catálogo");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
