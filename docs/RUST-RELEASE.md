@@ -5,19 +5,26 @@ Base: commit anterior + Ola S (Stability). Salida:
 `dist\`/`Releases\` C#; `build-rust.ps1` se actualiza en la Ola 0 para
 escribir ahí).
 
-## Último paquete (Ola S Stability, en `dist-rust\`/`Releases-rust\`)
+## Último paquete (Ola S P3: arnés tras feature, en `dist-rust\`/`Releases-rust\`)
+
+- `MacDock.exe` (1.533.440 B) SHA-256 `5CB3CA3F2EB38D05C9F2F9C4EA34A99D8B43ED59CD9D7C44D8A7249C92CC7EA4`
+- `MacDock-Portable.zip` (782.029 B) SHA-256 `926F5C08EFE8A601EAD2C403235C63104E4FDAF3BDDACAF46E185066A1043EA8`
+- Smoke Ola 0 superado dentro de `build-rust.ps1` (Defender limpio,
+  ventana presente a los 10 s, `--exit` salida 0); 216 tests.
+  PE x64 (0x8664), manifiesto PerMonitorV2/asInvoker incrustado,
+  exe del zip idéntico al de `dist-rust\`; MpCmdRun limpio en ambos
+  exe. Cadenas del arnés en el exe: **0** ASCII y **0** UTF-16LE
+  (`MACDOCK_TEST_*` y `PERF_TEST`). Paquete anterior (Ola S) en
+  `%TEMP%\opencode\RUST-prev\` (hashes en `hashes.txt`) y en
+  `Releases-rust\anteriores\`.
+
+## Paquete anterior (Ola S Stability)
 
 - `MacDock.exe` (1.631.744 B) SHA-256 `DD41D5D660F3EC7EAD5B4AD3A7A87E211E865BA0D14477AE5EACFCCDA97D8636`
 - `MacDock-Portable.zip` (831.850 B) SHA-256 `7CE66F08817A09826015087D5FC695AEAF4C33259B4C39DCFACD84C88919B53F`
-- Smoke Ola 0 superado dentro de `build-rust.ps1` (Defender limpio,
-  ventana presente a los 10 s, `--exit` salida 0); 215 tests.
-  PE x64 (0x8664), manifiesto PerMonitorV2/asInvoker incrustado,
-  exe del zip idéntico al de `dist-rust\`; MpCmdRun limpio en ambos
-  exe. Paquete anterior en `%TEMP%\opencode\RUST-prev\` (hashes en
-  `hashes.txt`) y en `Releases-rust\anteriores\`. Puerta visual del
-  Dock tras la ola: reposo 0,331 % / lupa 0,879 % / vista 0,487 % /
-  pila 0,877 % (OK). Cadenas `MACDOCK_TEST_*`: 24 (preexistentes
-  del arnés, ver RUST-DECISIONES Ola S); `PERF_TEST`: 0.
+- Puerta visual del Dock tras la ola: reposo 0,331 % / lupa 0,879 % /
+  vista 0,487 % / pila 0,877 % (OK). Cadenas `MACDOCK_TEST_*`: 24
+  (preexistentes del arnés); `PERF_TEST`: 0.
 
 ## Paquete anterior (bandeja del sistema: `ShowTray`)
 

@@ -2098,4 +2098,10 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   `powershell.exe -NoProfile` (el fallo 0x80070002 era de la
   sesión de la herramienta); además se verificó con MpCmdRun.
   Estado de protección en tiempo real al inicio de P1:
-  `RealTimeProtectionEnabled=True` (sin cambios).
+  `RealTimeProtectionEnabled=True` (sin cambios). Paquete P3: exe
+  1.533.440 B SHA-256
+  `5CB3CA3F2EB38D05C9F2F9C4EA34A99D8B43ED59CD9D7C44D8A7249C92CC7EA4`;
+  zip 782.029 B
+  `926F5C08EFE8A601EAD2C403235C63104E4FDAF3BDDACAF46E185066A1043EA8`;
+  conteo de cadenas del arnés en el exe empaquetado: 0 ASCII, 0
+  UTF-16LE.
