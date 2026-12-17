@@ -2075,3 +2075,27 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   (decisión por reloj y sondeo no bloqueante <100 ms; no se duerme
   el arnés 10 s reales).
 - Tests: 216.
+
+## Ola S — P3 (arnés tras feature) (16/12/2026)
+
+- El arnés `MACDOCK_TEST_*` (brazos de `main`, funciones `test_*`
+  en `main`/`dock_window`/`battery_popup`/`finder_window`/
+  `island_window` y lecturas de entorno del banco) queda tras la
+  feature `test-harness` de `macdock-app`, **apagada por defecto**:
+  el release empaquetado no contiene código ni cadenas del arnés
+  (verificado por conteo ASCII y UTF-16LE = 0/0 tras el paquete).
+  El prefijo del arnés es una constante según la feature; sin ella
+  no casa ninguna variable.
+- `build-rust.ps1` compila sin la feature (release limpio). Para la
+  puerta visual y los arneses de depuración: compilar antes con
+  `cargo build -p macdock-app --features test-harness` (debug).
+  Los tests unitarios corren igual con y sin la feature (216 en
+  ambas configuraciones).
+- Sin la feature se silencian los ayudantes de sonda que solo usa
+  el arnés (`cfg_attr(not(feature), allow(dead_code))` en la raíz
+  del binario); con la feature los avisos vuelven a ser visibles.
+- Defender: `Start-MpScan` vuelve a funcionar dentro de
+  `powershell.exe -NoProfile` (el fallo 0x80070002 era de la
+  sesión de la herramienta); además se verificó con MpCmdRun.
+  Estado de protección en tiempo real al inicio de P1:
+  `RealTimeProtectionEnabled=True` (sin cambios).

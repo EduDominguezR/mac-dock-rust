@@ -9,6 +9,10 @@ description.workspace = true
 name = "MacDock"
 path = "src/main.rs"
 
+[features]
+default = []
+test-harness = []
+
 [dependencies]
 macdock-core = { path = "../macdock-core" }
 macdock-native = { path = "../macdock-native" }

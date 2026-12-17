@@ -4,6 +4,10 @@
 //! instalador/desinstalador por bandera o por nombre del .exe, la
 //! instancia única y, sin banderas, el bucle real del Dock (Ola 0).
 
+// Sin el arnés de pruebas quedan ayudantes de sonda sin uso en
+// release; se silencian solo en esa configuración (P3).
+#![cfg_attr(not(feature = "test-harness"), allow(dead_code))]
+
 mod anim_engine;
 mod battery_popup;
 mod centro_window;
@@ -55,12 +59,17 @@ Uso: MacDock [--datos <carpeta absoluta>] [opción]
   --help, --version   Esta ayuda / versión
 
 Sin opción arranca el Dock y permanece activo hasta --exit.
-Se aceptan las variables MACDOCK_TEST_* conocidas (arnés de pruebas).
+Se aceptan las variables del arnés de pruebas conocidas.
 ";
 
 fn out(text: &str) {
     macdock_native::win32::console_println(text);
 }
+
+#[cfg(feature = "test-harness")]
+const TEST_PREFIX: &str = "MACDOCK_TEST_";
+#[cfg(not(feature = "test-harness"))]
+const TEST_PREFIX: &str = "__macdock_sin_arnes__";
 
 fn real_data_dir() -> String {
     match std::env::var_os("LOCALAPPDATA") {
@@ -485,7 +494,7 @@ fn main() {
 
     // Las variables del arnés (MACDOCK_TEST_*) se conservan: están
     // aceptadas y no cambian el comportamiento sin la GUI instrumentada.
-    let _test_arnes = std::env::vars().any(|(k, _)| k.starts_with("MACDOCK_TEST_"));
+    let _test_arnes = std::env::vars().any(|(k, _)| k.starts_with(TEST_PREFIX));
 
     macdock_native::win32::attach_parent_console();
     if args.iter().any(|a| a == "--help" || a == "-h") {
@@ -528,88 +537,91 @@ fn main() {
         return;
     }
 
-    // Captura de un rectángulo de pantalla (puerta visual, tools/visual-diff.ps1).
-    if let Ok(spec) = std::env::var("MACDOCK_TEST_CAPTURE_RECT") {
-        let fields: Vec<&str> = spec.splitn(5, ',').collect();
-        if fields.len() == 5 {
-            let nums: Vec<i32> = fields[..4].iter().filter_map(|f| f.parse().ok()).collect();
-            if nums.len() == 4 {
-                let rect = macdock_native::Rect {
-                    left: nums[0],
-                    top: nums[1],
-                    right: nums[0] + nums[2],
-                    bottom: nums[1] + nums[3],
-                };
-                match macdock_native::capture::capture_rect(rect) {
-                    Some((w, h, pixels)) => {
-                        let bmp = macdock_native::capture::encode_bmp_argb(w, h, &pixels);
-                        match std::fs::write(fields[4], bmp) {
-                            Ok(()) => exit(0),
-                            Err(_) => exit(1),
+    #[cfg(feature = "test-harness")]
+    {
+        // Captura de un rectángulo de pantalla (puerta visual, tools/visual-diff.ps1).
+        if let Ok(spec) = std::env::var("MACDOCK_TEST_CAPTURE_RECT") {
+            let fields: Vec<&str> = spec.splitn(5, ',').collect();
+            if fields.len() == 5 {
+                let nums: Vec<i32> = fields[..4].iter().filter_map(|f| f.parse().ok()).collect();
+                if nums.len() == 4 {
+                    let rect = macdock_native::Rect {
+                        left: nums[0],
+                        top: nums[1],
+                        right: nums[0] + nums[2],
+                        bottom: nums[1] + nums[3],
+                    };
+                    match macdock_native::capture::capture_rect(rect) {
+                        Some((w, h, pixels)) => {
+                            let bmp = macdock_native::capture::encode_bmp_argb(w, h, &pixels);
+                            match std::fs::write(fields[4], bmp) {
+                                Ok(()) => exit(0),
+                                Err(_) => exit(1),
+                            }
                         }
+                        None => exit(1),
                     }
-                    None => exit(1),
                 }
             }
+            exit(2);
         }
-        exit(2);
-    }
-    // Sondas de red (WinHTTP) y ventanas de prueba aisladas (Olas 1c/2).
-    if !args.is_empty() && args[0] == "--lyrics-probe" {
-        exit(lyrics_probe(&args[1..], &data_dir));
-    }
-    if !args.is_empty() && args[0] == "--weather-probe" {
-        exit(weather_probe(&args[1..], &data_dir));
-    }
-    if std::env::var_os("MACDOCK_TEST_DOCK_GEOMETRY").is_some() {
-        macdock_native::set_process_dpi_awareness_per_monitor_v2();
-        let (gx, gy, gw, gh, gs, gex, gdl) = dock_window::dock_geometry(&data_dir);
-        let _ = std::fs::write(
-            std::path::Path::new(&data_dir).join("dock-geometry.txt"),
-            format!("{gx},{gy},{gw},{gh},{gs},{gex},{gdl}"),
-        );
-        out(&format!("GEOMETRY {gx},{gy},{gw},{gh},{gs},{gex},{gdl}"));
-        return;
-    }
-    if std::env::var_os("MACDOCK_TEST_DOCK_WINDOW").is_some() {
-        exit(dock_window::run_dock_test(&data_dir));
-    }
-    if std::env::var_os("MACDOCK_TEST_BATTERY_POPUP_WINDOW").is_some() {
-        exit(battery_popup::run_battery_popup_test(&data_dir));
-    }
-    if std::env::var_os("MACDOCK_TEST_FINDER_WINDOW").is_some() {
-        exit(finder_window::run_finder_test(&data_dir));
-    }
-    if std::env::var_os("MACDOCK_TEST_ISLA_WINDOW").is_some() {
-        exit(island_window::run_island_test(&data_dir));
-    }
-    if std::env::var_os("MACDOCK_TEST_GLASS_LIGHT").is_some() {
-        exit(test_glass_light(&data_dir));
-    }
-    if std::env::var_os("MACDOCK_TEST_GLASS_GPU").is_some() {
-        exit(test_glass_gpu(&data_dir));
-    }
-    if std::env::var_os("MACDOCK_TEST_ANIM_WINDOW").is_some() {
-        exit(test_anim_window(&data_dir));
-    }
-    if std::env::var_os("MACDOCK_TEST_SPOTLIGHT_WINDOW").is_some() {
-        exit(test_spotlight_window(&data_dir));
-    }
-    if std::env::var_os("MACDOCK_TEST_QUICKLOOK_WINDOW").is_some() {
-        exit(test_quicklook_window(&data_dir));
-    }
-    if std::env::var_os("MACDOCK_TEST_IDLE").is_some() {
-        exit(test_idle_window());
-    }
-    if let Ok(n) = std::env::var("MACDOCK_TEST_STABILITY_CYCLES") {
-        let cycles: usize = n.parse().unwrap_or(0);
-        exit(test_stability_cycles(cycles, &data_dir));
-    }
-    if std::env::var_os("MACDOCK_TEST_STABILITY_SWITCH").is_some() {
-        exit(test_stability_switch(&data_dir));
-    }
-    if let Ok(stage) = std::env::var("MACDOCK_TEST_FLOOR") {
-        exit(test_floor_stage(&stage));
+        // Sondas de red (WinHTTP) y ventanas de prueba aisladas (Olas 1c/2).
+        if !args.is_empty() && args[0] == "--lyrics-probe" {
+            exit(lyrics_probe(&args[1..], &data_dir));
+        }
+        if !args.is_empty() && args[0] == "--weather-probe" {
+            exit(weather_probe(&args[1..], &data_dir));
+        }
+        if std::env::var_os("MACDOCK_TEST_DOCK_GEOMETRY").is_some() {
+            macdock_native::set_process_dpi_awareness_per_monitor_v2();
+            let (gx, gy, gw, gh, gs, gex, gdl) = dock_window::dock_geometry(&data_dir);
+            let _ = std::fs::write(
+                std::path::Path::new(&data_dir).join("dock-geometry.txt"),
+                format!("{gx},{gy},{gw},{gh},{gs},{gex},{gdl}"),
+            );
+            out(&format!("GEOMETRY {gx},{gy},{gw},{gh},{gs},{gex},{gdl}"));
+            return;
+        }
+        if std::env::var_os("MACDOCK_TEST_DOCK_WINDOW").is_some() {
+            exit(dock_window::run_dock_test(&data_dir));
+        }
+        if std::env::var_os("MACDOCK_TEST_BATTERY_POPUP_WINDOW").is_some() {
+            exit(battery_popup::run_battery_popup_test(&data_dir));
+        }
+        if std::env::var_os("MACDOCK_TEST_FINDER_WINDOW").is_some() {
+            exit(finder_window::run_finder_test(&data_dir));
+        }
+        if std::env::var_os("MACDOCK_TEST_ISLA_WINDOW").is_some() {
+            exit(island_window::run_island_test(&data_dir));
+        }
+        if std::env::var_os("MACDOCK_TEST_GLASS_LIGHT").is_some() {
+            exit(test_glass_light(&data_dir));
+        }
+        if std::env::var_os("MACDOCK_TEST_GLASS_GPU").is_some() {
+            exit(test_glass_gpu(&data_dir));
+        }
+        if std::env::var_os("MACDOCK_TEST_ANIM_WINDOW").is_some() {
+            exit(test_anim_window(&data_dir));
+        }
+        if std::env::var_os("MACDOCK_TEST_SPOTLIGHT_WINDOW").is_some() {
+            exit(test_spotlight_window(&data_dir));
+        }
+        if std::env::var_os("MACDOCK_TEST_QUICKLOOK_WINDOW").is_some() {
+            exit(test_quicklook_window(&data_dir));
+        }
+        if std::env::var_os("MACDOCK_TEST_IDLE").is_some() {
+            exit(test_idle_window());
+        }
+        if let Ok(n) = std::env::var("MACDOCK_TEST_STABILITY_CYCLES") {
+            let cycles: usize = n.parse().unwrap_or(0);
+            exit(test_stability_cycles(cycles, &data_dir));
+        }
+        if std::env::var_os("MACDOCK_TEST_STABILITY_SWITCH").is_some() {
+            exit(test_stability_switch(&data_dir));
+        }
+        if let Ok(stage) = std::env::var("MACDOCK_TEST_FLOOR") {
+            exit(test_floor_stage(&stage));
+        }
     }
 
     let exe_name = std::env::current_exe()
@@ -1860,6 +1872,7 @@ pub fn run_spotlight_window(data_dir: &str) -> i32 {
 /// Ola S: ciclos de apertura/cierre del Lanzador y del Centro con
 /// cierre automático (WM_CLOSE tras ver la ventana 200 ms). Imprime
 /// el tiempo de cada ciclo; el máximo es el coste de apertura.
+#[cfg(feature = "test-harness")]
 fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
@@ -1945,6 +1958,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
 /// Ola S: conmutación entre modales. Cada ventana corre en su hilo
 /// (como el bucle del Dock) con `other_open` vigilado por una marca;
 /// al activarla, la ventana debe salir sola en su siguiente vuelta.
+#[cfg(feature = "test-harness")]
 fn test_stability_switch(data_dir: &str) -> i32 {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
@@ -2002,6 +2016,7 @@ fn test_stability_switch(data_dir: &str) -> i32 {
 
 /// Ola 2: ventana Spotlight en capa con GDI+, banco de 60 fotogramas y
 /// captura BMP en la carpeta de datos aislada para el diff visual.
+#[cfg(feature = "test-harness")]
 fn test_spotlight_window(data_dir: &str) -> i32 {
     use macdock_native::window::{pump_for, LayeredWindow};
     if let Ok(n) = std::env::var("MACDOCK_TEST_SPOTLIGHT_CYCLES") {
@@ -2071,6 +2086,7 @@ fn test_spotlight_window(data_dir: &str) -> i32 {
 }
 
 /// Ola 2: Quick Look de texto en capa (sin handlers COM todavía).
+#[cfg(feature = "test-harness")]
 fn test_quicklook_window(data_dir: &str) -> i32 {
     use macdock_native::gdiplus::RectF;
     use macdock_native::window::{pump_for, LayeredWindow};
@@ -2186,6 +2202,7 @@ fn test_quicklook_window(data_dir: &str) -> i32 {
 
 /// Ola A: ventana de prueba animada (apertura → Genie → cierre) con el
 /// motor real, captura a mitad del Genie y banco de fotogramas.
+#[cfg(feature = "test-harness")]
 fn test_anim_window(data_dir: &str) -> i32 {
     use macdock_dock::animations::WindowAnimationConfig;
     use macdock_native::gdiplus::RectF;
@@ -2315,6 +2332,7 @@ fn run_engine_until_done(engine: &mut anim_engine::AnimEngine) {
 }
 
 /// 60 ciclos crear/dibujar/destruir (fugas: handles y Private planos).
+#[cfg(feature = "test-harness")]
 fn test_window_cycles(cycles: usize, data_dir: &str) -> i32 {
     let log_path = std::path::Path::new(data_dir).join("cycles.log");
     let _ = std::fs::create_dir_all(data_dir);
@@ -2406,6 +2424,7 @@ fn test_window_cycles(cycles: usize, data_dir: &str) -> i32 {
 /// Etapas del piso de memoria (docs/RUST-MEMORIA.md): a = bucle vacío,
 /// b = +GDI+ (token + lienzo 1×1 + fuente), c = + ventana en capa del
 /// tamaño del Dock. La (d) es el runtime real con 13 iconos.
+#[cfg(feature = "test-harness")]
 fn test_floor_stage(stage: &str) -> i32 {
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let ms: u64 = std::env::var("MACDOCK_TEST_FLOOR_MS")
@@ -2652,6 +2671,7 @@ fn glass_present_blurred(
 
 /// K0 ligera: captura reducida por GDI (StretchBlt HALFTONE) +
 /// desenfoque en baja resolución en CPU + reescalado bicúbico.
+#[cfg(feature = "test-harness")]
 fn test_glass_light(data_dir: &str) -> i32 {
     use macdock_native::window::LayeredWindow;
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
@@ -2767,6 +2787,7 @@ fn test_glass_light(data_dir: &str) -> i32 {
 }
 
 /// K0 GPU: DXGI Desktop Duplication + D3D11 (un dispositivo, staging).
+#[cfg(feature = "test-harness")]
 fn test_glass_gpu(data_dir: &str) -> i32 {
     use macdock_native::window::LayeredWindow;
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
@@ -2882,6 +2903,7 @@ fn test_glass_gpu(data_dir: &str) -> i32 {
     }
 }
 
+#[cfg(feature = "test-harness")]
 fn test_idle_window() -> i32 {
     use macdock_native::window::LayeredWindow;
     macdock_native::set_process_dpi_awareness_per_monitor_v2();

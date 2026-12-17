@@ -3162,6 +3162,7 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
     0
 }
 
+#[cfg(feature = "test-harness")]
 pub fn run_finder_test(data_dir: &str) -> i32 {
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let dir = Path::new(data_dir);

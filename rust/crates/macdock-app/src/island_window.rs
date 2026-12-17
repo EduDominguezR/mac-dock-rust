@@ -12,7 +12,9 @@ use macdock_island::model::{
     IslandEyes, IslandPanel, IslandStyle, PanelNav, PANEL_TITLES,
 };
 use macdock_native::gdiplus::RectF;
-use macdock_native::window::{pump_for, LayeredWindow};
+#[cfg(feature = "test-harness")]
+use macdock_native::window::pump_for;
+use macdock_native::window::LayeredWindow;
 use macdock_native::{capture, win32};
 use macdock_render::canvas::{Canvas, FontKind};
 use std::cell::RefCell;
@@ -2013,6 +2015,7 @@ fn synthetic_peripherals(now: i64) -> Vec<PeripheralEntry> {
 }
 
 /// Ola B: secuencia compacta → parpadeo → expansión → paneles → contracción.
+#[cfg(feature = "test-harness")]
 pub fn run_island_test(data_dir: &str) -> i32 {
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let _ = std::fs::create_dir_all(data_dir);

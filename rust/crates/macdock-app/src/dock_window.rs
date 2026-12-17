@@ -5296,6 +5296,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
     })
 }
 
+#[cfg(feature = "test-harness")]
 pub fn run_dock_test(data_dir: &str) -> i32 {
     let Some(setup) = setup_dock(data_dir, true, "MacDockDockTest") else {
         return 1;

@@ -3,15 +3,19 @@
 //! (`PopupListState` de macdock-battery, la lógica de BH1-C).
 
 use macdock_battery::ring::draw_ring;
+#[cfg(feature = "test-harness")]
 use macdock_battery::{scan_hub, PeripheralState};
 use macdock_native::gdiplus::RectF;
-use macdock_native::window::{pump_for, LayeredWindow};
+#[cfg(feature = "test-harness")]
+use macdock_native::window::pump_for;
+use macdock_native::window::LayeredWindow;
 use macdock_render::canvas::{Canvas, FontKind};
 
 fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
     ((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | b as u32
 }
 
+#[cfg(feature = "test-harness")]
 pub fn run_battery_popup_test(data_dir: &str) -> i32 {
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let _ = std::fs::create_dir_all(data_dir);
