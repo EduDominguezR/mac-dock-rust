@@ -75,7 +75,7 @@ impl WidgetOptions {
             options.shadow = shadow != 0;
         }
         if let Some(opacity) = fields.next().flatten() {
-            options.opacity = opacity.clamp(65, 100);
+            options.opacity = opacity.clamp(80, 100);
         }
         if let Some(theme) = fields.next().flatten() {
             options.theme = theme.min(2);

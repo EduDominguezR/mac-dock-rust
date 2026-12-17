@@ -1,3 +1,4 @@
+mod appearance;
 mod battery;
 mod calendar;
 mod clock;
@@ -15,6 +16,7 @@ use std::rc::Rc;
 
 const INPUT: usize = 1;
 const TICK: usize = 2;
+const GLASS: usize = 3;
 const NO_ACTIVATE: u32 = 0x0010;
 const SHOW: u32 = 0x0040;
 
@@ -214,6 +216,8 @@ struct WidgetWindow {
     input: Rc<RefCell<Vec<Input>>>,
     kind: Widget,
     options: WidgetOptions,
+    glass: appearance::Glass,
+    light: bool,
     clock: ClockOptions,
     calendar: calendar::Calendar,
     batteries: Vec<PeripheralEntry>,
@@ -276,6 +280,8 @@ impl WidgetWindow {
             input,
             kind,
             options,
+            glass: appearance::Glass::default(),
+            light: theme_light(options),
             clock: ClockOptions::default(),
             calendar: calendar::Calendar::default(),
             batteries: Vec::new(),
@@ -296,13 +302,17 @@ impl WidgetWindow {
         self.visible = show;
         let hwnd = self.window.hwnd();
         if show {
+            self.light = theme_light(self.options);
             self.draw();
             win32::set_window_pos(hwnd, -2, 0, 0, 0, 0, NO_ACTIVATE | SHOW | 0x0003);
+            self.refresh_glass();
         } else {
             self.drag = None;
             self.input.borrow_mut().clear();
             win32::kill_timer(hwnd, INPUT);
             win32::kill_timer(hwnd, TICK);
+            win32::kill_timer(hwnd, GLASS);
+            self.glass = appearance::Glass::default();
             win32::show_window(hwnd, 0);
         }
     }
@@ -352,26 +362,16 @@ impl WidgetWindow {
         };
         let width = self.rect.right - self.rect.left;
         let height = self.rect.bottom - self.rect.top;
-        let light = match self.options.theme {
-            1 => true,
-            2 => false,
-            _ => macdock_native::registry::system_uses_light_theme(),
-        };
-        let bg = if light { 0xFFFAFAFA } else { 0xFF232323 };
+        let light = self.light;
         let fg = if light { 0xFF181818 } else { 0xFFFAFAFA };
         canvas.clear(0, width, height);
-        let r = RectF {
-            x: 0.0,
-            y: 0.0,
-            width: width as f32,
-            height: height as f32,
-        };
-        canvas.fill_rounded_rect(bg, r, 18.0 * self.zoom);
+        self.glass
+            .background(&canvas, width, height, self.zoom, self.options, light);
         let accent = if self.options.accent {
             if light {
-                0xFF164DA3
+                0xFF103774
             } else {
-                0xFFA7CBFF
+                0xFFC6DEFF
             }
         } else {
             fg
@@ -417,6 +417,33 @@ impl WidgetWindow {
         drop(canvas);
         self.window.present(self.rect.left, self.rect.top, 255);
     }
+
+    fn refresh_glass(&mut self) {
+        if self.visible && self.drag.is_none() {
+            let hwnd = self.window.hwnd();
+            let (changed, delay) = self.glass.update(hwnd, self.rect, self.options, self.light);
+            if let Some(delay) = delay {
+                schedule(hwnd, GLASS, delay);
+            }
+            if changed {
+                self.draw();
+            }
+        }
+    }
+
+    fn reset_glass(&mut self) {
+        win32::kill_timer(self.window.hwnd(), GLASS);
+        self.glass = appearance::Glass::default();
+        self.refresh_glass();
+    }
+}
+
+fn theme_light(options: WidgetOptions) -> bool {
+    match options.theme {
+        1 => true,
+        2 => false,
+        _ => macdock_native::registry::system_uses_light_theme(),
+    }
 }
 
 #[derive(Default)]
@@ -454,9 +481,17 @@ pub fn apply(cfg: &Config, data_dir: &str, entries: &[PeripheralEntry]) {
                     WidgetWindow::new(kind, options, Path::new(data_dir), &host.neighbors(kind));
             }
             if let Some(widget) = &mut host.windows[index] {
-                let mut changed = widget.options != options
-                    || (kind == Widget::Clock && widget.clock != cfg.widget_clock);
+                let style_changed = widget.options != options;
+                let mut changed =
+                    style_changed || (kind == Widget::Clock && widget.clock != cfg.widget_clock);
                 widget.options = options;
+                if style_changed {
+                    widget.light = theme_light(options);
+                    if options.glass == crate::glass_engine::GlassMode::Static {
+                        win32::set_window_display_affinity(widget.window.hwnd(), 0);
+                    }
+                    widget.reset_glass();
+                }
                 widget.clock = cfg.widget_clock;
                 if kind == Widget::Battery && widget.batteries != entries {
                     widget.batteries = entries.to_vec();
@@ -524,12 +559,12 @@ unsafe extern "system" fn timer(hwnd: Hwnd, _: u32, id: usize, _: u32) {
     HOST.with(|host| {
         if let Ok(mut host) = host.try_borrow_mut() {
             win32::kill_timer(hwnd, id);
-            tick(&mut host, hwnd);
+            tick(&mut host, hwnd, id);
         }
     });
 }
 
-fn tick(host: &mut Host, hwnd: Hwnd) {
+fn tick(host: &mut Host, hwnd: Hwnd, id: usize) {
     let Some(kind) = host
         .windows
         .iter()
@@ -539,8 +574,15 @@ fn tick(host: &mut Host, hwnd: Hwnd) {
     else {
         return;
     };
+    if id == GLASS {
+        host.windows[kind.index()].as_mut().unwrap().refresh_glass();
+        return;
+    }
     let neighbors = host.neighbors(kind);
     let widget = host.windows[kind.index()].as_mut().unwrap();
+    let old_rect = widget.rect;
+    let old_light = widget.light;
+    let mut resample = false;
     let inputs = std::mem::take(&mut *widget.input.borrow_mut());
     for input in inputs {
         match input {
@@ -590,7 +632,10 @@ fn tick(host: &mut Host, hwnd: Hwnd) {
                     _ => {}
                 }
             }
-            Input::Display => widget.position(None, &neighbors),
+            Input::Display => {
+                widget.light = theme_light(widget.options);
+                widget.position(None, &neighbors);
+            }
             Input::Scroll(delta) => {
                 let steps = (i32::from(delta) / 120).abs().max(1) as usize;
                 widget.battery_offset = if delta > 0 {
@@ -617,6 +662,7 @@ fn tick(host: &mut Host, hwnd: Hwnd) {
             if drag.moved {
                 widget.placement.origin = Some((widget.rect.left, widget.rect.top));
                 widget.placement.save(&widget.path);
+                resample = true;
             } else if kind == Widget::Calendar {
                 let now = clock::LocalTime::now();
                 if let Some(action) = widget.calendar.hit(
@@ -628,6 +674,9 @@ fn tick(host: &mut Host, hwnd: Hwnd) {
                 }
             }
         }
+    }
+    if widget.drag.is_none() && (resample || old_light != widget.light || old_rect != widget.rect) {
+        widget.reset_glass();
     }
     widget.draw();
 }
