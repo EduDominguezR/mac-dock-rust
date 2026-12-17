@@ -514,6 +514,8 @@ pub struct WifiNetwork {
     pub signal: u32,
     pub security: u32,
     pub connectable: bool,
+    pub connected: bool,
+    pub has_profile: bool,
 }
 
 extern "system" {
@@ -541,8 +543,25 @@ extern "system" {
         handle: isize,
         guid: *const Guid,
         flags: u32,
+        reserved: *const std::ffi::c_void,
         list: *mut *mut std::ffi::c_void,
     ) -> u32;
+    fn WlanRegisterNotification(
+        handle: isize,
+        source: u32,
+        ignore_duplicate: i32,
+        callback: Option<unsafe extern "system" fn(*const WlanNotificationData, usize)>,
+        context: usize,
+        reserved: *const std::ffi::c_void,
+        previous: *mut u32,
+    ) -> u32;
+    fn WlanConnect(
+        handle: isize,
+        guid: *const Guid,
+        connection: *const WlanConnection,
+        reserved: *mut std::ffi::c_void,
+    ) -> u32;
+    fn GetLastError() -> u32;
     fn WlanQueryInterface(
         handle: isize,
         guid: *const Guid,
@@ -552,6 +571,16 @@ extern "system" {
         data: *mut *mut std::ffi::c_void,
         memory: *mut *mut std::ffi::c_void,
     ) -> u32;
+}
+
+#[repr(C)]
+struct WlanConnection {
+    mode: i32,
+    profile: *const u16,
+    ssid: *mut std::ffi::c_void,
+    bssid_list: *mut std::ffi::c_void,
+    bss_type: i32,
+    flags: u32,
 }
 
 pub struct WlanHandle {
@@ -652,15 +681,18 @@ impl WlanHandle {
         }
     }
 
-    pub fn available_networks(&self, interface_guid: &str) -> Vec<WifiNetwork> {
+    pub fn available_networks(&self, interface_guid: &str) -> Result<Vec<WifiNetwork>, u32> {
         let Some(g) = guid(interface_guid) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         unsafe {
             let mut list: *mut std::ffi::c_void = std::ptr::null_mut();
-            if WlanGetAvailableNetworkList(self.handle, &g, 0x04, &mut list) != 0 || list.is_null()
-            {
-                return Vec::new();
+            let rc = WlanGetAvailableNetworkList(self.handle, &g, 0, std::ptr::null(), &mut list);
+            if rc != 0 {
+                return Err(rc);
+            }
+            if list.is_null() {
+                return Ok(Vec::new());
             }
             let count = *(list as *const u32) as usize;
             let base = (list as *const u8).add(8) as *const AvailableNetwork;
@@ -672,14 +704,19 @@ impl WlanHandle {
                     profile: String::from_utf16_lossy(&n.profile)
                         .trim_end_matches('\0')
                         .to_string(),
-                    ssid: String::from_utf8_lossy(&n.ssid[..ssid_len]).to_string(),
+                    ssid: String::from_utf8_lossy(&n.ssid[..ssid_len])
+                        .trim_matches('\0')
+                        .trim()
+                        .to_string(),
                     signal: n.signal,
                     security: n.security,
                     connectable: n.connectable != 0,
+                    connected: (n.flags & 1) != 0,
+                    has_profile: (n.flags & 2) != 0,
                 });
             }
             WlanFreeMemory(list);
-            out
+            Ok(out)
         }
     }
 }
@@ -690,6 +727,250 @@ impl Drop for WlanHandle {
             WlanCloseHandle(self.handle, std::ptr::null());
         }
     }
+}
+
+/// Red Wi-Fi visible con perfil guardado (`SavedWifi.Profile`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct WifiProfile {
+    pub adapter: String,
+    pub name: String,
+    pub profile_name: Option<String>,
+    pub signal: u32,
+    pub connected: bool,
+}
+
+#[repr(C)]
+struct WlanNotificationData {
+    source: u32,
+    code: u32,
+    interface_guid: Guid,
+    client_handle: isize,
+    data: *const std::ffi::c_void,
+    data_size: u32,
+}
+
+static WLAN_SCAN_STATUS: std::sync::Mutex<Vec<(Guid, u32)>> = std::sync::Mutex::new(Vec::new());
+
+unsafe extern "system" fn wlan_scan_notify(data: *const WlanNotificationData, _context: usize) {
+    if data.is_null() {
+        return;
+    }
+    let d = &*data;
+    // WLAN_NOTIFICATION_SOURCE_ACM=8; SCAN_COMPLETE=7, SCAN_FAIL=8.
+    if d.source != 8 || (d.code != 7 && d.code != 8) {
+        return;
+    }
+    let status = if d.code == 7 {
+        0
+    } else if d.data_size >= 4 && !d.data.is_null() {
+        *(d.data as *const u32)
+    } else {
+        1
+    };
+    if let Ok(mut done) = WLAN_SCAN_STATUS.lock() {
+        if let Some(e) = done.iter_mut().find(|(g, _)| *g == d.interface_guid) {
+            e.1 = status;
+        } else {
+            done.push((d.interface_guid, status));
+        }
+    }
+}
+
+/// `SavedWifi.Read`: perfiles visibles agrupados por SSID.
+pub fn wifi_profiles() -> Result<Vec<WifiProfile>, u32> {
+    let Some(w) = WlanHandle::open() else {
+        return Err(5);
+    };
+    let ifaces = w.interfaces();
+    if ifaces.is_empty() {
+        return Ok(Vec::new());
+    }
+    if let Ok(mut done) = WLAN_SCAN_STATUS.lock() {
+        done.clear();
+    }
+    let mut previous = 0u32;
+    let registered = unsafe {
+        WlanRegisterNotification(
+            w.handle,
+            8,
+            0,
+            Some(wlan_scan_notify),
+            0,
+            std::ptr::null(),
+            &mut previous,
+        ) == 0
+    };
+    let mut pending: Vec<Guid> = Vec::new();
+    for iface in &ifaces {
+        let rc = match guid(&iface.guid) {
+            Some(g) => unsafe {
+                WlanScan(
+                    w.handle,
+                    &g,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                )
+            },
+            None => 5,
+        };
+        if rc == 5 {
+            if registered {
+                unsafe {
+                    WlanRegisterNotification(
+                        w.handle,
+                        0,
+                        0,
+                        None,
+                        0,
+                        std::ptr::null(),
+                        &mut previous,
+                    );
+                }
+            }
+            return Err(5);
+        }
+        if rc == 0 {
+            if let Some(g) = guid(&iface.guid) {
+                pending.push(g);
+            }
+        }
+    }
+    if registered && !pending.is_empty() {
+        let started = std::time::Instant::now();
+        for id in &pending {
+            let mut status = 1460u32;
+            while started.elapsed().as_millis() < 4000 {
+                if let Ok(done) = WLAN_SCAN_STATUS.lock() {
+                    if let Some((_, s)) = done.iter().find(|(g, _)| g == id) {
+                        status = *s;
+                        break;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            if status == 5 {
+                unsafe {
+                    WlanRegisterNotification(
+                        w.handle,
+                        0,
+                        0,
+                        None,
+                        0,
+                        std::ptr::null(),
+                        &mut previous,
+                    );
+                }
+                return Err(5);
+            }
+        }
+        unsafe {
+            WlanRegisterNotification(w.handle, 0, 0, None, 0, std::ptr::null(), &mut previous);
+        }
+    }
+    let mut map: Vec<(String, WifiProfile)> = Vec::new();
+    let mut first_err: Option<u32> = None;
+    let mut fatal: Option<u32> = None;
+    for iface in &ifaces {
+        let networks = match w.available_networks(&iface.guid) {
+            Ok(n) => n,
+            Err(e) => {
+                if e == 5 || ifaces.len() == 1 {
+                    fatal = Some(e);
+                    break;
+                }
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+                continue;
+            }
+        };
+        for n in networks {
+            if n.ssid.is_empty() || n.ssid.len() > 32 {
+                continue;
+            }
+            let key = n.ssid.clone();
+            let pos = match map.iter().position(|(k, _)| *k == key) {
+                Some(i) => i,
+                None => {
+                    map.push((
+                        key,
+                        WifiProfile {
+                            adapter: String::new(),
+                            name: n.ssid.clone(),
+                            profile_name: None,
+                            signal: 0,
+                            connected: false,
+                        },
+                    ));
+                    map.len() - 1
+                }
+            };
+            let row = &mut map[pos].1;
+            if n.has_profile
+                && !n.profile.is_empty()
+                && (row.profile_name.is_none()
+                    || n.connected
+                    || (!row.connected && n.signal >= row.signal))
+            {
+                row.adapter = iface.guid.clone();
+                row.profile_name = Some(n.profile.clone());
+            }
+            row.connected |= n.connected;
+            row.signal = row.signal.max(n.signal.min(100));
+        }
+    }
+    if let Some(e) = fatal {
+        return Err(e);
+    }
+    let _ = first_err;
+    Ok(map.into_iter().map(|(_, p)| p).collect())
+}
+
+/// `SavedWifi.Connect`: WlanConnect al perfil guardado del adaptador.
+pub fn wifi_connect(adapter: &str, profile_name: &str) -> bool {
+    let Some(w) = WlanHandle::open() else {
+        return false;
+    };
+    let Some(g) = guid(adapter) else {
+        return false;
+    };
+    let profile = wide(profile_name);
+    let conn = WlanConnection {
+        mode: 0,
+        profile: profile.as_ptr(),
+        ssid: std::ptr::null_mut(),
+        bssid_list: std::ptr::null_mut(),
+        bss_type: 3,
+        flags: 0,
+    };
+    unsafe { WlanConnect(w.handle, &g, &conn, std::ptr::null_mut()) == 0 }
+}
+
+/// `SavedWifi.LocationDenied`: consentimiento de ubicación en HKCU/HKLM.
+pub fn location_denied() -> bool {
+    const KEY: &str =
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location";
+    if let Some(v) = crate::registry::read_hkcu_string(KEY, "Value") {
+        if v.eq_ignore_ascii_case("Deny") {
+            return true;
+        }
+    }
+    if let Some((kind, buf)) = crate::registry::read_hklm_value_raw(KEY, "Value") {
+        if kind == 1 && buf.len() >= 2 {
+            let words: Vec<u16> = buf
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
+                .take_while(|w| *w != 0)
+                .collect();
+            if String::from_utf16_lossy(&words).eq_ignore_ascii_case("Deny") {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 // ---------- bthprops (Bluetooth emparejado) ----------
@@ -748,6 +1029,90 @@ extern "system" {
     ) -> isize;
     fn BluetoothFindNextDevice(handle: isize, device: *mut BluetoothDevice) -> i32;
     fn BluetoothFindDeviceClose(handle: isize) -> i32;
+}
+
+/// Dispositivos Bluetooth cercanos clásicos (`ReadNearbyBluetooth`).
+pub fn nearby_bluetooth_devices() -> Result<Vec<PairedBluetooth>, u32> {
+    unsafe {
+        let mut search = BluetoothSearch {
+            size: std::mem::size_of::<BluetoothSearch>() as i32,
+            authenticated: 0,
+            remembered: 0,
+            unknown: 1,
+            connected: 0,
+            inquiry: 1,
+            timeout: 4,
+            _pad: [0; 3],
+            radio: 0,
+        };
+        let mut device = BluetoothDevice {
+            size: std::mem::size_of::<BluetoothDevice>() as i32,
+            _pad: 0,
+            address: 0,
+            class: 0,
+            connected: 0,
+            remembered: 0,
+            authenticated: 0,
+            last_seen: BluetoothTime {
+                year: 0,
+                month: 0,
+                day_of_week: 0,
+                day: 0,
+                hour: 0,
+                minute: 0,
+                second: 0,
+                milliseconds: 0,
+            },
+            last_used: BluetoothTime {
+                year: 0,
+                month: 0,
+                day_of_week: 0,
+                day: 0,
+                hour: 0,
+                minute: 0,
+                second: 0,
+                milliseconds: 0,
+            },
+            name: [0; 248],
+        };
+        let handle = BluetoothFindFirstDevice(&mut search, &mut device);
+        if handle == 0 || handle == -1 {
+            let err = GetLastError();
+            if err == 259 || err == 1168 || handle == -1 {
+                return Ok(Vec::new());
+            }
+            return Err(err);
+        }
+        let mut out = Vec::new();
+        let mut seen: Vec<u64> = Vec::new();
+        loop {
+            if device.authenticated == 0
+                && device.remembered == 0
+                && !seen.contains(&device.address)
+            {
+                seen.push(device.address);
+                let mut name = String::from_utf16_lossy(&device.name)
+                    .trim_end_matches('\0')
+                    .trim()
+                    .to_string();
+                if name.is_empty() {
+                    name = "Dispositivo sin nombre".to_string();
+                }
+                out.push(PairedBluetooth {
+                    name,
+                    address: device.address,
+                    connected: device.connected != 0,
+                    remembered: false,
+                    authenticated: false,
+                });
+            }
+            if BluetoothFindNextDevice(handle, &mut device) == 0 {
+                break;
+            }
+        }
+        BluetoothFindDeviceClose(handle);
+        Ok(out)
+    }
 }
 
 /// Dispositivos Bluetooth emparejados/recodados (`SysToggles`).
@@ -1671,6 +2036,165 @@ impl OutputPeakMeter {
         let v = unsafe { self.meter.GetPeakValue() }.ok()?;
         (0.0..=1.0).contains(&v).then_some(v)
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AudioOutputInfo {
+    pub id: String,
+    pub name: String,
+    pub default: bool,
+}
+
+fn audio_endpoint_id(
+    enumerator: &windows::Win32::Media::Audio::IMMDeviceEnumerator,
+    role: windows::Win32::Media::Audio::ERole,
+) -> Option<String> {
+    use windows::Win32::Media::Audio::eRender;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, role) }.ok()?;
+    let id = unsafe { device.GetId() }.ok()?;
+    let text = unsafe { id.to_string() }.ok().filter(|s| !s.is_empty());
+    unsafe {
+        CoTaskMemFree(Some(id.0 as *const std::ffi::c_void));
+    }
+    text
+}
+
+/// `AudioSessions.GetOutputs`: salidas de reproducción activas con nombre.
+pub fn audio_outputs() -> Vec<AudioOutputInfo> {
+    radio_thread(|| {
+        use windows::Win32::Foundation::PROPERTYKEY;
+        use windows::Win32::Media::Audio::{
+            eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+        };
+        use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, STGM_READ};
+        use windows::Win32::System::Variant::VT_LPWSTR;
+        use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+        extern "system" {
+            fn PropVariantClear(pvar: *mut std::ffi::c_void) -> i32;
+        }
+        let enumerator: IMMDeviceEnumerator =
+            unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.ok()?;
+        let devices =
+            unsafe { enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) }.ok()?;
+        let active_id = audio_endpoint_id(&enumerator, eConsole);
+        let count = unsafe { devices.GetCount() }.ok()?;
+        let mut out = Vec::new();
+        let key = PROPERTYKEY {
+            fmtid: windows::core::GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+            pid: 14,
+        };
+        for i in 0..count {
+            let Ok(device) = (unsafe { devices.Item(i) }) else {
+                continue;
+            };
+            let Ok(store) = (unsafe { device.OpenPropertyStore(STGM_READ) }) else {
+                continue;
+            };
+            let store: IPropertyStore = store;
+            let Ok(mut value) = (unsafe { store.GetValue(&key) }) else {
+                continue;
+            };
+            let ptr = &mut value as *mut _ as *mut std::ffi::c_void;
+            let (vt, name) = unsafe {
+                let vt = value.Anonymous.Anonymous.vt;
+                let name = if vt == VT_LPWSTR {
+                    let pwsz = value.Anonymous.Anonymous.Anonymous.pwszVal;
+                    if pwsz.0.is_null() {
+                        String::new()
+                    } else {
+                        pwsz.to_string().unwrap_or_default()
+                    }
+                } else {
+                    String::new()
+                };
+                (vt, name)
+            };
+            if vt == VT_LPWSTR {
+                if let Ok(id_pw) = unsafe { device.GetId() } {
+                    let id = unsafe { id_pw.to_string() }.unwrap_or_default();
+                    unsafe {
+                        CoTaskMemFree(Some(id_pw.0 as *const std::ffi::c_void));
+                    }
+                    if !id.is_empty() && !name.is_empty() {
+                        out.push(AudioOutputInfo {
+                            default: active_id.as_deref() == Some(id.as_str()),
+                            id,
+                            name,
+                        });
+                    }
+                }
+            }
+            unsafe {
+                PropVariantClear(ptr);
+            }
+        }
+        Some(out)
+    })
+    .unwrap_or_default()
+}
+
+/// `AudioSessions.SetDefaultOutput`: IPolicyConfig::SetDefaultEndpoint en los
+/// tres roles, con verificación y rollback si Windows no lo aplica.
+pub fn set_default_audio_output(id: &str) -> bool {
+    let target = id.to_string();
+    radio_thread(move || {
+        use windows::core::{Interface, GUID};
+        use windows::Win32::Media::Audio::{
+            eCommunications, eConsole, eMultimedia, IMMDeviceEnumerator, MMDeviceEnumerator,
+        };
+        use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+        let enumerator: IMMDeviceEnumerator =
+            unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.ok()?;
+        let roles = [eConsole, eMultimedia, eCommunications];
+        let mut previous = [String::new(), String::new(), String::new()];
+        for (i, role) in roles.iter().enumerate() {
+            previous[i] = audio_endpoint_id(&enumerator, *role)?;
+        }
+        let clsid = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+        let client: windows::core::IUnknown =
+            unsafe { CoCreateInstance(&clsid, None, CLSCTX_ALL) }.ok()?;
+        let raw = client.as_raw();
+        // SAFETY: `client` es CPolicyConfigClient; su vtable sigue
+        // IUnknown (0..2) + IPolicyConfig hasta SetDefaultEndpoint (10).
+        let set_default: unsafe extern "system" fn(
+            *mut std::ffi::c_void,
+            *const u16,
+            windows::Win32::Media::Audio::ERole,
+        ) -> i32 = unsafe {
+            let vtable = *(raw as *const *const *const std::ffi::c_void);
+            let f = *vtable.add(3 + 10);
+            std::mem::transmute(f)
+        };
+        let wide_target = wide(&target);
+        let wide_prev: Vec<Vec<u16>> = previous.iter().map(|p| wide(p)).collect();
+        let mut changed = 0usize;
+        let mut failed = false;
+        for role in roles.iter() {
+            let hr = unsafe { set_default(raw, wide_target.as_ptr(), *role) };
+            if hr != 0 {
+                failed = true;
+                break;
+            }
+            changed += 1;
+        }
+        if !failed {
+            for role in roles {
+                if audio_endpoint_id(&enumerator, role).as_deref() != Some(target.as_str()) {
+                    failed = true;
+                    break;
+                }
+            }
+        }
+        if failed {
+            for i in 0..changed {
+                let _ = unsafe { set_default(raw, wide_prev[i].as_ptr(), roles[i]) };
+            }
+            return Some(false);
+        }
+        Some(true)
+    })
+    .unwrap_or(false)
 }
 
 /// Ejecuta `f` en un hilo MTA corto con COM inicializado (las radios
