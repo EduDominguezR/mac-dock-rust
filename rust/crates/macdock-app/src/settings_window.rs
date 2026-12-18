@@ -20,7 +20,10 @@ use std::rc::Rc;
 
 const WM_CLOSE: u32 = 0x0010;
 const WM_LBUTTONDOWN: u32 = 0x0201;
+const WM_LBUTTONUP: u32 = 0x0202;
+const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_MOUSEWHEEL: u32 = 0x020A;
+const WM_MOUSE_CAPTURE_CHANGED: u32 = 0x0215;
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_CHAR: u32 = 0x0102;
 
@@ -776,7 +779,10 @@ struct SettingsState {
     cfg: Config,
     sections: Vec<(String, Vec<Row>)>,
     section: usize,
-    scroll: usize,
+    scroll: f32,
+    drag_start: f32,
+    drag_offset: f32,
+    dragging_scroll: bool,
     light: bool,
     data_dir: String,
     closed: bool,
@@ -835,6 +841,121 @@ impl SettingsState {
         }
     }
 
+    fn row_max_scroll(&self, height: i32, s: f32) -> f32 {
+        if !self.filtering() && self.section == settings_windows::SECTION_INDEX {
+            0.0
+        } else {
+            max_scroll_for(&self.display_rows(), height, s)
+        }
+    }
+
+    fn ensure_row_visible(&mut self, index: usize, height: i32, s: f32) {
+        let display = self.display_rows();
+        let max = max_scroll_for(&display, height, s);
+        if index >= display.len() {
+            return;
+        }
+        let offset: f32 = display[..index]
+            .iter()
+            .map(|(_, row)| row_height(row, s))
+            .sum();
+        let h = row_height(&display[index].1, s);
+        let top = TOP * s;
+        let bottom = height as f32 - 16.0 * s;
+        let y = top + offset - self.scroll;
+        if y < top {
+            self.scroll = offset.min(max);
+        } else if y + h > bottom {
+            self.scroll = (offset + h - (bottom - top)).clamp(0.0, max);
+        }
+        self.scroll = self.scroll.clamp(0.0, max);
+    }
+
+    fn scroll_wheel(&mut self, delta: i32, width: i32, height: i32, s: f32) {
+        let step = delta as f32 * ROW_H * s / 120.0;
+        if !self.filtering() && self.section == settings_windows::SECTION_INDEX {
+            let cw = width as f32 - SIDE_W * s;
+            let max = settings_windows::max_scroll(&self.windows, cw, height, s);
+            self.windows.scroll = (self.windows.scroll - step).clamp(0.0, max);
+            self.dirty = true;
+            return;
+        }
+        let max = self.row_max_scroll(height, s);
+        self.scroll = (self.scroll - step).clamp(0.0, max);
+        self.dirty = true;
+    }
+
+    fn scroll_key(&mut self, key: usize, height: i32, s: f32) -> bool {
+        if !self.filtering() && self.section == settings_windows::SECTION_INDEX {
+            return false;
+        }
+        let max = self.row_max_scroll(height, s);
+        let view = (height as f32 - (TOP + 16.0) * s).max(1.0);
+        let next = match key {
+            0x26 => self.scroll - ROW_H * s,
+            0x28 => self.scroll + ROW_H * s,
+            0x21 => self.scroll - view,
+            0x22 => self.scroll + view,
+            0x24 => 0.0,
+            0x23 => max,
+            _ => return false,
+        }
+        .clamp(0.0, max);
+        if (next - self.scroll).abs() > 0.01 {
+            self.scroll = next;
+            self.dirty = true;
+        }
+        true
+    }
+
+    /// Pulsación en la banda de la barra (9·s a la derecha). Devuelve
+    /// Some(true) si inicia arrastre del pulgar.
+    fn scroll_mouse_down(
+        &mut self,
+        px: f32,
+        py: f32,
+        width: i32,
+        height: i32,
+        s: f32,
+    ) -> Option<bool> {
+        if self.filtering() || self.section == settings_windows::SECTION_INDEX {
+            return None;
+        }
+        let max = self.row_max_scroll(height, s);
+        if max <= 0.0 || px < width as f32 - 9.0 * s || py < TOP * s {
+            return None;
+        }
+        let (_, ty, _, th) = scroll_thumb(self.scroll, max, width, height, s)?;
+        let view = (height as f32 - TOP * s).max(1.0);
+        if py < ty {
+            self.scroll = (self.scroll - view).clamp(0.0, max);
+        } else if py >= ty + th {
+            self.scroll = (self.scroll + view).clamp(0.0, max);
+        } else {
+            self.drag_start = py;
+            self.drag_offset = self.scroll;
+            self.dragging_scroll = true;
+            return Some(true);
+        }
+        self.dirty = true;
+        Some(false)
+    }
+
+    fn scroll_mouse_move(&mut self, py: f32, width: i32, height: i32, s: f32) {
+        if !self.dragging_scroll {
+            return;
+        }
+        let max = self.row_max_scroll(height, s);
+        let Some((_, _, _, th)) = scroll_thumb(self.scroll, max, width, height, s) else {
+            return;
+        };
+        let view = (height as f32 - TOP * s).max(1.0);
+        let denom = (view - th).max(1.0);
+        self.scroll =
+            (self.drag_offset + (py - self.drag_start) * max / denom).clamp(0.0, max);
+        self.dirty = true;
+    }
+
     fn widget_key(&mut self, key: usize, backwards: bool, height: i32, scale: f32) -> bool {
         if key == 0x1B && self.widget_focus.take().is_some() {
             return true;
@@ -867,12 +988,7 @@ impl SettingsState {
             let index = rows[next];
             self.widget_focus = Some(index);
             self.search_focus = false;
-            if !layout_rows(&display, self.scroll, height, scale)
-                .iter()
-                .any(|row| row.0 == index)
-            {
-                self.scroll = index.min(max_scroll_for(&display, height, scale));
-            }
+            self.ensure_row_visible(index, height, scale);
             return true;
         }
         let Some((_, row)) = self.widget_focus.and_then(|index| display.get(index)) else {
@@ -1163,48 +1279,60 @@ fn draw_theme_tiles(
     }
 }
 
-/// Índice máximo de scroll para que las últimas filas quepan en el
-/// área visible (bajo la cabecera y con 16·s de margen inferior).
-fn max_scroll_for(display: &[(usize, Row)], height: i32, s: f32) -> usize {
+/// Máximo desplazamiento en píxeles (como `SettingsViewport.Maximum`).
+fn max_scroll_for(display: &[(usize, Row)], height: i32, s: f32) -> f32 {
     if display.is_empty() {
-        return 0;
+        return 0.0;
     }
-    let avail = (height as f32 - (TOP + 16.0) * s).max(1.0);
-    let mut acc = 0.0;
-    let mut start = display.len();
-    for i in (0..display.len()).rev() {
-        let h = row_height(&display[i].1, s);
-        if acc + h > avail && start < display.len() {
-            break;
-        }
-        acc += h;
-        start = i;
-        if acc >= avail {
-            break;
-        }
-    }
-    start
+    let content: f32 = display
+        .iter()
+        .map(|(_, row)| row_height(row, s))
+        .sum();
+    let view = (height as f32 - (TOP + 16.0) * s).max(1.0);
+    (content - view).max(0.0)
 }
 
-/// Filas visibles desde `scroll`: (índice en `display`, fila, y, alto).
+/// Filas visibles desde `scroll` (píxeles): (índice en `display`, fila, y, alto).
 fn layout_rows(
     display: &[(usize, Row)],
-    scroll: usize,
+    scroll: f32,
     height: i32,
     s: f32,
 ) -> Vec<(usize, Row, f32, f32)> {
     let mut out = Vec::new();
-    let mut y = TOP * s;
+    let top = TOP * s;
     let bottom = height as f32 - 16.0 * s;
-    for (i, (_, row)) in display.iter().enumerate().skip(scroll) {
+    let mut y = top - scroll;
+    for (i, (_, row)) in display.iter().enumerate() {
         if y >= bottom {
             break;
         }
         let h = row_height(row, s);
-        out.push((i, row.clone(), y, h));
+        if y + h > top {
+            out.push((i, row.clone(), y, h));
+        }
         y += h;
     }
     out
+}
+
+/// Geometría de la barra (x, y, ancho, alto) como `SettingsViewport.Thumb`.
+fn scroll_thumb(
+    scroll: f32,
+    max: f32,
+    width: i32,
+    height: i32,
+    s: f32,
+) -> Option<(f32, f32, f32, f32)> {
+    let view_h = height as f32 - TOP * s;
+    if view_h <= 0.0 || max <= 0.0 {
+        return None;
+    }
+    let content_h = view_h + max;
+    let grip = view_h.min((28.0 * s).max(view_h * view_h / content_h.max(1.0)));
+    let x = width as f32 - 5.0 * s;
+    let y = TOP * s + (view_h - grip) * (scroll / max).clamp(0.0, 1.0);
+    Some((x, y, 4.0 * s, grip))
 }
 
 /// Opción de radio bajo `py` en una fila de altura `rh` (None fuera).
@@ -1543,6 +1671,19 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
     };
     let ctrl_x = width as f32 - 24.0 * s;
     let visible = layout_rows(&display, st.scroll, height, s);
+    let max_scroll = if !st.filtering() && st.section == settings_windows::SECTION_INDEX {
+        0.0
+    } else {
+        max_scroll_for(&display, height, s)
+    };
+    let clip_state = canvas.save();
+    canvas.graphics().set_clip_rect(
+        cx as i32,
+        (TOP * s) as i32,
+        cw.max(1.0) as i32,
+        (height as f32 - TOP * s).max(1.0) as i32,
+        true,
+    );
     for (ri, row, ry, rh) in visible {
         if st.widget_focus == Some(ri) {
             canvas.stroke_rounded_rect(
@@ -1817,6 +1958,21 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
             canvas.fill_rect(border, cx as i32, (ry + rh) as i32, cw as i32, 1);
         }
     }
+    canvas.restore(clip_state);
+    if let Some((tx, ty, tw, th)) = scroll_thumb(st.scroll, max_scroll, width, height, s) {
+        let thumb_color = if st.light {
+            argb(140, 120, 120, 132)
+        } else {
+            argb(140, 150, 150, 165)
+        };
+        canvas.fill_rect(
+            thumb_color,
+            tx as i32,
+            ty as i32,
+            tw.ceil().max(1.0) as i32,
+            th.ceil().max(1.0) as i32,
+        );
+    }
     // Confirmaciones (overlay): energía o restaurar ajuste de Windows.
     if let Some(kind) = st.confirm {
         draw_confirm_dialog(
@@ -1980,7 +2136,10 @@ pub fn run_settings_window(
         cfg,
         sections: sections(data_dir),
         section: 0,
-        scroll: 0,
+        scroll: 0.0,
+        drag_start: 0.0,
+        drag_offset: 0.0,
+        dragging_scroll: false,
         light: macdock_native::registry::system_uses_light_theme(),
         data_dir: data_dir.to_string(),
         closed: false,
@@ -2015,6 +2174,26 @@ pub fn run_settings_window(
             match msg {
                 WM_CLOSE => {
                     st.closed = true;
+                    Some(0)
+                }
+                WM_MOUSEMOVE => {
+                    let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
+                    st.scroll_mouse_move(py, width, height, scale);
+                    Some(0)
+                }
+                WM_LBUTTONUP => {
+                    if st.dragging_scroll {
+                        st.dragging_scroll = false;
+                        macdock_native::win32::release_capture();
+                        st.dirty = true;
+                    }
+                    Some(0)
+                }
+                WM_MOUSE_CAPTURE_CHANGED => {
+                    if st.dragging_scroll {
+                        st.dragging_scroll = false;
+                        st.dirty = true;
+                    }
                     Some(0)
                 }
                 WM_LBUTTONDOWN => {
@@ -2114,7 +2293,8 @@ pub fn run_settings_window(
                             // con búsqueda activa la limpia.
                             let was_filtering = st.filtering();
                             st.section = visible[idx as usize];
-                            st.scroll = 0;
+                            st.scroll = 0.0;
+                            st.dragging_scroll = false;
                             st.windows.scroll = 0.0;
                             if st.section == settings_windows::SECTION_INDEX {
                                 st.windows.refresh();
@@ -2126,6 +2306,14 @@ pub fn run_settings_window(
                         return Some(0);
                     }
                     st.search_focus = false;
+                    if let Some(dragging) =
+                        st.scroll_mouse_down(px, py, width, height, scale)
+                    {
+                        if dragging {
+                            macdock_native::win32::set_capture(hwnd);
+                        }
+                        return Some(0);
+                    }
                     let display = st.display_rows();
                     if py < TOP * scale {
                         return Some(0);
@@ -2300,26 +2488,7 @@ pub fn run_settings_window(
                 }
                 WM_MOUSEWHEEL => {
                     let d = ((w >> 16) & 0xFFFF) as i16 as i32;
-                    if !st.filtering() && st.section == settings_windows::SECTION_INDEX {
-                        let step = 48.0 * scale;
-                        let cw = width as f32 - SIDE_W * scale;
-                        let max = settings_windows::max_scroll(&st.windows, cw, height, scale);
-                        st.windows.scroll = if d > 0 {
-                            (st.windows.scroll - step).max(0.0)
-                        } else {
-                            (st.windows.scroll + step).min(max)
-                        };
-                    } else {
-                        let display = st.display_rows();
-                        let max_scroll = max_scroll_for(&display, height, scale);
-                        if d > 0 {
-                            st.scroll = st.scroll.saturating_sub(1);
-                        } else {
-                            st.scroll = (st.scroll + 1).min(max_scroll);
-                        }
-                        st.scroll = st.scroll.min(max_scroll);
-                    }
-                    st.dirty = true;
+                    st.scroll_wheel(d, width, height, scale);
                     Some(0)
                 }
                 WM_KEYDOWN => {
@@ -2368,10 +2537,21 @@ pub fn run_settings_window(
                     if st.widget_key(w, macdock_native::win32::key_down(0x10), height, scale) {
                         return Some(0);
                     }
+                    if st.widget_focus.is_none()
+                        && !st.search_focus
+                        && st.confirm.is_none()
+                        && st.confirm_admin.is_none()
+                        && !st.confirm_shell_icons
+                        && st.admin_notice.is_none()
+                        && st.windows.confirm_restore.is_none()
+                        && st.scroll_key(w, height, scale)
+                    {
+                        return Some(0);
+                    }
                     if st.search_focus && w == 0x08 {
                         // VK_BACK
                         st.query.pop();
-                        st.scroll = 0;
+                        st.scroll = 0.0;
                         return Some(0);
                     }
                     if w == 0x1B {
@@ -2381,7 +2561,7 @@ pub fn run_settings_window(
                             st.confirm = None;
                         } else if st.search_focus && !st.query.is_empty() {
                             st.query.clear();
-                            st.scroll = 0;
+                            st.scroll = 0.0;
                         } else {
                             st.closed = true;
                         }
@@ -2403,7 +2583,7 @@ pub fn run_settings_window(
                         if let Some(c) = char::from_u32(w as u32) {
                             if !c.is_control() {
                                 st.query.push(c);
-                                st.scroll = 0;
+                                st.scroll = 0.0;
                                 st.dirty = true;
                             }
                         }
@@ -2523,7 +2703,10 @@ mod tests {
             cfg: Config::default(),
             sections: sections(&std::env::temp_dir().to_string_lossy()),
             section: 0,
-            scroll: 0,
+            scroll: 0.0,
+            drag_start: 0.0,
+            drag_offset: 0.0,
+            dragging_scroll: false,
             light: true,
             data_dir: String::new(),
             closed: false,
@@ -2630,8 +2813,8 @@ mod tests {
         assert_eq!(row_height(&c3, 1.0), 88.0);
         assert_eq!(row_height(&c4, 1.25), 142.5);
         let display = vec![(0, t.clone()), (0, c4), (0, t)];
-        assert_eq!(max_scroll_for(&display, 600, 1.0), 0);
-        let layout = layout_rows(&display, 0, 600, 1.0);
+        assert_eq!(max_scroll_for(&display, 600, 1.0), 0.0);
+        let layout = layout_rows(&display, 0.0, 600, 1.0);
         assert_eq!(layout.len(), 3);
         assert_eq!((layout[0].2, layout[0].3), (56.0, 38.0));
         assert_eq!((layout[1].2, layout[1].3), (94.0, 114.0));
@@ -2643,13 +2826,13 @@ mod tests {
         assert_eq!(radio_hit(94.0, 114.0, 4, 1.0, 202.9), Some(3));
         assert_eq!(radio_hit(94.0, 114.0, 4, 1.0, 203.0), None);
         assert_eq!(radio_hit(94.0, 114.0, 4, 1.0, 98.0), None);
-        // 20 filas de 38 en 600: caben 13 y el tope de scroll es 7.
+        // 20 filas de 38 en 600: caben 13,88 y el tope es 232 px.
         let many: Vec<(usize, Row)> = (0..20)
             .map(|i| (0, Row::Toggle("x", if i == 0 { "a" } else { "b" })))
             .collect();
-        assert_eq!(max_scroll_for(&many, 600, 1.0), 7);
-        let scrolled = layout_rows(&many, 7, 600, 1.0);
-        assert_eq!(scrolled.first().unwrap().0, 7);
+        assert_eq!(max_scroll_for(&many, 600, 1.0), 232.0);
+        let scrolled = layout_rows(&many, 232.0, 600, 1.0);
+        assert_eq!(scrolled.first().unwrap().0, 6);
         let last = scrolled.last().unwrap();
         assert!(last.2 + last.3 <= 600.0);
         // Tema de la isla: fila de 116·s con tres baldosas y el mapeo
@@ -2697,6 +2880,100 @@ mod tests {
         st.reset_section(idx);
         assert_eq!(cfg_int(&st.cfg, "centro_estilo"), 0);
         assert_eq!(st.cfg.icon_size, 90);
+    }
+
+    #[test]
+    fn every_section_scrolls_at_all_dpi_scales() {
+        let mut st = test_state();
+        for scale in [1.0f32, 1.25, 1.5] {
+            let width = (880.0 * scale) as i32;
+            let height = (600.0 * scale) as i32;
+            for section in 0..st.sections.len() {
+                st.section = section;
+                st.query.clear();
+                st.widget_focus = None;
+                st.scroll = 0.0;
+                st.dragging_scroll = false;
+                let max = st.row_max_scroll(height, scale);
+                st.scroll_wheel(120, width, height, scale);
+                assert_eq!(st.scroll, 0.0, "rueda arriba {}", st.sections[section].0);
+                let (_, ty, _, th) =
+                    match scroll_thumb(0.0, max, width, height, scale) {
+                        Some(t) => t,
+                        None => {
+                            assert_eq!(max, 0.0);
+                            st.scroll_wheel(-120, width, height, scale);
+                            assert_eq!(st.scroll, 0.0);
+                            assert_eq!(
+                                st.scroll_mouse_down(
+                                    width as f32 - 2.0,
+                                    height as f32 - 2.0,
+                                    width,
+                                    height,
+                                    scale
+                                ),
+                                None
+                            );
+                            if section == settings_windows::SECTION_INDEX {
+                                assert!(!st.scroll_key(0x28, height, scale));
+                                assert_eq!(st.scroll, 0.0);
+                                continue;
+                            }
+                            assert!(st.scroll_key(0x28, height, scale));
+                            assert_eq!(st.scroll, 0.0);
+                            continue;
+                        }
+                    };
+                st.scroll_wheel(-120, width, height, scale);
+                assert!(st.scroll > 0.0, "rueda abajo {}", st.sections[section].0);
+                assert!(st.scroll <= max);
+                let before = st.scroll;
+                st.scroll_wheel(120, width, height, scale);
+                assert!(st.scroll < before);
+                assert!(st.scroll >= 0.0);
+                st.scroll = 0.0;
+                st.drag_start = 0.0;
+                st.drag_offset = 0.0;
+                st.dragging_scroll = false;
+                assert_eq!(
+                    st.scroll_mouse_down(
+                        width as f32 - 2.0,
+                        ty + th / 2.0,
+                        width,
+                        height,
+                        scale
+                    ),
+                    Some(true)
+                );
+                st.scroll_mouse_move(ty + th / 2.0 + 20.0 * scale, width, height, scale);
+                assert!(st.scroll > 0.0, "arrastre {}", st.sections[section].0);
+                st.dragging_scroll = false;
+                st.scroll = 0.0;
+                assert_eq!(
+                    st.scroll_mouse_down(
+                        width as f32 - 2.0,
+                        ty + th + 2.0,
+                        width,
+                        height,
+                        scale
+                    ),
+                    Some(false)
+                );
+                assert!(st.scroll > 0.0, "pista {}", st.sections[section].0);
+                st.scroll = 0.0;
+                assert!(st.scroll_key(0x28, height, scale));
+                assert!(st.scroll > 0.0, "flecha {}", st.sections[section].0);
+                assert!(st.scroll_key(0x22, height, scale));
+                let paged = st.scroll;
+                assert!(paged >= ROW_H * scale);
+                assert!(st.scroll_key(0x23, height, scale));
+                assert_eq!(st.scroll, max);
+                assert!(st.scroll_key(0x21, height, scale));
+                assert!(st.scroll < max);
+                assert!(st.scroll_key(0x24, height, scale));
+                assert_eq!(st.scroll, 0.0);
+            }
+        }
     }
 
     #[test]

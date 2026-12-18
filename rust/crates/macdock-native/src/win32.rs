@@ -729,6 +729,22 @@ pub fn send_message(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> isize {
     unsafe { SendMessageW(hwnd, msg, w, l) }
 }
 
+extern "system" {
+    fn SetCapture(hwnd: Hwnd) -> Hwnd;
+    fn ReleaseCapture() -> i32;
+}
+
+pub fn set_capture(hwnd: Hwnd) {
+    unsafe {
+        SetCapture(hwnd);
+    }
+}
+pub fn release_capture() {
+    unsafe {
+        ReleaseCapture();
+    }
+}
+
 pub fn monitor_from_point(point: Point, flags: u32) -> isize {
     unsafe { MonitorFromPoint(point, flags) }
 }
