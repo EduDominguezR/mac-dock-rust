@@ -2139,6 +2139,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
             ),
         );
     }
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut gen_catalog = 1u64;
     let mut catalog_at = std::time::Instant::now();
     let mut retried_catalog = false;
@@ -2305,14 +2306,18 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         if icons_rx.is_none() {
             let paths = std::mem::take(&mut state.borrow_mut().icon_requests);
             if !paths.is_empty() {
+                let cancel = cancel.clone();
                 icons_rx = Some(crate::ui_worker::submit(move || {
-                    paths
-                        .into_iter()
-                        .filter_map(|path| {
-                            let (w, h, pixels) = launcher_icon(&path)?;
-                            Some((path, w, h, pixels))
-                        })
-                        .collect()
+                    let mut batch = Vec::new();
+                    for path in paths {
+                        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                            break;
+                        }
+                        if let Some((w, h, pixels)) = launcher_icon(&path) {
+                            batch.push((path, w, h, pixels));
+                        }
+                    }
+                    batch
                 }));
             }
         }
@@ -2509,6 +2514,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
             break;
         }
     }
+    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
     window.destroy();
     #[cfg(feature = "test-harness")]
     if let Some(probe) = probe {
