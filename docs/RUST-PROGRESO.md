@@ -68,6 +68,12 @@
   de 60 ciclos: salida 0 y `fallos=0`, con 60 verificaciones de widgets
   y 60 del reproductor (visibles, tamaño no nulo, contenido y estilo).
   Los 39 C# conservan SHA-256. No se ejecutó el lote de escritorio.
+- **12, prueba manual:** release GNU sin arnés, 1 825 280 B, SHA-256
+  `2C32F7D52DFF072CB0522F4E3A37827C6B1A806E10ABB25C9644C7B1ACB241C8`.
+  Defender sin detecciones nuevas; sin cadenas `MACDOCK_TEST_` o `PERF_TEST`
+  en ASCII ni UTF-16LE. Copia verificada en `prueba\MacDock.exe`.
+  Se eliminó `%TEMP%\opencode\FINAL-target`; quedaron 7 148 986 368 B libres
+  en C:. El binario de prueba manual no se ejecutó ni se empaquetó.
 
 | Paso | Estado | Auditoría al iniciar |
 |---|---|---|
