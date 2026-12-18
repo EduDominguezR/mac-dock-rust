@@ -899,7 +899,6 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
         self.apply_policy(hide_taskbar, diag, full_app);
         if !self.backend.is_visible(hwnd) {
             self.log_tray_visible(hwnd, false, None, diag);
-            return;
         }
     }
 

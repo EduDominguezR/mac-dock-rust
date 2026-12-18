@@ -7161,7 +7161,7 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
             lines.join(" | ")
         );
         let _ = std::fs::write(dir.join("explorer-actions.txt"), &line);
-        crate::out(&line.trim_end());
+        crate::out(line.trim_end());
         window.destroy();
         return if ok { 0 } else { 1 };
     }
@@ -7388,7 +7388,7 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                     ok &= st.cfg.use_finder
                         && st.open_finder
                         && st.finder_at.is_none()
-                        && st.open_centro == false;
+                        && !st.open_centro;
                     detail = format!(
                         "use_finder={} open_finder={} finder_at={} open_centro={}",
                         st.cfg.use_finder,
@@ -8838,10 +8838,12 @@ mod tests {
             "File Explorer.lnk\r\nCalculadora.lnk\r\n",
         )
         .unwrap();
-        let mut cfg = Config::default();
-        cfg.inicio_en_dock = false;
-        cfg.lanzador_en_dock = false;
-        cfg.barra_minima = false;
+        let cfg = Config {
+            inicio_en_dock: false,
+            lanzador_en_dock: false,
+            barra_minima: false,
+            ..Config::default()
+        };
         let items = load_items(&cfg, &dir.to_string_lossy(), 1.0, &[]);
         let explorer = items
             .iter()

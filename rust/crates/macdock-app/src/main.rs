@@ -2132,8 +2132,8 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     std::env::remove_var("MACDOCK_TEST_CENTRO_MIXER");
     let mut worst_widgets = 0u128;
     let mut widget_cfg = cfg.clone();
-    for index in 0..3 {
-        widget_cfg.widgets[index].enabled = true;
+    for widget in &mut widget_cfg.widgets {
+        widget.enabled = true;
     }
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
