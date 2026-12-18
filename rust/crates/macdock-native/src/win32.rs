@@ -785,6 +785,15 @@ pub fn gui_thread_focus_window(thread_id: u32) -> Option<Hwnd> {
     }
 }
 
+pub fn foreground_focus_without_caret() -> Option<Hwnd> {
+    let mut info = GuiThreadInfo {
+        cb_size: std::mem::size_of::<GuiThreadInfo>() as u32,
+        ..unsafe { std::mem::zeroed() }
+    };
+    (unsafe { GetGUIThreadInfo(0, &mut info) } != 0 && info.hwnd_caret == 0 && info.hwnd_focus != 0)
+        .then_some(info.hwnd_focus)
+}
+
 pub fn get_async_key_state(vk: i32) -> i16 {
     unsafe { GetAsyncKeyState(vk) }
 }
@@ -817,6 +826,25 @@ pub fn press_keys(vks: &[u8]) {
     for &vk in vks.iter().rev() {
         unsafe { keybd_event(vk, 0, 2, 0) };
     }
+}
+
+pub fn mask_windows_tap() -> bool {
+    let input = |flags| Input {
+        kind: 1,
+        _pad: 0,
+        data: InputData {
+            keyboard: KeyboardInput {
+                w_vk: 0xE8,
+                w_scan: 0,
+                dw_flags: flags,
+                time: 0,
+                _pad: 0,
+                dw_extra_info: 0,
+            },
+        },
+    };
+    let keys = [input(0), input(2)];
+    unsafe { SendInput(2, keys.as_ptr(), std::mem::size_of::<Input>() as i32) == 2 }
 }
 
 /// Pulsación completa vía SendInput (KEYEVENTF_SCANCODE=8, KEYUP=2).
@@ -1301,7 +1329,7 @@ pub fn console_println(text: &str) {
 
 // ---------- Hilos con bucle de mensajes (hooks) ----------
 
-type KeyHandler = Box<dyn FnMut(i32, u32, u32) -> bool>;
+type KeyHandler = Box<dyn FnMut(i32, u32, u32, bool) -> bool>;
 type EventHandler = Box<dyn FnMut(u32, Hwnd)>;
 
 type MouseHandler = Box<dyn FnMut(i32, u32, i32, i32) -> bool>;
@@ -1318,11 +1346,14 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, w: usize, l: isize) -> i
     }
     // KBDLLHOOKSTRUCT: vkCode u32, scanCode u32, flags u32, time u32, extra.
     let vk = unsafe { *(l as *const u32) } as i32;
+    let injected = unsafe { *((l as *const u32).add(2)) } & 0x10 != 0;
     let time = unsafe { *((l as *const u8).add(12) as *const u32) };
     let handled = KEY_HANDLER.with(|h| {
         let mut slot = h.borrow_mut();
         match slot.as_mut() {
-            Some(f) => f(vk, w as u32, time),
+            Some(f) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                f(vk, w as u32, time, injected)
+            })).unwrap_or(false),
             None => false,
         }
     });
@@ -1445,7 +1476,7 @@ pub struct KeyboardHook {
 impl KeyboardHook {
     pub fn install<F>(handler: F) -> Option<KeyboardHook>
     where
-        F: FnMut(i32, u32, u32) -> bool + Send + 'static,
+        F: FnMut(i32, u32, u32, bool) -> bool + Send + 'static,
     {
         let (ready_tx, ready_rx) = mpsc::channel::<bool>();
         let thread = MessageThread::spawn(move || {

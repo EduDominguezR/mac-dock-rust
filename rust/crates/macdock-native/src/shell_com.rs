@@ -29,6 +29,43 @@ use windows::Win32::UI::Shell::{
 /// Prefijo de rutas empaquetadas (`LauncherPackaged.Prefix`).
 pub const PACKAGED_PREFIX: &str = "shell:AppsFolder\\";
 
+pub fn explorer_selected_path(hwnd: Hwnd) -> Option<String> {
+    use windows::Win32::System::Com::CLSCTX_ALL;
+    use windows::Win32::System::Variant::{VARIANT, VT_I4};
+    use windows::Win32::UI::Shell::{IShellFolderViewDual, IShellWindows, IWebBrowserApp, ShellWindows};
+
+    fn variant(index: i32) -> VARIANT {
+        let mut value = VARIANT::default();
+        unsafe {
+            let inner = &mut *value.Anonymous.Anonymous;
+            inner.vt = VT_I4;
+            inner.Anonymous.lVal = index;
+        }
+        value
+    }
+    if !ensure_com() {
+        return None;
+    }
+    unsafe {
+        let shell: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).ok()?;
+        for index in 0..shell.Count().ok()? {
+            let Ok(browser) = shell.Item(&variant(index)).and_then(|item| item.cast::<IWebBrowserApp>()) else {
+                continue;
+            };
+            if browser.HWND().ok().map(|handle| handle.0) != Some(hwnd) {
+                continue;
+            }
+            let view: IShellFolderViewDual = browser.Document().ok()?.cast().ok()?;
+            let items = view.SelectedItems().ok()?;
+            let path = items.Item(&variant(0)).ok()?.Path().ok()?.to_string();
+            if Path::new(&path).is_absolute() {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
 /// `LauncherPackaged.Id`: `app!id` con caracteres ASCII seguros y
 /// longitud ≤ 240 (`ValidPath` del juez).
 pub fn packaged_id_valid(id: &str) -> bool {

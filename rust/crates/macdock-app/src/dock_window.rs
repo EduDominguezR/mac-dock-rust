@@ -26,6 +26,7 @@ const WM_LBUTTONUP: u32 = 0x0202;
 const WM_HOTKEY: u32 = 0x0312;
 const SPOTLIGHT_HOTKEY: i32 = 7;
 const LAUNCHER_HOTKEY: i32 = 8;
+const WM_EXPLORER_QUICKLOOK: u32 = 0x8056;
 
 fn launcher_hotkey(value: i32) -> Option<(u32, u32)> {
     match value {
@@ -43,6 +44,44 @@ fn sync_hotkey(hwnd: Hwnd, id: i32, binding: Option<(u32, u32)>, data_dir: &str)
             crate::log_error(data_dir, &format!("No se pudo registrar el atajo {id}"));
         }
     }
+}
+
+fn install_keyboard_hook(hwnd: Hwnd, cfg: &Config) -> Option<win32::KeyboardHook> {
+    let quicklook = cfg.quick_look_explorer;
+    let win_launcher = cfg.lanzador_tecla_win;
+    if !quicklook && !win_launcher {
+        return None;
+    }
+    let launcher = macdock_native::register_window_message("MacDockOpenLauncher");
+    let mut tap = macdock_core::WinTapState::new();
+    win32::KeyboardHook::install(move |key, msg, time, injected| {
+        let down = matches!(msg, 0x0100 | 0x0104);
+        let win = matches!(key, 0x5B | 0x5C);
+        let modifiers = || [0x10, 0x11, 0x12, 0x5B, 0x5C].into_iter().any(win32::key_down);
+        if win_launcher && (win || tap.pending()) && !(injected && win && !tap.pending()) {
+            let eligible = win && !injected
+                && (!down || !modifiers())
+                && win32::sh_query_user_notification_state() == Some(5)
+                && !sys::get_dnd().unwrap_or(false);
+            let key = if injected { 0 } else { key };
+            if tap.input(key, down, time, eligible) == macdock_core::WinTapResult::Tap
+                && win32::mask_windows_tap()
+            {
+                macdock_native::post_message(hwnd, launcher, 0, 0);
+            }
+        }
+        if quicklook && !injected && key == 0x20 && msg == 0x0100 && !modifiers() {
+            let explorer = win32::foreground_window();
+            if explorer != 0 && win32::class_name(explorer) == "CabinetWClass" {
+                if let Some(focus) = win32::foreground_focus_without_caret() {
+                    if matches!(win32::class_name(focus).as_str(), "DirectUIHWND" | "SysListView32") {
+                        return macdock_native::post_message(hwnd, WM_EXPLORER_QUICKLOOK, 0, explorer);
+                    }
+                }
+            }
+        }
+        false
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -269,6 +308,8 @@ struct DockState {
     refresh_lowered: bool,
     next_theme_check: Option<std::time::Instant>,
     pending_drops: Vec<DockDrop>,
+    keyboard_hook: Option<win32::KeyboardHook>,
+    quicklook_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
     light: bool,
     window_w: i32,
     window_h: i32,
@@ -544,6 +585,10 @@ fn load_items(
 fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, mut cfg: Config) {
     st.refresh_due |= st.cfg.auto_refresh != cfg.auto_refresh;
     if st.taskbar.is_active() {
+        if st.cfg.quick_look_explorer != cfg.quick_look_explorer || st.cfg.lanzador_tecla_win != cfg.lanzador_tecla_win {
+            st.keyboard_hook.take();
+            st.keyboard_hook = install_keyboard_hook(window.hwnd(), &cfg);
+        }
         if st.cfg.spotlight_key != cfg.spotlight_key {
             sync_hotkey(window.hwnd(), SPOTLIGHT_HOTKEY, cfg.spotlight_key.then_some((0x4001, 0x20)), data_dir);
         }
@@ -4557,6 +4602,25 @@ fn burst_loop_inner(
             }
             continue;
         }
+        let explorer_selection = if modal { None } else {
+            st.quicklook_rx.as_ref().map(std::sync::mpsc::Receiver::try_recv)
+        };
+        if let Some(result) = explorer_selection {
+            match result {
+                Ok(Some(path)) => {
+                    st.quicklook_rx = None;
+                    let light = st.light;
+                    let enabled = st.cfg.quick_look_explorer;
+                    drop(st);
+                    if enabled {
+                        crate::finder_window::run_quicklook(&path, light);
+                    }
+                    continue;
+                }
+                Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => st.quicklook_rx = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
         if !modal && st.open_finder {
             st.open_finder = false;
             let at = st.finder_at.take();
@@ -5846,6 +5910,8 @@ fn setup_dock(
         refresh_lowered: false,
         next_theme_check: None,
         pending_drops: Vec::new(),
+        keyboard_hook: None,
+        quicklook_rx: None,
         light: macdock_native::registry::system_uses_light_theme(),
         window_w: width,
         window_h: height,
@@ -5987,6 +6053,15 @@ fn setup_dock(
                 }
                 WM_HOTKEY if w as i32 == LAUNCHER_HOTKEY && st.cfg.lanzador_atajo != 0 => {
                     st.open_launcher = true;
+                    Some(0)
+                }
+                WM_EXPLORER_QUICKLOOK if st.cfg.quick_look_explorer && st.quicklook_rx.is_none() => {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    st.quicklook_rx = Some(rx);
+                    std::thread::spawn(move || {
+                        let _ = tx.send(macdock_native::shell_com::explorer_selected_path(l));
+                        macdock_native::post_message(hwnd, 0, 0, 0);
+                    });
                     Some(0)
                 }
                 m if m == msg_settings => {
@@ -6138,6 +6213,7 @@ fn setup_dock(
         state.borrow_mut().desktop_hook = hook;
     }
     if system_integration {
+        state.borrow_mut().keyboard_hook = install_keyboard_hook(window.hwnd(), &cfg);
         sync_hotkey(window.hwnd(), SPOTLIGHT_HOTKEY, cfg.spotlight_key.then_some((0x4001, 0x20)), data_dir);
         sync_hotkey(window.hwnd(), LAUNCHER_HOTKEY, launcher_hotkey(cfg.lanzador_atajo), data_dir);
         let (hide, diag) = {
