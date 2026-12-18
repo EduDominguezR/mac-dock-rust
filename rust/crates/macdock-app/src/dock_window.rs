@@ -204,6 +204,7 @@ struct DockState {
     open_battery: bool,
     open_centro: bool,
     centro_target: Option<crate::centro_drawer::Target>,
+    centro_anchor: Option<(i32, i32)>,
     preview: Option<PreviewWin>,
     hover_since: Option<(usize, std::time::Instant)>,
     open_stack: Option<usize>,
@@ -1746,7 +1747,11 @@ fn activate(state: &mut DockState, index: usize, win_x: i32, win_y: i32) {
                     Some(dock_item_anchor(state, index, win_x, win_y, 8.0));
             }
         }
-        ItemKind::Clock => {}
+        ItemKind::Clock => {
+            state.open_centro = true;
+            state.centro_target = Some(crate::centro_drawer::Target::Home);
+            state.centro_anchor = Some(dock_item_anchor(state, index, win_x, win_y, 6.0));
+        }
         ItemKind::Downloads => {
             state.items[index].badge = 0;
             state.open_stack = Some(index);
@@ -4463,10 +4468,14 @@ fn burst_loop_inner(
                 .centro_target
                 .take()
                 .unwrap_or(crate::centro_drawer::Target::Home);
-            let anch = st.menubar.as_ref().map(|mb| mb.centro_anchor()).unwrap_or((
-                x + width - (12.0 * st.scale) as i32,
-                y + (6.0 * st.scale) as i32,
-            ));
+            let anch = st
+                .centro_anchor
+                .take()
+                .or_else(|| st.menubar.as_ref().map(|mb| mb.centro_anchor()))
+                .unwrap_or((
+                    x + width - (12.0 * st.scale) as i32,
+                    y + (6.0 * st.scale) as i32,
+                ));
             let cfg_c = st.cfg.clone();
             let scale_c = st.scale;
             let light_c = st.light;
@@ -5063,6 +5072,7 @@ fn burst_loop_inner(
             if let Some(target) = want_centro {
                 st.open_centro = true;
                 st.centro_target = Some(target);
+                st.centro_anchor = None;
             }
             if want_launcher {
                 st.open_launcher = true;
@@ -5549,6 +5559,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         open_battery: false,
         open_centro: false,
         centro_target: None,
+        centro_anchor: None,
         preview: None,
         hover_since: None,
         open_stack: None,
@@ -5849,6 +5860,8 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
 
     let click_mode = if std::env::var_os("MACDOCK_TEST_DOCK_CLICK_EXPLORER").is_some() {
         Some("explorer")
+    } else if std::env::var_os("MACDOCK_TEST_DOCK_CLICK_CLOCK").is_some() {
+        Some("clock")
     } else {
         None
     };
@@ -5887,17 +5900,18 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
             })
             .map(|(_, _, pixels)| {
                 let mut colors = std::collections::HashSet::new();
-                for px in pixels.iter().step_by(7).take(4000) {
+                for px in pixels.iter().step_by(7) {
                     colors.insert(*px);
                 }
-                colors.len() > 4
+                colors.len() > 8
             })
             .unwrap_or(false);
         let saved = save_screen_rect(hwnd, dir, &format!("click-{mode}.bmp"));
         let idx = {
             let st = state.borrow();
-            st.items.iter().position(|it| {
-                it.kind == ItemKind::App && entry_is_explorer(it)
+            st.items.iter().position(|it| match mode {
+                "explorer" => it.kind == ItemKind::App && entry_is_explorer(it),
+                _ => it.kind == ItemKind::Clock,
             })
         };
         let mut ok = visible && nonzero && drawn && saved && idx.is_some();
@@ -5913,18 +5927,49 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
             win32::send_message(hwnd, 0x0201, 1, lp);
             win32::send_message(hwnd, 0x0202, 0, lp);
             let st = state.borrow();
-            // Con `UseFinder=1` el clic abre Finder y no lanza explorer.exe.
-            ok &= st.cfg.use_finder
-                && st.open_finder
-                && st.finder_at.is_none()
-                && st.open_centro == false;
-            detail = format!(
-                "use_finder={} open_finder={} finder_at={} open_centro={}",
-                st.cfg.use_finder,
-                st.open_finder,
-                st.finder_at.is_some(),
-                st.open_centro
-            );
+            match mode {
+                "explorer" => {
+                    // Con `UseFinder=1` el clic abre Finder y no lanza explorer.exe.
+                    ok &= st.cfg.use_finder
+                        && st.open_finder
+                        && st.finder_at.is_none()
+                        && st.open_centro == false;
+                    detail = format!(
+                        "use_finder={} open_finder={} finder_at={} open_centro={}",
+                        st.cfg.use_finder,
+                        st.open_finder,
+                        st.finder_at.is_some(),
+                        st.open_centro
+                    );
+                }
+                _ => {
+                    let target_ok = matches!(
+                        st.centro_target,
+                        Some(crate::centro_drawer::Target::Home)
+                    );
+                    let anchor_ok = st
+                        .centro_anchor
+                        .map(|(ax, ay)| {
+                            let stx = state.borrow();
+                            let want_x = if let Some(p) = stx.placed.get(idx) {
+                                x + p.cx as i32
+                            } else {
+                                x + width / 2
+                            };
+                            (ax - want_x).abs() <= 2 && ay >= y && ay <= y + height
+                        })
+                        .unwrap_or(false);
+                    ok &= st.open_centro && target_ok && anchor_ok && !st.open_finder;
+                    detail = format!(
+                        "open_centro={} target_home={} anchor_ok={} anchor={:?} open_finder={}",
+                        st.open_centro,
+                        target_ok,
+                        anchor_ok,
+                        st.centro_anchor,
+                        st.open_finder
+                    );
+                }
+            }
         }
         let line = format!(
             "DOCK_CLICK {mode} ok={} visible={visible} nonzero={nonzero} drawn={drawn} saved={saved} idx={idx:?} {detail}",
