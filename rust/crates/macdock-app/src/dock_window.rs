@@ -46,6 +46,41 @@ fn sync_hotkey(hwnd: Hwnd, id: i32, binding: Option<(u32, u32)>, data_dir: &str)
     }
 }
 
+enum AppVolumeTarget {
+    Path(String),
+    Pid(u32),
+}
+
+fn queue_app_volume(st: &mut DockState, target: AppVolumeTarget, delta: i32) {
+    if delta == 0 || st.volume_rx.is_some() {
+        return;
+    }
+    let step = st.cfg.volumen_app_paso;
+    let per_session = st.cfg.volumen_app_agrupar != 0;
+    let system = st.cfg.volumen_app_sistema;
+    let hidden = st.cfg.volumen_app_ocultas.clone();
+    st.volume_rx = Some(crate::ui_worker::submit(move || {
+        use macdock_media::volume::{group_sessions, wheel_step, RawSession};
+        let sessions: Vec<RawSession> = macdock_native::audio_service::query_sessions()
+            .into_iter()
+            .map(|s| RawSession {
+                pid: s.pid, name: s.name, exe_path: s.exe_path, volume: s.volume, muted: s.muted, active: s.active,
+            })
+            .collect();
+        let rows = group_sessions(&sessions, per_session, system, &hidden);
+        let row = rows.into_iter().find(|row| match &target {
+            AppVolumeTarget::Path(path) => row.exe_path.eq_ignore_ascii_case(path) || row.key.eq_ignore_ascii_case(path),
+            AppVolumeTarget::Pid(pid) => row.pids.contains(pid),
+        })?;
+        let level = wheel_step(row.volume, delta, step);
+        let muted = level == 0.0 && row.muted;
+        for pid in &row.pids {
+            macdock_native::sys::set_audio_session_volume(*pid, level, muted);
+        }
+        Some((row.name, level, muted))
+    }));
+}
+
 fn install_keyboard_hook(hwnd: Hwnd, cfg: &Config) -> Option<win32::KeyboardHook> {
     let quicklook = cfg.quick_look_explorer;
     let win_launcher = cfg.lanzador_tecla_win;
@@ -5080,7 +5115,7 @@ fn burst_loop_inner(
                             );
                             match action {
                                 Some(3) => {
-                                    // Lanzador: ventana en la Ola F.
+                                    state.borrow_mut().open_launcher = true;
                                 }
                                 Some(1) => {
                                     win32::press_keys(&[0x5B, 0x09]);
@@ -5367,7 +5402,7 @@ fn burst_loop_inner(
                         std::fs::write(Path::new(data_dir).join("config.ini"), cfg.to_ini_text());
                 }
             }
-            let (want_centro, want_launcher, want_settings, want_tray, menu) =
+            let (want_centro, want_launcher, want_settings, want_tray, menu, volume_wheel) =
                 if let Some(mb) = st.menubar.as_mut() {
                     let menu = mb.tick(cursor);
                     (
@@ -5376,10 +5411,14 @@ fn burst_loop_inner(
                         mb.take_open_settings(),
                         mb.take_tray_anchor(),
                         menu,
+                        mb.take_volume_wheel(),
                     )
                 } else {
-                    (None, false, false, None, None)
+                    (None, false, false, None, None, (0, 0))
                 };
+            if st.cfg.volumen_app_menu && volume_wheel.0 != 0 {
+                queue_app_volume(&mut st, AppVolumeTarget::Pid(volume_wheel.0), volume_wheel.1);
+            }
             if menu.is_some() {
                 st.menubar_menu = menu;
             }
@@ -6113,7 +6152,6 @@ fn setup_dock(
                         let metrics = dock_metrics(st.cfg.icon_size as f32, st.scale);
                         let top = st.window_h as f32 - metrics.bottom_m - metrics.bar_h;
                         let bottom = st.window_h as f32 - metrics.bottom_m;
-                        let mut request = None;
                         if hit >= 0 {
                             let idx = hit as usize;
                             let placed = st.placed[idx];
@@ -6125,46 +6163,9 @@ fn setup_dock(
                                 && my <= bottom
                                 && st.items[idx].target.to_ascii_lowercase().ends_with(".exe")
                             {
-                                request = Some((
-                                    st.items[idx].target.clone(),
-                                    st.cfg.volumen_app_paso,
-                                    st.cfg.volumen_app_agrupar != 0,
-                                    st.cfg.volumen_app_sistema,
-                                    st.cfg.volumen_app_ocultas.clone(),
-                                ));
+                                let target = AppVolumeTarget::Path(st.items[idx].target.clone());
+                                queue_app_volume(&mut st, target, delta);
                             }
-                        }
-                        if let Some((path, step, per_session, system, hidden)) = request {
-                            st.volume_rx = Some(crate::ui_worker::submit(move || {
-                                use macdock_media::volume::{
-                                    group_sessions, wheel_step, RawSession,
-                                };
-                                let sessions: Vec<RawSession> =
-                                    macdock_native::audio_service::query_sessions()
-                                        .into_iter()
-                                        .map(|s| RawSession {
-                                            pid: s.pid,
-                                            name: s.name,
-                                            exe_path: s.exe_path,
-                                            volume: s.volume,
-                                            muted: s.muted,
-                                            active: s.active,
-                                        })
-                                        .collect();
-                                let rows = group_sessions(&sessions, per_session, system, &hidden);
-                                let row = rows.into_iter().find(|row| {
-                                    row.exe_path.eq_ignore_ascii_case(&path)
-                                        || row.key.eq_ignore_ascii_case(&path)
-                                })?;
-                                let level = wheel_step(row.volume, delta, step);
-                                let muted = if level > 0.0 { false } else { row.muted };
-                                for pid in &row.pids {
-                                    macdock_native::sys::set_audio_session_volume(
-                                        *pid, level, muted,
-                                    );
-                                }
-                                Some((row.name, level, muted))
-                            }));
                         }
                     }
                     Some(0)

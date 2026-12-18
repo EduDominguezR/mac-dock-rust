@@ -266,6 +266,7 @@ struct BarUi {
     open_launcher: bool,
     open_settings: bool,
     open_tray: Option<(i32, i32)>,
+    wheel_on_app: i32,
 }
 
 impl BarUi {
@@ -331,6 +332,7 @@ impl MenuBarWin {
             open_launcher: false,
             open_settings: false,
             open_tray: None,
+            wheel_on_app: 0,
         }));
         let ui_handler = ui.clone();
         let window = LayeredWindow::create(
@@ -340,10 +342,19 @@ impl MenuBarWin {
             y,
             w.max(1),
             h.max(1),
-            Box::new(move |_hwnd, msg, _w, l| {
+            Box::new(move |hwnd, msg, w, l| {
                 let px = (l & 0xFFFF) as i16 as i32 as f32;
                 let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
                 match msg {
+                    0x020A => {
+                        if let Some(rect) = win32::get_window_rect(hwnd) {
+                            let mut ui = ui_handler.borrow_mut();
+                            if ui.hit(px - rect.left as f32, py - rect.top as f32) == PART_APP {
+                                ui.wheel_on_app += (w >> 16) as i16 as i32;
+                            }
+                        }
+                        Some(0)
+                    }
                     0x0200 => {
                         // WM_MOUSEMOVE
                         let part = ui_handler.borrow().hit(px, py);
@@ -1118,6 +1129,12 @@ impl MenuBarWin {
         let v = u.open_settings;
         u.open_settings = false;
         v
+    }
+
+    pub(crate) fn take_volume_wheel(&mut self) -> (u32, i32) {
+        let delta = std::mem::take(&mut self.ui.borrow_mut().wheel_on_app);
+        let pid = if delta != 0 { win32::window_process_id(self.fg_wnd) } else { 0 };
+        (pid, delta)
     }
 
     /// Ancla del Centro desde la MenuBar (MenuBar.cs:551).
