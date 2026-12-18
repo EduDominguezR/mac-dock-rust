@@ -11,25 +11,6 @@ pub(crate) enum Kind {
     Peripherals,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Target {
-    Home,
-    Wifi,
-    Outputs,
-    Peripherals,
-}
-
-impl Target {
-    pub fn drawer(self) -> Option<Kind> {
-        match self {
-            Self::Home => None,
-            Self::Wifi => Some(Kind::Wifi),
-            Self::Outputs => Some(Kind::Audio),
-            Self::Peripherals => Some(Kind::Peripherals),
-        }
-    }
-}
-
 impl Kind {
     const ALL: [Self; 4] = [Self::Wifi, Self::Bluetooth, Self::Audio, Self::Peripherals];
 

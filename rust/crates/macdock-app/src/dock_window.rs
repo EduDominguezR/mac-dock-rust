@@ -312,7 +312,6 @@ struct DockState {
     menubar_menu: Option<crate::menubar_window::MenuRequest>,
     open_battery: bool,
     open_centro: bool,
-    centro_target: Option<crate::centro_drawer::Target>,
     centro_anchor: Option<(i32, i32)>,
     preview: Option<PreviewWin>,
     hover_since: Option<(usize, std::time::Instant)>,
@@ -1975,7 +1974,6 @@ fn activate(state: &mut DockState, index: usize, win_x: i32, win_y: i32) {
         }
         ItemKind::Clock => {
             state.open_centro = true;
-            state.centro_target = Some(crate::centro_drawer::Target::Home);
             state.centro_anchor = Some(dock_item_anchor(state, index, win_x, win_y, 6.0));
         }
         ItemKind::Downloads => {
@@ -4707,6 +4705,7 @@ fn burst_loop_inner(
                 std::process::exit(_launcher_rc);
             }
             crate::ui_worker::maybe_log_stall(data_dir, diag_l, "lanzador-modal", t0.elapsed());
+            state.borrow_mut().open_launcher = false;
             continue;
         }
         if !modal && st.open_desktop_menu.is_some() {
@@ -4790,10 +4789,6 @@ fn burst_loop_inner(
         }
         if !modal && st.open_centro {
             st.open_centro = false;
-            let target = st
-                .centro_target
-                .take()
-                .unwrap_or(crate::centro_drawer::Target::Home);
             let dock_anchor = st.centro_anchor.take();
             let anch = dock_anchor
                 .or_else(|| st.menubar.as_ref().map(|mb| mb.centro_anchor()))
@@ -4835,12 +4830,16 @@ fn burst_loop_inner(
                 dock_anchor.is_none(),
                 screen,
                 &peripherals,
-                target,
                 &move || state_for_centro.borrow().closed,
                 data_dir,
                 &move || state_for_centro2.borrow().open_launcher,
             );
             crate::ui_worker::maybe_log_stall(data_dir, diag_c, "centro-modal", t0.elapsed());
+            {
+                let mut st = state.borrow_mut();
+                st.open_centro = false;
+                st.centro_anchor = None;
+            }
             if theme_changed {
                 let mut st2 = state.borrow_mut();
                 st2.cfg.auto_theme = false;
@@ -5414,7 +5413,7 @@ fn burst_loop_inner(
                         mb.take_volume_wheel(),
                     )
                 } else {
-                    (None, false, false, None, None, (0, 0))
+                    (false, false, false, None, None, (0, 0))
                 };
             if st.cfg.volumen_app_menu && volume_wheel.0 != 0 {
                 queue_app_volume(&mut st, AppVolumeTarget::Pid(volume_wheel.0), volume_wheel.1);
@@ -5422,9 +5421,8 @@ fn burst_loop_inner(
             if menu.is_some() {
                 st.menubar_menu = menu;
             }
-            if let Some(target) = want_centro {
+            if want_centro {
                 st.open_centro = true;
-                st.centro_target = Some(target);
                 st.centro_anchor = None;
             }
             if want_launcher {
@@ -5945,7 +5943,6 @@ fn setup_dock(
         menubar_menu: None,
         open_battery: false,
         open_centro: false,
-        centro_target: None,
         centro_anchor: None,
         preview: None,
         hover_since: None,
@@ -6521,10 +6518,6 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                     );
                 }
                 _ => {
-                    let target_ok = matches!(
-                        st.centro_target,
-                        Some(crate::centro_drawer::Target::Home)
-                    );
                     let anchor_ok = st
                         .centro_anchor
                         .map(|(ax, ay)| {
@@ -6537,11 +6530,10 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                             (ax - want_x).abs() <= 2 && ay >= y && ay <= y + height
                         })
                         .unwrap_or(false);
-                    ok &= st.open_centro && target_ok && anchor_ok && !st.open_finder;
+                    ok &= st.open_centro && anchor_ok && !st.open_finder;
                     detail = format!(
-                        "open_centro={} target_home={} anchor_ok={} anchor={:?} open_finder={}",
+                        "open_centro={} anchor_ok={} anchor={:?} open_finder={}",
                         st.open_centro,
-                        target_ok,
                         anchor_ok,
                         st.centro_anchor,
                         st.open_finder
