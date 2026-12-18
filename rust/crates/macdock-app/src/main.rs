@@ -1190,6 +1190,9 @@ fn spot_local_path(path: &str, kind: i32) -> bool {
 }
 
 fn spot_read_history(data_dir: &str) -> Vec<SpotResult> {
+    if !load_or_create_config(data_dir).spotlight_history {
+        return Vec::new();
+    }
     let file = PathBuf::from(data_dir).join("recientes.txt");
     let Ok(text) = std::fs::read_to_string(&file) else {
         return Vec::new();
@@ -1230,7 +1233,11 @@ fn spot_read_history(data_dir: &str) -> Vec<SpotResult> {
 }
 
 fn spot_remember_history(data_dir: &str, kind: i32, path: &str) {
-    if !(0..=2).contains(&kind) || path.is_empty() || !spot_local_path(path, kind) {
+    if !load_or_create_config(data_dir).spotlight_history
+        || !(0..=2).contains(&kind)
+        || path.is_empty()
+        || !spot_local_path(path, kind)
+    {
         return;
     }
     let file = PathBuf::from(data_dir).join("recientes.txt");
@@ -3106,6 +3113,33 @@ fn test_idle_window() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spotlight_disabled_history_is_not_read_or_changed() {
+        let dir = std::env::temp_dir()
+            .join("opencode")
+            .join(format!("spotlight-history-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let data = dir.to_str().unwrap();
+        let item = dir.join("item.txt");
+        std::fs::write(&item, "test").unwrap();
+        let history = dir.join("recientes.txt");
+        let original = format!("1\t{}", item.display());
+        std::fs::write(&history, &original).unwrap();
+        std::fs::write(dir.join("config.ini"), "SpotlightHistory=0\n").unwrap();
+
+        assert!(spot_read_history(data).is_empty());
+        spot_remember_history(data, 1, item.to_str().unwrap());
+        assert_eq!(std::fs::read_to_string(&history).unwrap(), original);
+        std::fs::write(dir.join("config.ini"), "SpotlightHistory=1\n").unwrap();
+        assert_eq!(spot_read_history(data).len(), 1);
+        let other = dir.join("other.txt");
+        std::fs::write(&other, "test").unwrap();
+        spot_remember_history(data, 1, other.to_str().unwrap());
+        assert!(std::fs::read_to_string(history)
+            .unwrap()
+            .contains("other.txt"));
+    }
 
     #[test]
     fn log_dedup_queue_capacity_and_duplicate_window() {
