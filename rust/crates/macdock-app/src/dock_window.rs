@@ -1753,6 +1753,18 @@ fn save_order(state: &DockState, data_dir: &str) {
     let _ = std::fs::write(Path::new(data_dir).join("order.txt"), text);
 }
 
+fn move_pin(items: &mut Vec<DockEntry>, from: usize, to: usize) -> bool {
+    if from == to
+        || !items.get(from).is_some_and(|item| item.lnk_name.is_some())
+        || !items.get(to).is_some_and(|item| item.lnk_name.is_some())
+    {
+        return false;
+    }
+    let item = items.remove(from);
+    items.insert(to, item);
+    true
+}
+
 fn dock_item_anchor(state: &DockState, index: usize, win_x: i32, win_y: i32, dy: f32) -> (i32, i32) {
     let m = dock_metrics(state.cfg.icon_size as f32, state.scale);
     let top = state.window_h as f32 - m.bottom_m - m.bar_h;
@@ -5744,7 +5756,7 @@ fn setup_dock(
         y,
         width,
         height,
-        Box::new(move |_hwnd, msg, w, l| {
+        Box::new(move |hwnd, msg, w, l| {
             // try_borrow: un mensaje síncrono reentrante durante el
             // bucle (p. ej. al abrir el Centro) no debe tumbar el Dock;
             // el siguiente tick ya redibuja/actualiza el estado.
@@ -5760,6 +5772,19 @@ fn setup_dock(
             match msg {
                 WM_MOUSEMOVE => {
                     st.mouse_x = px;
+                    if let Some(from) = st.drag_from.filter(|_| w & 1 != 0) {
+                        let threshold = 8.0 * st.scale;
+                        st.dragging |= (px - st.press_at.0).abs() > threshold
+                            || (py - st.press_at.1).abs() > threshold;
+                        if st.dragging {
+                            let kinds: Vec<_> = st.items.iter().map(|it| layout_kind(&it.kind)).collect();
+                            let to = hit_index(&st.placed, &kinds, px);
+                            if to >= 0 && move_pin(&mut st.items, from, to as usize) {
+                                st.drag_from = Some(to as usize);
+                                st.last_cursor = (i32::MIN, i32::MIN);
+                            }
+                        }
+                    }
                     Some(0)
                 }
                 WM_LBUTTONDOWN => {
@@ -5772,23 +5797,22 @@ fn setup_dock(
                         let kind = st.pressed.map(|i| &st.items[i].kind);
                         crate::log_error(&diagnostic_dir, &format!("dock pulsar x={px} hit={hit} kind={kind:?}"));
                     }
-                    st.drag_from = st.pressed;
+                    st.drag_from = st.pressed.filter(|&i| st.items[i].lnk_name.is_some());
                     st.press_at = (px, py);
                     st.dragging = false;
+                    if st.drag_from.is_some() {
+                        win32::set_capture(hwnd);
+                    }
                     Some(0)
                 }
                 WM_LBUTTONUP => {
                     let was_dragging = st.dragging;
-                    if st.dragging {
-                        if let (Some(from), Some(to)) = (st.drag_from, st.hover) {
-                            if from != to && from < st.items.len() && to < st.items.len() {
-                                let entry = st.items.remove(from);
-                                st.items.insert(to, entry);
-                            }
-                        }
+                    if st.drag_from.take().is_some() {
+                        win32::release_capture();
                     }
-                    st.dragging = false;
-                    st.drag_from = None;
+                    if std::mem::take(&mut st.dragging) {
+                        save_order(&st, &diagnostic_dir);
+                    }
                     if !was_dragging {
                         if let Some(idx) = st.pressed.take() {
                             let limit = st.cfg.icon_size as f32 * st.scale / 2.0;
@@ -5809,6 +5833,14 @@ fn setup_dock(
                             }
                         }
                     }
+                    st.pressed = None;
+                    Some(0)
+                }
+                0x0215 => {
+                    if std::mem::take(&mut st.dragging) {
+                        save_order(&st, &diagnostic_dir);
+                    }
+                    st.drag_from = None;
                     st.pressed = None;
                     Some(0)
                 }
@@ -7130,6 +7162,29 @@ mod tests {
 
     fn bmp() -> BitmapImage {
         BitmapImage::new_argb_allocated(4, 4).expect("bitmap de prueba")
+    }
+
+    #[test]
+    fn dock_drag_reorders_only_pinned_entries() {
+        let entry = |pin: Option<&str>| DockEntry {
+            name: String::new(),
+            target: String::new(),
+            args: String::new(),
+            lnk_name: pin.map(str::to_owned),
+            kind: ItemKind::App,
+            icon: None,
+            running: false,
+            windows: Vec::new(),
+            badge: 0,
+            launch_at_ms: 0,
+            aumid: String::new(),
+        };
+        let mut items = vec![entry(Some("A.lnk")), entry(Some("B.lnk")), entry(None)];
+        assert!(!move_pin(&mut items, 0, 2));
+        assert!(!move_pin(&mut items, 2, 1));
+        assert!(move_pin(&mut items, 0, 1));
+        assert_eq!(items[0].lnk_name.as_deref(), Some("B.lnk"));
+        assert_eq!(items[1].lnk_name.as_deref(), Some("A.lnk"));
     }
 
     #[test]
