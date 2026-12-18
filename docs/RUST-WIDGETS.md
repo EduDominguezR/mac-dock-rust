@@ -116,6 +116,11 @@ siguen vigentes para el reloj y para los estados no mostrados.
   Hoy tiene un disco sólido; los días de otros meses se dibujan atenuados
   y no aceptan selección. Se conservan hover y el acceso «Hoy».
   Las tres pruebas de calendario pasan; revisión visual en escritorio pendiente.
+- **Ronda final, baterías:** tarjeta lógica de 264 × 306, cuatro casillas
+  en dos columnas, anillos de 59 unidades exteriores e iconos de línea.
+  «Este equipo» ocupa una casilla fija si Windows informa que hay batería;
+  la rueda y el menú desplazan únicamente los periféricos. Las dos pruebas
+  de fuente, estados y geometría pasan.
 
 - **Calendario**: estado de hover y resaltado de celda. El host escucha
   `WM_MOUSEMOVE` y `WM_MOUSELEAVE` solo para el calendario, activa

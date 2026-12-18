@@ -103,7 +103,7 @@ fn base_size(kind: Widget) -> (i32, i32) {
     match kind {
         Widget::Clock => (256, 188),
         Widget::Calendar => calendar::SIZE,
-        Widget::Battery => (270, 200),
+        Widget::Battery => battery::SIZE,
     }
 }
 
@@ -685,7 +685,13 @@ fn tick(host: &mut Host, hwnd: Hwnd, id: usize) {
                 ];
                 if kind == Widget::Calendar {
                     items.extend([("Mes anterior", 4), ("Hoy", 5), ("Mes siguiente", 6)]);
-                } else if kind == Widget::Battery && widget.batteries.len() > battery::ROWS {
+                }
+                let capacity = if kind == Widget::Battery {
+                    battery::capacity(macdock_native::sys::system_battery())
+                } else {
+                    battery::ROWS
+                };
+                if kind == Widget::Battery && widget.batteries.len() > capacity {
                     items.extend([("Periféricos anteriores", 7), ("Periféricos siguientes", 8)]);
                 }
                 match menu(hwnd, point, items) {
@@ -705,12 +711,10 @@ fn tick(host: &mut Host, hwnd: Hwnd, id: usize) {
                         };
                         widget.calendar.apply(action, clock::LocalTime::now());
                     }
-                    7 => {
-                        widget.battery_offset = widget.battery_offset.saturating_sub(battery::ROWS)
-                    }
+                    7 => widget.battery_offset = widget.battery_offset.saturating_sub(capacity),
                     8 => {
-                        widget.battery_offset = (widget.battery_offset + battery::ROWS)
-                            .min(widget.batteries.len().saturating_sub(battery::ROWS))
+                        widget.battery_offset = (widget.battery_offset + capacity)
+                            .min(widget.batteries.len().saturating_sub(capacity))
                     }
                     _ => {}
                 }
@@ -722,11 +726,12 @@ fn tick(host: &mut Host, hwnd: Hwnd, id: usize) {
             Input::Visibility => widget.refresh_glass(),
             Input::Scroll(delta) => {
                 let steps = (i32::from(delta) / 120).abs().max(1) as usize;
+                let capacity = battery::capacity(macdock_native::sys::system_battery());
                 widget.battery_offset = if delta > 0 {
                     widget.battery_offset.saturating_sub(steps)
                 } else {
                     (widget.battery_offset + steps)
-                        .min(widget.batteries.len().saturating_sub(battery::ROWS))
+                        .min(widget.batteries.len().saturating_sub(capacity))
                 };
             }
         }
