@@ -304,10 +304,15 @@ pub fn cursor_pos() -> Point {
 
 /// ShellExecuteW con parámetros (lanzamiento de apps del Dock).
 pub fn shell_execute_open_args(path: &Path, args: &str) -> bool {
+    shell_execute_open_code(path, args) > 32
+}
+
+/// Devuelve el resultado de ShellExecuteW: éxito si es mayor que 32.
+pub fn shell_execute_open_code(path: &Path, args: &str) -> isize {
     let file = wide(&path.to_string_lossy());
     let params = wide(args);
     let verb = wide("open");
-    let result = unsafe {
+    unsafe {
         ShellExecuteW(
             HWND_NULL,
             verb.as_ptr(),
@@ -316,8 +321,7 @@ pub fn shell_execute_open_args(path: &Path, args: &str) -> bool {
             std::ptr::null(),
             1,
         )
-    };
-    result > 32
+    }
 }
 
 pub fn shell_execute_open(path: &Path) -> bool {

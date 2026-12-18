@@ -458,6 +458,7 @@ pub struct TaskbarRuntime<B = RealTaskbarBackend> {
     tray_wait_check_at: Option<Instant>,
     tray_pos_at: Option<Instant>,
     tray_event: String,
+    trace_dir: Option<PathBuf>,
 }
 
 impl TaskbarRuntime<RealTaskbarBackend> {
@@ -493,11 +494,37 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
             tray_wait_check_at: None,
             tray_pos_at: None,
             tray_event: String::new(),
+            trace_dir: None,
         }
     }
 
     pub fn is_active(&self) -> bool {
         self.active
+    }
+
+    pub fn set_diagnostics(&mut self, enabled: bool) {
+        self.trace_dir = enabled
+            .then(|| crate::isolated_diagnostic_dir(&self.data_dir.to_string_lossy()))
+            .flatten();
+    }
+
+    fn trace(&self, text: impl FnOnce() -> String) {
+        if let Some(dir) = &self.trace_dir {
+            self.backend
+                .write_log(&dir.to_string_lossy(), "barra-tareas.txt", &text());
+        }
+    }
+
+    pub fn trace_win_event(&self, event: u32, hwnd: isize) {
+        self.trace(|| {
+            format!(
+                "WinEvent={event:#06x} hwnd={hwnd:#x} barra={:?}",
+                self.tray_all
+                    .iter()
+                    .map(|&tray| (tray, self.backend.is_visible(tray)))
+                    .collect::<Vec<_>>()
+            )
+        });
     }
 
     fn marker_path(&self) -> PathBuf {
@@ -729,6 +756,12 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
     }
 
     pub fn apply_policy(&mut self, hide_taskbar: bool, diag: bool, full_app: bool) {
+        self.trace(|| {
+            format!(
+                "política ocultar={hide_taskbar} pantalla_completa={full_app} restaurada={}",
+                self.restored
+            )
+        });
         if !self.active || !hide_taskbar || self.restored {
             return;
         }
@@ -748,6 +781,13 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
                 self.write_marker();
             }
             self.backend.appbar_set_state(self.tray_main, state | 1);
+            self.trace(|| {
+                format!(
+                    "auto-ocultar solicitado={} leído={}",
+                    state | 1,
+                    self.backend.appbar_state(self.tray_main)
+                )
+            });
         }
         self.hide_taskbar_if_shown(hide_taskbar, diag, full_app);
     }
@@ -770,6 +810,7 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
 
     /// Cambio en vivo de `HideTaskbar` (`Ajustes`).
     pub fn apply_config(&mut self, hide_taskbar: bool, was_hide: bool, diag: bool, full_app: bool) {
+        self.set_diagnostics(diag);
         if !self.active || self.restored {
             return;
         }
@@ -861,6 +902,12 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
         if self.backend.is_visible(tray) {
             self.log_tray_visible(tray, true, None, diag);
             self.backend.show_window(tray, SW_HIDE);
+            self.trace(|| {
+                format!(
+                    "ocultar hwnd={tray:#x} visible_leído={}",
+                    self.backend.is_visible(tray)
+                )
+            });
         }
         if !self.backend.is_visible(tray) {
             self.log_tray_visible(tray, false, None, diag);
@@ -903,6 +950,7 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
     }
 
     pub fn on_taskbar_created(&mut self, hide_taskbar: bool, diag: bool, full_app: bool) {
+        self.trace(|| "TaskbarCreated".into());
         if !self.active || self.restored {
             return;
         }
@@ -921,6 +969,7 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
     }
 
     fn restore_taskbar_policy(&mut self) {
+        self.trace(|| "restaurar política".into());
         let main = self.backend.find_window("Shell_TrayWnd").unwrap_or(0);
         if self.have_saved_state && main != 0 {
             let state = self.backend.appbar_state(main);
@@ -935,6 +984,12 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
             if (self.backend.appbar_state(main) & 1) != (original & 1) {
                 self.log("No se pudo restaurar el auto-ocultamiento de Windows.");
             }
+            self.trace(|| {
+                format!(
+                    "restaurar auto-ocultar solicitado={original} leído={}",
+                    self.backend.appbar_state(main)
+                )
+            });
         }
         let visibility = std::mem::take(&mut self.original_visibility);
         for (h, was_visible) in visibility {
@@ -945,6 +1000,12 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
                     self.log("No se pudo restaurar la visibilidad de la barra de tareas.");
                 }
             }
+            self.trace(|| {
+                format!(
+                    "restaurar hwnd={h:#x} esperado={was_visible} visible_leído={}",
+                    self.backend.is_visible(h)
+                )
+            });
         }
         if main != 0 && self.marker_auto_hide {
             self.marker_auto_hide = false;
@@ -1224,6 +1285,7 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
 
     /// Arranque del runtime real (`SetupTaskbar` + `WinWatch.Add`).
     pub fn setup(&mut self, hide_taskbar: bool, diag: bool) {
+        self.set_diagnostics(diag);
         if !self.active {
             return;
         }
@@ -1432,6 +1494,7 @@ mod tests {
         foreground: isize,
         markers: HashMap<PathBuf, String>,
         hooks: Vec<isize>,
+        logs: Vec<String>,
     }
 
     #[derive(Clone)]
@@ -1678,13 +1741,39 @@ mod tests {
             (0, 0, 1920, 1080, 1.0)
         }
         fn log_error(&self, _: &str, _: &str) {}
-        fn write_log(&self, _: &str, _: &str, _: &str) {}
+        fn write_log(&self, _: &str, file: &str, line: &str) {
+            if file == "barra-tareas.txt" {
+                self.0.borrow_mut().logs.push(line.to_owned());
+            }
+        }
     }
 
     fn fake_app(fake: &Fake) -> isize {
         let h = fake.add("Chrome_WidgetWin_1", true, Some("\\\\.\\DISPLAY1"));
         fake.set_foreground(h);
         h
+    }
+
+    #[test]
+    fn trace_reports_real_visibility_from_backend_only_when_enabled() {
+        let fake = Fake::new();
+        let tray = fake.add("Shell_TrayWnd", true, None);
+        let mut runtime = TaskbarRuntime::with_backend(fake.clone(), "", true);
+        runtime.trace_win_event(3, tray);
+        assert!(fake.0.borrow().logs.is_empty());
+        runtime.setup(true, false);
+        runtime.trace_dir = Some(PathBuf::from("datos-aislados"));
+        runtime.trace_win_event(3, tray);
+        runtime.restore();
+        let state = fake.0.borrow();
+        assert!(state
+            .logs
+            .iter()
+            .any(|line| line.contains("WinEvent=0x0003") && line.contains("false")));
+        assert!(state
+            .logs
+            .iter()
+            .any(|line| line.contains("visible_leído=true")));
     }
 
     #[test]

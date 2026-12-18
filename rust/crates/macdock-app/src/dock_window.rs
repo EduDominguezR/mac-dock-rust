@@ -2220,7 +2220,7 @@ fn root_owner(hwnd: Hwnd) -> Hwnd {
     }
 }
 
-fn activate(state: &mut DockState, index: usize, win_x: i32, win_y: i32) {
+fn activate(state: &mut DockState, index: usize, win_x: i32, win_y: i32, data_dir: &str) {
     let Some(kind) = state.items.get(index).map(|it| it.kind.clone()) else {
         return;
     };
@@ -2258,20 +2258,51 @@ fn activate(state: &mut DockState, index: usize, win_x: i32, win_y: i32) {
         }
         ItemKind::Separator => {}
         ItemKind::App => {
+            let trace = (state.cfg.diagnostico && entry_is_explorer(&state.items[index]))
+                .then(|| crate::isolated_diagnostic_dir(data_dir))
+                .flatten();
+            let record = |text: &str| {
+                if let Some(dir) = &trace {
+                    crate::write_log_file(&dir.to_string_lossy(), "explorador-dock.txt", text);
+                }
+            };
+            record("clic en Explorador");
             let action = {
                 let item = &state.items[index];
                 let hwnds = find_item_windows(item);
                 let fg_owns = !hwnds.is_empty()
                     && owns_window(&hwnds, win32::foreground_window(), root_owner);
+                if trace.is_some() {
+                    record(&format!(
+                        "ventanas={} primer_plano={fg_owns} UseFinder={}",
+                        hwnds.len(),
+                        state.cfg.use_finder
+                    ));
+                }
                 plan_app_action(item, &hwnds, state.cfg.use_finder, fg_owns)
             };
             match action {
                 AppAction::OpenFinder => {
+                    record("decisión=Finder interno; solicitud en cola");
                     state.open_finder = true;
                     state.finder_at = None;
                 }
+                AppAction::LaunchLnk(ref file) | AppAction::LaunchExe { ref file, .. }
+                    if trace.is_some() =>
+                {
+                    let args = match &action {
+                        AppAction::LaunchExe { args, .. } => args,
+                        _ => "",
+                    };
+                    record("decisión=lanzar; llamada=ShellExecuteW");
+                    let code = macdock_native::shell_execute_open_code(Path::new(file), args);
+                    record(&format!("ShellExecuteW retorno={code} éxito={}", code > 32));
+                }
                 other => {
-                    execute_app_action(&other, &mut RealAppBackend);
+                    let result = execute_app_action(&other, &mut RealAppBackend);
+                    if trace.is_some() {
+                        record(&format!("decisión={other:?} éxito={result}"));
+                    }
                 }
             }
         }
@@ -4703,7 +4734,7 @@ fn execute_menu_action(
             execute_app_action(&action, &mut RealAppBackend);
         }
         MenuAction::ActivateItem(i) => {
-            activate(&mut state.borrow_mut(), *i, wx, wy);
+            activate(&mut state.borrow_mut(), *i, wx, wy, data_dir);
         }
         MenuAction::FocusWindow(h) => {
             win32::focus_window(*h);
@@ -5866,6 +5897,7 @@ fn burst_loop_inner(
                     st.taskbar.on_taskbar_created(hide, diag, full);
                 }
                 for (ev, hwnd) in events {
+                    st.taskbar.trace_win_event(ev, hwnd);
                     if ev == 0x0003 {
                         st.taskbar.on_foreground_event(hide, diag, full);
                         continue;
@@ -6612,7 +6644,7 @@ fn setup_dock(
                             }
                             // La lupa puede mover el mosaico entre pulsar y soltar.
                             if near && idx < st.items.len() {
-                                activate(&mut st, idx, win_x, win_y);
+                                activate(&mut st, idx, win_x, win_y, &diagnostic_dir);
                                 if st.cfg.diagnostico && st.items[idx].kind == ItemKind::Clock {
                                     crate::log_error(
                                         &diagnostic_dir,

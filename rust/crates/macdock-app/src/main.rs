@@ -196,6 +196,12 @@ fn format_log_line(timestamp: &str, text: &str) -> String {
 
 /// Escribe `raw` en un registro de la carpeta de datos; rota error.log a
 /// error.log.old al pasar de 256 KiB (Dock.cs:117-136).
+fn isolated_diagnostic_dir(data_dir: &str) -> Option<std::path::PathBuf> {
+    let root = std::env::temp_dir().join("opencode").canonicalize().ok()?;
+    let dir = std::path::Path::new(data_dir).canonicalize().ok()?;
+    (dir != root && dir.starts_with(root)).then_some(dir)
+}
+
 fn write_log_file(data_dir: &str, file: &str, raw: &str) {
     use std::io::Write;
     let dir = std::path::PathBuf::from(data_dir);

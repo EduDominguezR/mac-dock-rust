@@ -48,6 +48,12 @@
   Hay cobertura de geometría con monitores simulados, no de Win+D, Peek,
   arrastre, pantalla completa ni reinicio real de Explorer. El reproductor
   aún no reajusta su lienzo al cambiar de DPI y ese caso queda **PENDIENTE**.
+- **7, diagnóstico aislado:** `Diagnostico=1` registra el clic, la decisión
+  Finder/Shell y el código de `ShellExecuteW` en `explorador-dock.txt`.
+  `barra-tareas.txt` registra WinEvents recibidos, política y lectura de
+  visibilidad tras ocultar/restaurar. Los archivos nuevos solo se habilitan
+  en una carpeta canónica bajo `%TEMP%\opencode`. Pasaron 16 pruebas
+  de barra con backend falso; no se cambió la barra ni se abrió Explorer.
 
 | Paso | Estado | Auditoría al iniciar |
 |---|---|---|
