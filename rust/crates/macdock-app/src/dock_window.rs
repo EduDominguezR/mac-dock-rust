@@ -22,6 +22,27 @@ use std::rc::Rc;
 const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONUP: u32 = 0x0202;
+const WM_HOTKEY: u32 = 0x0312;
+const SPOTLIGHT_HOTKEY: i32 = 7;
+const LAUNCHER_HOTKEY: i32 = 8;
+
+fn launcher_hotkey(value: i32) -> Option<(u32, u32)> {
+    match value {
+        1 => Some((0x4006, 0x7B)),
+        2 => Some((0x4006, 0x7A)),
+        3 => Some((0x4003, 0x20)),
+        _ => None,
+    }
+}
+
+fn sync_hotkey(hwnd: Hwnd, id: i32, binding: Option<(u32, u32)>, data_dir: &str) {
+    win32::unregister_hot_key(hwnd, id);
+    if let Some((modifiers, key)) = binding {
+        if !win32::register_hot_key(hwnd, id, modifiers, key) {
+            crate::log_error(data_dir, &format!("No se pudo registrar el atajo {id}"));
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ItemKind {
@@ -499,6 +520,14 @@ fn load_items(
 /// Aplica una configuración nueva mientras Ajustes sigue abierto:
 /// actualiza las superficies afectadas y recompone el Dock si cambió su tamaño.
 fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, cfg: Config) {
+    if st.taskbar.is_active() {
+        if st.cfg.spotlight_key != cfg.spotlight_key {
+            sync_hotkey(window.hwnd(), SPOTLIGHT_HOTKEY, cfg.spotlight_key.then_some((0x4001, 0x20)), data_dir);
+        }
+        if st.cfg.lanzador_atajo != cfg.lanzador_atajo {
+            sync_hotkey(window.hwnd(), LAUNCHER_HOTKEY, launcher_hotkey(cfg.lanzador_atajo), data_dir);
+        }
+    }
     st.cfg = cfg;
     st.last_nap = None;
     st.last_cursor = (i32::MIN, i32::MIN);
@@ -5727,6 +5756,14 @@ fn setup_dock(
                     st.open_launcher = true;
                     Some(0)
                 }
+                WM_HOTKEY if w as i32 == SPOTLIGHT_HOTKEY && st.cfg.spotlight_key => {
+                    st.open_spotlight = true;
+                    Some(0)
+                }
+                WM_HOTKEY if w as i32 == LAUNCHER_HOTKEY && st.cfg.lanzador_atajo != 0 => {
+                    st.open_launcher = true;
+                    Some(0)
+                }
                 m if m == msg_settings => {
                     st.open_settings = true;
                     Some(0)
@@ -5869,6 +5906,8 @@ fn setup_dock(
         state.borrow_mut().desktop_hook = hook;
     }
     if system_integration {
+        sync_hotkey(window.hwnd(), SPOTLIGHT_HOTKEY, cfg.spotlight_key.then_some((0x4001, 0x20)), data_dir);
+        sync_hotkey(window.hwnd(), LAUNCHER_HOTKEY, launcher_hotkey(cfg.lanzador_atajo), data_dir);
         let (hide, diag) = {
             let st = state.borrow();
             (st.cfg.hide_taskbar, st.cfg.diagnostico)
@@ -6626,8 +6665,21 @@ pub fn run_dock_window(data_dir: &str, system_integration: bool) -> i32 {
         isl.destroy();
     }
     state.borrow_mut().taskbar.restore();
+    if system_integration {
+        win32::unregister_hot_key(window.hwnd(), SPOTLIGHT_HOTKEY);
+        win32::unregister_hot_key(window.hwnd(), LAUNCHER_HOTKEY);
+    }
     drop(window);
     0
+}
+
+#[cfg(test)]
+#[test]
+fn launcher_shortcut_ids_match_persisted_csharp_options() {
+    assert_eq!(launcher_hotkey(0), None);
+    assert_eq!(launcher_hotkey(1), Some((0x4006, 0x7B)));
+    assert_eq!(launcher_hotkey(2), Some((0x4006, 0x7A)));
+    assert_eq!(launcher_hotkey(3), Some((0x4003, 0x20)));
 }
 
 fn st_is_settled(state: &Rc<RefCell<DockState>>) -> bool {

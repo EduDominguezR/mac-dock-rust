@@ -556,7 +556,7 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 Choice(
                     "Atajo del Lanzador",
                     "lanzador_atajo",
-                    &["Ctrl+Alt+Espacio", "Ctrl+Mayús+F12", "Ctrl+Mayús+F11"],
+                    &["Ninguno", "Ctrl+Mayús+F12", "Ctrl+Mayús+F11", "Ctrl+Alt+Espacio"],
                 ),
             ],
         ),
