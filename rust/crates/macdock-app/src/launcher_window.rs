@@ -9,7 +9,7 @@ use macdock_native::gdiplus::{BitmapImage, RectF};
 use macdock_native::window::{activate_window, LayeredWindow};
 use macdock_render::canvas::{Canvas, FontKind};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -444,6 +444,7 @@ struct LauncherState {
     pending_runas: Option<String>,
     groups: Vec<String>,
     show_categories: bool,
+    hidden_tools: HashSet<String>,
     chip: Chip,
     web_engine: i32,
     /// Resultado web sintético (etiqueta, URL) al final de la
@@ -484,8 +485,12 @@ impl LauncherState {
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, (t, _, folder))| {
-                (q.is_empty() || t.to_lowercase().contains(&q))
+            .filter(|(_, (t, path, folder))| {
+                (if q.is_empty() {
+                    !self.hidden_tools.contains(path)
+                } else {
+                    t.to_lowercase().contains(&q)
+                })
                     && chip_matches(&self.chip, folder, &groups)
             })
             .map(|(i, _)| i)
@@ -1585,6 +1590,8 @@ fn draw_launcher(
 /// fusionadas y píxeles del cristal (se construye el bitmap en la UI).
 pub(crate) struct CatalogData {
     entries: Vec<(String, String, String)>,
+    hidden_tools: HashSet<String>,
+    groups: Vec<String>,
 }
 
 fn launcher_icon(path: &str) -> Option<(i32, i32, Vec<u32>)> {
@@ -1593,11 +1600,48 @@ fn launcher_icon(path: &str) -> Option<(i32, i32, Vec<u32>)> {
     macdock_native::shell_com::shell_icon(path, 48, 4)
 }
 
-fn load_catalog(data_dir: &str) -> CatalogData {
+fn system_tool(folder: &str, target: &str, windows: &str) -> bool {
+    const SYSTEM_FOLDERS: &[&str] = &[
+        "accessibility", "accesibilidad", "facilidad de acceso", "ease of access",
+        "accessories", "accesorios", "windows accessories", "accesorios de windows",
+        "administrative tools", "herramientas administrativas", "windows administrative tools",
+        "system tools", "herramientas del sistema", "windows system", "sistema windows",
+        "systemprogramme", "zubehör", "verwaltung", "outils système", "accessoires",
+        "outils d'administration",
+    ];
+    let target = target.to_lowercase();
+    let windows = windows.trim_end_matches('\\').to_lowercase();
+    SYSTEM_FOLDERS.contains(&folder.to_lowercase().as_str())
+        || target.ends_with(".msc")
+        || target.ends_with(".cpl")
+        || (!windows.is_empty()
+            && (target.starts_with(&format!("{windows}\\system32\\"))
+                || target.starts_with(&format!("{windows}\\syswow64\\"))
+                || target == format!("{windows}\\regedit.exe")
+                || target == format!("{windows}\\explorer.exe")))
+}
+
+fn load_catalog(data_dir: &str, show_system_tools: bool) -> CatalogData {
     let mut entries = crate::collect_shortcuts(data_dir);
+    let windows = std::env::var("WINDIR").unwrap_or_default();
+    let hidden_tools = if show_system_tools {
+        HashSet::new()
+    } else {
+        entries.iter().filter_map(|(_, path, folder)| {
+            let tool = system_tool(folder, path, &windows)
+                || (path.to_ascii_lowercase().ends_with(".lnk")
+                    && macdock_native::shell_com::read_lnk(Path::new(path))
+                        .is_some_and(|(target, _, _)| system_tool(folder, &target, &windows)));
+            tool.then(|| path.clone())
+        }).collect()
+    };
     let packaged = macdock_native::shell_com::packaged_apps().unwrap_or_default();
     merge_packaged(&mut entries, &packaged);
-    CatalogData { entries }
+    let grouped: Vec<_> = entries.iter()
+        .filter(|(_, path, _)| !hidden_tools.contains(path))
+        .cloned().collect();
+    let groups = launcher_groups(&grouped);
+    CatalogData { entries, hidden_tools, groups }
 }
 
 /// Recientes resueltos contra el catálogo conocido (o el archivo si
@@ -1693,6 +1737,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         Vec::new()
     };
     let show_categories = cfg.lanzador_categorias;
+    let show_system_tools = cfg.lanzador_herramientas;
     let mut state = LauncherState {
         entries,
         filtered: Vec::new(),
@@ -1710,6 +1755,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         pending_runas: None,
         groups,
         show_categories,
+        hidden_tools: HashSet::new(),
         chip: Chip::All,
         web_engine: cfg.lanzador_buscador_web,
         web: None,
@@ -2098,7 +2144,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
     let mut retried_catalog = false;
     let mut catalog_rx: Option<std::sync::mpsc::Receiver<(u64, CatalogData)>> = {
         let dd = data_dir.to_string();
-        Some(crate::ui_worker::submit(move || (1u64, load_catalog(&dd))))
+        Some(crate::ui_worker::submit(move || (1u64, load_catalog(&dd, show_system_tools))))
     };
     let optics = crate::glass_engine::optics(&cfg, macdock_core::glass::Surface::Launcher);
     let glass_profile = GlassProfile {
@@ -2141,7 +2187,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
             gen_catalog += 1;
             let g = gen_catalog;
             let dd = data_dir.to_string();
-            catalog_rx = Some(crate::ui_worker::submit(move || (g, load_catalog(&dd))));
+            catalog_rx = Some(crate::ui_worker::submit(move || (g, load_catalog(&dd, show_system_tools))));
             catalog_at = std::time::Instant::now();
         }
         if catalog_rx.is_some()
@@ -2152,7 +2198,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                 gen_catalog += 1;
                 let g = gen_catalog;
                 let dd = data_dir.to_string();
-                catalog_rx = Some(crate::ui_worker::submit(move || (g, load_catalog(&dd))));
+                catalog_rx = Some(crate::ui_worker::submit(move || (g, load_catalog(&dd, show_system_tools))));
                 catalog_at = std::time::Instant::now();
             } else {
                 catalog_rx = None;
@@ -2172,7 +2218,8 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                             let mut st = state.borrow_mut();
                             st.catalog_failed = false;
                             st.entries = data.entries;
-                            st.groups = launcher_groups(&st.entries.clone());
+                            st.groups = data.groups;
+                            st.hidden_tools = data.hidden_tools;
                             st.recent = resolve_recent_paths(&st.entries.clone(), data_dir);
                             let mut seeded = None;
                             if pending_seed {
@@ -2478,6 +2525,16 @@ mod launcher_probe;
 mod tests {
     use super::*;
 
+    #[test]
+    fn system_tools_include_localized_folders_and_windows_targets() {
+        let windows = r"C:\Windows";
+        assert!(system_tool("Zubehör", "", windows));
+        assert!(system_tool("", r"C:\Tools\custom.MSC", windows));
+        assert!(system_tool("", r"c:\windows\System32\cmd.exe", windows));
+        assert!(system_tool("", r"c:\windows\explorer.exe", windows));
+        assert!(!system_tool("Apps", r"c:\windows\System32Backup\app.exe", windows));
+    }
+
     fn entry(folder: &str) -> (String, String, String) {
         (format!("App{folder}"), String::new(), folder.to_string())
     }
@@ -2488,7 +2545,7 @@ mod tests {
         // el catálogo del sistema de esta máquina.
         let dir = std::env::temp_dir().join(format!("macdock-s-catalog-{}", std::process::id()));
         let dir_s = dir.to_string_lossy().into_owned();
-        let rx = crate::ui_worker::submit(move || load_catalog(&dir_s));
+        let rx = crate::ui_worker::submit(move || load_catalog(&dir_s, true));
         let data = rx
             .recv_timeout(std::time::Duration::from_secs(30))
             .expect("catalogo sin entregar en 30 s");
@@ -2568,6 +2625,7 @@ mod tests {
             pending_runas: None,
             groups: Vec::new(),
             show_categories: true,
+            hidden_tools: HashSet::new(),
             chip: Chip::All,
             web_engine: 0,
             web: None,
@@ -2836,6 +2894,7 @@ mod tests {
             pending_runas: None,
             groups: Vec::new(),
             show_categories: true,
+            hidden_tools: HashSet::new(),
             chip: Chip::All,
             web_engine: 3,
             web: None,
