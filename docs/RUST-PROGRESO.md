@@ -42,6 +42,12 @@
   reutilizable: `PeakMeter` lee el pico del endpoint por Core Audio.
   La gráfica muestra el historial de esos picos reales de la mezcla del
   sistema, no una onda de muestras PCM. El requisito PCM queda **PENDIENTE**.
+- **5, ubicación:** se crean cuatro ventanas de herramienta sin activación
+  ni TOPMOST inicial. El modo escritorio usa el fondo del orden Z; el Dock
+  repone el orden al cambiar el primer plano y al avisar `TaskbarCreated`.
+  Hay cobertura de geometría con monitores simulados, no de Win+D, Peek,
+  arrastre, pantalla completa ni reinicio real de Explorer. El reproductor
+  aún no reajusta su lienzo al cambiar de DPI y ese caso queda **PENDIENTE**.
 
 | Paso | Estado | Auditoría al iniciar |
 |---|---|---|

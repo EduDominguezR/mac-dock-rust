@@ -5444,6 +5444,8 @@ fn burst_loop_inner(
                     }
                 };
                 let full_now = if fg_changed {
+                    crate::widgets::reassert_desktop();
+                    crate::player_window::reassert_desktop();
                     compute_full_app(&state.borrow(), window)
                 } else {
                     state.borrow().full_app
@@ -5851,6 +5853,10 @@ fn burst_loop_inner(
         {
             let events = win32::drain_win_events();
             let mut st = state.borrow_mut();
+            if st.taskbar_created || events.iter().any(|(event, _)| *event == 0x0003) {
+                crate::widgets::reassert_desktop();
+                crate::player_window::reassert_desktop();
+            }
             if st.taskbar.is_active() {
                 let hide = st.cfg.hide_taskbar;
                 let diag = st.cfg.diagnostico;

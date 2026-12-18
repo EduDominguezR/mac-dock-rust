@@ -24,6 +24,7 @@ pub(crate) struct Surfaces {
     pub visualizer: bool,
     pub online: bool,
     pub glass: macdock_core::glass::Optics,
+    pub above: bool,
 }
 
 impl From<&Config> for Surfaces {
@@ -35,6 +36,7 @@ impl From<&Config> for Surfaces {
             visualizer: cfg.musica_visualizador,
             online: cfg.musica_letras_en_linea,
             glass: crate::glass_engine::optics(cfg, macdock_core::glass::Surface::Player),
+            above: cfg.widgets_above,
         }
     }
 }
@@ -100,19 +102,38 @@ impl Player {
             (WIDTH * scale).round() as i32,
             (HEIGHT * scale).round() as i32,
         );
-        let x = left + work_w - w - (12.0 * scale) as i32;
-        let y = top + (32.0 * scale) as i32;
-        let command = Rc::new(Cell::new(None));
-        let input = Rc::clone(&command);
-        let window = LayeredWindow::create(
-            "MacDockPlayer",
-            "Reproductor de MacDock",
-            x,
-            y,
+        let (x, y) = crate::widgets::default_origin(
+            macdock_native::Rect {
+                left,
+                top,
+                right: left + work_w,
+                bottom: top + work_h,
+            },
             w,
             h,
+            s,
+            &crate::widgets::desktop_rects(),
+        );
+        let command = Rc::new(Cell::new(None));
+        let input = Rc::clone(&command);
+        let window = LayeredWindow::create_desktop(
+            "MacDockPlayer",
+            "Reproductor de MacDock",
+            macdock_native::Rect {
+                left: x,
+                top: y,
+                right: x + w,
+                bottom: y + h,
+            },
             Box::new(move |hwnd, msg, key, l| match msg {
                 0x0010 => Some(0),
+                0x0021 => Some(3),
+                0x0232 => {
+                    if macdock_native::win32::get_window_long_ptr(hwnd, -20) & 8 == 0 {
+                        macdock_native::win32::set_window_pos(hwnd, 1, 0, 0, 0, 0, 0x0013);
+                    }
+                    None
+                }
                 0x0084 => {
                     let sy = (l >> 16) as i16 as i32;
                     macdock_native::win32::get_window_rect(hwnd)
@@ -124,7 +145,6 @@ impl Player {
                     let y = f32::from((l >> 16) as i16) / scale;
                     if let Some(key) = click_command(x, y) {
                         input.set(Some(key));
-                        macdock_native::window::activate_window(hwnd);
                     }
                     Some(0)
                 }
@@ -143,7 +163,6 @@ impl Player {
             }),
         )?;
         let canvas = Canvas::from_hdc(window.dc()?)?;
-        window.show_no_activate();
         let now = Instant::now();
         Some(Self {
             window,
@@ -500,6 +519,9 @@ pub(crate) fn apply(options: Surfaces, dir: &str, hidden: bool) {
             player.permission = Arc::new(());
             player.lyrics = Lyrics::Waiting;
         }
+        if player.options.above != options.above && !player.hidden {
+            player.window.place_desktop(options.above, false);
+        }
         player.options = options;
         crate::glass_engine::Layer::apply_style(
             &mut player.glass,
@@ -515,9 +537,20 @@ pub(crate) fn apply(options: Surfaces, dir: &str, hidden: bool) {
                 }
                 macdock_native::win32::show_window(player.window.hwnd(), 0);
             } else {
-                player.window.show_no_activate();
+                player.window.place_desktop(options.above, true);
                 player.next_read = Instant::now();
             }
+        }
+    });
+}
+
+pub(crate) fn reassert_desktop() {
+    PLAYER.with_borrow(|slot| {
+        if let Some(player) = slot
+            .as_ref()
+            .filter(|player| !player.hidden && !player.options.above)
+        {
+            player.window.place_desktop(false, true);
         }
     });
 }

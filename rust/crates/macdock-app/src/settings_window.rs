@@ -369,6 +369,7 @@ fn cfg_int(cfg: &Config, field: &str) -> i32 {
         };
     }
     match field {
+        "widgets_above" => i32::from(cfg.widgets_above),
         "finder_default_view" => cfg.finder_default_view,
         "perifericos_lado" => cfg.perifericos_lado,
         "perifericos_color" => cfg.perifericos_color,
@@ -427,6 +428,7 @@ fn set_cfg_int(cfg: &mut Config, field: &str, v: i32) {
         return;
     }
     match field {
+        "widgets_above" => cfg.widgets_above = v == 1,
         "finder_default_view" => cfg.finder_default_view = v,
         "perifericos_lado" => cfg.perifericos_lado = v.clamp(0, 1),
         "perifericos_color" => cfg.perifericos_color = v.clamp(0, 8),
@@ -822,6 +824,14 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
             "Widgets".into(),
             vec![
                 Button("Restablecer widgets", Act::ResetWidgets),
+                Choice(
+                    "Ubicación",
+                    "widgets_above",
+                    &[
+                        "Escritorio (debajo de las ventanas)",
+                        "Encima de las ventanas",
+                    ],
+                ),
                 Info("Arrastra para mover. Clic derecho para cambiar el tamaño.".into()),
                 Toggle("Mostrar reloj", "widget.reloj.enabled"),
                 Choice(
@@ -1064,6 +1074,7 @@ impl SettingsState {
     fn reset_widgets(&mut self) {
         self.cfg.widgets = Default::default();
         self.cfg.widget_clock = Default::default();
+        self.cfg.widgets_above = false;
         self.reset_widget_layout = true;
         self.save();
     }

@@ -112,6 +112,7 @@ pub struct Config {
     pub widgets: [crate::widgets::WidgetOptions; 3],
     pub glass_surfaces: [crate::glass::Optics; 6],
     pub widget_clock: crate::widgets::ClockOptions,
+    pub widgets_above: bool,
     pub icon_size: i32,
     pub magnification: f32,
     pub reserve_space: bool,
@@ -240,6 +241,7 @@ impl Default for Config {
             widgets: Default::default(),
             glass_surfaces: Default::default(),
             widget_clock: Default::default(),
+            widgets_above: false,
             icon_size: 48,
             magnification: 1.8,
             reserve_space: false,
@@ -460,6 +462,7 @@ impl Config {
                 "widgetreloj12h" => cfg.widget_clock.twelve_hour = is1,
                 "widgetrelojsegundos" => cfg.widget_clock.seconds = is1,
                 "widgetrelojfecha" => cfg.widget_clock.date = is1,
+                "widgetsubicacion" => cfg.widgets_above = is1,
                 "iconsize" => {
                     if let Some(i) = iv {
                         cfg.icon_size = i.clamp(24, 96)
@@ -990,6 +993,7 @@ impl Config {
             "WidgetRelojFecha",
             u8::from(self.widget_clock.date).to_string(),
         );
+        line("WidgetsUbicacion", u8::from(self.widgets_above).to_string());
         line("VolumenAppSistema", b(self.volumen_app_sistema).to_string());
         line("VolumenAppOcultas", self.volumen_app_ocultas.join("|"));
         line(

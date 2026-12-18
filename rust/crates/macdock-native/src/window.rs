@@ -287,7 +287,17 @@ impl LayeredWindow {
         height: i32,
         handler: WindowHandler,
     ) -> Option<LayeredWindow> {
-        Self::create_impl(base_class, title, x, y, width, height, 0, false, handler)
+        Self::create_impl(
+            base_class,
+            title,
+            x,
+            y,
+            width,
+            height,
+            WS_EX_TOPMOST,
+            false,
+            handler,
+        )
     }
 
     /// Como `create` con estilos extendidos extra (p. ej. WS_EX_TRANSPARENT
@@ -304,8 +314,43 @@ impl LayeredWindow {
         handler: WindowHandler,
     ) -> Option<LayeredWindow> {
         Self::create_impl(
-            base_class, title, x, y, width, height, ex_extra, true, handler,
+            base_class,
+            title,
+            x,
+            y,
+            width,
+            height,
+            ex_extra | WS_EX_TOPMOST,
+            true,
+            handler,
         )
+    }
+
+    /// Ventana en capa sin botón de tarea ni activación al pulsar.
+    pub fn create_desktop(
+        base_class: &str,
+        title: &str,
+        rect: crate::Rect,
+        handler: WindowHandler,
+    ) -> Option<Self> {
+        Self::create_impl(
+            base_class,
+            title,
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            0,
+            true,
+            handler,
+        )
+    }
+
+    /// Cambia la colocación sin activar ni mover la ventana.
+    pub fn place_desktop(&self, above: bool, show: bool) -> bool {
+        let after = if above { -1 } else { 1 };
+        let flags = 0x0013 | if show { 0x0040 } else { 0 };
+        unsafe { SetWindowPos(self.hwnd, after, 0, 0, 0, 0, flags) != 0 }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -344,7 +389,6 @@ impl LayeredWindow {
             let title_w = wide(title);
             let hwnd = CreateWindowExW(
                 (if layered { WS_EX_LAYERED } else { 0 })
-                    | WS_EX_TOPMOST
                     | WS_EX_TOOLWINDOW
                     | WS_EX_NOACTIVATE
                     | ex_extra,

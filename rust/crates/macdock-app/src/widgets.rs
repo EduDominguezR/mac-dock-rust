@@ -17,8 +17,6 @@ use std::rc::Rc;
 const INPUT: usize = 1;
 const TICK: usize = 2;
 const GLASS: usize = 3;
-const NO_ACTIVATE: u32 = 0x0010;
-const SHOW: u32 = 0x0040;
 
 #[link(name = "user32")]
 extern "system" {
@@ -170,24 +168,9 @@ fn place(
     }
     let width = (base_w as f32 * zoom).floor().max(1.0) as i32;
     let height = (base_h as f32 * zoom).floor().max(1.0) as i32;
-    let (x, y) = pref.origin.unwrap_or_else(|| {
-        let mut x = area.right - width - gap;
-        let mut y = area.top + gap;
-        for neighbor in neighbors {
-            if x < neighbor.right + gap
-                && x + width + gap > neighbor.left
-                && y < neighbor.bottom + gap
-                && y + height + gap > neighbor.top
-            {
-                y = neighbor.bottom + gap;
-                if y + height > area.bottom {
-                    x = neighbor.left - width - gap;
-                    y = area.top + gap;
-                }
-            }
-        }
-        (x, y)
-    });
+    let (x, y) = pref
+        .origin
+        .unwrap_or_else(|| default_origin(area, width, height, scale, neighbors));
     let x = x.clamp(area.left, area.right - width);
     let y = y.clamp(area.top, area.bottom - height);
     let x = settle_axis(
@@ -223,6 +206,39 @@ fn place(
     ))
 }
 
+pub(crate) fn default_origin(
+    area: Rect,
+    width: i32,
+    height: i32,
+    scale: f32,
+    neighbors: &[Rect],
+) -> (i32, i32) {
+    let gap = (12.0 * scale).round() as i32;
+    let mut x = area.left + gap;
+    let top = area.top + (48.0 * scale).round() as i32;
+    let bottom = area.bottom - (96.0 * scale).round() as i32;
+    let mut y = top;
+    for _ in 0..=neighbors.len() {
+        let Some(hit) = neighbors.iter().find(|n| {
+            x < n.right + gap
+                && x + width + gap > n.left
+                && y < n.bottom + gap
+                && y + height + gap > n.top
+        }) else {
+            break;
+        };
+        y = hit.bottom + gap;
+        if y + height > bottom {
+            x = hit.right + gap;
+            y = top;
+        }
+    }
+    (
+        x.clamp(area.left, (area.right - width).max(area.left)),
+        y.clamp(area.top, (area.bottom - height).max(area.top)),
+    )
+}
+
 enum Input {
     Press(Point),
     Menu(Point),
@@ -250,6 +266,7 @@ struct WidgetWindow {
     zoom: f32,
     drag: Option<Drag>,
     visible: bool,
+    above: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -276,13 +293,10 @@ impl WidgetWindow {
         )?;
         let input = Rc::new(RefCell::new(Vec::new()));
         let queue = Rc::clone(&input);
-        let window = LayeredWindow::create(
+        let window = LayeredWindow::create_desktop(
             "MacDockWidget",
             kind.label(),
-            rect.left,
-            rect.top,
-            rect.right - rect.left,
-            rect.bottom - rect.top,
+            rect,
             Box::new(move |hwnd, msg, w, l| {
                 let event = match msg {
                     0x0010 => return Some(0),
@@ -324,6 +338,7 @@ impl WidgetWindow {
             zoom,
             drag: None,
             visible: false,
+            above: false,
         })
     }
 
@@ -335,7 +350,7 @@ impl WidgetWindow {
         let hwnd = self.window.hwnd();
         if show {
             self.light = theme_light(self.options);
-            win32::set_window_pos(hwnd, -2, 0, 0, 0, 0, NO_ACTIVATE | SHOW | 0x0003);
+            self.window.place_desktop(self.above, true);
             self.draw();
             self.refresh_glass();
         } else {
@@ -534,6 +549,12 @@ pub fn apply(cfg: &Config, data_dir: &str, entries: &[PeripheralEntry]) {
                     widget.reset_glass();
                 }
                 widget.clock = cfg.widget_clock;
+                if widget.above != cfg.widgets_above {
+                    widget.above = cfg.widgets_above;
+                    if widget.visible {
+                        widget.window.place_desktop(widget.above, false);
+                    }
+                }
                 if kind == Widget::Battery && widget.batteries != entries {
                     widget.batteries = entries.to_vec();
                     widget.battery_offset = widget
@@ -548,6 +569,29 @@ pub fn apply(cfg: &Config, data_dir: &str, entries: &[PeripheralEntry]) {
             }
         }
     });
+}
+
+pub(crate) fn reassert_desktop() {
+    HOST.with_borrow(|host| {
+        for widget in host
+            .windows
+            .iter()
+            .flatten()
+            .filter(|widget| widget.visible && !widget.above)
+        {
+            widget.window.place_desktop(false, true);
+        }
+    });
+}
+
+pub(crate) fn desktop_rects() -> Vec<Rect> {
+    HOST.with_borrow(|host| {
+        host.windows
+            .iter()
+            .flatten()
+            .map(|widget| widget.rect)
+            .collect()
+    })
 }
 
 pub fn battery_visible() -> bool {
@@ -722,6 +766,7 @@ fn tick(host: &mut Host, hwnd: Hwnd, id: usize) {
             Input::Display => {
                 widget.light = theme_light(widget.options);
                 widget.position(None, &neighbors);
+                widget.window.place_desktop(widget.above, false);
             }
             Input::Visibility => widget.refresh_glass(),
             Input::Scroll(delta) => {
@@ -748,6 +793,7 @@ fn tick(host: &mut Host, hwnd: Hwnd, id: usize) {
             schedule(hwnd, TICK, 16);
         } else {
             widget.drag = None;
+            widget.window.place_desktop(widget.above, false);
             if drag.moved {
                 widget.placement.origin = Some((widget.rect.left, widget.rect.top));
                 widget.placement.save(&widget.path);
@@ -838,6 +884,35 @@ mod tests {
         let (rect, _) = place(Widget::Calendar, pref, &monitors, None, &[]).unwrap();
         assert!(rect.left >= work.left && rect.top >= work.top);
         assert!(rect.right <= work.right && rect.bottom <= work.bottom);
+    }
+
+    #[test]
+    fn desktop_origin_stacks_left_and_wraps_above_dock() {
+        let area = Rect {
+            left: -1600,
+            top: 0,
+            right: 0,
+            bottom: 900,
+        };
+        assert_eq!(default_origin(area, 264, 306, 1.0, &[]), (-1588, 48));
+        let first = Rect {
+            left: -1588,
+            top: 48,
+            right: -1324,
+            bottom: 354,
+        };
+        assert_eq!(default_origin(area, 264, 306, 1.0, &[first]), (-1588, 366));
+        let second = Rect {
+            left: -1588,
+            top: 366,
+            right: -1324,
+            bottom: 672,
+        };
+        assert_eq!(
+            default_origin(area, 264, 306, 1.0, &[first, second]),
+            (-1312, 48)
+        );
+        assert_eq!(default_origin(area, 330, 382, 1.25, &[]), (-1585, 60));
     }
 
     #[test]
