@@ -107,6 +107,7 @@ fn cfg_bool(cfg: &Config, field: &str) -> bool {
         "musica_visualizador" => cfg.musica_visualizador,
         "isla_bateria" => cfg.isla_bateria,
         "isla_parpadeo" => cfg.isla_parpadeo,
+        "isla_recordar_panel" => cfg.isla_recordar_panel,
         "isla_panel_hoy" => cfg.isla_panel_hoy,
         "anim_ventanas" => cfg.anim_ventanas,
         "anim_apertura" => cfg.anim_apertura,
@@ -186,6 +187,12 @@ fn set_cfg_bool(cfg: &mut Config, field: &str, v: bool) {
         "musica_visualizador" => cfg.musica_visualizador = v,
         "isla_bateria" => cfg.isla_bateria = v,
         "isla_parpadeo" => cfg.isla_parpadeo = v,
+        "isla_recordar_panel" => {
+            cfg.isla_recordar_panel = v;
+            if !v {
+                cfg.isla_ultimo_panel = 0;
+            }
+        }
         "isla_panel_hoy" => cfg.isla_panel_hoy = v,
         "anim_ventanas" => cfg.anim_ventanas = v,
         "anim_apertura" => cfg.anim_apertura = v,
@@ -295,6 +302,7 @@ fn cfg_int(cfg: &Config, field: &str) -> i32 {
         "lanzador_atajo" => cfg.lanzador_atajo,
         "lanzador_buscador_web" => cfg.lanzador_buscador_web,
         "isla_tema" => cfg.isla_tema,
+        "isla_escala" => (cfg.isla_escala - 80) / 10,
         "centro_estilo" => cfg.centro_estilo,
         "volumen_app_agrupar" => cfg.volumen_app_agrupar,
         "centro_perfil_vidrio" => cfg.centro_perfil_vidrio.map_or(0, |mode| mode as i32),
@@ -332,6 +340,7 @@ fn set_cfg_int(cfg: &mut Config, field: &str, v: i32) {
         "lanzador_atajo" => cfg.lanzador_atajo = v,
         "lanzador_buscador_web" => cfg.lanzador_buscador_web = v,
         "isla_tema" => cfg.isla_tema = v.clamp(0, 2),
+        "isla_escala" => cfg.isla_escala = 80 + v.clamp(0, 5) * 10,
         "centro_estilo" => cfg.centro_estilo = v.clamp(0, 1),
         "volumen_app_agrupar" => cfg.volumen_app_agrupar = v.clamp(0, 1),
         "centro_perfil_vidrio" => {
@@ -451,6 +460,8 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 Toggle("Batería", "isla_bateria"),
                 Toggle("Parpadeo", "isla_parpadeo"),
                 Toggle("Panel Hoy", "isla_panel_hoy"),
+                Choice("Escala", "isla_escala", &["80 %", "90 %", "100 %", "110 %", "120 %", "130 %"]),
+                Toggle("Recordar panel", "isla_recordar_panel"),
             ],
         ),
         (
@@ -812,6 +823,7 @@ impl SettingsState {
             let saved = Config::parse(&text);
             cfg.isla_dx = saved.isla_dx;
             cfg.isla_dy = saved.isla_dy;
+            cfg.isla_ultimo_panel = if cfg.isla_recordar_panel { saved.isla_ultimo_panel } else { 0 };
         }
         let _ = std::fs::write(path, cfg.to_ini_text());
     }

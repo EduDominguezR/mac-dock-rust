@@ -519,7 +519,7 @@ fn load_items(
 
 /// Aplica una configuración nueva mientras Ajustes sigue abierto:
 /// actualiza las superficies afectadas y recompone el Dock si cambió su tamaño.
-fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, cfg: Config) {
+fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, mut cfg: Config) {
     if st.taskbar.is_active() {
         if st.cfg.spotlight_key != cfg.spotlight_key {
             sync_hotkey(window.hwnd(), SPOTLIGHT_HOTKEY, cfg.spotlight_key.then_some((0x4001, 0x20)), data_dir);
@@ -528,6 +528,10 @@ fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, cf
             sync_hotkey(window.hwnd(), LAUNCHER_HOTKEY, launcher_hotkey(cfg.lanzador_atajo), data_dir);
         }
     }
+    if cfg.isla_escala != st.cfg.isla_escala {
+        st.island.take();
+    }
+    cfg.isla_ultimo_panel = if cfg.isla_recordar_panel { st.cfg.isla_ultimo_panel } else { 0 };
     st.cfg = cfg;
     st.last_nap = None;
     st.last_cursor = (i32::MIN, i32::MIN);
@@ -5091,12 +5095,20 @@ fn burst_loop_inner(
             }
             if let Some(isl) = st.island.as_mut() {
                 isl.tick();
-                if let Some((dx, dy)) = isl.take_offset() {
-                    st.cfg.isla_dx = dx;
-                    st.cfg.isla_dy = dy;
+                let offset = isl.take_offset();
+                let panel = isl.take_panel();
+                if offset.is_some() || panel.is_some_and(|v| v != st.cfg.isla_ultimo_panel) {
                     let mut cfg = crate::load_or_create_config(data_dir);
-                    cfg.isla_dx = dx;
-                    cfg.isla_dy = dy;
+                    if let Some((dx, dy)) = offset {
+                        st.cfg.isla_dx = dx;
+                        st.cfg.isla_dy = dy;
+                        cfg.isla_dx = dx;
+                        cfg.isla_dy = dy;
+                    }
+                    if let Some(panel) = panel {
+                        st.cfg.isla_ultimo_panel = panel;
+                        cfg.isla_ultimo_panel = panel;
+                    }
                     let _ =
                         std::fs::write(Path::new(data_dir).join("config.ini"), cfg.to_ini_text());
                 }

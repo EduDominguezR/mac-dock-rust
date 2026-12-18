@@ -171,8 +171,8 @@ pub fn place_bounds(
     );
     if style.movable {
         let desired = (
-            (style.offset.0 as f32 * scale).round_ties_even() as i32,
-            (style.offset.1 as f32 * scale).round_ties_even() as i32,
+            (style.offset.0 as f32 * style.dpi_scale).round_ties_even() as i32,
+            (style.offset.1 as f32 * style.dpi_scale).round_ties_even() as i32,
         );
         let (dx, dy) = drag_offset((0, 0), desired, work, compact, expanded);
         for bounds in [&mut compact, &mut expanded, &mut motion] {
@@ -629,6 +629,19 @@ mod tests {
         assert_eq!(compact.1, 5);
         assert_eq!(expanded.2, 438);
         assert!(motion.2 >= expanded.2 && motion.0 <= expanded.0);
+    }
+
+    #[test]
+    fn dragged_offset_uses_monitor_dpi_not_island_scale() {
+        let cfg = Config::parse("IslaMovible=1\nIslaDX=40\nIslaDY=8\n");
+        let style = IslandStyle::from_config(&cfg, false, 1.25);
+        let scale = 1.5;
+        let compact = |style: IslandStyle| {
+            place_bounds(&style, scale, (0, 0, 1920, 1080), false, 0, false, dimensions(&style, scale)).0
+        };
+        let base = compact(IslandStyle { offset: (0, 0), ..style });
+        let moved = compact(style);
+        assert_eq!((moved.0 - base.0, moved.1 - base.1), (50, 10));
     }
 
     #[test]

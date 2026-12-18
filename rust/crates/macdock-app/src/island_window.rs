@@ -246,6 +246,7 @@ pub struct IslandRuntime {
     drag: Option<Drag>,
     offset: (i32, i32),
     persisted_offset: Option<(i32, i32)>,
+    persisted_panel: Option<i32>,
     work: (i32, i32, i32, i32),
     bar_hidden: bool,
     bar_height_px: i32,
@@ -1354,7 +1355,7 @@ impl IslandRuntime {
     }
 
     pub(crate) fn apply_config(&mut self, cfg: &Config, light: bool) {
-        self.style = IslandStyle::from_config(cfg, light, self.scale);
+        self.style = IslandStyle::from_config(cfg, light, self.style.dpi_scale);
         self.clock12 = cfg.clock12h;
         self.visualizer = cfg.musica_visualizador;
         self.set_glass(cfg);
@@ -2011,6 +2012,10 @@ impl IslandRuntime {
         self.persisted_offset.take()
     }
 
+    pub fn take_panel(&mut self) -> Option<i32> {
+        self.persisted_panel.take()
+    }
+
     fn pointer(&mut self, now: i64) {
         let (down, motion_changed) = {
             let mut ui = self.ui.borrow_mut();
@@ -2056,7 +2061,7 @@ impl IslandRuntime {
         if let Some(drag) = self.drag.take() {
             let (dx, dy) = (cursor.x - drag.start.x, cursor.y - drag.start.y);
             let mut ui = self.ui.borrow_mut();
-            if ui.dragging || (dx as f32).hypot(dy as f32) >= 5.0 * self.scale {
+            if ui.dragging || (dx as f32).hypot(dy as f32) >= 5.0 * self.style.dpi_scale {
                 ui.dragging = true;
                 ui.toggle = false;
                 ui.click = None;
@@ -2079,8 +2084,8 @@ impl IslandRuntime {
                 self.last_input_ms = now;
                 if !button_down {
                     self.persisted_offset = Some((
-                        (next.0 as f32 / self.scale).round_ties_even() as i32,
-                        (next.1 as f32 / self.scale).round_ties_even() as i32,
+                    (next.0 as f32 / self.style.dpi_scale).round_ties_even() as i32,
+                    (next.1 as f32 / self.style.dpi_scale).round_ties_even() as i32,
                     ));
                 }
             }
@@ -2117,6 +2122,13 @@ impl IslandRuntime {
     }
 
     fn begin_fade_to(&mut self, target: IslandPanel, dir: i32) {
+        if !self.style.forget_panel {
+            match target {
+                IslandPanel::Music => self.persisted_panel = Some(0),
+                IslandPanel::Devices => self.persisted_panel = Some(1),
+                _ => {}
+            }
+        }
         if self.reduced_motion {
             self.nav.current = target;
             self.nav.fading = false;
@@ -2156,6 +2168,7 @@ pub fn create_runtime(
     data_dir: &str,
 ) -> Option<IslandRuntime> {
     let style = IslandStyle::from_config(cfg, light, scale);
+    let scale = scale * cfg.isla_escala.clamp(80, 130) as f32 / 100.0;
     let rest = dimensions(&style, scale);
     let (compact, expanded, motion) =
         place_bounds(&style, scale, work, bar_hidden, bar_height_px, false, rest);
@@ -2241,6 +2254,7 @@ pub fn create_runtime(
     let dc = window.dc()?;
     let canvas = Canvas::from_hdc(dc)?;
     let mut nav = PanelNav::default();
+    nav.restore(cfg.isla_ultimo_panel == 1, &style);
     nav.current = nav.current_available(false, !peripherals.is_empty(), &style);
     let mut blink = BlinkMachine::default();
     if style.blink && !style.clock {
@@ -2256,6 +2270,7 @@ pub fn create_runtime(
         drag: None,
         offset: (compact.0 - base.0, compact.1 - base.1),
         persisted_offset: None,
+        persisted_panel: None,
         work,
         bar_hidden,
         bar_height_px,
@@ -2400,6 +2415,7 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         drag: None,
         offset: (0, 0),
         persisted_offset: None,
+        persisted_panel: None,
         work: (wl, wt, ww, wh),
         bar_hidden: false,
         bar_height_px: 0,
