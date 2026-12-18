@@ -5758,7 +5758,7 @@ fn burst_loop_inner(
             let due = state
                 .borrow()
                 .downloads_scan
-                .map_or(true, |t| t.elapsed().as_millis() >= 1000);
+                .is_none_or(|t| t.elapsed().as_millis() >= 1000);
             if due {
                 let target = {
                     let mut st = state.borrow_mut();
@@ -5808,7 +5808,7 @@ fn burst_loop_inner(
             let due = state
                 .borrow()
                 .taskbar_pins_scan
-                .map_or(true, |t| t.elapsed().as_millis() >= 2000);
+                .is_none_or(|t| t.elapsed().as_millis() >= 2000);
             if due {
                 let folder = taskbar_pins_folder().filter(|folder| folder.is_dir());
                 if let Some(folder) = folder {
