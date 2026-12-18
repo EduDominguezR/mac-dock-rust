@@ -639,6 +639,7 @@ fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, mu
     }
     cfg.isla_ultimo_panel = if cfg.isla_recordar_panel { st.cfg.isla_ultimo_panel } else { 0 };
     st.cfg = cfg;
+    st.peripherals = visible_peripherals(&st.pstate.entries, &st.cfg);
     st.next_theme_check = None;
     st.last_nap = None;
     st.last_cursor = (i32::MIN, i32::MIN);
@@ -940,6 +941,19 @@ fn peripheral_signature(
         .iter()
         .map(|e| (e.id.clone(), e.percent, e.charging, e.connected))
         .collect()
+}
+
+fn visible_peripherals(entries: &[PeripheralEntry], cfg: &Config) -> Vec<PeripheralEntry> {
+    if !cfg.battery_hub {
+        return Vec::new();
+    }
+    entries.iter().filter_map(|entry| {
+        match cfg.battery_name(&entry.id) {
+            Some("") => None,
+            Some(name) => Some(PeripheralEntry { name: name.to_owned(), ..entry.clone() }),
+            None => Some(entry.clone()),
+        }
+    }).collect()
 }
 
 /// Intervalo del temporizador de BatteryHub del juez: 5 min
@@ -4799,7 +4813,7 @@ fn burst_loop_inner(
             let cfg_c = st.cfg.clone();
             let scale_c = st.scale;
             let light_c = st.light;
-            let peripherals = st.peripherals.clone();
+            let peripherals = if st.cfg.perifericos_centro { st.peripherals.clone() } else { Vec::new() };
             drop(st);
             let screen = macdock_native::monitors()
                 .into_iter()
@@ -5494,7 +5508,7 @@ fn burst_loop_inner(
                 st.last_pnp_scan = Some(std::time::Instant::now());
                 st.battery_reconnect_at = None;
                 st.pstate.apply(&readings, now_ms);
-                let new_entries = st.pstate.entries.clone();
+                let new_entries = visible_peripherals(&st.pstate.entries, &st.cfg);
                 crate::widgets::update_batteries(&new_entries);
                 let changed =
                     peripheral_signature(&new_entries) != peripheral_signature(&st.peripherals);
@@ -5850,7 +5864,7 @@ fn setup_dock(
     } else {
         pstate.apply(&readings, crate::anim_engine::now_ms());
     }
-    let peripherals = pstate.entries.clone();
+    let peripherals = visible_peripherals(&pstate.entries, &cfg);
     let metrics = dock_metrics(cfg.icon_size as f32, scale);
     let items = load_items(&cfg, data_dir, scale, &peripherals);
     let peripheral_count = if cfg.perifericos_dock {
@@ -7401,6 +7415,24 @@ mod tests {
 
     fn bmp() -> BitmapImage {
         BitmapImage::new_argb_allocated(4, 4).expect("bitmap de prueba")
+    }
+
+    #[test]
+    fn peripheral_aliases_and_hidden_ids_apply_to_visible_surfaces() {
+        let entry = |id: &str| PeripheralEntry {
+            id: id.into(), name: id.into(), device_type: "Ratón".into(),
+            glyph: macdock_battery::glyph_for("Ratón", id), percent: Some(50), charging: None, last_seen_ms: 0, connected: true,
+        };
+        let entries = [entry("uno"), entry("dos")];
+        let mut cfg = Config::default();
+        cfg.set_battery_name("UNO", "Ratón");
+        cfg.set_battery_name("dos", "");
+        let visible = visible_peripherals(&entries, &cfg);
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].name, "Ratón");
+        assert_eq!(entries[0].name, "uno");
+        cfg.battery_hub = false;
+        assert!(visible_peripherals(&entries, &cfg).is_empty());
     }
 
     #[test]
