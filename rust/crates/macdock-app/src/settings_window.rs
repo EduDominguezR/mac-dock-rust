@@ -813,8 +813,6 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
             vec![
                 Toggle("Música en la Isla", "isla_media"),
                 Toggle("Música en el Centro", "musica_centro"),
-                Toggle("Reproductor flotante", "musica_ventana"),
-                Toggle("Visualizador de música", "musica_visualizador"),
                 Toggle("Buscar letras en línea", "musica_letras_en_linea"),
                 Info("Al buscar letras se envían el título y el artista a LRCLIB.".into()),
                 Button("Restablecer", Act::ResetPlayer),
@@ -832,6 +830,8 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                         "Encima de las ventanas",
                     ],
                 ),
+                Toggle("Reproductor flotante", "musica_ventana"),
+                Toggle("Visualizador de música", "musica_visualizador"),
                 Info("Arrastra para mover. Clic derecho para cambiar el tamaño.".into()),
                 Toggle("Mostrar reloj", "widget.reloj.enabled"),
                 Choice(
@@ -1075,6 +1075,8 @@ impl SettingsState {
         self.cfg.widgets = Default::default();
         self.cfg.widget_clock = Default::default();
         self.cfg.widgets_above = false;
+        self.cfg.musica_ventana = Config::default().musica_ventana;
+        self.cfg.musica_visualizador = Config::default().musica_visualizador;
         self.reset_widget_layout = true;
         self.save();
     }
@@ -3234,6 +3236,11 @@ mod tests {
     #[test]
     fn widgets_are_searchable_and_keyboard_reachable() {
         let mut st = test_state();
+        st.data_dir = std::env::temp_dir()
+            .join("opencode")
+            .join(format!("widgets-ajustes-{}", std::process::id()))
+            .to_string_lossy()
+            .into_owned();
         st.query = "cristal del reloj".into();
         st.search_focus = true;
         let rows = st.display_rows();
@@ -3249,6 +3256,16 @@ mod tests {
         assert_eq!(cfg_int(&st.cfg, "widget.reloj.glass"), 2);
         assert!(cfg_bool(&st.cfg, "widget.calendario.enabled"));
         assert!(!cfg_bool(&st.cfg, "widget.reloj.enabled"));
+        st.query = "ubicacion".into();
+        assert!(st
+            .display_rows()
+            .iter()
+            .any(|(_, row)| row_label_of(row) == "Ubicación"));
+        assert!(st.widget_key(9, false, 600, 1.0));
+        assert!(st.widget_key(0x27, false, 600, 1.0));
+        assert!(Config::parse(&st.cfg.to_ini_text()).widgets_above);
+        st.reset_widgets();
+        assert!(!st.cfg.widgets_above);
     }
 
     #[test]
