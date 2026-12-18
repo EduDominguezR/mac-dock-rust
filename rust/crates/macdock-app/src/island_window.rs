@@ -237,6 +237,26 @@ struct Drag {
     work: (i32, i32, i32, i32),
 }
 
+struct BatteryNotice {
+    name: String,
+    status: String,
+    low: bool,
+    until: i64,
+}
+
+fn crossed_battery_threshold(old: Option<i32>, percent: i32, threshold: i32) -> bool {
+    percent <= threshold && old.is_none_or(|old| old > threshold)
+}
+
+#[cfg(test)]
+#[test]
+fn island_battery_notice_only_signals_a_low_threshold_crossing() {
+    assert!(crossed_battery_threshold(Some(21), 20, 20));
+    assert!(crossed_battery_threshold(None, 20, 20));
+    assert!(!crossed_battery_threshold(Some(20), 19, 20));
+    assert!(!crossed_battery_threshold(Some(31), 21, 20));
+}
+
 pub struct IslandRuntime {
     window: LayeredWindow,
     glass: Option<Box<crate::glass_engine::Layer>>,
@@ -322,6 +342,9 @@ pub struct IslandRuntime {
     weather_due: Option<std::time::Instant>,
     weather_rx: Option<WeatherRx>,
     weather_network: bool,
+    battery_notice: Option<BatteryNotice>,
+    system_power: Option<(i32, bool)>,
+    peripheral_low: std::collections::HashSet<String>,
     cpu_prev: Option<(u64, u64, u64)>,
     cpu_text: String,
     ui: Rc<RefCell<IslandUi>>,
@@ -569,6 +592,16 @@ impl IslandRuntime {
                 self.expanded.3 as f32,
                 26.0 * self.scale,
             )
+        } else if self.battery_in_front() {
+            let width = 228.0 * self.scale;
+            let height = 40.0 * self.scale;
+            (
+                self.compact.0 as f32 + (self.compact.2 as f32 - width) / 2.0,
+                self.compact.1 as f32,
+                width,
+                height,
+                (height - 1.0) / 2.0,
+            )
         } else {
             (
                 self.compact.0 as f32,
@@ -636,7 +669,18 @@ impl IslandRuntime {
             glass.draw(&self.canvas, boxr, self.radius, pal.fill);
         }
         if !self.expanded_flag {
-            if self.compact_lyrics_visible() {
+            if let Some(notice) = self.battery_notice.as_ref().filter(|_| self.battery_in_front()) {
+                self.canvas.draw_text(
+                    &notice.name, FontKind::SemiBold, 12.0 * s,
+                    RectF { y: boxr.y + 4.0 * s, height: 16.0 * s, ..boxr },
+                    pal.text, true,
+                );
+                self.canvas.draw_text(
+                    &notice.status, FontKind::Regular, 11.0 * s,
+                    RectF { y: boxr.y + 19.0 * s, height: 16.0 * s, ..boxr },
+                    if notice.low { 0xFFFF6961 } else { pal.muted }, true,
+                );
+            } else if self.compact_lyrics_visible() {
                 self.draw_compact_lyrics(boxr);
             } else if self.compact_media_visible() {
                 self.draw_compact_music(boxr);
@@ -684,7 +728,7 @@ impl IslandRuntime {
                 );
             }
             if let Some((temp, code)) =
-                if self.compact_media_visible() || self.compact_lyrics_visible() {
+                if self.battery_in_front() || self.compact_media_visible() || self.compact_lyrics_visible() {
                     None
                 } else {
                     self.weather
@@ -1364,6 +1408,11 @@ impl IslandRuntime {
         self.clock12 = cfg.clock12h;
         self.visualizer = cfg.musica_visualizador;
         self.configure_weather(cfg);
+        if !cfg.isla_bateria || !cfg.battery_hub {
+            self.battery_notice = None;
+            self.system_power = None;
+            self.peripheral_low.clear();
+        }
         self.set_glass(cfg);
         let rest = dimensions(&self.style, self.scale);
         let (compact, expanded, motion) = place_bounds(
@@ -1595,6 +1644,7 @@ impl IslandRuntime {
             self.glass.as_ref().and_then(|f| f.wake()),
             self.weather_rx.as_ref().map(|_| 100),
             self.weather_due.map(|at| at.saturating_duration_since(std::time::Instant::now()).as_millis() as u64),
+            self.battery_notice.as_ref().map(|notice| (notice.until - now_ms()).max(1) as u64),
         ]
         .into_iter()
         .flatten()
@@ -1660,6 +1710,70 @@ impl IslandRuntime {
         self.device_page = self
             .device_page
             .min(self.peripherals.len().div_ceil(4).saturating_sub(1));
+    }
+
+    fn battery_in_front(&self) -> bool {
+        self.battery_notice.is_some() && (!self.style.media_first || !self.has_music())
+    }
+
+    fn show_battery(&mut self, name: &str, percent: Option<i32>, charging: Option<bool>, low: bool) {
+        let level = percent.map_or_else(|| "Sin lectura".to_owned(), |pct| format!("{pct}%"));
+        let status = if low { format!("Batería baja · {level}") } else {
+            match charging {
+                Some(true) => format!("Conectada · {level}"),
+                Some(false) => format!("Desconectada · {level}"),
+                None => level,
+            }
+        };
+        self.battery_notice = Some(BatteryNotice {
+            name: name.to_owned(),
+            status,
+            low,
+            until: now_ms() + i64::from(self.style.notice_seconds) * 1000,
+        });
+        self.last_draw_ms = 0;
+    }
+
+    pub fn update_peripheral_notice(&mut self, cfg: &Config, old: &[PeripheralEntry], new: &[PeripheralEntry]) {
+        if !cfg.isla_bateria || !cfg.battery_hub {
+            return;
+        }
+        let mut notice = None;
+        for device in new.iter().filter(|d| d.connected) {
+            let previous = old.iter().find(|old| old.id.eq_ignore_ascii_case(&device.id) && old.connected);
+            let id = device.id.to_lowercase();
+            if device.charging == Some(true) || device.percent.is_some_and(|pct| pct > cfg.isla_umbral_bateria + 5) {
+                self.peripheral_low.remove(&id);
+            }
+            let low = device.charging != Some(true)
+                && device.percent.is_some_and(|pct| crossed_battery_threshold(previous.and_then(|p| p.percent), pct, cfg.isla_umbral_bateria))
+                && self.peripheral_low.insert(id);
+            let charging_changed = previous.and_then(|p| p.charging).zip(device.charging)
+                .is_some_and(|(old, new)| old != new);
+            if notice.is_none() && (low || charging_changed || previous.is_none()) {
+                notice = Some((device, low));
+            }
+        }
+        if let Some((device, low)) = notice {
+            self.show_battery(&device.name, device.percent, device.charging, low);
+        }
+    }
+
+    pub fn update_system_notice(&mut self, cfg: &Config) {
+        if !cfg.isla_bateria || !cfg.battery_hub {
+            self.system_power = None;
+            return;
+        }
+        let sample = macdock_native::sys::system_battery()
+            .filter(|&(pct, _, present)| present && pct >= 0)
+            .map(|(pct, plugged, _)| (pct, plugged));
+        let old = std::mem::replace(&mut self.system_power, sample);
+        if let Some(((before, was_plugged), (percent, plugged))) = old.zip(sample) {
+            let low = !plugged && crossed_battery_threshold(Some(before), percent, cfg.isla_umbral_bateria);
+            if low || was_plugged != plugged {
+                self.show_battery("Batería del equipo", Some(percent), Some(plugged), low);
+            }
+        }
     }
 
     /// `SyncPlayback` del juez (Island.cs:1773): en el panel Música
@@ -1908,6 +2022,10 @@ impl IslandRuntime {
     /// (runtime real) y el arnés de prueba.
     pub fn tick(&mut self) {
         self.poll_weather();
+        if self.battery_notice.as_ref().is_some_and(|notice| notice.until <= now_ms()) {
+            self.battery_notice = None;
+            self.last_draw_ms = 0;
+        }
         let now = now_ms();
         self.pointer(now);
         if self.glass.is_some() {
@@ -2407,6 +2525,9 @@ pub fn create_runtime(
         weather_due: None,
         weather_rx: None,
         weather_network,
+        battery_notice: None,
+        system_power: None,
+        peripheral_low: Default::default(),
         cpu_prev: None,
         cpu_text: "—".into(),
         ui,
@@ -2414,6 +2535,7 @@ pub fn create_runtime(
         clock12: cfg.clock12h,
     };
     rt.configure_weather(cfg);
+    rt.update_system_notice(cfg);
     rt.window.show_no_activate();
     rt.draw(now_ms());
     Some(rt)
@@ -2556,6 +2678,9 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         weather_due: None,
         weather_rx: None,
         weather_network: false,
+        battery_notice: None,
+        system_power: None,
+        peripheral_low: Default::default(),
         cpu_prev: None,
         cpu_text: "—".into(),
         ui: Rc::new(RefCell::new(IslandUi {

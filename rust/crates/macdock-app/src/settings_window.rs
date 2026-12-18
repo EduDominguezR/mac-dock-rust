@@ -307,6 +307,7 @@ fn cfg_int(cfg: &Config, field: &str) -> i32 {
         "lanzador_buscador_web" => cfg.lanzador_buscador_web,
         "isla_tema" => cfg.isla_tema,
         "isla_escala" => (cfg.isla_escala - 80) / 10,
+        "isla_umbral_bateria" => (cfg.isla_umbral_bateria - 5) / 5,
         "centro_estilo" => cfg.centro_estilo,
         "volumen_app_agrupar" => cfg.volumen_app_agrupar,
         "centro_perfil_vidrio" => cfg.centro_perfil_vidrio.map_or(0, |mode| mode as i32),
@@ -347,6 +348,7 @@ fn set_cfg_int(cfg: &mut Config, field: &str, v: i32) {
         "lanzador_buscador_web" => cfg.lanzador_buscador_web = v,
         "isla_tema" => cfg.isla_tema = v.clamp(0, 2),
         "isla_escala" => cfg.isla_escala = 80 + v.clamp(0, 5) * 10,
+        "isla_umbral_bateria" => cfg.isla_umbral_bateria = 5 + v.clamp(0, 9) * 5,
         "centro_estilo" => cfg.centro_estilo = v.clamp(0, 1),
         "volumen_app_agrupar" => cfg.volumen_app_agrupar = v.clamp(0, 1),
         "centro_perfil_vidrio" => {
@@ -464,6 +466,7 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 ),
                 Toggle("Música", "isla_media"),
                 Toggle("Batería", "isla_bateria"),
+                Choice("Umbral de batería baja", "isla_umbral_bateria", &["5 %", "10 %", "15 %", "20 %", "25 %", "30 %", "35 %", "40 %", "45 %", "50 %"]),
                 Toggle("Parpadeo", "isla_parpadeo"),
                 Toggle("Panel Hoy", "isla_panel_hoy"),
                 Toggle("Clima", "isla_clima"),

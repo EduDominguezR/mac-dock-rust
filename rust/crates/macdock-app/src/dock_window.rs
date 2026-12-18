@@ -618,6 +618,7 @@ fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, mu
     );
     if let Some(isl) = st.island.as_mut() {
         isl.apply_config(&st.cfg, st.light);
+        isl.set_peripherals(if st.cfg.perifericos_isla { st.peripherals.clone() } else { Vec::new() });
         isl.apply_music(options);
     }
     if st.cfg.isla && st.island.is_none() {
@@ -627,7 +628,7 @@ fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, mu
             st.scale,
             st.light,
             (wl, wt, ww, wh),
-            st.peripherals.clone(),
+            if st.cfg.perifericos_isla { st.peripherals.clone() } else { Vec::new() },
             st.taskbar.is_active(),
             false,
             if st.cfg.menu_bar {
@@ -5460,9 +5461,16 @@ fn burst_loop_inner(
                 crate::widgets::update_batteries(&new_entries);
                 let changed =
                     peripheral_signature(&new_entries) != peripheral_signature(&st.peripherals);
-                if changed {
-                    if let Some(isl) = st.island.as_mut() {
+                {
+                    let DockState { island, cfg, peripherals, .. } = &mut *st;
+                    if let Some(isl) = island {
+                        isl.update_system_notice(cfg);
+                        if changed {
+                            isl.update_peripheral_notice(cfg, peripherals, &new_entries);
+                        }
+                        if changed && cfg.perifericos_isla {
                         isl.set_peripherals(new_entries.clone());
+                        }
                     }
                 }
                 st.peripherals = new_entries;
@@ -5834,7 +5842,7 @@ fn setup_dock(
             scale,
             light_now,
             (wl, wt, ww, wh),
-            peripherals.clone(),
+            if cfg.perifericos_isla { peripherals.clone() } else { Vec::new() },
             system_integration,
             false,
             if cfg.menu_bar { bar_h } else { 0 },
@@ -6195,8 +6203,12 @@ fn setup_dock(
                     }
                     Some(0)
                 }
-                0x0218 if matches!(w, 7 | 10 | 18) && st.cfg.auto_refresh => {
-                    st.refresh_due = true;
+                0x0218 if matches!(w, 7 | 10 | 18) => {
+                    st.refresh_due |= st.cfg.auto_refresh;
+                    let DockState { island, cfg, .. } = &mut *st;
+                    if let Some(island) = island {
+                        island.update_system_notice(cfg);
+                    }
                     Some(1)
                 }
                 0x0205 => {
