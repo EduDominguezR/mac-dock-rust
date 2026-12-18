@@ -2102,6 +2102,83 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     let _ = worst_spot;
     let _ = worst_quick;
     let _ = worst_battery;
+    let mut worst_mixer = 0u128;
+    std::env::set_var("MACDOCK_TEST_CENTRO_MIXER", "1");
+    for i in 0..cycles {
+        let t0 = std::time::Instant::now();
+        let changed = crate::centro_window::run_centro_window(
+            &cfg,
+            scale,
+            light,
+            (screen.0 + screen.2 - 10, screen.1 + 40),
+            true,
+            screen,
+            &[],
+            &|| false,
+            data_dir,
+            &|| false,
+        );
+        collect("Centro de Control", i);
+        let ms = t0.elapsed().as_millis();
+        worst_mixer = worst_mixer.max(ms);
+        emit(&format!("STABILITY centro-mezclador {i} {ms} ms tema={changed}"));
+    }
+    std::env::remove_var("MACDOCK_TEST_CENTRO_MIXER");
+    let mut worst_widgets = 0u128;
+    let mut widget_cfg = cfg.clone();
+    for index in 0..3 {
+        widget_cfg.widgets[index].enabled = true;
+    }
+    for i in 0..cycles {
+        let t0 = std::time::Instant::now();
+        crate::widgets::apply(&widget_cfg, data_dir, &[]);
+        macdock_native::window::pump_for(120, &mut || {});
+        let titles = ["Reloj", "Calendario", "Batería de periféricos"];
+        let mut ok = true;
+        for title in titles {
+            let found = macdock_native::find_window(None, Some(title));
+            let surface = found.map(verify_window_surface).unwrap_or((false, false, false));
+            ok &= surface.0 && surface.1 && surface.2;
+        }
+        crate::widgets::close();
+        let ms = t0.elapsed().as_millis();
+        worst_widgets = worst_widgets.max(ms);
+        if !ok {
+            failures += 1;
+            emit(&format!("STABILITY FAIL widgets {i}"));
+        } else {
+            emit(&format!("STABILITY VERIFY widgets {i} visible=1 nonzero=1 drawn=1"));
+        }
+    }
+    let mut worst_player = 0u128;
+    let mut player_cfg = cfg.clone();
+    player_cfg.musica_ventana = true;
+    for i in 0..cycles {
+        let t0 = std::time::Instant::now();
+        crate::player_window::apply((&player_cfg).into(), data_dir, false);
+        for _ in 0..12 {
+            let _ = crate::player_window::tick();
+            macdock_native::window::pump_for(16, &mut || {});
+        }
+        let found = macdock_native::find_window(None, Some("Reproductor de MacDock"));
+        let (visible, nonzero, drawn) = found.map(verify_window_surface).unwrap_or((false, false, false));
+        crate::player_window::close();
+        let ok = visible && nonzero && drawn;
+        let ms = t0.elapsed().as_millis();
+        worst_player = worst_player.max(ms);
+        if ok {
+            emit(&format!("STABILITY VERIFY reproductor {i} visible=1 nonzero=1 drawn=1"));
+        } else {
+            failures += 1;
+            emit(&format!(
+                "STABILITY FAIL reproductor {i} found={} visible={visible} nonzero={nonzero} drawn={drawn}",
+                found.is_some()
+            ));
+        }
+    }
+    emit(&format!(
+        "STABILITY extras peor-mezclador={worst_mixer} ms peor-widgets={worst_widgets} ms peor-reproductor={worst_player} ms"
+    ));
     done.store(true, Ordering::Relaxed);
     let _ = closer.join();
     emit(&format!(

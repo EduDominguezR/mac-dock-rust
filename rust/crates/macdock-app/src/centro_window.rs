@@ -2769,6 +2769,10 @@ pub fn run_centro_window(
     // trabajador único; la ventana se muestra sin esperar a WMI/DDC/BT.
     let mut state = skeleton_state(cfg, scale, light, capsules, peripherals.len());
     state.peripherals = peripherals.to_vec();
+    #[cfg(feature = "test-harness")]
+    if std::env::var_os("MACDOCK_TEST_CENTRO_MIXER").is_some() {
+        state.mixer_open = true;
+    }
     let (sw, sh) = (screen.2, screen.3);
     let (width, height) = if capsules {
         let l = layout_capsules(cfg, s, sw, state.capsule_brightness, false);
