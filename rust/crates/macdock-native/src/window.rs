@@ -183,6 +183,28 @@ pub fn drop_client_point(drop: usize) -> Option<crate::Point> {
     (unsafe { DragQueryPoint(drop as isize, &mut point) } != 0).then_some(point)
 }
 
+/// Solicita `WM_MOUSELEAVE` para la ventana del hilo llamante.
+pub fn track_mouse_leave(hwnd: Hwnd) -> bool {
+    #[repr(C)]
+    struct TrackMouseEventData {
+        size: u32,
+        flags: u32,
+        hwnd: Hwnd,
+        hover_time: u32,
+    }
+    extern "system" {
+        fn TrackMouseEvent(data: *mut TrackMouseEventData) -> i32;
+    }
+    let mut data = TrackMouseEventData {
+        size: std::mem::size_of::<TrackMouseEventData>() as u32,
+        flags: 0x0002,
+        hwnd,
+        hover_time: 0,
+    };
+    // Windows recibe una estructura del tamaño declarado, válida durante la llamada.
+    unsafe { TrackMouseEvent(&mut data) != 0 }
+}
+
 extern "system" {
     fn MsgWaitForMultipleObjectsEx(
         count: u32,

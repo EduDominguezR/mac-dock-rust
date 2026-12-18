@@ -2,6 +2,20 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda final: auditoría de FFI fuera de `macdock-native`
+
+| Archivo | Frontera | Decisión |
+|---|---|---|
+| `widgets.rs` | Rastreo de ratón, temporizador y menú Win32 | Trasladar la estructura del rastreo a `window::track_mouse_leave` y reutilizar `win32::key_down`. El temporizador llama al estado del widget en su propio hilo; el menú vive hasta `DestroyMenu` en la misma función. |
+| `widgets/calendar.rs` | Locale y calendario de Windows | Conservar los búferes UTF-16 locales. La conversión del primer día usa el tamaño en unidades UTF-16 que exige Win32. |
+| `widgets/clock.rs` | Hora, fecha y formatos de Windows | Conservar los búferes de salida y la conversión junto al formateo; no se transfieren punteros. |
+| `finder_window.rs` | Teclas y `HDROP` | `DragQueryFileW` obtiene primero el tamaño y `DragFinish` consume el mensaje. Una interfaz que admita cualquier entero no mejoraría la garantía de propiedad sobre `HDROP`. |
+| `main.rs` | `GetDriveTypeW` y consulta de teclado del arnés | Conservar los usos inmediatos; la ruta nativa se mantiene viva durante la llamada. |
+| `crash_stack.rs` | Manejador vectored y estructura de excepción | Exclusivo del arnés. Registrado en la auditoría, fuera de los cambios de esta ronda. |
+
+La búsqueda de declaraciones y bloques `unsafe` en los crates de Rust
+no encontró otros archivos fuera de `macdock-native`. No se dividieron archivos.
+
 ## Ola 1 (continuación, decisiones del encargo)
 
 1. **HTTPS por WinHTTP** en `macdock-native` (TLS del sistema, cero

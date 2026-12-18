@@ -26,7 +26,6 @@ extern "system" {
         interval: u32,
         callback: unsafe extern "system" fn(Hwnd, u32, usize, u32),
     ) -> usize;
-    fn GetAsyncKeyState(key: i32) -> i16;
     fn CreatePopupMenu() -> isize;
     fn AppendMenuW(menu: isize, flags: u32, id: usize, text: *const u16) -> i32;
     fn TrackPopupMenu(
@@ -39,25 +38,6 @@ extern "system" {
         rect: *const Rect,
     ) -> i32;
     fn DestroyMenu(menu: isize) -> i32;
-    fn TrackMouseEvent(data: *mut TrackMouseEventData) -> i32;
-}
-
-#[repr(C)]
-struct TrackMouseEventData {
-    cb_size: u32,
-    flags: u32,
-    hwnd: Hwnd,
-    hover_time: u32,
-}
-
-fn track_leave(hwnd: Hwnd) {
-    let mut data = TrackMouseEventData {
-        cb_size: std::mem::size_of::<TrackMouseEventData>() as u32,
-        flags: 0x0002,
-        hwnd,
-        hover_time: 0,
-    };
-    unsafe { TrackMouseEvent(&mut data) };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -304,7 +284,7 @@ impl WidgetWindow {
                     0x0201 => Input::Press(macdock_native::cursor_pos()),
                     0x0205 => Input::Menu(macdock_native::cursor_pos()),
                     0x0200 if kind == Widget::Calendar => {
-                        track_leave(hwnd);
+                        macdock_native::window::track_mouse_leave(hwnd);
                         Input::Hover(
                             ((l & 0xffff) as i16) as f32,
                             (((l >> 16) & 0xffff) as i16) as f32,
@@ -788,7 +768,7 @@ fn tick(host: &mut Host, hwnd: Hwnd, id: usize) {
             widget.placement.origin = Some((p.x - drag.dx, p.y - drag.dy));
             widget.position(Some(p), &neighbors);
         }
-        if unsafe { GetAsyncKeyState(1) } < 0 {
+        if win32::key_down(1) {
             widget.drag = Some(drag);
             schedule(hwnd, TICK, 16);
         } else {
