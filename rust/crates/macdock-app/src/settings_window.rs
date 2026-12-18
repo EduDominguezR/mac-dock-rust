@@ -302,6 +302,8 @@ fn cfg_int(cfg: &Config, field: &str) -> i32 {
     match field {
         "finder_default_view" => cfg.finder_default_view,
         "lanzador_atajo" => cfg.lanzador_atajo,
+        "volume_hud_style" => cfg.volume_hud_style,
+        "volume_hud_position" => cfg.volume_hud_position,
         "lanzador_buscador_web" => cfg.lanzador_buscador_web,
         "isla_tema" => cfg.isla_tema,
         "isla_escala" => (cfg.isla_escala - 80) / 10,
@@ -340,6 +342,8 @@ fn set_cfg_int(cfg: &mut Config, field: &str, v: i32) {
     match field {
         "finder_default_view" => cfg.finder_default_view = v,
         "lanzador_atajo" => cfg.lanzador_atajo = v,
+        "volume_hud_style" => cfg.volume_hud_style = v.clamp(0, 1),
+        "volume_hud_position" => cfg.volume_hud_position = v.clamp(0, 1),
         "lanzador_buscador_web" => cfg.lanzador_buscador_web = v,
         "isla_tema" => cfg.isla_tema = v.clamp(0, 2),
         "isla_escala" => cfg.isla_escala = 80 + v.clamp(0, 5) * 10,
@@ -532,6 +536,8 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 Choice("Estilo", "centro_estilo", &["Clásico", "Cápsulas"]),
                 Toggle("Periféricos en el Centro", "perifericos_centro"),
                 Toggle("Aviso flotante de volumen (HUD)", "volume_hud"),
+                Choice("Estilo del indicador de volumen", "volume_hud_style", &["Segmentos", "Continua"]),
+                Choice("Posición del indicador de volumen", "volume_hud_position", &["Sobre el dock", "Centro de la pantalla"]),
                 Slider(
                     "Duración del HUD (ms)",
                     "volume_hud_duration_ms",

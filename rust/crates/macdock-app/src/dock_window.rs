@@ -310,6 +310,7 @@ struct DockState {
     pending_drops: Vec<DockDrop>,
     keyboard_hook: Option<win32::KeyboardHook>,
     quicklook_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
+    system_hud: Option<crate::volume_hud::Hud>,
     light: bool,
     window_w: i32,
     window_h: i32,
@@ -585,6 +586,9 @@ fn load_items(
 fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, mut cfg: Config) {
     st.refresh_due |= st.cfg.auto_refresh != cfg.auto_refresh;
     if st.taskbar.is_active() {
+        if st.cfg.volume_hud != cfg.volume_hud || (cfg.volume_hud && st.system_hud.is_none()) {
+            st.system_hud = cfg.volume_hud.then(|| crate::volume_hud::Hud::register(window.hwnd())).flatten();
+        }
         if st.cfg.quick_look_explorer != cfg.quick_look_explorer || st.cfg.lanzador_tecla_win != cfg.lanzador_tecla_win {
             st.keyboard_hook.take();
             st.keyboard_hook = install_keyboard_hook(window.hwnd(), &cfg);
@@ -4532,6 +4536,18 @@ fn burst_loop_inner(
         if st.closed {
             break;
         }
+        {
+            let metrics = dock_metrics(st.cfg.icon_size as f32, st.scale);
+            let edge = if st.hidden_full || st.slide > 0.01 { y + height } else {
+                y + (height as f32 - metrics.bottom_m - metrics.bar_h) as i32
+            };
+            let DockState { system_hud, cfg, scale, full_app, .. } = &mut *st;
+            if system_hud.as_mut().is_some_and(|hud| !hud.tick(cfg, *scale, edge, *full_app)) {
+                *system_hud = None;
+                cfg.volume_hud = false;
+                let _ = std::fs::write(Path::new(data_dir).join("config.ini"), cfg.to_ini_text());
+            }
+        }
         if std::mem::take(&mut st.refresh_due) && st.taskbar.is_active() {
             let enabled = st.cfg.auto_refresh;
             let lowered = st.refresh_lowered;
@@ -5566,6 +5582,9 @@ fn burst_loop_inner(
             let wake = {
                 let st = state.borrow();
                 let mut w = player_wake;
+                if let Some(ms) = st.system_hud.as_ref().and_then(crate::volume_hud::Hud::wake) {
+                    w = Some(w.map_or(ms, |current| current.min(ms)));
+                }
                 if let Some(at) = st.next_theme_check.filter(|_| st.cfg.auto_theme) {
                     let ms = (at.saturating_duration_since(std::time::Instant::now()).as_millis() as u64).max(1);
                     w = Some(w.map_or(ms, |current| current.min(ms)));
@@ -5912,6 +5931,7 @@ fn setup_dock(
         pending_drops: Vec::new(),
         keyboard_hook: None,
         quicklook_rx: None,
+        system_hud: None,
         light: macdock_native::registry::system_uses_light_theme(),
         window_w: width,
         window_h: height,
@@ -6054,6 +6074,12 @@ fn setup_dock(
                 WM_HOTKEY if w as i32 == LAUNCHER_HOTKEY && st.cfg.lanzador_atajo != 0 => {
                     st.open_launcher = true;
                     Some(0)
+                }
+                WM_HOTKEY => {
+                    st.system_hud.as_mut().filter(|_| (20..=22).contains(&w)).map(|hud| {
+                        hud.key(w);
+                        0
+                    })
                 }
                 WM_EXPLORER_QUICKLOOK if st.cfg.quick_look_explorer && st.quicklook_rx.is_none() => {
                     let (tx, rx) = std::sync::mpsc::channel();
@@ -6213,6 +6239,14 @@ fn setup_dock(
         state.borrow_mut().desktop_hook = hook;
     }
     if system_integration {
+        if cfg.volume_hud {
+            let mut st = state.borrow_mut();
+            st.system_hud = crate::volume_hud::Hud::register(window.hwnd());
+            if st.system_hud.is_none() {
+                st.cfg.volume_hud = false;
+                let _ = std::fs::write(dir.join("config.ini"), st.cfg.to_ini_text());
+            }
+        }
         state.borrow_mut().keyboard_hook = install_keyboard_hook(window.hwnd(), &cfg);
         sync_hotkey(window.hwnd(), SPOTLIGHT_HOTKEY, cfg.spotlight_key.then_some((0x4001, 0x20)), data_dir);
         sync_hotkey(window.hwnd(), LAUNCHER_HOTKEY, launcher_hotkey(cfg.lanzador_atajo), data_dir);

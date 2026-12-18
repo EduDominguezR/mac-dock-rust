@@ -28,6 +28,7 @@ mod settings_windows;
 mod taskbar;
 mod ui_worker;
 mod volume_popup;
+mod volume_hud;
 mod widgets;
 mod windows_tuning_backend;
 
