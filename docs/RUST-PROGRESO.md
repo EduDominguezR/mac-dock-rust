@@ -35,6 +35,14 @@
 
 ## Continuación de MacDock 2.0
 
+### Lista de la ronda final
+
+- **3, reproductor:** diseño, disco animado, progreso y transporte
+  implementados. El código Rust no tenía un capturador WASAPI loopback
+  reutilizable: `PeakMeter` lee el pico del endpoint por Core Audio.
+  La gráfica muestra el historial de esos picos reales de la mezcla del
+  sistema, no una onda de muestras PCM. El requisito PCM queda **PENDIENTE**.
+
 | Paso | Estado | Auditoría al iniciar |
 |---|---|---|
 | Q1 · Memoria y CPU | NO VERIFICADA | Cerrado por plazo: último par 9,24/9,34 MiB y 0,006/0,014 % de CPU del equipo. No se reprodujo una regresión entre los extremos. Se conserva el techo histórico de 7,77 MiB sin declarar conformidad. |

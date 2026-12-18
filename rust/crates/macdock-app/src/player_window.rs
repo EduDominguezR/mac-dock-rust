@@ -11,6 +11,11 @@ use std::rc::Rc;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
+const WIDTH: f32 = 264.0;
+const HEIGHT: f32 = 306.0;
+const CONTROLS: [(f32, u8, &str); 3] =
+    [(64.0, 0xB1, "◀◀"), (132.0, 0xB3, "▶"), (200.0, 0xB0, "▶▶")];
+
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Surfaces {
     pub island: bool,
@@ -78,6 +83,8 @@ struct Player {
     data_dir: PathBuf,
     meter: PeakMeter,
     metering: bool,
+    peaks: [f32; 24],
+    rotation: f32,
     options: Surfaces,
     hidden: bool,
     glass: Option<Box<crate::glass_engine::Layer>>,
@@ -86,10 +93,12 @@ struct Player {
 impl Player {
     fn create(options: Surfaces, data_dir: &str) -> Option<Self> {
         let (left, top, work_w, work_h, s) = crate::primary_work();
-        let scale = s.min(work_w as f32 / 360.0).min(work_h as f32 / 210.0);
+        let scale = s
+            .min(work_w as f32 / (WIDTH + 24.0))
+            .min(work_h as f32 / (HEIGHT + 32.0));
         let (w, h) = (
-            (336.0 * scale).round() as i32,
-            (186.0 * scale).round() as i32,
+            (WIDTH * scale).round() as i32,
+            (HEIGHT * scale).round() as i32,
         );
         let x = left + work_w - w - (12.0 * scale) as i32;
         let y = top + (32.0 * scale) as i32;
@@ -153,6 +162,8 @@ impl Player {
             data_dir: data_dir.into(),
             meter: PeakMeter::new(),
             metering: false,
+            peaks: [0.0; 24],
+            rotation: 0.0,
             options,
             hidden: true,
             glass: None,
@@ -162,6 +173,7 @@ impl Player {
     fn stop(&mut self) {
         self.meter.stop();
         self.metering = false;
+        self.peaks.fill(0.0);
         self.rx = None;
         self.permission = Arc::new(());
         self.lyrics = Lyrics::Waiting;
@@ -254,18 +266,26 @@ impl Player {
             if metering {
                 self.meter.start()
             } else {
-                self.meter.stop()
+                self.meter.stop();
+                self.peaks.fill(0.0);
             }
             self.metering = metering;
         }
-        let delay = if metering {
+        let delay = if playing {
             50
-        } else if playing || self.rx.is_some() || matches!(self.lyrics, Lyrics::Loading(_)) {
+        } else if self.rx.is_some() || matches!(self.lyrics, Lyrics::Loading(_)) {
             150
         } else {
             500
         };
         if now >= self.draw_at {
+            if playing {
+                self.rotation = (self.rotation + 0.12) % std::f32::consts::TAU;
+            }
+            if metering {
+                self.peaks.rotate_left(1);
+                self.peaks[23] = self.meter.peak().clamp(0.0, 1.0);
+            }
             self.draw(now);
             self.draw_at = now + Duration::from_millis(delay);
         }
@@ -292,35 +312,60 @@ impl Player {
         let bg = if light { 0xFFFAFAFA } else { 0xFF242424 };
         let c = &self.canvas;
         c.clear(0, w, h);
-        c.fill_rounded_rect(bg, r(0.0, 0.0, 336.0, 186.0), 18.0 * s);
+        c.fill_rounded_rect(bg, r(0.0, 0.0, WIDTH, HEIGHT), 26.0 * s);
         if let Some(glass) = &self.glass {
-            glass.draw(c, r(0.0, 0.0, 336.0, 186.0), 18.0 * s, bg);
+            glass.draw(c, r(0.0, 0.0, WIDTH, HEIGHT), 26.0 * s, bg);
         }
-        c.fill_rounded_rect(self.accent, r(10.0, 26.0, 68.0, 68.0), 13.0 * s);
-        if let Some(art) = &self.art {
-            c.draw_image_rect_f(art, r(14.0, 30.0, 60.0, 60.0));
+        c.fill_ellipse_f(0xff121417, 26.0 * s, 26.0 * s, 116.0 * s, 116.0 * s);
+        for radius in (24..58).step_by(4) {
+            let d = 2 * radius;
+            c.stroke_ellipse(
+                0xff3f4246,
+                s,
+                ((84 - radius) as f32 * s) as i32,
+                ((84 - radius) as f32 * s) as i32,
+                (d as f32 * s) as i32,
+                (d as f32 * s) as i32,
+            );
         }
-        c.draw_text(
-            "Reproductor",
-            FontKind::Medium,
-            12.0 * s,
-            r(14.0, 4.0, 308.0, 19.0),
-            ink,
-            false,
+        c.fill_ellipse_f(
+            if self.accent == 0 {
+                0xffd84035
+            } else {
+                self.accent | 0xff000000
+            },
+            63.0 * s,
+            63.0 * s,
+            42.0 * s,
+            42.0 * s,
         );
+        if let Some(art) = &self.art {
+            c.draw_image_rect_f(art, r(73.0, 73.0, 22.0, 22.0));
+        }
+        c.fill_ellipse_f(
+            0xfffafafa,
+            (82.0 + self.rotation.cos() * 16.0) * s,
+            (82.0 + self.rotation.sin() * 16.0) * s,
+            4.0 * s,
+            4.0 * s,
+        );
+        let muted = if light { 0xff565b60 } else { 0xffa9adb0 };
         let (title, artist) = self
             .sample
             .as_ref()
             .map(|t| (t.title.as_str(), t.artist.as_str()))
-            .unwrap_or(("No hay reproducción", ""));
-        for (text, size, y) in [(title, 16.0, 34.0), (artist, 13.0, 58.0)] {
+            .unwrap_or(("Nada en reproducción", ""));
+        for (text, size, y, color, bold) in [
+            (title, 18.0, 160.0, ink, true),
+            (artist, 14.0, 187.0, muted, false),
+        ] {
             c.draw_text_named_default(
                 text,
                 "Segoe UI",
                 size * s,
-                r(88.0, y, 230.0, 23.0),
-                ink,
-                false,
+                r(22.0, y, 220.0, 23.0),
+                color,
+                bold,
                 false,
                 true,
             );
@@ -331,47 +376,65 @@ impl Player {
             time.advance(now.duration_since(self.sampled_at));
             if time.position >= 0.0 && time.duration > 0.0 {
                 position = Some(time.position);
-                c.fill_rect_f(0x55888888, 14.0 * s, 101.0 * s, 308.0 * s, 3.0 * s);
-                c.fill_rect_f(
-                    ink,
-                    14.0 * s,
-                    101.0 * s,
-                    308.0 * s * (time.position / time.duration) as f32,
-                    3.0 * s,
-                );
+                let progress = 220.0 * (time.position / time.duration).clamp(0.0, 1.0) as f32;
+                c.fill_rect_f(muted, 22.0 * s, 223.0 * s, 220.0 * s, 2.0 * s);
+                c.fill_rect_f(ink, 22.0 * s, 223.0 * s, progress * s, 2.0 * s);
+                c.fill_ellipse_f(ink, (17.0 + progress) * s, 219.0 * s, 10.0 * s, 10.0 * s);
             }
-            for (n, label) in [
-                "Anterior",
-                if track.playing { "Pausa" } else { "Reproducir" },
-                "Siguiente",
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let button = r(14.0 + n as f32 * 104.0, 111.0, 100.0, 32.0);
-                c.stroke_rounded_rect(ink, s, button, 8.0 * s);
-                c.draw_text(label, FontKind::Medium, 13.0 * s, button, ink, true);
+            c.fill_ellipse_f(
+                if light { 0xffdedfe1 } else { 0xff41474d },
+                105.0 * s,
+                238.0 * s,
+                54.0 * s,
+                54.0 * s,
+            );
+            for (x, key, label) in CONTROLS {
+                let label = if key == 0xB3 && track.playing {
+                    "Ⅱ"
+                } else {
+                    label
+                };
+                c.draw_text(
+                    label,
+                    FontKind::SemiBold,
+                    16.0 * s,
+                    r(x - 24.0, 239.0, 48.0, 52.0),
+                    ink,
+                    true,
+                );
             }
             c.draw_text(
                 self.lyrics.text(position, self.options.online),
                 FontKind::Medium,
                 12.0 * s,
-                r(14.0, 148.0, 308.0, 32.0),
+                r(22.0, 136.0, 220.0, 19.0),
                 ink,
                 true,
             );
         }
         if self.metering {
-            let peak = self.meter.peak().sqrt().clamp(0.0, 1.0) * 15.0;
-            for (n, coefficient) in [0.55, 0.9, 0.65, 1.0, 0.4].into_iter().enumerate() {
-                let height = (peak * coefficient).max(2.0);
-                c.fill_rect_f(
-                    ink,
-                    (293.0 + n as f32 * 5.0) * s,
-                    (23.0 - height) * s,
-                    3.0 * s,
-                    height * s,
-                );
+            c.draw_text(
+                "Mezcla del sistema",
+                FontKind::Regular,
+                10.0 * s,
+                r(154.0, 111.0, 88.0, 18.0),
+                muted,
+                true,
+            );
+            for (i, pair) in self.peaks.windows(2).enumerate() {
+                let x = 158.0 + i as f32 * 3.5;
+                let a = pair[0].sqrt() * 30.0;
+                let b = pair[1].sqrt() * 30.0;
+                for sign in [-1.0, 1.0] {
+                    c.draw_line(
+                        ink,
+                        s,
+                        (x * s) as i32,
+                        ((82.0 + a * sign) * s) as i32,
+                        ((x + 3.5) * s) as i32,
+                        ((82.0 + b * sign) * s) as i32,
+                    );
+                }
             }
         }
         self.window.present(rect.left, rect.top, 255);
@@ -385,16 +448,14 @@ impl Drop for Player {
 }
 
 fn click_command(x: f32, y: f32) -> Option<u8> {
-    if !(111.0..143.0).contains(&y) {
+    if !(239.0..291.0).contains(&y) {
         return None;
     }
-    [0xB1, 0xB3, 0xB0]
-        .into_iter()
-        .enumerate()
-        .find_map(|(index, key)| {
-            let left = 14.0 + index as f32 * 104.0;
-            (left..left + 100.0).contains(&x).then_some(key)
-        })
+    CONTROLS.into_iter().find_map(|(center, key, _)| {
+        ((center - 24.0)..(center + 24.0))
+            .contains(&x)
+            .then_some(key)
+    })
 }
 
 pub(crate) fn apply(options: Surfaces, dir: &str, hidden: bool) {
@@ -451,11 +512,11 @@ mod tests {
 
     #[test]
     fn button_gaps_and_unavailable_timeline_do_not_fabricate_a_lyric() {
-        assert_eq!(click_command(35.0, 125.0), Some(0xB1));
-        assert_eq!(click_command(115.0, 125.0), None);
-        assert_eq!(click_command(170.0, 125.0), Some(0xB3));
-        assert_eq!(click_command(225.0, 124.0), Some(0xB0));
-        assert_eq!(click_command(225.0, 144.0), None);
+        assert_eq!(click_command(64.0, 265.0), Some(0xB1));
+        assert_eq!(click_command(98.0, 265.0), None);
+        assert_eq!(click_command(132.0, 265.0), Some(0xB3));
+        assert_eq!(click_command(200.0, 265.0), Some(0xB0));
+        assert_eq!(click_command(200.0, 295.0), None);
         let lines = Lyrics::Ready(vec![Line {
             at: 2.0,
             text: "Primera línea".into(),
