@@ -595,6 +595,12 @@ fn main() {
             }
             exit(dock_window::run_dock_test(&data_dir));
         }
+        if std::env::var_os("MACDOCK_TEST_LAUNCHER_STEPS").is_some() {
+            if raw_args.first().map(String::as_str) != Some("--datos") {
+                exit(2);
+            }
+            exit(dock_window::run_dock_window(&data_dir, false));
+        }
         if std::env::var_os("MACDOCK_TEST_BATTERY_POPUP_WINDOW").is_some() {
             exit(battery_popup::run_battery_popup_test(&data_dir));
         }

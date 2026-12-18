@@ -435,7 +435,8 @@ struct LauncherState {
     query: String,
     selected: usize,
     scroll_row: usize,
-    icons: HashMap<String, BitmapImage>,
+    icons: HashMap<String, Option<BitmapImage>>,
+    icon_requests: Vec<String>,
     light: bool,
     closed: bool,
     dirty: bool,
@@ -468,6 +469,14 @@ struct LauncherState {
 }
 
 impl LauncherState {
+    fn icon(&mut self, path: &str) -> Option<&BitmapImage> {
+        if !self.icons.contains_key(path) {
+            self.icons.insert(path.to_owned(), None);
+            self.icon_requests.push(path.to_owned());
+        }
+        self.icons.get(path).and_then(Option::as_ref)
+    }
+
     fn refilter(&mut self) {
         let q = self.query.to_lowercase();
         let groups = self.groups.clone();
@@ -1040,15 +1049,8 @@ fn draw_launcher(
                 .unwrap_or_default()
         };
         for (path, tx0, ty0, tw0, _th0) in tiles {
-            if !st.icons.contains_key(&path) {
-                if let Some((iw, ih, px)) = macdock_native::shell_com::shell_icon(&path, 48, 4) {
-                    if let Some(img) = BitmapImage::from_argb_pixels(iw, ih, &px) {
-                        st.icons.insert(path.clone(), img);
-                    }
-                }
-            }
             let isz = 48.0 * s;
-            if let Some(img) = st.icons.get(&path) {
+            if let Some(img) = st.icon(&path) {
                 canvas.graphics().draw_image_full(
                     img,
                     (
@@ -1092,14 +1094,12 @@ fn draw_launcher(
             fg,
             false,
         );
-        let name_of = |path: &str| -> String {
-            st.recent
-                .iter()
-                .find(|(_, p)| p == path)
-                .map(|(n, _)| n.clone())
-                .unwrap_or_default()
-        };
         for (path, px0, py0, pw0, ph0) in recent_pill_rects(st, width, s) {
+            let name = st.recent
+                .iter()
+                .find(|(_, p)| p == &path)
+                .map(|(name, _)| name.clone())
+                .unwrap_or_default();
             canvas.fill_rounded_rect(
                 box_bg,
                 RectF {
@@ -1110,15 +1110,8 @@ fn draw_launcher(
                 },
                 10.0 * s,
             );
-            if !st.icons.contains_key(&path) {
-                if let Some((iw, ih, px)) = macdock_native::shell_com::shell_icon(&path, 48, 4) {
-                    if let Some(img) = BitmapImage::from_argb_pixels(iw, ih, &px) {
-                        st.icons.insert(path.clone(), img);
-                    }
-                }
-            }
             let isz = 24.0 * s;
-            if let Some(img) = st.icons.get(&path) {
+            if let Some(img) = st.icon(&path) {
                 canvas.graphics().draw_image_full(
                     img,
                     (
@@ -1130,7 +1123,7 @@ fn draw_launcher(
                 );
             }
             canvas.draw_text(
-                &name_of(&path),
+                &name,
                 FontKind::Regular,
                 12.5 * s,
                 RectF {
@@ -1251,16 +1244,12 @@ fn draw_launcher(
                 12.0 * s,
             );
         }
-        if !st.icons.contains_key(&path) {
-            if let Some((iw, ih, px)) = macdock_native::shell_com::shell_icon(&path, 48, 4) {
-                if let Some(img) = BitmapImage::from_argb_pixels(iw, ih, &px) {
-                    st.icons.insert(path.clone(), img);
-                }
-            }
-        }
-        if st.list_view {
+        let list_view = st.list_view;
+        let web = vi >= st.filtered.len();
+        let icon = if web { None } else { st.icon(&path) };
+        if list_view {
             let isz = 32.0 * s;
-            if let Some(img) = st.icons.get(&path) {
+            if let Some(img) = icon {
                 canvas.graphics().draw_image_full(
                     img,
                     (
@@ -1270,7 +1259,7 @@ fn draw_launcher(
                         isz as i32,
                     ),
                 );
-            } else if vi >= st.filtered.len() {
+            } else if web {
                 let (mx, my, mr) = (cx0 + 12.0 * s + isz / 2.0, cy0 + ch0 / 2.0, 7.0 * s);
                 canvas.stroke_ellipse(
                     sub,
@@ -1302,7 +1291,7 @@ fn draw_launcher(
             );
         } else {
             let isz = 48.0 * s;
-            if let Some(img) = st.icons.get(&path) {
+            if let Some(img) = icon {
                 canvas.graphics().draw_image_full(
                     img,
                     (
@@ -1312,7 +1301,7 @@ fn draw_launcher(
                         isz as i32,
                     ),
                 );
-            } else if vi >= st.filtered.len() {
+            } else if web {
                 // Celda web sin icono de Shell: lupa sencilla.
                 let (mx, my, mr) = (
                     cx0 + cell_w / 2.0 - 3.0 * s,
@@ -1598,6 +1587,12 @@ pub(crate) struct CatalogData {
     entries: Vec<(String, String, String)>,
 }
 
+fn launcher_icon(path: &str) -> Option<(i32, i32, Vec<u32>)> {
+    #[cfg(feature = "test-harness")]
+    launcher_probe::delay_icon();
+    macdock_native::shell_com::shell_icon(path, 48, 4)
+}
+
 fn load_catalog(data_dir: &str) -> CatalogData {
     let mut entries = crate::collect_shortcuts(data_dir);
     let packaged = macdock_native::shell_com::packaged_apps().unwrap_or_default();
@@ -1705,6 +1700,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         selected: 0,
         scroll_row: 0,
         icons: HashMap::new(),
+        icon_requests: Vec::new(),
         catalog_failed: false,
         pending_catalog_retry: false,
         light: macdock_native::registry::system_uses_light_theme(),
@@ -1733,6 +1729,10 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
     state.refilter();
     let state = Rc::new(RefCell::new(state));
     let state_handler = state.clone();
+    #[cfg(feature = "test-harness")]
+    let probe_pending = Rc::new(std::cell::Cell::new(false));
+    #[cfg(feature = "test-harness")]
+    let probe_handler = probe_pending.clone();
     let cols0 = grid_cols(width, scale);
     let Some(mut window) = LayeredWindow::create(
         "MacDockLauncher",
@@ -1742,6 +1742,11 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         width,
         height,
         Box::new(move |hwnd, msg, w, l| {
+            #[cfg(feature = "test-harness")]
+            if msg == launcher_probe::PING {
+                probe_handler.set(true);
+                return Some(0);
+            }
             let mut st = state_handler.borrow_mut();
             let px = (l & 0xFFFF) as i16 as i32 as f32;
             let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
@@ -2052,6 +2057,8 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
     ) else {
         return 1;
     };
+    #[cfg(feature = "test-harness")]
+    let probe = launcher_probe::start(data_dir, window.hwnd(), opened_at);
     let Some(dc) = window.dc() else {
         window.destroy();
         return 1;
@@ -2062,6 +2069,8 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
     };
     let glass_wda = mode != GlassMode::Static
         && macdock_native::win32::set_window_display_affinity(window.hwnd(), 0x11);
+    #[cfg(feature = "test-harness")]
+    launcher_probe::mark(|| "dibujar y presentar ventana".into());
     window.show_no_activate();
     window.activate();
     draw_launcher(
@@ -2116,9 +2125,8 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         glass_rx = Some(crate::glass_engine::request_glass(rect, glass_profile));
         glass_at = Some(std::time::Instant::now());
     }
-    let mut gen_icons = 0u64;
     type IconBatch = Vec<(String, i32, i32, Vec<u32>)>;
-    let mut icons_rx: Option<std::sync::mpsc::Receiver<(u64, IconBatch)>> = None;
+    let mut icons_rx: Option<std::sync::mpsc::Receiver<IconBatch>> = None;
     loop {
         // Otra ventana modal pidió paso (Ola S): cerrar y ceder.
         if other_open() {
@@ -2158,6 +2166,8 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
             match rx.try_recv() {
                 Ok((g, data)) => {
                     if g == gen_catalog {
+                        #[cfg(feature = "test-harness")]
+                        launcher_probe::mark(|| "aplicar catálogo".into());
                         let seeded_pins = {
                             let mut st = state.borrow_mut();
                             st.catalog_failed = false;
@@ -2187,28 +2197,6 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                                 ),
                             );
                         }
-                        // Iconos de la primera pantalla al trabajador.
-                        let first_paths: Vec<String> = {
-                            let st = state.borrow();
-                            st.filtered
-                                .iter()
-                                .take(96)
-                                .filter_map(|&idx| st.entries.get(idx).map(|e| e.1.clone()))
-                                .collect()
-                        };
-                        gen_icons += 1;
-                        let gi = gen_icons;
-                        icons_rx = Some(crate::ui_worker::submit(move || {
-                            let mut out = Vec::new();
-                            for pth in first_paths {
-                                if let Some((iw, ih, px)) =
-                                    macdock_native::shell_com::shell_icon(&pth, 48, 4)
-                                {
-                                    out.push((pth, iw, ih, px));
-                                }
-                            }
-                            (gi, out)
-                        }));
                     }
                     catalog_rx = None;
                 }
@@ -2253,29 +2241,32 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         }
         if let Some(rx) = &icons_rx {
             match rx.try_recv() {
-                Ok((g, icons)) => {
-                    if g == gen_icons {
-                        let mut st = state.borrow_mut();
-                        for (pth, iw, ih, px) in icons {
-                            if let Some(img) = BitmapImage::from_argb_pixels(iw, ih, &px) {
-                                st.icons.insert(pth, img);
-                            }
-                        }
-                        st.dirty = true;
-                        if cfg.diagnostico {
-                            crate::log_error(
-                                data_dir,
-                                &format!(
-                                    "lanzador paso iconos {} ms",
-                                    opened_at.elapsed().as_millis()
-                                ),
-                            );
+                Ok(icons) => {
+                    let mut st = state.borrow_mut();
+                    for (path, iw, ih, pixels) in icons {
+                        if let Some(img) = BitmapImage::from_argb_pixels(iw, ih, &pixels) {
+                            st.icons.insert(path, Some(img));
+                            st.dirty = true;
                         }
                     }
                     icons_rx = None;
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => icons_rx = None,
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if icons_rx.is_none() {
+            let paths = std::mem::take(&mut state.borrow_mut().icon_requests);
+            if !paths.is_empty() {
+                icons_rx = Some(crate::ui_worker::submit(move || {
+                    paths
+                        .into_iter()
+                        .filter_map(|path| {
+                            let (w, h, pixels) = launcher_icon(&path)?;
+                            Some((path, w, h, pixels))
+                        })
+                        .collect()
+                }));
             }
         }
         // Menú Energía (modal propio, con la guarda del estado
@@ -2423,6 +2414,11 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         }
         let pending_open = state.borrow_mut().pending_open.take();
         if let Some((p, app)) = pending_open {
+            #[cfg(feature = "test-harness")]
+            if let Some(probe) = &probe {
+                probe.clicked(app);
+                break;
+            }
             if open_launcher_target(&p) {
                 if app {
                     record_recent(data_dir, &p);
@@ -2437,6 +2433,8 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
             }
             if st.dirty {
                 drop(st);
+                #[cfg(feature = "test-harness")]
+                launcher_probe::mark(|| "dibujar y presentar resultados".into());
                 draw_launcher(
                     &canvas,
                     &mut state.borrow_mut(),
@@ -2451,14 +2449,30 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                 continue;
             }
         }
+        #[cfg(feature = "test-harness")]
+        if let Some(probe) = &probe {
+            if probe_pending.replace(false) {
+                probe.reply(&state.borrow(), width, height, scale);
+            }
+        }
+        #[cfg(feature = "test-harness")]
+        launcher_probe::mark(|| "bucle modal".into());
         let pending = catalog_rx.is_some() || icons_rx.is_some();
         if !crate::modal_loop::pump(if pending { 50 } else { 250 }) {
             break;
         }
     }
     window.destroy();
+    #[cfg(feature = "test-harness")]
+    if let Some(probe) = probe {
+        return probe.finish();
+    }
     0
 }
+
+#[cfg(feature = "test-harness")]
+#[path = "launcher_probe.rs"]
+mod launcher_probe;
 
 #[cfg(test)]
 mod tests {
@@ -2544,6 +2558,7 @@ mod tests {
             selected: 0,
             scroll_row: 0,
             icons: HashMap::new(),
+            icon_requests: Vec::new(),
             catalog_failed: false,
             pending_catalog_retry: false,
             light: true,
@@ -2811,6 +2826,7 @@ mod tests {
             selected: 0,
             scroll_row: 0,
             icons: HashMap::new(),
+            icon_requests: Vec::new(),
             catalog_failed: false,
             pending_catalog_retry: false,
             light: true,
