@@ -5971,6 +5971,44 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                 }
             }
         }
+        if mode == "clock" && std::env::var_os("MACDOCK_TEST_CLOCK_FULL").is_some() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let start = std::time::Instant::now();
+                let mut visible = false;
+                while start.elapsed() < std::time::Duration::from_secs(5) {
+                    let mut center = 0;
+                    loop {
+                        center = win32::find_window_ex(
+                            0, center, None, Some("Centro de Control"),
+                        );
+                        if center == 0 {
+                            break;
+                        }
+                        if win32::window_process_id(center) == std::process::id()
+                            && win32::is_window_visible(center)
+                        {
+                            visible = true;
+                            macdock_native::post_message(center, WM_CLOSE, 0, 0);
+                            break;
+                        }
+                    }
+                    if visible {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                let _ = tx.send(visible);
+                macdock_native::post_message(hwnd, WM_CLOSE, 0, 0);
+            });
+            burst_loop(
+                &state, &canvas, &window, &mut stats, &mut last_draw, &mut last_mag,
+                &mut last_mx, x, y, width, height, None, None, data_dir,
+            );
+            let center_visible = rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap_or(false);
+            ok &= center_visible;
+            detail.push_str(&format!(" center_visible={center_visible}"));
+        }
         let line = format!(
             "DOCK_CLICK {mode} ok={} visible={visible} nonzero={nonzero} drawn={drawn} saved={saved} idx={idx:?} {detail}",
             ok as i32
