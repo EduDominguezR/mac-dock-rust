@@ -8,6 +8,7 @@ use std::time::Instant;
 
 const GWL_EXSTYLE: i32 = -20;
 const WS_EX_LAYERED: isize = 0x0008_0000;
+const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
 const EVENT_OBJECT_SHOW: u32 = 0x8002;
 const EVENT_OBJECT_HIDE: u32 = 0x8003;
 const SW_HIDE: i32 = 0;
@@ -169,7 +170,7 @@ fn is_tray_focus_class(c: &str) -> bool {
     ) || is_overflow_class(c)
 }
 
-fn is_tray_foreground(hwnd: isize, cls: &str) -> bool {
+fn is_tray_foreground(backend: &dyn TaskbarBackend, hwnd: isize, cls: &str) -> bool {
     if is_tray_focus_class(cls) {
         return true;
     }
@@ -178,8 +179,9 @@ fn is_tray_foreground(hwnd: isize, cls: &str) -> bool {
     {
         return false;
     }
-    let pid = win32::window_process_id(hwnd);
-    let name = win32::process_path(pid)
+    let pid = backend.window_process_id(hwnd);
+    let name = backend
+        .process_path(pid)
         .map(|p| p.rsplit('\\').next().unwrap_or(p.as_str()).to_string())
         .unwrap_or_default();
     name.eq_ignore_ascii_case("ShellExperienceHost.exe")
@@ -215,20 +217,167 @@ fn is_shell_window(class: &str) -> bool {
     )
 }
 
-fn is_cloaked(hwnd: isize) -> bool {
-    macdock_native::dwm::dwm_get_window_attribute_i32(hwnd, 14).unwrap_or(0) != 0
+pub struct RealTaskbarBackend;
+
+pub trait TaskbarBackend {
+    fn find_window(&self, class: &str) -> Option<isize>;
+    fn secondary_trays(&self) -> Vec<isize>;
+    fn is_window(&self, hwnd: isize) -> bool;
+    fn is_visible(&self, hwnd: isize) -> bool;
+    fn show_window(&self, hwnd: isize, cmd: i32);
+    fn foreground(&self) -> isize;
+    fn class_name(&self, hwnd: isize) -> String;
+    fn window_process_id(&self, hwnd: isize) -> u32;
+    fn process_path(&self, pid: u32) -> Option<String>;
+    fn monitor_device(&self, hwnd: isize) -> Option<String>;
+    fn appbar_state(&self, hwnd: isize) -> isize;
+    fn appbar_set_state(&self, hwnd: isize, state: isize);
+    fn exstyle(&self, hwnd: isize) -> isize;
+    fn set_exstyle(&self, hwnd: isize, ex: isize);
+    fn layered(&self, hwnd: isize) -> Option<(u32, u8, u32)>;
+    fn set_layered(&self, hwnd: isize, cr_key: u32, alpha: u8, flags: u32);
+    fn is_cloaked(&self, hwnd: isize) -> bool;
+    fn marker_exists(&self, path: &std::path::Path) -> bool;
+    fn read_marker(&self, path: &std::path::Path) -> Option<String>;
+    fn write_marker(&self, path: &std::path::Path, text: Option<&str>);
+    fn remove_marker(&self, path: &std::path::Path) -> bool;
+    fn get_window_rect(&self, hwnd: isize) -> Option<macdock_native::Rect>;
+    fn dpi_for_window(&self, hwnd: isize) -> u32;
+    fn set_window_pos(&self, hwnd: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32);
+    fn set_foreground_window(&self, hwnd: isize) -> bool;
+    fn press_keys(&self, keys: &[u8]);
+    fn set_win_event_hook(&self, min_event: u32, max_event: u32) -> isize;
+    fn unhook_win_event(&self, hook: isize);
+    fn local_time(&self) -> (u16, u16, u16, u16, u16, u16, u16);
+    fn cursor_pos(&self) -> macdock_native::Point;
+    fn monitors(&self) -> Vec<macdock_native::MonitorRaw>;
+    fn primary_work(&self) -> (i32, i32, i32, i32, f32);
+    fn log_error(&self, data_dir: &str, text: &str);
+    fn write_log(&self, data_dir: &str, file: &str, line: &str);
+}
+
+impl TaskbarBackend for RealTaskbarBackend {
+    fn find_window(&self, class: &str) -> Option<isize> {
+        macdock_native::find_window(Some(class), None)
+    }
+    fn secondary_trays(&self) -> Vec<isize> {
+        let mut extra = Vec::new();
+        win32::enum_windows(|h| {
+            if win32::class_name(h) == "Shell_SecondaryTrayWnd" {
+                extra.push(h);
+            }
+            true
+        });
+        extra
+    }
+    fn is_window(&self, hwnd: isize) -> bool {
+        win32::is_window(hwnd)
+    }
+    fn is_visible(&self, hwnd: isize) -> bool {
+        win32::is_window_visible(hwnd)
+    }
+    fn show_window(&self, hwnd: isize, cmd: i32) {
+        win32::show_window(hwnd, cmd);
+    }
+    fn foreground(&self) -> isize {
+        win32::foreground_window()
+    }
+    fn class_name(&self, hwnd: isize) -> String {
+        win32::class_name(hwnd)
+    }
+    fn window_process_id(&self, hwnd: isize) -> u32 {
+        win32::window_process_id(hwnd)
+    }
+    fn process_path(&self, pid: u32) -> Option<String> {
+        win32::process_path(pid)
+    }
+    fn monitor_device(&self, hwnd: isize) -> Option<String> {
+        win32::monitor_device_of(hwnd)
+    }
+    fn appbar_state(&self, hwnd: isize) -> isize {
+        win32::appbar_state(hwnd)
+    }
+    fn appbar_set_state(&self, hwnd: isize, state: isize) {
+        win32::appbar_set_state(hwnd, state);
+    }
+    fn exstyle(&self, hwnd: isize) -> isize {
+        win32::get_window_long_ptr(hwnd, GWL_EXSTYLE)
+    }
+    fn set_exstyle(&self, hwnd: isize, ex: isize) {
+        win32::set_window_long_ptr(hwnd, GWL_EXSTYLE, ex);
+    }
+    fn layered(&self, hwnd: isize) -> Option<(u32, u8, u32)> {
+        win32::layered_attributes(hwnd)
+    }
+    fn set_layered(&self, hwnd: isize, cr_key: u32, alpha: u8, flags: u32) {
+        win32::set_layered_window_attributes(hwnd, cr_key, alpha, flags);
+    }
+    fn is_cloaked(&self, hwnd: isize) -> bool {
+        macdock_native::dwm::dwm_get_window_attribute_i32(hwnd, 14).unwrap_or(0) != 0
+    }
+    fn marker_exists(&self, path: &std::path::Path) -> bool {
+        path.exists()
+    }
+    fn read_marker(&self, path: &std::path::Path) -> Option<String> {
+        std::fs::read_to_string(path).ok()
+    }
+    fn write_marker(&self, path: &std::path::Path, text: Option<&str>) {
+        macdock_native::write_marker_file(path, text);
+    }
+    fn remove_marker(&self, path: &std::path::Path) -> bool {
+        std::fs::remove_file(path).is_ok()
+    }
+    fn get_window_rect(&self, hwnd: isize) -> Option<macdock_native::Rect> {
+        win32::get_window_rect(hwnd)
+    }
+    fn dpi_for_window(&self, hwnd: isize) -> u32 {
+        macdock_native::dpi_for_window(hwnd)
+    }
+    fn set_window_pos(&self, hwnd: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) {
+        win32::set_window_pos(hwnd, 0, x, y, cx, cy, flags);
+    }
+    fn set_foreground_window(&self, hwnd: isize) -> bool {
+        win32::set_foreground_window(hwnd)
+    }
+    fn press_keys(&self, keys: &[u8]) {
+        win32::press_keys(keys);
+    }
+    fn set_win_event_hook(&self, min_event: u32, max_event: u32) -> isize {
+        win32::set_win_event_queue_hook(min_event, max_event)
+    }
+    fn unhook_win_event(&self, hook: isize) {
+        win32::unhook_win_event(hook);
+    }
+    fn local_time(&self) -> (u16, u16, u16, u16, u16, u16, u16) {
+        win32::local_time()
+    }
+    fn cursor_pos(&self) -> macdock_native::Point {
+        macdock_native::cursor_pos()
+    }
+    fn monitors(&self) -> Vec<macdock_native::MonitorRaw> {
+        macdock_native::monitors()
+    }
+    fn primary_work(&self) -> (i32, i32, i32, i32, f32) {
+        crate::primary_work()
+    }
+    fn log_error(&self, data_dir: &str, text: &str) {
+        crate::log_error(data_dir, text);
+    }
+    fn write_log(&self, data_dir: &str, file: &str, line: &str) {
+        crate::write_log_file(data_dir, file, line);
+    }
 }
 
 /// `FindOverflow`: isla XAML o ventana clásica de iconos ocultos, no oculta por DWM.
-fn find_overflow(visible_only: bool) -> Option<isize> {
+fn find_overflow_with(backend: &dyn TaskbarBackend, visible_only: bool) -> Option<isize> {
     for class in [
         "TopLevelWindowForOverflowXamlIsland",
         "NotifyIconOverflowWindow",
     ] {
-        let Some(h) = macdock_native::find_window(Some(class), None) else {
+        let Some(h) = backend.find_window(class) else {
             continue;
         };
-        if is_cloaked(h) || (visible_only && !win32::is_window_visible(h)) {
+        if backend.is_cloaked(h) || (visible_only && !backend.is_visible(h)) {
             continue;
         }
         return Some(h);
@@ -284,7 +433,8 @@ pub fn tray_position(
     Some((x, y))
 }
 
-pub struct TaskbarRuntime {
+pub struct TaskbarRuntime<B = RealTaskbarBackend> {
+    backend: B,
     active: bool,
     data_dir: PathBuf,
     tray_main: isize,
@@ -298,6 +448,7 @@ pub struct TaskbarRuntime {
     sightings: Vec<(isize, Instant, String)>,
     restored: bool,
     event_hook: isize,
+    foreground_hook: isize,
     tray_wnd: isize,
     tray_anchor: (i32, i32),
     tray_prev_fg: isize,
@@ -309,9 +460,16 @@ pub struct TaskbarRuntime {
     tray_event: String,
 }
 
-impl TaskbarRuntime {
+impl TaskbarRuntime<RealTaskbarBackend> {
     pub fn new(data_dir: &str, active: bool) -> Self {
+        Self::with_backend(RealTaskbarBackend, data_dir, active)
+    }
+}
+
+impl<B: TaskbarBackend> TaskbarRuntime<B> {
+    pub fn with_backend(backend: B, data_dir: &str, active: bool) -> Self {
         Self {
+            backend,
             active,
             data_dir: PathBuf::from(data_dir),
             tray_main: 0,
@@ -325,6 +483,7 @@ impl TaskbarRuntime {
             sightings: Vec::new(),
             restored: false,
             event_hook: 0,
+            foreground_hook: 0,
             tray_wnd: 0,
             tray_anchor: (0, 0),
             tray_prev_fg: 0,
@@ -346,23 +505,17 @@ impl TaskbarRuntime {
     }
 
     fn log(&self, text: &str) {
-        crate::log_error(&self.data_dir.to_string_lossy(), text);
+        self.backend
+            .log_error(&self.data_dir.to_string_lossy(), text);
     }
 
     fn refresh_tray_cache(&mut self) {
-        self.tray_main = macdock_native::find_window(Some("Shell_TrayWnd"), None).unwrap_or(0);
+        self.tray_main = self.backend.find_window("Shell_TrayWnd").unwrap_or(0);
         self.tray_all.clear();
         if self.tray_main != 0 {
             self.tray_all.push(self.tray_main);
         }
-        let mut extra = Vec::new();
-        win32::enum_windows(|h| {
-            if win32::class_name(h) == "Shell_SecondaryTrayWnd" {
-                extra.push(h);
-            }
-            true
-        });
-        self.tray_all.extend(extra);
+        self.tray_all.extend(self.backend.secondary_trays());
         self.cache_ready = true;
     }
 
@@ -370,10 +523,10 @@ impl TaskbarRuntime {
         if !self.cache_ready {
             return false;
         }
-        if self.tray_main != 0 && !win32::is_window(self.tray_main) {
+        if self.tray_main != 0 && !self.backend.is_window(self.tray_main) {
             return false;
         }
-        self.tray_all.iter().all(|&t| win32::is_window(t))
+        self.tray_all.iter().all(|&t| self.backend.is_window(t))
     }
 
     fn ensure_trays(&mut self) {
@@ -389,7 +542,7 @@ impl TaskbarRuntime {
 
     fn write_marker(&self) {
         let text = format_marker(self.marker_auto_hide, &self.styles);
-        macdock_native::write_marker_file(
+        self.backend.write_marker(
             &self.marker_path(),
             if text.is_empty() { None } else { Some(&text) },
         );
@@ -404,7 +557,8 @@ impl TaskbarRuntime {
                 let (_, at, desc) = self.sightings.remove(pos);
                 let ms = at.elapsed().as_secs_f64() * 1000.0;
                 let line = format!("{desc} ocultación_ms={ms:.1}\r\n");
-                crate::write_log_file(&self.data_dir.to_string_lossy(), "error.log", &line);
+                self.backend
+                    .write_log(&self.data_dir.to_string_lossy(), "error.log", &line);
             }
             return;
         }
@@ -415,15 +569,17 @@ impl TaskbarRuntime {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.subsec_millis())
             .unwrap_or(0);
-        let (_, _, _, _, hh, mm, ss) = win32::local_time();
-        let fg = win32::foreground_window();
+        let (_, _, _, _, hh, mm, ss) = self.backend.local_time();
+        let fg = self.backend.foreground();
         let fg_cls = if fg == 0 {
             "-".to_string()
         } else {
-            win32::class_name(fg)
+            self.backend.class_name(fg)
         };
-        let cursor = macdock_native::cursor_pos();
-        let edge = macdock_native::monitors()
+        let cursor = self.backend.cursor_pos();
+        let edge = self
+            .backend
+            .monitors()
             .into_iter()
             .find(|m| {
                 cursor.x >= m.bounds.left
@@ -442,13 +598,13 @@ impl TaskbarRuntime {
 
     fn restore_stale(&mut self) {
         let path = self.marker_path();
-        if !path.exists() {
+        if !self.backend.marker_exists(&path) {
             return;
         }
-        let Ok(txt) = std::fs::read_to_string(&path) else {
+        let Some(txt) = self.backend.read_marker(&path) else {
             return;
         };
-        let tray = macdock_native::find_window(Some("Shell_TrayWnd"), None).unwrap_or(0);
+        let tray = self.backend.find_window("Shell_TrayWnd").unwrap_or(0);
         if tray == 0 {
             self.log("taskbar.marker pendiente: la barra de Windows todavia no existe; se conserva para reintentar");
             return;
@@ -459,7 +615,7 @@ impl TaskbarRuntime {
         let trays = self.trays();
         let mut by_dev: std::collections::HashMap<String, isize> = std::collections::HashMap::new();
         for &t in &trays {
-            if let Some(d) = win32::monitor_device_of(t) {
+            if let Some(d) = self.backend.monitor_device(t) {
                 by_dev.entry(d).or_insert(t);
             }
         }
@@ -485,9 +641,9 @@ impl TaskbarRuntime {
                             }
                         }
                     };
-                    win32::set_window_long_ptr(h, GWL_EXSTYLE, st.ex);
+                    self.backend.set_exstyle(h, st.ex);
                     if !st.added_layered {
-                        win32::set_layered_window_attributes(h, st.cr_key, st.alpha, st.flags);
+                        self.backend.set_layered(h, st.cr_key, st.alpha, st.flags);
                     }
                 }
                 MarkerLine::Position { idx, left, top } => {
@@ -496,9 +652,8 @@ impl TaskbarRuntime {
                         continue;
                     }
                     if let Some(&h) = usize::try_from(*idx).ok().and_then(|i| trays.get(i)) {
-                        win32::set_window_pos(
+                        self.backend.set_window_pos(
                             h,
-                            0,
                             *left,
                             *top,
                             0,
@@ -509,14 +664,14 @@ impl TaskbarRuntime {
                 }
             }
         }
-        win32::show_window(tray, SW_SHOW);
+        self.backend.show_window(tray, SW_SHOW);
         if restore_auto_hide {
-            let state = win32::appbar_state(tray);
-            win32::appbar_set_state(tray, state & !1);
+            let state = self.backend.appbar_state(tray);
+            self.backend.appbar_set_state(tray, state & !1);
         }
         self.marker_auto_hide = false;
         if ok {
-            let _ = std::fs::remove_file(&path);
+            self.backend.remove_marker(&path);
         } else {
             self.log(
                 "taskbar.marker: restauracion incompleta; el marker se conserva para reintentar",
@@ -531,16 +686,17 @@ impl TaskbarRuntime {
         }
         let trays = self.trays();
         for tray in trays {
-            let ex = win32::get_window_long_ptr(tray, GWL_EXSTYLE);
+            let ex = self.backend.exstyle(tray);
             let added_layered = (ex & WS_EX_LAYERED) == 0;
             let (cr_key, alpha, flags) = if added_layered {
                 (0, 0, 0)
             } else {
-                win32::layered_attributes(tray).unwrap_or((0, 0, 0))
+                self.backend.layered(tray).unwrap_or((0, 0, 0))
             };
+            let device = self.backend.monitor_device(tray);
             self.styles.push(TrayStyle {
                 hwnd: tray,
-                device: win32::monitor_device_of(tray),
+                device,
                 ex,
                 added_layered,
                 cr_key,
@@ -548,8 +704,8 @@ impl TaskbarRuntime {
                 flags,
             });
             self.write_marker();
-            win32::set_window_long_ptr(tray, GWL_EXSTYLE, ex | WS_EX_LAYERED);
-            win32::set_layered_window_attributes(tray, 0, 0, 2);
+            self.backend.set_exstyle(tray, ex | WS_EX_LAYERED);
+            self.backend.set_layered(tray, 0, 0, 2);
         }
     }
 
@@ -560,12 +716,13 @@ impl TaskbarRuntime {
         }
         let styles = std::mem::take(&mut self.styles);
         for st in styles {
-            if !win32::is_window(st.hwnd) {
+            if !self.backend.is_window(st.hwnd) {
                 continue;
             }
-            win32::set_window_long_ptr(st.hwnd, GWL_EXSTYLE, st.ex);
+            self.backend.set_exstyle(st.hwnd, st.ex);
             if !st.added_layered {
-                win32::set_layered_window_attributes(st.hwnd, st.cr_key, st.alpha, st.flags);
+                self.backend
+                    .set_layered(st.hwnd, st.cr_key, st.alpha, st.flags);
             }
         }
         self.write_marker();
@@ -579,25 +736,29 @@ impl TaskbarRuntime {
         if self.tray_main == 0 {
             return;
         }
-        let state = win32::appbar_state(self.tray_main);
+        let state = self.backend.appbar_state(self.tray_main);
         if !self.have_saved_state {
             self.saved_auto_hide = state & 1 != 0;
             self.have_saved_state = true;
         }
-        for tray in trays {
-            if !self.original_visibility.iter().any(|(h, _)| *h == tray) {
-                self.original_visibility
-                    .push((tray, win32::is_window_visible(tray)));
-            }
-        }
+        self.track_visibility(&trays);
         if state & 1 == 0 {
             if !self.saved_auto_hide {
                 self.marker_auto_hide = true;
                 self.write_marker();
             }
-            win32::appbar_set_state(self.tray_main, state | 1);
+            self.backend.appbar_set_state(self.tray_main, state | 1);
         }
         self.hide_taskbar_if_shown(hide_taskbar, diag, full_app);
+    }
+
+    fn track_visibility(&mut self, trays: &[isize]) {
+        for &tray in trays {
+            if !self.original_visibility.iter().any(|(h, _)| *h == tray) {
+                let visible = self.backend.is_visible(tray);
+                self.original_visibility.push((tray, visible));
+            }
+        }
     }
 
     pub fn update_policy(&mut self, hide_taskbar: bool, diag: bool, full_app: bool) {
@@ -607,6 +768,64 @@ impl TaskbarRuntime {
         self.hide_taskbar_if_shown(hide_taskbar, diag, full_app);
     }
 
+    /// Cambio en vivo de `HideTaskbar` (`Ajustes`).
+    pub fn apply_config(&mut self, hide_taskbar: bool, was_hide: bool, diag: bool, full_app: bool) {
+        if !self.active || self.restored {
+            return;
+        }
+        if hide_taskbar {
+            if !was_hide || !self.have_saved_state {
+                self.apply_policy(hide_taskbar, diag, full_app);
+            } else {
+                self.update_policy(hide_taskbar, diag, full_app);
+            }
+        } else if was_hide {
+            self.disable_policy();
+        }
+    }
+
+    fn disable_policy(&mut self) {
+        self.restore_tray_hiding();
+        self.restore_taskbar_policy();
+        self.have_saved_state = false;
+        self.marker_auto_hide = false;
+        self.write_marker();
+    }
+
+    /// Cambio de primer plano (`WinEvent 0x0003`): like `UpdateTrayPolicy`.
+    pub fn on_foreground_event(&mut self, hide_taskbar: bool, diag: bool, full_app: bool) {
+        if !self.active || self.restored {
+            return;
+        }
+        if self.tray_flow_active() {
+            self.check_tray_flow(Instant::now(), hide_taskbar, diag, full_app);
+        }
+        if hide_taskbar {
+            self.update_policy(hide_taskbar, diag, full_app);
+        }
+    }
+
+    /// Salida/entrada de pantalla completa (`ShowAfterFullscreen`).
+    pub fn on_fullscreen_change(&mut self, full_app: bool, hide_taskbar: bool, diag: bool) {
+        if full_app || !self.active || self.restored || !hide_taskbar {
+            return;
+        }
+        self.apply_policy(hide_taskbar, diag, false);
+    }
+
+    /// Cambio de pantalla/DPI (`OnDisplayChanged`).
+    pub fn on_display_change(&mut self, hide_taskbar: bool, diag: bool, full_app: bool) {
+        if !self.active || self.restored {
+            return;
+        }
+        self.cache_ready = false;
+        self.tray_main = 0;
+        self.tray_all.clear();
+        if hide_taskbar {
+            self.apply_policy(hide_taskbar, diag, full_app);
+        }
+    }
+
     fn hide_taskbar_if_shown(&mut self, hide_taskbar: bool, diag: bool, full_app: bool) {
         if !self.active || !hide_taskbar || self.restored {
             return;
@@ -614,20 +833,22 @@ impl TaskbarRuntime {
         let mut blocked = full_app || self.tray_wnd != 0 || self.tray_wait_until.is_some();
         let mut focus_checked = false;
         let trays = self.trays();
+        self.track_visibility(&trays);
         for tray in trays {
-            if !win32::is_window_visible(tray) {
+            if !self.backend.is_visible(tray) {
                 self.log_tray_visible(tray, false, None, diag);
                 continue;
             }
             self.log_tray_visible(tray, true, None, diag);
             if !blocked && !focus_checked {
-                let fg = win32::foreground_window();
+                let fg = self.backend.foreground();
                 let fcls = if fg != 0 {
-                    win32::class_name(fg)
+                    self.backend.class_name(fg)
                 } else {
                     String::new()
                 };
-                blocked = is_taskbar_window(fg) || is_tray_foreground(fg, &fcls);
+                blocked = matches!(fcls.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+                    || is_tray_foreground(&self.backend, fg, &fcls);
                 focus_checked = true;
             }
             if !blocked {
@@ -637,11 +858,11 @@ impl TaskbarRuntime {
     }
 
     fn hide_tray(&mut self, tray: isize, diag: bool) {
-        if win32::is_window_visible(tray) {
+        if self.backend.is_visible(tray) {
             self.log_tray_visible(tray, true, None, diag);
-            win32::show_window(tray, SW_HIDE);
+            self.backend.show_window(tray, SW_HIDE);
         }
-        if !win32::is_window_visible(tray) {
+        if !self.backend.is_visible(tray) {
             self.log_tray_visible(tray, false, None, diag);
         }
     }
@@ -654,7 +875,13 @@ impl TaskbarRuntime {
         diag: bool,
         full_app: bool,
     ) {
-        if !self.active || self.restored || !is_taskbar_window(hwnd) {
+        if !self.active || self.restored {
+            return;
+        }
+        if !matches!(
+            self.backend.class_name(hwnd).as_str(),
+            "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+        ) {
             return;
         }
         if ev == EVENT_OBJECT_HIDE {
@@ -668,13 +895,12 @@ impl TaskbarRuntime {
         self.ensure_trays();
         if !self.tray_all.contains(&hwnd) {
             self.refresh_tray_cache();
-            self.apply_policy(hide_taskbar, diag, full_app);
         }
-        if !win32::is_window_visible(hwnd) {
+        self.apply_policy(hide_taskbar, diag, full_app);
+        if !self.backend.is_visible(hwnd) {
             self.log_tray_visible(hwnd, false, None, diag);
             return;
         }
-        self.update_policy(hide_taskbar, diag, full_app);
     }
 
     pub fn on_taskbar_created(&mut self, hide_taskbar: bool, diag: bool, full_app: bool) {
@@ -696,29 +922,27 @@ impl TaskbarRuntime {
     }
 
     fn restore_taskbar_policy(&mut self) {
-        if !self.have_saved_state {
-            return;
-        }
-        let main = macdock_native::find_window(Some("Shell_TrayWnd"), None).unwrap_or(0);
-        if main != 0 {
-            let state = win32::appbar_state(main);
+        let main = self.backend.find_window("Shell_TrayWnd").unwrap_or(0);
+        if self.have_saved_state && main != 0 {
+            let state = self.backend.appbar_state(main);
             let original = if self.saved_auto_hide {
                 state | 1
             } else {
                 state & !1
             };
             if state != original {
-                win32::appbar_set_state(main, original);
+                self.backend.appbar_set_state(main, original);
             }
-            if (win32::appbar_state(main) & 1) != (original & 1) {
+            if (self.backend.appbar_state(main) & 1) != (original & 1) {
                 self.log("No se pudo restaurar el auto-ocultamiento de Windows.");
             }
         }
         let visibility = std::mem::take(&mut self.original_visibility);
         for (h, was_visible) in visibility {
-            if win32::is_window(h) && win32::is_window_visible(h) != was_visible {
-                win32::show_window(h, if was_visible { SW_SHOWNA } else { SW_HIDE });
-                if win32::is_window_visible(h) != was_visible {
+            if self.backend.is_window(h) && self.backend.is_visible(h) != was_visible {
+                self.backend
+                    .show_window(h, if was_visible { SW_SHOWNA } else { SW_HIDE });
+                if self.backend.is_visible(h) != was_visible {
                     self.log("No se pudo restaurar la visibilidad de la barra de tareas.");
                 }
             }
@@ -771,42 +995,42 @@ impl TaskbarRuntime {
 
     fn save_tray_foreground(&mut self) {
         self.tray_prev_fg = 0;
-        let fg = win32::foreground_window();
+        let fg = self.backend.foreground();
         if fg == 0 {
             return;
         }
-        if win32::window_process_id(fg) == std::process::id() {
+        if self.backend.window_process_id(fg) == std::process::id() {
             return;
         }
-        if is_shell_window(&win32::class_name(fg)) {
+        if is_shell_window(&self.backend.class_name(fg)) {
             return;
         }
         self.tray_prev_fg = fg;
     }
 
     fn restore_tray_focus(&self) {
-        let fg = win32::foreground_window();
-        if fg != 0 && !is_tray_focus_class(&win32::class_name(fg)) {
+        let fg = self.backend.foreground();
+        if fg != 0 && !is_tray_focus_class(&self.backend.class_name(fg)) {
             return;
         }
         if self.tray_prev_fg != 0
-            && win32::is_window(self.tray_prev_fg)
-            && win32::is_window_visible(self.tray_prev_fg)
+            && self.backend.is_window(self.tray_prev_fg)
+            && self.backend.is_visible(self.tray_prev_fg)
         {
-            win32::set_foreground_window(self.tray_prev_fg);
+            self.backend.set_foreground_window(self.tray_prev_fg);
             return;
         }
-        if let Some(desk) = macdock_native::find_window(Some("Progman"), None) {
-            win32::set_foreground_window(desk);
+        if let Some(desk) = self.backend.find_window("Progman") {
+            self.backend.set_foreground_window(desk);
         }
     }
 
     fn position_tray(&self, h: isize) {
-        let Some(r) = win32::get_window_rect(h) else {
+        let Some(r) = self.backend.get_window_rect(h) else {
             return;
         };
-        let (wl, wt, ww, wh, _) = crate::primary_work();
-        let dpi = macdock_native::dpi_for_window(h);
+        let (wl, wt, ww, wh, _) = self.backend.primary_work();
+        let dpi = self.backend.dpi_for_window(h);
         let Some((x, y)) = tray_position(
             (r.left, r.top, r.right, r.bottom),
             dpi,
@@ -815,7 +1039,8 @@ impl TaskbarRuntime {
         ) else {
             return;
         };
-        win32::set_window_pos(h, 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        self.backend
+            .set_window_pos(h, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
     pub fn show_tray(
@@ -829,13 +1054,13 @@ impl TaskbarRuntime {
             return;
         }
         self.log_tray(&format!("Tray: solicitud anchor={anchor:?}"), diag);
-        if let Some(open) = find_overflow(true) {
-            win32::set_foreground_window(open);
-            win32::press_keys(&[0x1B]);
+        if let Some(open) = find_overflow_with(&self.backend, true) {
+            self.backend.set_foreground_window(open);
+            self.backend.press_keys(&[0x1B]);
             self.end_tray(true, hide_taskbar, diag, full_app);
             return;
         }
-        let Some(tray) = macdock_native::find_window(Some("Shell_TrayWnd"), None) else {
+        let Some(tray) = self.backend.find_window("Shell_TrayWnd") else {
             return;
         };
         self.tray_anchor = anchor;
@@ -852,16 +1077,16 @@ impl TaskbarRuntime {
         self.restore_tray_hiding();
         self.begin_tray_invisible(hide_taskbar);
         self.tray_wait_enter_at = Some(now + std::time::Duration::from_millis(170));
-        win32::show_window(tray, SW_SHOW);
-        win32::set_foreground_window(tray);
-        win32::press_keys(&[0x5B, 0x42]);
+        self.backend.show_window(tray, SW_SHOW);
+        self.backend.set_foreground_window(tray);
+        self.backend.press_keys(&[0x5B, 0x42]);
     }
 
     fn tray_shown(&mut self, h: isize, diag: bool) {
         if self.tray_wait_until.is_none()
             || self.tray_wnd != 0
             || h == 0
-            || !win32::is_window_visible(h)
+            || !self.backend.is_visible(h)
         {
             return;
         }
@@ -902,7 +1127,8 @@ impl TaskbarRuntime {
         if !self.active || self.restored || !self.tray_flow_active() {
             return;
         }
-        if ev == EVENT_OBJECT_SHOW && hwnd != 0 && is_overflow_class(&win32::class_name(hwnd)) {
+        if ev == EVENT_OBJECT_SHOW && hwnd != 0 && is_overflow_class(&self.backend.class_name(hwnd))
+        {
             self.tray_shown(hwnd, diag);
         } else if ev == EVENT_OBJECT_HIDE && hwnd != 0 && hwnd == self.tray_wnd {
             self.end_tray(true, hide_taskbar, diag, full_app);
@@ -923,7 +1149,7 @@ impl TaskbarRuntime {
                         self.tray_enter_sent = true;
                         self.tray_wait_check_at =
                             Some(now + std::time::Duration::from_millis(1500));
-                        win32::press_keys(&[0x0D]);
+                        self.backend.press_keys(&[0x0D]);
                     }
                     _ => {}
                 }
@@ -933,7 +1159,7 @@ impl TaskbarRuntime {
             if now >= at {
                 self.tray_wait_check_at = None;
                 if self.tray_wnd == 0 {
-                    let overflow = find_overflow(true);
+                    let overflow = find_overflow_with(&self.backend, true);
                     match tray_wait_step(self.tray_enter_sent, false, overflow) {
                         TrayWaitStep::Wait | TrayWaitStep::SendEnter => {}
                         TrayWaitStep::Show(h) => {
@@ -980,18 +1206,18 @@ impl TaskbarRuntime {
                 return;
             }
         }
-        let fg = win32::foreground_window();
+        let fg = self.backend.foreground();
         let cls = if fg != 0 {
-            win32::class_name(fg)
+            self.backend.class_name(fg)
         } else {
             String::new()
         };
         let focus_left = fg != 0
             && fg != self.tray_wnd
-            && !is_taskbar_window(fg)
-            && !is_tray_foreground(fg, &cls);
+            && !matches!(cls.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+            && !is_tray_foreground(&self.backend, fg, &cls);
         let wnd_gone = self.tray_wnd != 0
-            && (!win32::is_window(self.tray_wnd) || !win32::is_window_visible(self.tray_wnd));
+            && (!self.backend.is_window(self.tray_wnd) || !self.backend.is_visible(self.tray_wnd));
         if focus_left || wnd_gone {
             self.end_tray(false, hide_taskbar, diag, full_app);
         }
@@ -1004,7 +1230,12 @@ impl TaskbarRuntime {
         }
         self.restore_stale();
         self.apply_policy(hide_taskbar, diag, false);
-        self.event_hook = win32::set_win_event_queue_hook(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE);
+        self.event_hook = self
+            .backend
+            .set_win_event_hook(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE);
+        self.foreground_hook = self
+            .backend
+            .set_win_event_hook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND);
     }
 
     /// Cierre normal (`SafeRestore`: estilos, política y hook).
@@ -1022,8 +1253,12 @@ impl TaskbarRuntime {
         self.restore_tray_hiding();
         self.restore_taskbar_policy();
         if self.event_hook != 0 {
-            win32::unhook_win_event(self.event_hook);
+            self.backend.unhook_win_event(self.event_hook);
             self.event_hook = 0;
+        }
+        if self.foreground_hook != 0 {
+            self.backend.unhook_win_event(self.foreground_hook);
+            self.foreground_hook = 0;
         }
     }
 }
@@ -1170,6 +1405,500 @@ mod tests {
         assert_eq!(
             tray_position((0, 0, 300, 200), 96, (1920, -100, 1920, 1040), (1905, 10)),
             Some((1924, 14))
+        );
+    }
+
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::path::Path;
+    use std::rc::Rc;
+
+    #[derive(Clone)]
+    struct FakeWindow {
+        class: String,
+        pid: u32,
+        path: Option<String>,
+        visible: bool,
+        cloaked: bool,
+        device: Option<String>,
+        ex: isize,
+        layered: Option<(u32, u8, u32)>,
+        appbar: isize,
+    }
+
+    #[derive(Default)]
+    struct FakeState {
+        next: isize,
+        windows: HashMap<isize, FakeWindow>,
+        foreground: isize,
+        markers: HashMap<PathBuf, String>,
+        hooks: Vec<isize>,
+    }
+
+    #[derive(Clone)]
+    struct Fake(Rc<RefCell<FakeState>>);
+
+    impl Fake {
+        fn new() -> Self {
+            Self(Rc::new(RefCell::new(FakeState {
+                next: 100,
+                ..FakeState::default()
+            })))
+        }
+
+        fn add(&self, class: &str, visible: bool, device: Option<&str>) -> isize {
+            let mut st = self.0.borrow_mut();
+            let h = st.next;
+            st.next += 1;
+            st.windows.insert(
+                h,
+                FakeWindow {
+                    class: class.to_string(),
+                    pid: 10,
+                    path: None,
+                    visible,
+                    cloaked: false,
+                    device: device.map(str::to_string),
+                    ex: 0x100,
+                    layered: None,
+                    appbar: 0,
+                },
+            );
+            h
+        }
+
+        fn remove(&self, h: isize) {
+            self.0.borrow_mut().windows.remove(&h);
+        }
+
+        fn set_visible(&self, h: isize, visible: bool) {
+            if let Some(w) = self.0.borrow_mut().windows.get_mut(&h) {
+                w.visible = visible;
+            }
+        }
+
+        fn set_appbar(&self, h: isize, state: isize) {
+            if let Some(w) = self.0.borrow_mut().windows.get_mut(&h) {
+                w.appbar = state;
+            }
+        }
+
+        fn visible(&self, h: isize) -> bool {
+            self.0.borrow().windows.get(&h).is_some_and(|w| w.visible)
+        }
+
+        fn window(&self, h: isize) -> Option<FakeWindow> {
+            self.0.borrow().windows.get(&h).cloned()
+        }
+
+        fn set_foreground(&self, h: isize) {
+            self.0.borrow_mut().foreground = h;
+        }
+
+        fn marker(&self, path: &Path) -> Option<String> {
+            self.0.borrow().markers.get(path).cloned()
+        }
+    }
+
+    impl TaskbarBackend for Fake {
+        fn find_window(&self, class: &str) -> Option<isize> {
+            let st = self.0.borrow();
+            st.windows
+                .iter()
+                .find(|(_, w)| w.class == class)
+                .map(|(h, _)| *h)
+        }
+        fn secondary_trays(&self) -> Vec<isize> {
+            let st = self.0.borrow();
+            st.windows
+                .iter()
+                .filter(|(_, w)| w.class == "Shell_SecondaryTrayWnd")
+                .map(|(h, _)| *h)
+                .collect()
+        }
+        fn is_window(&self, hwnd: isize) -> bool {
+            self.0.borrow().windows.contains_key(&hwnd)
+        }
+        fn is_visible(&self, hwnd: isize) -> bool {
+            self.0
+                .borrow()
+                .windows
+                .get(&hwnd)
+                .is_some_and(|w| w.visible)
+        }
+        fn show_window(&self, hwnd: isize, cmd: i32) {
+            if let Some(w) = self.0.borrow_mut().windows.get_mut(&hwnd) {
+                if cmd == SW_SHOW || cmd == SW_SHOWNA {
+                    w.visible = true;
+                } else if cmd == SW_HIDE {
+                    w.visible = false;
+                }
+            }
+        }
+        fn foreground(&self) -> isize {
+            self.0.borrow().foreground
+        }
+        fn class_name(&self, hwnd: isize) -> String {
+            self.0
+                .borrow()
+                .windows
+                .get(&hwnd)
+                .map(|w| w.class.clone())
+                .unwrap_or_default()
+        }
+        fn window_process_id(&self, hwnd: isize) -> u32 {
+            self.0
+                .borrow()
+                .windows
+                .get(&hwnd)
+                .map(|w| w.pid)
+                .unwrap_or(0)
+        }
+        fn process_path(&self, pid: u32) -> Option<String> {
+            let st = self.0.borrow();
+            st.windows
+                .values()
+                .find_map(|w| (w.pid == pid).then(|| w.path.clone()).flatten())
+        }
+        fn monitor_device(&self, hwnd: isize) -> Option<String> {
+            self.0
+                .borrow()
+                .windows
+                .get(&hwnd)
+                .and_then(|w| w.device.clone())
+        }
+        fn appbar_state(&self, hwnd: isize) -> isize {
+            self.0
+                .borrow()
+                .windows
+                .get(&hwnd)
+                .map(|w| w.appbar)
+                .unwrap_or(0)
+        }
+        fn appbar_set_state(&self, hwnd: isize, state: isize) {
+            self.set_appbar(hwnd, state);
+        }
+        fn exstyle(&self, hwnd: isize) -> isize {
+            self.0
+                .borrow()
+                .windows
+                .get(&hwnd)
+                .map(|w| w.ex)
+                .unwrap_or(0)
+        }
+        fn set_exstyle(&self, hwnd: isize, ex: isize) {
+            if let Some(w) = self.0.borrow_mut().windows.get_mut(&hwnd) {
+                w.ex = ex;
+                if ex & WS_EX_LAYERED == 0 {
+                    w.layered = None;
+                }
+            }
+        }
+        fn layered(&self, hwnd: isize) -> Option<(u32, u8, u32)> {
+            self.0.borrow().windows.get(&hwnd).and_then(|w| w.layered)
+        }
+        fn set_layered(&self, hwnd: isize, cr_key: u32, alpha: u8, flags: u32) {
+            if let Some(w) = self.0.borrow_mut().windows.get_mut(&hwnd) {
+                w.layered = Some((cr_key, alpha, flags));
+            }
+        }
+        fn is_cloaked(&self, hwnd: isize) -> bool {
+            self.0
+                .borrow()
+                .windows
+                .get(&hwnd)
+                .is_some_and(|w| w.cloaked)
+        }
+        fn marker_exists(&self, path: &Path) -> bool {
+            self.0.borrow().markers.contains_key(path)
+        }
+        fn read_marker(&self, path: &Path) -> Option<String> {
+            self.0.borrow().markers.get(path).cloned()
+        }
+        fn write_marker(&self, path: &Path, text: Option<&str>) {
+            let mut st = self.0.borrow_mut();
+            match text.filter(|t| !t.is_empty()) {
+                Some(text) => {
+                    st.markers.insert(path.to_path_buf(), text.to_string());
+                }
+                None => {
+                    st.markers.remove(path);
+                }
+            }
+        }
+        fn remove_marker(&self, path: &Path) -> bool {
+            self.0.borrow_mut().markers.remove(path).is_some()
+        }
+        fn get_window_rect(&self, _: isize) -> Option<macdock_native::Rect> {
+            Some(macdock_native::Rect {
+                left: 0,
+                top: 1032,
+                right: 1920,
+                bottom: 1080,
+            })
+        }
+        fn dpi_for_window(&self, _: isize) -> u32 {
+            96
+        }
+        fn set_window_pos(&self, _: isize, _: i32, _: i32, _: i32, _: i32, _: u32) {}
+        fn set_foreground_window(&self, hwnd: isize) -> bool {
+            self.0.borrow_mut().foreground = hwnd;
+            true
+        }
+        fn press_keys(&self, _keys: &[u8]) {}
+        fn set_win_event_hook(&self, min_event: u32, max_event: u32) -> isize {
+            let mut st = self.0.borrow_mut();
+            let id = (min_event as isize) * 10 + max_event as isize;
+            st.hooks.push(id);
+            id
+        }
+        fn unhook_win_event(&self, hook: isize) {
+            self.0.borrow_mut().hooks.retain(|h| *h != hook);
+        }
+        fn local_time(&self) -> (u16, u16, u16, u16, u16, u16, u16) {
+            (2026, 12, 5, 18, 11, 22, 33)
+        }
+        fn cursor_pos(&self) -> macdock_native::Point {
+            macdock_native::Point { x: 960, y: 1079 }
+        }
+        fn monitors(&self) -> Vec<macdock_native::MonitorRaw> {
+            let area = macdock_native::Rect {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1080,
+            };
+            vec![macdock_native::MonitorRaw {
+                bounds: area,
+                work: area,
+                primary: true,
+                dpi_x: 96,
+            }]
+        }
+        fn primary_work(&self) -> (i32, i32, i32, i32, f32) {
+            (0, 0, 1920, 1080, 1.0)
+        }
+        fn log_error(&self, _: &str, _: &str) {}
+        fn write_log(&self, _: &str, _: &str, _: &str) {}
+    }
+
+    fn fake_app(fake: &Fake) -> isize {
+        let h = fake.add("Chrome_WidgetWin_1", true, Some("\\\\.\\DISPLAY1"));
+        fake.set_foreground(h);
+        h
+    }
+
+    #[test]
+    fn fake_policy_hides_and_restores_like_saved_state() {
+        let fake = Fake::new();
+        let tray = fake.add("Shell_TrayWnd", true, Some("\\\\.\\DISPLAY1"));
+        let _app = fake_app(&fake);
+        let mut rt = TaskbarRuntime::with_backend(fake.clone(), "mem", true);
+        rt.setup(true, false);
+        assert!(!fake.visible(tray));
+        assert_eq!(fake.window(tray).unwrap().appbar & 1, 1);
+        let marker = fake.marker(&rt.marker_path()).unwrap();
+        assert!(marker.contains("A|1"));
+        assert_eq!(fake.0.borrow().hooks.len(), 2);
+        rt.restore();
+        assert!(fake.visible(tray));
+        assert_eq!(fake.window(tray).unwrap().appbar & 1, 0);
+        assert!(fake.marker(&rt.marker_path()).is_none());
+        assert!(fake.0.borrow().hooks.is_empty());
+    }
+
+    #[test]
+    fn fake_show_event_hides_taskbar_again() {
+        let fake = Fake::new();
+        let tray = fake.add("Shell_TrayWnd", true, Some("\\\\.\\DISPLAY1"));
+        let _app = fake_app(&fake);
+        let mut rt = TaskbarRuntime::with_backend(fake.clone(), "mem", true);
+        rt.setup(true, false);
+        fake.set_visible(tray, true);
+        rt.visibility_event(EVENT_OBJECT_SHOW, tray, true, false, false);
+        assert!(!fake.visible(tray));
+    }
+
+    #[test]
+    fn fake_start_menu_blocks_until_foreground_event() {
+        let fake = Fake::new();
+        let tray = fake.add("Shell_TrayWnd", true, Some("\\\\.\\DISPLAY1"));
+        let _app = fake_app(&fake);
+        let mut rt = TaskbarRuntime::with_backend(fake.clone(), "mem", true);
+        rt.setup(true, false);
+        let start = fake.add(
+            "XamlExplorerHostIslandWindow",
+            true,
+            Some("\\\\.\\DISPLAY1"),
+        );
+        fake.set_foreground(start);
+        fake.set_visible(tray, true);
+        rt.visibility_event(EVENT_OBJECT_SHOW, tray, true, false, false);
+        assert!(
+            fake.visible(tray),
+            "la barra no se oculta con Inicio abierto"
+        );
+        let _other = fake_app(&fake);
+        rt.on_foreground_event(true, false, false);
+        assert!(
+            !fake.visible(tray),
+            "al salir de Inicio se oculta sin esperar 1 s"
+        );
+    }
+
+    #[test]
+    fn fake_live_toggle_hide_taskbar_applies_and_restores() {
+        let fake = Fake::new();
+        let tray = fake.add("Shell_TrayWnd", true, Some("\\\\.\\DISPLAY1"));
+        let _app = fake_app(&fake);
+        let mut rt = TaskbarRuntime::with_backend(fake.clone(), "mem", true);
+        rt.setup(false, false);
+        assert!(fake.visible(tray));
+        rt.apply_config(true, false, false, false);
+        assert!(!fake.visible(tray));
+        assert_eq!(fake.window(tray).unwrap().appbar & 1, 1);
+        assert!(fake.marker(&rt.marker_path()).is_some());
+        rt.apply_config(false, true, false, false);
+        assert!(fake.visible(tray));
+        assert_eq!(fake.window(tray).unwrap().appbar & 1, 0);
+        assert!(fake.marker(&rt.marker_path()).is_none());
+        rt.apply_config(true, false, false, false);
+        assert!(!fake.visible(tray));
+        assert_eq!(fake.window(tray).unwrap().appbar & 1, 1);
+        rt.restore();
+        assert!(fake.visible(tray));
+        assert_eq!(fake.window(tray).unwrap().appbar & 1, 0);
+    }
+
+    #[test]
+    fn fake_explorer_restart_race_applies_policy_to_new_tray() {
+        let fake = Fake::new();
+        let old = fake.add("Shell_TrayWnd", true, Some("\\\\.\\DISPLAY1"));
+        let _app = fake_app(&fake);
+        let mut rt = TaskbarRuntime::with_backend(fake.clone(), "mem", true);
+        rt.setup(true, false);
+        assert!(!fake.visible(old));
+        fake.remove(old);
+        rt.on_taskbar_created(true, false, false);
+        let new_tray = fake.add("Shell_TrayWnd", true, Some("\\\\.\\DISPLAY1"));
+        rt.visibility_event(EVENT_OBJECT_SHOW, new_tray, true, false, false);
+        assert!(!fake.visible(new_tray));
+        assert_eq!(fake.window(new_tray).unwrap().appbar & 1, 1);
+        assert!(fake.marker(&rt.marker_path()).is_some());
+        rt.restore();
+        assert!(
+            fake.visible(new_tray),
+            "la barra nueva se restaura al salir"
+        );
+        assert_eq!(fake.window(new_tray).unwrap().appbar & 1, 0);
+        assert!(fake.marker(&rt.marker_path()).is_none());
+    }
+
+    #[test]
+    fn fake_secondary_monitor_and_display_change_restore_all_trays() {
+        let fake = Fake::new();
+        let main = fake.add("Shell_TrayWnd", true, Some("\\\\.\\DISPLAY1"));
+        let _app = fake_app(&fake);
+        let mut rt = TaskbarRuntime::with_backend(fake.clone(), "mem", true);
+        rt.setup(true, false);
+        let second = fake.add("Shell_SecondaryTrayWnd", true, Some("\\\\.\\DISPLAY2"));
+        rt.on_display_change(true, false, false);
+        assert!(!fake.visible(main));
+        assert!(!fake.visible(second));
+        rt.restore();
+        assert!(fake.visible(main));
+        assert!(fake.visible(second), "la barra secundaria vuelve al salir");
+    }
+
+    #[test]
+    fn fake_auto_hide_changed_by_windows_is_reapplied_on_show() {
+        let fake = Fake::new();
+        let tray = fake.add("Shell_TrayWnd", true, Some("\\\\.\\DISPLAY1"));
+        let _app = fake_app(&fake);
+        let mut rt = TaskbarRuntime::with_backend(fake.clone(), "mem", true);
+        rt.setup(true, false);
+        fake.set_appbar(tray, 0);
+        fake.set_visible(tray, true);
+        rt.visibility_event(EVENT_OBJECT_SHOW, tray, true, false, false);
+        assert!(!fake.visible(tray));
+        assert_eq!(
+            fake.window(tray).unwrap().appbar & 1,
+            1,
+            "reaplica auto-ocultar si Windows lo cambio"
+        );
+        rt.restore();
+    }
+
+    #[test]
+    fn fake_fullscreen_blocks_then_exit_reapplies_policy() {
+        let fake = Fake::new();
+        let tray = fake.add("Shell_TrayWnd", true, Some("\\\\.\\DISPLAY1"));
+        let _app = fake_app(&fake);
+        let mut rt = TaskbarRuntime::with_backend(fake.clone(), "mem", true);
+        rt.setup(true, false);
+        fake.set_visible(tray, true);
+        rt.update_policy(true, false, true);
+        assert!(
+            fake.visible(tray),
+            "en pantalla completa no se toca la barra"
+        );
+        rt.on_fullscreen_change(false, true, false);
+        assert!(!fake.visible(tray));
+        assert_eq!(fake.window(tray).unwrap().appbar & 1, 1);
+        rt.restore();
+    }
+
+    #[test]
+    fn fake_crash_marker_restores_layered_style_and_auto_hide() {
+        let fake = Fake::new();
+        let tray = fake.add("Shell_TrayWnd", true, Some("\\\\.\\DISPLAY1"));
+        fake.set_appbar(tray, 1);
+        let mut first = TaskbarRuntime::with_backend(fake.clone(), "mem", true);
+        let markers = first.marker_path();
+        fake.set_appbar(tray, 0);
+        first.marker_auto_hide = true;
+        first.begin_tray_invisible(true);
+        assert_eq!(fake.window(tray).unwrap().ex & WS_EX_LAYERED, WS_EX_LAYERED);
+        assert_eq!(fake.window(tray).unwrap().layered, Some((0, 0, 2)));
+        assert!(fake.marker(&markers).unwrap().contains("A|1"));
+        assert!(fake.marker(&markers).unwrap().contains("B|"));
+        drop(first);
+        fake.set_appbar(tray, 1);
+        let mut second = TaskbarRuntime::with_backend(fake.clone(), "mem", true);
+        second.restore_stale();
+        let w = fake.window(tray).unwrap();
+        assert_eq!(w.ex, 0x100, "estilo original restaurado");
+        assert_eq!(w.layered, None, "sin capa añadida por MacDock");
+        assert!(w.visible, "barra visible tras recuperar el marcador");
+        assert_eq!(w.appbar & 1, 0, "auto-ocultar original restaurado");
+        assert!(fake.marker(&markers).is_none());
+    }
+
+    #[test]
+    fn fake_restore_keeps_original_auto_hide_enabled_after_explorer_restart() {
+        let fake = Fake::new();
+        let old = fake.add("Shell_TrayWnd", true, Some("\\\\.\\DISPLAY1"));
+        fake.set_appbar(old, 1);
+        let _app = fake_app(&fake);
+        let mut rt = TaskbarRuntime::with_backend(fake.clone(), "mem", true);
+        rt.setup(true, false);
+        assert!(!fake.visible(old));
+        assert!(
+            fake.marker(&rt.marker_path()).is_none(),
+            "no cambió auto-ocultar"
+        );
+        fake.remove(old);
+        rt.on_taskbar_created(true, false, false);
+        let new_tray = fake.add("Shell_TrayWnd", true, Some("\\\\.\\DISPLAY1"));
+        rt.visibility_event(EVENT_OBJECT_SHOW, new_tray, true, false, false);
+        assert!(!fake.visible(new_tray));
+        assert_eq!(fake.window(new_tray).unwrap().appbar & 1, 1);
+        rt.restore();
+        assert!(fake.visible(new_tray));
+        assert_eq!(
+            fake.window(new_tray).unwrap().appbar & 1,
+            1,
+            "respeta el auto-ocultar que ya tenía Windows"
         );
     }
 }

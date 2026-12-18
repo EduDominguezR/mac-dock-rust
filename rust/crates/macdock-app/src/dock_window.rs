@@ -761,6 +761,7 @@ fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, mu
     if cfg.isla_escala != st.cfg.isla_escala {
         st.island.take();
     }
+    let was_hide = st.cfg.hide_taskbar;
     cfg.isla_ultimo_panel = if cfg.isla_recordar_panel {
         st.cfg.isla_ultimo_panel
     } else {
@@ -837,8 +838,12 @@ fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, mu
     }
     crate::widgets::apply(&st.cfg, data_dir, &st.peripherals);
     crate::player_window::apply(options, data_dir, st.full_app);
-    st.taskbar
-        .update_policy(st.cfg.hide_taskbar, st.cfg.diagnostico, st.full_app);
+    st.taskbar.apply_config(
+        st.cfg.hide_taskbar,
+        was_hide,
+        st.cfg.diagnostico,
+        st.full_app,
+    );
     st.items = load_items(&st.cfg, data_dir, st.scale, &st.peripherals);
     st.icon_bitmaps.clear();
     st.bg_column = None;
@@ -5468,6 +5473,14 @@ fn burst_loop_inner(
                             show_dock(state, window);
                         }
                     }
+                    let (hide, diag) = {
+                        let st = state.borrow();
+                        (st.cfg.hide_taskbar, st.cfg.diagnostico)
+                    };
+                    state
+                        .borrow_mut()
+                        .taskbar
+                        .on_fullscreen_change(full_now, hide, diag);
                 }
                 if !state.borrow().full_app {
                     let blocked = {
@@ -5847,6 +5860,10 @@ fn burst_loop_inner(
                     st.taskbar.on_taskbar_created(hide, diag, full);
                 }
                 for (ev, hwnd) in events {
+                    if ev == 0x0003 {
+                        st.taskbar.on_foreground_event(hide, diag, full);
+                        continue;
+                    }
                     if hide && crate::taskbar::is_taskbar_window(hwnd) {
                         st.taskbar.visibility_event(ev, hwnd, hide, diag, full);
                     }
@@ -6740,6 +6757,15 @@ fn setup_dock(
                 }
                 m if m == msg_taskbar_created => {
                     st.taskbar_created = true;
+                    Some(0)
+                }
+                0x007E | 0x02E0 => {
+                    // WM_DISPLAYCHANGE / WM_DPICHANGED: la caché de barras
+                    // puede apuntar a monitores viejos; reaplicar como el juez.
+                    let hide = st.cfg.hide_taskbar;
+                    let diag = st.cfg.diagnostico;
+                    let full = st.full_app;
+                    st.taskbar.on_display_change(hide, diag, full);
                     Some(0)
                 }
                 0x0219 if matches!(w, 0x0000 | 0x0007 | 0x8000 | 0x8004) => {
