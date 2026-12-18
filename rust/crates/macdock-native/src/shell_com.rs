@@ -233,7 +233,7 @@ extern "system" {
 /// (extensión ".txt" o protocolo "https", como en el juez).
 /// None si no hay asociación.
 pub fn assoc_friendly_app_name_for(assoc: &str, flags: u32) -> Option<String> {
-    if assoc.is_empty() {
+    if assoc.is_empty() || !ensure_com() {
         return None;
     }
     let assoc_w = assoc
