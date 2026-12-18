@@ -2161,6 +2161,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     std::env::remove_var("MACDOCK_TEST_CENTRO_MIXER");
     let mut worst_widgets = 0u128;
     let mut widget_cfg = cfg.clone();
+    widget_cfg.widgets_above = false;
     for widget in &mut widget_cfg.widgets {
         widget.enabled = true;
     }
@@ -2171,7 +2172,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         let titles = ["Reloj", "Calendario", "Batería de periféricos"];
         let mut ok = true;
         for title in titles {
-            let found = macdock_native::find_window(None, Some(title));
+            let found = desktop_test_window(title);
             let surface = found
                 .map(verify_window_surface)
                 .unwrap_or((false, false, false));
@@ -2191,6 +2192,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     }
     let mut worst_player = 0u128;
     let mut player_cfg = cfg.clone();
+    player_cfg.widgets_above = false;
     player_cfg.musica_ventana = true;
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
@@ -2199,7 +2201,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
             let _ = crate::player_window::tick();
             macdock_native::window::pump_for(16, &mut || {});
         }
-        let found = macdock_native::find_window(None, Some("Reproductor de MacDock"));
+        let found = desktop_test_window("Reproductor de MacDock");
         let (visible, nonzero, drawn) = found
             .map(verify_window_surface)
             .unwrap_or((false, false, false));
@@ -2229,6 +2231,15 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         verified
     ));
     i32::from(failures != 0)
+}
+
+#[cfg(feature = "test-harness")]
+fn desktop_test_window(title: &str) -> Option<macdock_native::Hwnd> {
+    macdock_native::find_window(None, Some(title)).filter(|&hwnd| {
+        let ex = macdock_native::win32::get_window_long_ptr(hwnd, -20);
+        macdock_native::win32::window_process_id(hwnd) == std::process::id()
+            && ex & 0x0800_0088 == 0x0800_0080
+    })
 }
 
 #[cfg(feature = "test-harness")]

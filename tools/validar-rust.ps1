@@ -90,8 +90,6 @@ function New-CompleteConfig {
     $dir = Join-Path $temp 'RUST-COMPLETO'
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $dest = Join-Path $dir 'config.ini'
-    $real = Join-Path $env:LOCALAPPDATA 'MacDock\config.ini'
-    $lines = if (Test-Path -LiteralPath $real) { @(Get-Content -LiteralPath $real) } else { @() }
     $overrides = [ordered]@{
         'MenuBar' = '1'; 'Isla' = '1'; 'BatteryHub' = '1';
         'PerifericosDock' = '1'; 'PerifericosIsla' = '1'; 'PerifericosCentro' = '1';
@@ -99,13 +97,16 @@ function New-CompleteConfig {
         'AnimVentanas' = '1'; 'UseFinder' = '1'; 'SpotlightHistory' = '1';
         'HideTaskbar' = '0'; 'DesktopMenu' = '0'; 'AppNap' = '0';
         'ReserveSpace' = '0'; 'Diagnostico' = '0'; 'AutoRefresh' = '0';
-        'AutoTheme' = '0'; 'VolumeHud' = '0'; 'IslaClima' = '0'
+        'AutoTheme' = '0'; 'VolumeHud' = '0'; 'IslaClima' = '0';
+        'IslaMedia' = '1'; 'MusicaCentro' = '1'; 'MusicaVentana' = '1';
+        'MusicaVisualizador' = '1'; 'MusicaLetrasEnLinea' = '0'; 'VolumenAppCentro' = '1';
+        'WidgetReloj' = '1,3,1,1,95,0,1'; 'WidgetCalendario' = '1,3,1,1,95,0,1';
+        'WidgetBateria' = '1,3,1,1,95,0,1'; 'WidgetsUbicacion' = '0'
     }
-    $out = @($lines | Where-Object {
-        $key = ($_ -split '=', 2)[0]
-        !$overrides.Contains($key)
-    })
-    foreach ($key in $overrides.Keys) { $out += "$key=$($overrides[$key])" }
+    foreach ($surface in @('dock','barra','isla','centro','lanzador','reproductor')) {
+        $overrides["Vidrio.$surface"] = '3,50,50,0'
+    }
+    $out = @(foreach ($key in $overrides.Keys) { "$key=$($overrides[$key])" })
     [IO.File]::WriteAllLines($dest, [string[]]$out)
     $dest
 }
@@ -127,7 +128,7 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath) {
     try {
         Start-Sleep -Seconds 10
         Assert-ValidationSession
-        $hwnd = [MacDockValidationInput]::OwnedWindow($proc.Id, 'MacDockDock')
+        $hwnd = [MacDockValidationInput]::OwnedWindow($proc.Id, '')
         if ($proc.HasExited -or $hwnd -eq [IntPtr]::Zero) { throw "FALLIDA: no apareció el Dock en $Label." }
         if ([MacDockValidationInput]::GetForegroundWindow() -ne $foreground) { throw 'NO VERIFICADA: cambió el primer plano.' }
         $proc.Refresh()
@@ -163,7 +164,7 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath) {
     } finally {
         Assert-ValidationDefender $started @($Binary.Path)
         if (!$proc.HasExited) {
-            if ($hwnd -eq [IntPtr]::Zero) { $hwnd = [MacDockValidationInput]::OwnedWindow($proc.Id, 'MacDockDock') }
+            if ($hwnd -eq [IntPtr]::Zero) { $hwnd = [MacDockValidationInput]::OwnedWindow($proc.Id, '') }
             if ($hwnd -eq [IntPtr]::Zero -or
                 ![MacDockValidationInput]::PostMessageW($hwnd, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) -or
                 !$proc.WaitForExit(10000)) { throw "No se confirmó el cierre normal del PID de prueba $($proc.Id)." }
@@ -184,6 +185,8 @@ if ($OriginalExe -or $OriginalSha256) {
 
 if (!$RustExe -or !$ReleaseExe) {
     $env:CARGO_TARGET_DIR = Join-Path $temp 'validar-rust-target'
+    $env:CARGO_PROFILE_DEV_DEBUG = '0'
+    $env:CARGO_INCREMENTAL = '0'
     $tc = if (Get-Command link.exe -ErrorAction SilentlyContinue) { @() } else { @('+stable-x86_64-pc-windows-gnu') }
     Push-Location (Join-Path $root 'rust')
     try {
@@ -221,7 +224,7 @@ New-Item -ItemType Directory -Force -Path $downloads | Out-Null
 Invoke-ArnesEnv $harness @{ 'MACDOCK_TEST_DOCK_WINDOW' = '1'; 'MACDOCK_TEST_WIN_TAP' = '1' } @('LanzadorTeclaWin=1') 30000
 Invoke-ArnesEnv $harness @{ 'MACDOCK_TEST_SETTINGS_TEXT' = '1' } @('BatteryHubDevice=mouse-1|Viejo') 30000
 Invoke-ArnesEnv $harness @{ 'MACDOCK_TEST_DOCK_WINDOW' = '1'; 'MACDOCK_TEST_DOWNLOADS' = $downloads } @() 30000
-Write-Host 'SUPERADA en arnés de escritorio solo si todos los arneses anteriores terminan con salida 0 (60 ciclos por modal, cesión/cierre, ticks, WIN_TAP, SETTINGS_TEXT y DOWNLOADS).'
+Write-Host 'SUPERADA en arnés si las salidas son 0: 60 ciclos por modal y por superficie de escritorio (widgets y reproductor), cesión/cierre, ticks, WIN_TAP, SETTINGS_TEXT y DOWNLOADS.'
 
 if ($OriginalExe) {
     Assert-ValidationSession
@@ -238,10 +241,10 @@ if ($OriginalExe) {
 
 if (!$ConfigCompleto) {
     $ConfigCompleto = New-CompleteConfig
-    Write-Host "COMPLETO generado: $ConfigCompleto"
+    Write-Host "Perfil PARCIAL generado: $ConfigCompleto (sin sesión SMTC propia ni Centro abierto)."
 }
 $profiles = @([pscustomobject]@{Label = 'BASE'; Config = ''})
-$profiles += [pscustomobject]@{Label = 'COMPLETO'; Config = $ConfigCompleto}
+$profiles += [pscustomobject]@{Label = 'PARCIAL'; Config = $ConfigCompleto}
 for ($i = 0; $i -lt $ConfigIncrementos.Count; $i++) {
     $profiles += [pscustomobject]@{Label = "incremento-$($i+1)"; Config = $ConfigIncrementos[$i]}
 }

@@ -63,6 +63,11 @@
   captura PCM; las dos variantes del Centro y el mezclador abierto no
   se incluyeron en la corrida parcial. Datos y límite provisional en
   `RUST-MEMORIA.md`.
+- **11, puerta de calidad:** `fmt --check` y Clippy con `-D warnings` en
+  ambas variantes; 296 pruebas por variante, cero fallos. Arnés aislado
+  de 60 ciclos: salida 0 y `fallos=0`, con 60 verificaciones de widgets
+  y 60 del reproductor (visibles, tamaño no nulo, contenido y estilo).
+  Los 39 C# conservan SHA-256. No se ejecutó el lote de escritorio.
 
 | Paso | Estado | Auditoría al iniciar |
 |---|---|---|
