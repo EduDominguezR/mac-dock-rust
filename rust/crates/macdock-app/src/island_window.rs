@@ -218,6 +218,7 @@ fn draw_weather_glyph(canvas: &Canvas, cx: f32, cy: f32, r: f32, code: i32, pal:
 /// y las consume `tick`): clic para expandir/contraer, rueda para panel.
 type MediaRx =
     std::sync::mpsc::Receiver<(Option<macdock_native::sys::NowPlaying>, Option<(f32, bool)>)>;
+type WeatherRx = std::sync::mpsc::Receiver<Option<macdock_media::weather::CacheWeather>>;
 
 pub struct IslandUi {
     toggle: bool,
@@ -317,6 +318,10 @@ pub struct IslandRuntime {
     bar_vel: [f32; 5],
     last_beat_ms: i64,
     weather: Option<(i32, i32)>,
+    weather_city: String,
+    weather_due: Option<std::time::Instant>,
+    weather_rx: Option<WeatherRx>,
+    weather_network: bool,
     cpu_prev: Option<(u64, u64, u64)>,
     cpu_text: String,
     ui: Rc<RefCell<IslandUi>>,
@@ -1358,6 +1363,7 @@ impl IslandRuntime {
         self.style = IslandStyle::from_config(cfg, light, self.style.dpi_scale);
         self.clock12 = cfg.clock12h;
         self.visualizer = cfg.musica_visualizador;
+        self.configure_weather(cfg);
         self.set_glass(cfg);
         let rest = dimensions(&self.style, self.scale);
         let (compact, expanded, motion) = place_bounds(
@@ -1393,6 +1399,65 @@ impl IslandRuntime {
         self.ui.borrow_mut().bounds = ((motion.0, motion.1), expanded);
         self.snap();
         self.media_due_ms = now_ms();
+    }
+
+    fn configure_weather(&mut self, cfg: &Config) {
+        let city = if cfg.isla_clima { cfg.isla_ciudad.as_str() } else { "" };
+        if self.weather_city == city {
+            return;
+        }
+        self.weather_city = city.to_owned();
+        self.weather_rx = None;
+        self.weather_due = None;
+        self.weather = if city.is_empty() {
+            None
+        } else {
+            use macdock_media::weather::{cache_path, now_ticks, read_cache, TICKS_PER_MINUTE};
+            let ticks = now_ticks();
+            let cache = read_cache(&cache_path(std::path::Path::new(&self.data_dir)))
+                .filter(|(cached_city, _, _, stamp)| city.eq_ignore_ascii_case(cached_city) && *stamp <= ticks)
+                .filter(|(_, _, _, stamp)| *stamp > ticks - 30 * TICKS_PER_MINUTE);
+            if self.weather_network {
+                let remaining = cache.as_ref().map_or(0, |(_, _, _, stamp)| (stamp + 30 * TICKS_PER_MINUTE - ticks) as u64);
+                self.weather_due = Some(std::time::Instant::now() + std::time::Duration::from_millis(remaining / 10_000));
+            }
+            cache.map(|(_, temperature, code, _)| (temperature, code))
+        };
+    }
+
+    fn poll_weather(&mut self) {
+        use macdock_media::weather::{cache_path, fetch_weather, now_ticks, write_cache, WinHttpWeatherFetcher};
+        let now = std::time::Instant::now();
+        if let Some(rx) = &self.weather_rx {
+            match rx.try_recv() {
+                Ok(result) => {
+                    let interval = if result.is_some() { 30 * 60 } else { 5 * 60 };
+                    self.weather = result.map(|value| (value.temperature, value.code));
+                    if let Some((temperature, code)) = self.weather {
+                        let path = cache_path(std::path::Path::new(&self.data_dir));
+                        write_cache(&path, &self.weather_city, temperature, code, now_ticks());
+                    }
+                    self.last_draw_ms = 0;
+                    self.weather_due = Some(now + std::time::Duration::from_secs(interval));
+                    self.weather_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.weather_due = Some(now + std::time::Duration::from_secs(5 * 60));
+                    self.weather_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if self.weather_due.is_some_and(|at| now >= at) {
+            self.weather_due = None;
+            let city = self.weather_city.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.weather_rx = Some(rx);
+            std::thread::spawn(move || {
+                let result = fetch_weather(&city, &WinHttpWeatherFetcher::new());
+                let _ = tx.send(result);
+            });
+        }
     }
 
     pub(crate) fn apply_music(&mut self, options: crate::player_window::Surfaces) {
@@ -1528,6 +1593,8 @@ impl IslandRuntime {
         [
             self.wake_ms_at(now_ms()),
             self.glass.as_ref().and_then(|f| f.wake()),
+            self.weather_rx.as_ref().map(|_| 100),
+            self.weather_due.map(|at| at.saturating_duration_since(std::time::Instant::now()).as_millis() as u64),
         ]
         .into_iter()
         .flatten()
@@ -1840,6 +1907,7 @@ impl IslandRuntime {
     /// fundido y dibuja (máx. cada 16 ms). Lo llaman el bucle del Dock
     /// (runtime real) y el arnés de prueba.
     pub fn tick(&mut self) {
+        self.poll_weather();
         let now = now_ms();
         self.pointer(now);
         if self.glass.is_some() {
@@ -2162,7 +2230,7 @@ pub fn create_runtime(
     light: bool,
     work: (i32, i32, i32, i32),
     peripherals: Vec<PeripheralEntry>,
-    weather: Option<(i32, i32)>,
+    weather_network: bool,
     bar_hidden: bool,
     bar_height_px: i32,
     data_dir: &str,
@@ -2334,13 +2402,18 @@ pub fn create_runtime(
         bars: [0.0; 5],
         bar_vel: [0.0; 5],
         last_beat_ms: 0,
-        weather,
+        weather: None,
+        weather_city: String::new(),
+        weather_due: None,
+        weather_rx: None,
+        weather_network,
         cpu_prev: None,
         cpu_text: "—".into(),
         ui,
         last_input_ms: now_ms(),
         clock12: cfg.clock12h,
     };
+    rt.configure_weather(cfg);
     rt.window.show_no_activate();
     rt.draw(now_ms());
     Some(rt)
@@ -2479,6 +2552,10 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         bar_vel: [0.0; 5],
         last_beat_ms: 0,
         weather,
+        weather_city: String::new(),
+        weather_due: None,
+        weather_rx: None,
+        weather_network: false,
         cpu_prev: None,
         cpu_text: "—".into(),
         ui: Rc::new(RefCell::new(IslandUi {

@@ -573,17 +573,13 @@ fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, mu
     }
     if st.cfg.isla && st.island.is_none() {
         let (wl, wt, ww, wh) = crate::primary_bounds();
-        let weather = macdock_media::weather::read_cache(&macdock_media::weather::cache_path(
-            std::path::Path::new(data_dir),
-        ))
-        .map(|(_, temp, code, _)| (temp, code));
         st.island = crate::island_window::create_runtime(
             &st.cfg,
             st.scale,
             st.light,
             (wl, wt, ww, wh),
             st.peripherals.clone(),
-            weather,
+            st.taskbar.is_active(),
             false,
             if st.cfg.menu_bar {
                 crate::menubar_window::bar_height(st.scale)
@@ -5741,8 +5737,6 @@ fn setup_dock(
     };
     // Isla del runtime real (Ola B): solo con Isla=1 en config; la puerta
     // visual siembra Isla=0 y no se ve afectada.
-    let weather = macdock_media::weather::read_cache(&macdock_media::weather::cache_path(dir))
-        .map(|(_, temp, code, _)| (temp, code));
     let light_now = macdock_native::registry::system_uses_light_theme();
     let bar_h = crate::menubar_window::bar_height(scale);
     let menubar = if cfg.menu_bar {
@@ -5758,7 +5752,7 @@ fn setup_dock(
             light_now,
             (wl, wt, ww, wh),
             peripherals.clone(),
-            weather,
+            system_integration,
             false,
             if cfg.menu_bar { bar_h } else { 0 },
             data_dir,

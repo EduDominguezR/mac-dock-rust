@@ -106,6 +106,7 @@ fn cfg_bool(cfg: &Config, field: &str) -> bool {
         "musica_ventana" => cfg.musica_ventana,
         "musica_visualizador" => cfg.musica_visualizador,
         "isla_bateria" => cfg.isla_bateria,
+        "isla_clima" => cfg.isla_clima,
         "isla_parpadeo" => cfg.isla_parpadeo,
         "isla_recordar_panel" => cfg.isla_recordar_panel,
         "isla_panel_hoy" => cfg.isla_panel_hoy,
@@ -186,6 +187,7 @@ fn set_cfg_bool(cfg: &mut Config, field: &str, v: bool) {
         "musica_ventana" => cfg.musica_ventana = v,
         "musica_visualizador" => cfg.musica_visualizador = v,
         "isla_bateria" => cfg.isla_bateria = v,
+        "isla_clima" => cfg.isla_clima = v,
         "isla_parpadeo" => cfg.isla_parpadeo = v,
         "isla_recordar_panel" => {
             cfg.isla_recordar_panel = v;
@@ -460,6 +462,7 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 Toggle("Batería", "isla_bateria"),
                 Toggle("Parpadeo", "isla_parpadeo"),
                 Toggle("Panel Hoy", "isla_panel_hoy"),
+                Toggle("Clima", "isla_clima"),
                 Choice("Escala", "isla_escala", &["80 %", "90 %", "100 %", "110 %", "120 %", "130 %"]),
                 Toggle("Recordar panel", "isla_recordar_panel"),
             ],

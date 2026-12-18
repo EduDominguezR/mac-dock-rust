@@ -186,6 +186,12 @@ pub fn try_load(
             });
         }
     }
+    let weather = fetch_weather(city, fetcher)?;
+    write_cache(cache_path, city, weather.temperature, weather.code, now_ticks);
+    Some(weather)
+}
+
+pub fn fetch_weather(city: &str, fetcher: &dyn WeatherFetcher) -> Option<CacheWeather> {
     let (lat, lon) = fetcher.geocode(city)?;
     if !(lat.abs() <= 90.0 && lon.abs() <= 180.0) {
         return None;
@@ -201,7 +207,6 @@ pub fn try_load(
     }
     // Math.Round en .NET: ties-to-even.
     let temperature = temperature_f.round_ties_even() as i32;
-    write_cache(cache_path, city, temperature, code, now_ticks);
     Some(CacheWeather { temperature, code })
 }
 
