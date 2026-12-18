@@ -292,6 +292,7 @@ fn cfg_int(cfg: &Config, field: &str) -> i32 {
         "lanzador_atajo" => cfg.lanzador_atajo,
         "lanzador_buscador_web" => cfg.lanzador_buscador_web,
         "isla_tema" => cfg.isla_tema,
+        "centro_estilo" => cfg.centro_estilo,
         "volumen_app_agrupar" => cfg.volumen_app_agrupar,
         "centro_perfil_vidrio" => cfg.centro_perfil_vidrio.map_or(0, |mode| mode as i32),
         "lanzador_perfil_vidrio" => cfg.lanzador_perfil_vidrio.map_or(0, |mode| mode as i32),
@@ -328,6 +329,7 @@ fn set_cfg_int(cfg: &mut Config, field: &str, v: i32) {
         "lanzador_atajo" => cfg.lanzador_atajo = v,
         "lanzador_buscador_web" => cfg.lanzador_buscador_web = v,
         "isla_tema" => cfg.isla_tema = v.clamp(0, 2),
+        "centro_estilo" => cfg.centro_estilo = v.clamp(0, 1),
         "volumen_app_agrupar" => cfg.volumen_app_agrupar = v.clamp(0, 1),
         "centro_perfil_vidrio" => {
             cfg.centro_perfil_vidrio = macdock_core::glass::GlassMode::from_setting(v);
@@ -510,6 +512,7 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
         (
             "Centro de Control".into(),
             vec![
+                Choice("Estilo", "centro_estilo", &["Clásico", "Cápsulas"]),
                 Toggle("Periféricos en el Centro", "perifericos_centro"),
                 Toggle("Aviso flotante de volumen (HUD)", "volume_hud"),
                 Slider(
@@ -2669,6 +2672,31 @@ mod tests {
         assert_eq!(theme_tile_at(700.0, 210.0, 670.0, 1.0), Some(2));
         assert_eq!(theme_tile_at(227.0, 210.0, 670.0, 1.0), None);
         assert_eq!(theme_tile_at(862.1, 210.0, 670.0, 1.0), None);
+    }
+
+    #[test]
+    fn centro_estilo_option_reads_writes_clamps_and_resets() {
+        let mut st = test_state();
+        let idx = st
+            .sections
+            .iter()
+            .position(|(name, _)| name == "Centro de Control")
+            .unwrap();
+        assert!(st.sections[idx].1.iter().any(|row| matches!(
+            row,
+            Row::Choice("Estilo", "centro_estilo", opts)
+                if opts == &["Clásico", "Cápsulas"]
+        )));
+        assert_eq!(cfg_int(&st.cfg, "centro_estilo"), 0);
+        set_cfg_int(&mut st.cfg, "centro_estilo", 7);
+        assert_eq!(cfg_int(&st.cfg, "centro_estilo"), 1);
+        set_cfg_int(&mut st.cfg, "centro_estilo", -3);
+        assert_eq!(cfg_int(&st.cfg, "centro_estilo"), 0);
+        set_cfg_int(&mut st.cfg, "centro_estilo", 1);
+        st.cfg.icon_size = 90;
+        st.reset_section(idx);
+        assert_eq!(cfg_int(&st.cfg, "centro_estilo"), 0);
+        assert_eq!(st.cfg.icon_size, 90);
     }
 
     #[test]
