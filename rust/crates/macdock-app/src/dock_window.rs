@@ -253,6 +253,7 @@ struct DockState {
     last_nap: Option<std::time::Instant>,
     refresh_due: bool,
     refresh_lowered: bool,
+    next_theme_check: Option<std::time::Instant>,
     light: bool,
     window_w: i32,
     window_h: i32,
@@ -536,6 +537,7 @@ fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, mu
     }
     cfg.isla_ultimo_panel = if cfg.isla_recordar_panel { st.cfg.isla_ultimo_panel } else { 0 };
     st.cfg = cfg;
+    st.next_theme_check = None;
     st.last_nap = None;
     st.last_cursor = (i32::MIN, i32::MIN);
     st.light = macdock_native::registry::system_uses_light_theme();
@@ -4389,6 +4391,29 @@ fn burst_loop_inner(
             state.borrow_mut().refresh_lowered = apply_refresh_rate(enabled, lowered);
             continue;
         }
+        if st.cfg.auto_theme && st.taskbar.is_active() {
+            let now = std::time::Instant::now();
+            if st.next_theme_check.is_none_or(|at| at <= now) {
+                st.next_theme_check = Some(now + std::time::Duration::from_secs(30));
+                let (_, _, _, _, hour, minute, _) = win32::local_time();
+                let light = scheduled_light((i32::from(hour), i32::from(minute)), st.cfg.light_from, st.cfg.dark_from);
+                let current = macdock_native::registry::system_uses_light_theme();
+                let mut applied = current;
+                if current != light {
+                    let sub = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+                    let value = i32::from(light);
+                    let system = macdock_native::registry::write_hkcu_dword(sub, "SystemUsesLightTheme", value);
+                    let apps = macdock_native::registry::write_hkcu_dword(sub, "AppsUseLightTheme", value);
+                    if system {
+                        applied = light;
+                    }
+                    if system || apps {
+                        let _ = crate::ui_worker::submit(|| win32::broadcast_setting_change("ImmersiveColorSet"));
+                    }
+                }
+                apply_dock_theme(&mut st, applied);
+            }
+        }
         if !modal && modal_switch_requested(&st) {
             st.menu = None;
             st.stack = None;
@@ -4571,7 +4596,7 @@ fn burst_loop_inner(
                         st2.cfg.to_ini_text(),
                     );
                 }
-                st2.light = macdock_native::registry::system_uses_light_theme();
+                apply_dock_theme(&mut st2, macdock_native::registry::system_uses_light_theme());
                 st2.last_cursor = (i32::MIN, i32::MIN);
             }
             continue;
@@ -5339,6 +5364,10 @@ fn burst_loop_inner(
             let wake = {
                 let st = state.borrow();
                 let mut w = player_wake;
+                if let Some(at) = st.next_theme_check.filter(|_| st.cfg.auto_theme) {
+                    let ms = (at.saturating_duration_since(std::time::Instant::now()).as_millis() as u64).max(1);
+                    w = Some(w.map_or(ms, |current| current.min(ms)));
+                }
                 if let Some(gw) = st.glass.as_ref().and_then(|glass| glass.wake()) {
                     w = Some(w.map_or(gw, |current| current.min(gw)));
                 }
@@ -5678,6 +5707,7 @@ fn setup_dock(
         last_nap: None,
         refresh_due: cfg.auto_refresh,
         refresh_lowered: false,
+        next_theme_check: None,
         light: macdock_native::registry::system_uses_light_theme(),
         window_w: width,
         window_h: height,
@@ -6712,6 +6742,28 @@ fn preferred_refresh_rate(rates: &[i32], on_battery: bool) -> Option<i32> {
     }
 }
 
+fn scheduled_light(now: (i32, i32), light_from: (i32, i32), dark_from: (i32, i32)) -> bool {
+    if light_from <= dark_from {
+        now >= light_from && now < dark_from
+    } else {
+        now >= light_from || now < dark_from
+    }
+}
+
+fn apply_dock_theme(st: &mut DockState, light: bool) {
+    if light == st.light {
+        return;
+    }
+    st.light = light;
+    st.last_cursor = (i32::MIN, i32::MIN);
+    if let Some(menubar) = st.menubar.as_mut() {
+        menubar.set_light(light);
+    }
+    if let Some(island) = st.island.as_mut() {
+        island.apply_config(&st.cfg, light);
+    }
+}
+
 fn apply_refresh_rate(enabled: bool, lowered: bool) -> bool {
     if !enabled && !lowered {
         return false;
@@ -6755,6 +6807,16 @@ fn refresh_rate_matches_csharp_battery_and_ac_selection() {
     assert_eq!(preferred_refresh_rate(&[40, 30], true), Some(30));
     assert_eq!(preferred_refresh_rate(&[60, 144, 48], false), Some(144));
     assert_eq!(preferred_refresh_rate(&[], true), None);
+}
+
+#[cfg(test)]
+#[test]
+fn automatic_theme_schedule_handles_midnight_and_boundaries() {
+    assert!(scheduled_light((7, 30), (7, 30), (20, 15)));
+    assert!(!scheduled_light((20, 15), (7, 30), (20, 15)));
+    assert!(scheduled_light((1, 0), (20, 15), (7, 30)));
+    assert!(!scheduled_light((7, 30), (20, 15), (7, 30)));
+    assert!(!scheduled_light((7, 30), (7, 30), (7, 30)));
 }
 
 fn st_is_settled(state: &Rc<RefCell<DockState>>) -> bool {

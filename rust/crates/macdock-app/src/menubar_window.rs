@@ -1063,6 +1063,11 @@ impl MenuBarWin {
         self.launcher_enabled = cfg.lanzador_en_barra;
     }
 
+    pub(crate) fn set_light(&mut self, light: bool) {
+        self.light = light;
+        self.last_key.clear();
+    }
+
     pub(crate) fn do_system_action(&mut self, action: SystemAction) {
         match action {
             SystemAction::TaskManager => {
