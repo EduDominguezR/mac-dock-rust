@@ -1,5 +1,41 @@
 # RUST-PROGRESO — Estado de las olas (persistencia entre contextos)
 
+## Auditoría de cierre: punto de partida `473ff04`
+
+El objetivo de 25–35 MB en `CLAUDE.md` corresponde a C#. Para Rust se
+mantiene el objetivo de alrededor de 10 MiB Private en BASE; COMPLETO
+requiere otro presupuesto. No se cambia el historial de las mediciones.
+
+| Área | Estado en código | Problema o evidencia que falta | Prioridad | Acción |
+|---|---|---|---|---|
+| Runtime | Real; arnés Win32 de 60 ciclos aprobado en la ronda anterior | CoreMessaging abierto, no reproducido fuera del arnés | Alta | Conservar activación y repetir la puerta del arnés |
+| Dock | Real; diagnósticos aislados | Regresión de escritorio no comprobada en esta ronda | Alta | Validar clics, superficies y trazas |
+| MenuBar | Real, integrada | Bandeja, escalado y pantalla completa pendientes de escritorio | Media | Comprobar junto con Isla |
+| Isla dinámica | Real, integrada | Continuidad en transiciones y suspensión pendientes de escritorio | Media | Verificar estados y plazos |
+| Finder | Real, parcial | La enumeración confunde errores con carpeta vacía; carga, rueda y cachés incompletas | Máxima | Corregir enumeración antes de los demás cambios |
+| Quick Look | Real en el módulo Finder | Proveedores COM y ciclos de recursos pendientes de escritorio | Media | Validar con archivos aislados |
+| Spotlight | Real en la aplicación | Pruebas de foco, apertura y coste sobre árboles grandes pendientes | Media | Conservar trabajador y validar |
+| Centro de Control | Real, Clásico y Cápsulas | Interacción real, hardware y fondo vivo pendientes | Media | Validar por estilo |
+| Ajustes | Real, persistencia probada | Restablecer y aplicar en vivo pendientes de escritorio | Media | Validar sin escribir configuración real |
+| Widgets | Reales; geometría y color fuera de pantalla probados | DPI del reproductor y visibilidad con Win+D/Peek pendientes | Media | Revisar integración sin rehacer diseños |
+| Música | GSMTC real compartido; gráfica de picos | No hay capturador PCM ni sesión SMTC propia de prueba | Alta | Separar pruebas sintéticas de validación del sistema |
+| Volumen por aplicación | Core Audio real; backend falso en pruebas | Hardware y comportamiento real pendientes | Media | No enviar cambios de volumen en pruebas |
+| Liquid Glass | Motor real; recorte y agrupación probados | Live sigue tomando muestras periódicas; falta puerta visual por superficie | Alta | Verificar exclusión, fondo y coste |
+| Memoria | BASE histórico de esta rama: 9,49 MiB; parcial Live: 12,90 MiB | Falta COMPLETO equivalente y atribución por función | Alta | Medir sin equiparar el perfil parcial a COMPLETO |
+| Distribución | Paquetes históricos y copia manual previa | No corresponden al cierre actual | Alta | Solo candidato manual; publicación pendiente |
+
+Tamaños iniciales: `dock_window.rs` 9 179 líneas, `finder_window.rs` 4 912,
+`centro_window.rs` 3 869, `settings_window.rs` 3 482 y `main.rs` 3 422.
+`macdock-menubar`, `macdock-quicklook` y `macdock-spotlight` no tienen
+consumidores Cargo; sus ventanas reales siguen en `macdock-app`. El
+inventario FFI fuera de `macdock-native` comprende `finder_window.rs`,
+`widgets.rs`, `widgets/calendar.rs`, `widgets/clock.rs`, `main.rs` y
+`crash_stack.rs` (solo arnés).
+
+Disco al inicio: 7 031 083 008 B libres en C:. Inventario por carpeta en
+`%TEMP%\opencode\cierre-inventario.txt`. No se encontraron destinos Cargo
+que borrar. Se conservan los ZIP, las cachés Cargo y demás temporales.
+
 ## Ronda final: investigación en curso
 
 - **Fase 1: ABIERTA, no reproducida fuera del arnés, sin pila capturada.** El arnés aislado de Ajustes
