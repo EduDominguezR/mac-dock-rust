@@ -1768,6 +1768,21 @@ fn dock_item_anchor(state: &DockState, index: usize, win_x: i32, win_y: i32, dy:
     )
 }
 
+fn owns_window(windows: &[Hwnd], foreground: Hwnd, root_owner: impl Fn(Hwnd) -> Hwnd) -> bool {
+    if foreground == 0 {
+        return false;
+    }
+    let root = root_owner(foreground);
+    windows.iter().any(|&hwnd| hwnd == foreground || hwnd == root || root_owner(hwnd) == root)
+}
+
+fn root_owner(hwnd: Hwnd) -> Hwnd {
+    let root = win32::get_ancestor(hwnd, 2);
+    let root = if root == 0 { hwnd } else { root };
+    let owner = win32::get_ancestor(root, 3);
+    if owner == 0 { root } else { owner }
+}
+
 fn activate(state: &mut DockState, index: usize, win_x: i32, win_y: i32) {
     let Some(kind) = state.items.get(index).map(|it| it.kind.clone()) else {
         return;
@@ -1830,7 +1845,7 @@ fn activate(state: &mut DockState, index: usize, win_x: i32, win_y: i32) {
                 if !target.is_empty() {
                     macdock_native::shell_execute_open_args(Path::new(&target), &args);
                 }
-            } else if hwnds.contains(&(win32::foreground_window() as isize)) {
+            } else if owns_window(&hwnds, win32::foreground_window(), root_owner) {
                 for h in &hwnds {
                     if !win32::is_iconic(*h) {
                         win32::show_window(*h, 6);
@@ -5741,6 +5756,7 @@ fn setup_dock(
                 .as_ref()
                 .map_or((win_x, win_y), |view| (view.bounds.0, view.bounds.1));
             let px = (l & 0xFFFF) as i16 as i32 as f32;
+            let py = (l >> 16) as i16 as f32;
             match msg {
                 WM_MOUSEMOVE => {
                     st.mouse_x = px;
@@ -5756,7 +5772,6 @@ fn setup_dock(
                         let kind = st.pressed.map(|i| &st.items[i].kind);
                         crate::log_error(&diagnostic_dir, &format!("dock pulsar x={px} hit={hit} kind={kind:?}"));
                     }
-            let py = (l >> 16) as i16 as f32;
                     st.drag_from = st.pressed;
                     st.press_at = (px, py);
                     st.dragging = false;
@@ -6834,6 +6849,16 @@ fn automatic_theme_schedule_handles_midnight_and_boundaries() {
     assert!(scheduled_light((1, 0), (20, 15), (7, 30)));
     assert!(!scheduled_light((7, 30), (20, 15), (7, 30)));
     assert!(!scheduled_light((7, 30), (7, 30), (7, 30)));
+}
+
+#[cfg(test)]
+#[test]
+fn dock_app_owns_a_foreground_dialog_via_its_root_owner() {
+    let root = |hwnd| if hwnd == 11 || hwnd == 12 { 10 } else { hwnd };
+    assert!(owns_window(&[10], 12, root));
+    assert!(owns_window(&[11], 12, root));
+    assert!(!owns_window(&[10], 20, root));
+    assert!(!owns_window(&[10], 0, root));
 }
 
 fn st_is_settled(state: &Rc<RefCell<DockState>>) -> bool {
