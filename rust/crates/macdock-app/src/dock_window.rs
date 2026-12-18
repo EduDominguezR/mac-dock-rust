@@ -60,7 +60,23 @@ struct DockEntry {
     aumid: String,
 }
 
-/// Columna de fondo cacheada (BgColumn, Dock.cs:4128): un pixel por fila.
+/// `DockItem.IsExplorer` (Dock.cs:3138): ruta de explorer, nombre sin
+/// destino que lo menciona o AUMID del Explorador.
+fn entry_is_explorer(item: &DockEntry) -> bool {
+    let target = item.target.to_lowercase();
+    if target.ends_with("\\explorer.exe") {
+        return true;
+    }
+    if item.aumid.eq_ignore_ascii_case("Microsoft.Windows.Explorer") {
+        return true;
+    }
+    if item.target.is_empty() {
+        let n = item.name.to_lowercase();
+        return n.contains("explorer") || n.contains("explorador");
+    }
+    false
+}
+
 struct BgColumnCache {
     top: u32,
     bottom: u32,
@@ -344,13 +360,18 @@ fn load_items(
         let (target, args) = macdock_native::shell_com::read_lnk(Path::new(&lnk))
             .map(|(t, a, _)| (t, a))
             .unwrap_or_default();
-        let stem = if target.to_lowercase().ends_with("\\explorer.exe") {
+        let lnk_stem = Path::new(&lnk)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "App".into());
+        let lnk_lower = lnk_stem.to_lowercase();
+        let explorer_lnk = target.to_lowercase().ends_with("\\explorer.exe")
+            || (target.is_empty()
+                && (lnk_lower.contains("explorer") || lnk_lower.contains("explorador")));
+        let stem = if explorer_lnk {
             "Explorador de archivos".to_string()
         } else {
-            Path::new(&lnk)
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "App".into())
+            lnk_stem
         };
         // IconFor(f) usa la ruta del .lnk anclado (Dock.cs:3143), no el exe.
         let icon = macdock_native::shell_com::shell_icon(&lnk, 128, 4)
@@ -1693,20 +1714,78 @@ fn save_order(state: &DockState, data_dir: &str) {
     let _ = std::fs::write(Path::new(data_dir).join("order.txt"), text);
 }
 
-fn activate(state: &DockState, index: usize) {
-    let Some(item) = state.items.get(index) else {
+fn dock_item_anchor(state: &DockState, index: usize, win_x: i32, win_y: i32, dy: f32) -> (i32, i32) {
+    let m = dock_metrics(state.cfg.icon_size as f32, state.scale);
+    let top = state.window_h as f32 - m.bottom_m - m.bar_h;
+    let slide = state.slide * (m.bottom_m + m.bar_h + 8.0 * state.scale);
+    let cx = state
+        .placed
+        .get(index)
+        .map(|p| p.cx)
+        .unwrap_or(state.window_w as f32 / 2.0);
+    (
+        win_x + cx as i32,
+        win_y + (slide + top - dy * state.scale) as i32,
+    )
+}
+
+fn activate(state: &mut DockState, index: usize, win_x: i32, win_y: i32) {
+    let Some(kind) = state.items.get(index).map(|it| it.kind.clone()) else {
         return;
     };
-    match item.kind {
+    match kind {
+        ItemKind::Start => {
+            win32::press_keys(&[0x5B]);
+        }
+        ItemKind::Launcher => {
+            state.open_launcher = true;
+        }
+        ItemKind::SystemMenu => {
+            if state.menubar.is_some() {
+                state.open_system_menu =
+                    Some(dock_item_anchor(state, index, win_x, win_y, 8.0));
+            }
+        }
+        ItemKind::Clock => {}
+        ItemKind::Downloads => {
+            state.items[index].badge = 0;
+            state.open_stack = Some(index);
+        }
+        ItemKind::Stack => {
+            state.open_stack = Some(index);
+        }
+        ItemKind::Peripheral => {
+            state.open_battery = true;
+        }
+        ItemKind::Trash => {
+            macdock_native::shell_execute_open_args(
+                Path::new("explorer.exe"),
+                "shell:RecycleBinFolder",
+            );
+        }
+        ItemKind::Separator => {}
         ItemKind::App => {
-            let hwnds = if item.windows.is_empty() {
-                find_item_windows(item)
-            } else {
-                item.windows.clone()
+            let (hwnds, explorer, target, args) = {
+                let item = &state.items[index];
+                (
+                    if item.windows.is_empty() {
+                        find_item_windows(item)
+                    } else {
+                        item.windows.clone()
+                    },
+                    entry_is_explorer(item),
+                    item.target.clone(),
+                    item.args.clone(),
+                )
             };
             if hwnds.is_empty() {
-                if !item.target.is_empty() {
-                    macdock_native::shell_execute_open_args(Path::new(&item.target), &item.args);
+                if explorer && state.cfg.use_finder {
+                    state.open_finder = true;
+                    state.finder_at = None;
+                    return;
+                }
+                if !target.is_empty() {
+                    macdock_native::shell_execute_open_args(Path::new(&target), &args);
                 }
             } else if hwnds.contains(&(win32::foreground_window() as isize)) {
                 for h in &hwnds {
@@ -1727,21 +1806,6 @@ fn activate(state: &DockState, index: usize) {
                 win32::set_foreground_window(target_h);
             }
         }
-        ItemKind::Downloads | ItemKind::Stack => {
-            if !item.target.is_empty() {
-                macdock_native::shell_execute_open(Path::new(&item.target));
-            }
-        }
-        ItemKind::Trash => {
-            macdock_native::shell_execute_open_args(
-                Path::new("explorer.exe"),
-                "shell:RecycleBinFolder",
-            );
-        }
-        ItemKind::Start => {
-            win32::press_keys(&[0x5B]);
-        }
-        _ => {}
     }
 }
 
@@ -1888,7 +1952,7 @@ fn preview_target(
 fn find_item_windows(item: &DockEntry) -> Vec<isize> {
     let mut out = Vec::new();
     let my_pid = std::process::id();
-    let is_explorer = item.target.to_lowercase().ends_with("\\explorer.exe");
+    let explorer_target = entry_is_explorer(item);
     win32::enum_windows(|h| {
         if !win32::is_window_visible(h) {
             return true;
@@ -1911,7 +1975,7 @@ fn find_item_windows(item: &DockEntry) -> Vec<isize> {
         }
         let path = win32::process_path(pid).unwrap_or_default();
         let lp = path.to_lowercase();
-        let matched = if is_explorer {
+        let matched = if explorer_target {
             lp.ends_with("\\explorer.exe") && win32::class_name(h) == "CabinetWClass"
         } else {
             !item.target.is_empty() && norm_path(&path) == norm_path(&item.target)
@@ -4045,6 +4109,9 @@ fn execute_menu_action(
     let Some(item) = items.get(idx) else {
         return;
     };
+    let (wx, wy) = win32::get_window_rect(window.hwnd())
+        .map(|r| (r.left, r.top))
+        .unwrap_or((0, 0));
     match &item.action {
         MenuAction::OpenLauncher => {
             state.borrow_mut().open_launcher = true;
@@ -4057,7 +4124,7 @@ fn execute_menu_action(
             state.borrow_mut().open_battery = true;
         }
         MenuAction::Launch(i) | MenuAction::ActivateItem(i) => {
-            activate(&state.borrow(), *i);
+            activate(&mut state.borrow_mut(), *i, wx, wy);
         }
         MenuAction::FocusWindow(h) => {
             if win32::is_iconic(*h) {
@@ -5573,110 +5640,8 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                 st.items.iter().map(|it| layout_kind(&it.kind)).collect();
                             let hit = hit_index(&st.placed, &kinds, px);
                             if hit == idx as i32 {
-                                let kind = st.items[idx].kind.clone();
-                                if kind == ItemKind::Peripheral {
-                                    st.open_battery = true;
-                                    st.pressed = None;
-                                    return Some(0);
-                                }
-                                if kind == ItemKind::Launcher {
-                                    st.open_launcher = true;
-                                    st.pressed = None;
-                                    return Some(0);
-                                }
-                                if kind == ItemKind::SystemMenu {
-                                    let m = dock_metrics(st.cfg.icon_size as f32, st.scale);
-                                    let top = st.window_h as f32 - m.bottom_m - m.bar_h;
-                                    let anchor_x = win_x
-                                        + st.placed.get(idx).map(|p| p.cx as i32).unwrap_or(0);
-                                    let anchor_y = win_y
-                                        + (st.slide * (m.bottom_m + m.bar_h + 8.0 * st.scale) + top
-                                            - 8.0 * st.scale)
-                                            as i32;
-                                    st.open_system_menu = Some((anchor_x, anchor_y));
-                                    st.pressed = None;
-                                    return Some(0);
-                                }
-                                if kind == ItemKind::Downloads || kind == ItemKind::Stack {
-                                    if kind == ItemKind::Downloads {
-                                        st.items[idx].badge = 0;
-                                    }
-                                    st.open_stack = Some(idx);
-                                    st.pressed = None;
-                                    return Some(0);
-                                }
-                                let snapshot = DockState {
-                                    cfg: st.cfg.clone(),
-                                    scale: st.scale,
-                                    items: st.items.clone(),
-                                    placed: Vec::new(),
-                                    mouse_x: st.mouse_x,
-                                    mag: st.mag,
-                                    mag_x: st.mag_x,
-                                    hover: st.hover,
-                                    pressed: None,
-                                    drag_from: None,
-                                    drag_start_x: 0.0,
-                                    dragging: false,
-                                    last_cursor: st.last_cursor,
-                                    peripherals: st.peripherals.clone(),
-                                    pstate: macdock_battery::PeripheralState::default(),
-                                    last_pnp_scan: None,
-                                    battery_reconnect_at: None,
-                                    icon_bitmaps: IconCache::new(),
-                                    bg_column: None,
-                                    glass: None,
-                                    reflow: None,
-                                    closed: false,
-                                    open_finder: false,
-                                    finder_at: None,
-                                    open_desktop_menu: None,
-                                    desktop_hook: None,
-                                    open_spotlight: false,
-                                    open_launcher: false,
-                                    open_settings: false,
-                                    open_system_menu: None,
-                                    menubar_menu: None,
-                                    open_battery: false,
-                                    open_centro: false,
-                                    centro_target: None,
-                                    preview: None,
-                                    hover_since: None,
-                                    open_stack: None,
-                                    stack: None,
-                                    menu: None,
-                                    open_menu: None,
-                                    island: None,
-                                    menubar: None,
-                                    caps_scratch: None,
-                                    frame_scratch: Vec::new(),
-                                    frame_release_at: None,
-                                    last_icon_insert: None,
-                                    slide: 0.0,
-                                    slide_target: 0.0,
-                                    hidden_full: false,
-                                    full_app: false,
-                                    last_fg: 0,
-                                    peeking: false,
-                                    leave_since: None,
-                                    corners: macdock_dock::corners::HotCorners::new(),
-                                    edge_last: None,
-                                    last_edge_cursor: (i32::MIN, i32::MIN),
-                                    startup_compacted: false,
-                                    nap: sys::AppNap::new(),
-                                    last_nap: None,
-                                    light: st.light,
-                                    window_w: st.window_w,
-                                    window_h: st.window_h,
-                                    taskbar: crate::taskbar::TaskbarRuntime::new("", false),
-                                    taskbar_created: false,
-                                    last_taskbar_poll: None,
-                                    volume_osd: None,
-                                    volume_rx: None,
-                                    osd_painted: false,
-                                };
-                                drop(st);
-                                activate(&snapshot, idx);
+                                st.pressed = None;
+                                activate(&mut st, idx, win_x, win_y);
                                 return Some(0);
                             }
                         }
@@ -5881,6 +5846,95 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
     let mut last_draw = std::time::Instant::now();
     let mut last_mag = -1.0f32;
     let mut last_mx = f32::MAX;
+
+    let click_mode = if std::env::var_os("MACDOCK_TEST_DOCK_CLICK_EXPLORER").is_some() {
+        Some("explorer")
+    } else {
+        None
+    };
+    if let Some(mode) = click_mode {
+        win32::set_cursor_pos(10, 10);
+        burst_loop(
+            &state,
+            &canvas,
+            &window,
+            &mut stats,
+            &mut last_draw,
+            &mut last_mag,
+            &mut last_mx,
+            x,
+            y,
+            width,
+            height,
+            Some(180),
+            None,
+            data_dir,
+        );
+        let hwnd = window.hwnd();
+        let rect = win32::get_window_rect(hwnd);
+        let visible = win32::is_window_visible(hwnd);
+        let nonzero = rect
+            .map(|r| r.right - r.left > 0 && r.bottom - r.top > 0)
+            .unwrap_or(false);
+        let drawn = rect
+            .and_then(|r| {
+                capture::capture_rect(Rect {
+                    left: r.left,
+                    top: r.top,
+                    right: r.right,
+                    bottom: r.bottom,
+                })
+            })
+            .map(|(_, _, pixels)| {
+                let mut colors = std::collections::HashSet::new();
+                for px in pixels.iter().step_by(7).take(4000) {
+                    colors.insert(*px);
+                }
+                colors.len() > 4
+            })
+            .unwrap_or(false);
+        let saved = save_screen_rect(hwnd, dir, &format!("click-{mode}.bmp"));
+        let idx = {
+            let st = state.borrow();
+            st.items.iter().position(|it| {
+                it.kind == ItemKind::App && entry_is_explorer(it)
+            })
+        };
+        let mut ok = visible && nonzero && drawn && saved && idx.is_some();
+        let mut detail = String::new();
+        if let Some(idx) = idx {
+            let (cx, cy) = {
+                let st = state.borrow();
+                let cx = st.placed.get(idx).map_or(width / 2, |p| p.cx as i32);
+                (cx, height - (20.0 * scale) as i32)
+            };
+            let lp = (((cy as u32) << 16) | (cx as u32 & 0xFFFF)) as isize;
+            win32::send_message(hwnd, 0x0200, 0, lp);
+            win32::send_message(hwnd, 0x0201, 1, lp);
+            win32::send_message(hwnd, 0x0202, 0, lp);
+            let st = state.borrow();
+            // Con `UseFinder=1` el clic abre Finder y no lanza explorer.exe.
+            ok &= st.cfg.use_finder
+                && st.open_finder
+                && st.finder_at.is_none()
+                && st.open_centro == false;
+            detail = format!(
+                "use_finder={} open_finder={} finder_at={} open_centro={}",
+                st.cfg.use_finder,
+                st.open_finder,
+                st.finder_at.is_some(),
+                st.open_centro
+            );
+        }
+        let line = format!(
+            "DOCK_CLICK {mode} ok={} visible={visible} nonzero={nonzero} drawn={drawn} saved={saved} idx={idx:?} {detail}",
+            ok as i32
+        );
+        let _ = std::fs::write(dir.join("dock-click.txt"), &line);
+        crate::out(&line);
+        window.destroy();
+        return if ok { 0 } else { 1 };
+    }
 
     // Banco continuo de lupa (Diagnostico): barrido triangular del cursor
     // guionizado sobre los iconos durante MACDOCK_TEST_DOCK_BENCH_MS.
@@ -6467,7 +6521,6 @@ fn collect_transients(items: &mut [DockEntry]) -> Vec<DockEntry> {
         true
     });
 
-    let is_explorer = |it: &DockEntry| it.target.to_lowercase().ends_with("\\explorer.exe");
     let mut transients: Vec<DockEntry> = Vec::new();
     for w in &wins {
         if w.path.is_empty() {
@@ -6476,7 +6529,7 @@ fn collect_transients(items: &mut [DockEntry]) -> Vec<DockEntry> {
         let explorer_win = w.path.to_lowercase().ends_with("\\explorer.exe");
         // 1) Explorador: solo marca en ejecución la ancla de Explorer.
         if explorer_win {
-            if let Some(it) = items.iter_mut().find(|it| is_explorer(it)) {
+            if let Some(it) = items.iter_mut().find(|it| entry_is_explorer(it)) {
                 it.running = true;
                 it.windows.push(w.hwnd);
             }
@@ -6487,7 +6540,7 @@ fn collect_transients(items: &mut [DockEntry]) -> Vec<DockEntry> {
         let np = norm_path(&w.path);
         let mut matched = items.iter_mut().any(|it| {
             it.kind == ItemKind::App
-                && !is_explorer(it)
+                && !entry_is_explorer(it)
                 && !it.target.is_empty()
                 && norm_path(&it.target) == np
         });
@@ -6499,7 +6552,7 @@ fn collect_transients(items: &mut [DockEntry]) -> Vec<DockEntry> {
             .iter()
             .filter(|it| {
                 it.kind == ItemKind::App
-                    && !is_explorer(it)
+                    && !entry_is_explorer(it)
                     && exe_file_name(&it.target).eq_ignore_ascii_case(&exe)
             })
             .collect();
@@ -6513,7 +6566,7 @@ fn collect_transients(items: &mut [DockEntry]) -> Vec<DockEntry> {
                 if it.kind == ItemKind::App
                     && (norm_path(&it.target) == np
                         || (by_exe_single
-                            && !is_explorer(it)
+                            && !entry_is_explorer(it)
                             && exe_file_name(&it.target).eq_ignore_ascii_case(&exe)))
                 {
                     it.running = true;
@@ -6599,6 +6652,40 @@ mod tests {
 
     fn bmp() -> BitmapImage {
         BitmapImage::new_argb_allocated(4, 4).expect("bitmap de prueba")
+    }
+
+    #[test]
+    fn explorer_detection_matches_target_aumid_and_name() {
+        let entry = |target: &str, aumid: &str, name: &str| DockEntry {
+            name: name.into(),
+            target: target.into(),
+            args: String::new(),
+            lnk_name: None,
+            kind: ItemKind::App,
+            icon: None,
+            running: false,
+            windows: Vec::new(),
+            badge: 0,
+            launch_at_ms: 0,
+            aumid: aumid.into(),
+        };
+        assert!(entry_is_explorer(&entry(
+            r"C:\WINDOWS\explorer.exe",
+            "",
+            "Explorador de archivos"
+        )));
+        assert!(entry_is_explorer(&entry(
+            "",
+            "Microsoft.Windows.Explorer",
+            "Archivos"
+        )));
+        assert!(entry_is_explorer(&entry("", "", "Explorador")));
+        assert!(!entry_is_explorer(&entry(
+            r"C:\Windows\System32\notepad.exe",
+            "",
+            "Notas"
+        )));
+        assert!(!entry_is_explorer(&entry("", "", "Editor")));
     }
 
     #[test]
