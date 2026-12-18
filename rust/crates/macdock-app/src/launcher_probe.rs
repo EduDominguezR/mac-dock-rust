@@ -71,7 +71,11 @@ impl Probe {
     }
 }
 
-pub(super) fn start(data_dir: &str, hwnd: macdock_native::Hwnd, opened_at: Instant) -> Option<Probe> {
+pub(super) fn start(
+    data_dir: &str,
+    hwnd: macdock_native::Hwnd,
+    opened_at: Instant,
+) -> Option<Probe> {
     std::env::var_os("MACDOCK_TEST_LAUNCHER_STEPS")?;
     *STEP.lock().unwrap() = Some("crear/dibujar ventana".into());
     let (tx, rx) = mpsc::channel();
@@ -132,11 +136,18 @@ pub(super) fn start(data_dir: &str, hwnd: macdock_native::Hwnd, opened_at: Insta
         let clicked = matches!(wait("clic", began), Reply::Clicked(true));
         let closed = matches!(wait("cerrar", began), Reply::Closed);
         writeln!(
-            file, "entradas={} iconos={} consulta={:?} fila={} clic={} cerrado={}",
+            file,
+            "entradas={} iconos={} consulta={:?} fila={} clic={} cerrado={}",
             scrolled.catalog, scrolled.icons, typed.query, scrolled.row, clicked, closed,
         )
         .unwrap();
-        i32::from(scrolled.icons == 0 || typed.query != "a" || scrolled.row <= typed.row || !clicked || !closed)
+        i32::from(
+            scrolled.icons == 0
+                || typed.query != "a"
+                || scrolled.row <= typed.row
+                || !clicked
+                || !closed,
+        )
     });
     Some(Probe { tx, driver })
 }

@@ -466,11 +466,22 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 ),
                 Toggle("Música", "isla_media"),
                 Toggle("Batería", "isla_bateria"),
-                Choice("Umbral de batería baja", "isla_umbral_bateria", &["5 %", "10 %", "15 %", "20 %", "25 %", "30 %", "35 %", "40 %", "45 %", "50 %"]),
+                Choice(
+                    "Umbral de batería baja",
+                    "isla_umbral_bateria",
+                    &[
+                        "5 %", "10 %", "15 %", "20 %", "25 %", "30 %", "35 %", "40 %", "45 %",
+                        "50 %",
+                    ],
+                ),
                 Toggle("Parpadeo", "isla_parpadeo"),
                 Toggle("Panel Hoy", "isla_panel_hoy"),
                 Toggle("Clima", "isla_clima"),
-                Choice("Escala", "isla_escala", &["80 %", "90 %", "100 %", "110 %", "120 %", "130 %"]),
+                Choice(
+                    "Escala",
+                    "isla_escala",
+                    &["80 %", "90 %", "100 %", "110 %", "120 %", "130 %"],
+                ),
                 Toggle("Recordar panel", "isla_recordar_panel"),
             ],
         ),
@@ -539,8 +550,16 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 Choice("Estilo", "centro_estilo", &["Clásico", "Cápsulas"]),
                 Toggle("Periféricos en el Centro", "perifericos_centro"),
                 Toggle("Aviso flotante de volumen (HUD)", "volume_hud"),
-                Choice("Estilo del indicador de volumen", "volume_hud_style", &["Segmentos", "Continua"]),
-                Choice("Posición del indicador de volumen", "volume_hud_position", &["Sobre el dock", "Centro de la pantalla"]),
+                Choice(
+                    "Estilo del indicador de volumen",
+                    "volume_hud_style",
+                    &["Segmentos", "Continua"],
+                ),
+                Choice(
+                    "Posición del indicador de volumen",
+                    "volume_hud_position",
+                    &["Sobre el dock", "Centro de la pantalla"],
+                ),
                 Slider(
                     "Duración del HUD (ms)",
                     "volume_hud_duration_ms",
@@ -579,7 +598,12 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 Choice(
                     "Atajo del Lanzador",
                     "lanzador_atajo",
-                    &["Ninguno", "Ctrl+Mayús+F12", "Ctrl+Mayús+F11", "Ctrl+Alt+Espacio"],
+                    &[
+                        "Ninguno",
+                        "Ctrl+Mayús+F12",
+                        "Ctrl+Mayús+F11",
+                        "Ctrl+Alt+Espacio",
+                    ],
                 ),
             ],
         ),
@@ -835,7 +859,11 @@ impl SettingsState {
             let saved = Config::parse(&text);
             cfg.isla_dx = saved.isla_dx;
             cfg.isla_dy = saved.isla_dy;
-            cfg.isla_ultimo_panel = if cfg.isla_recordar_panel { saved.isla_ultimo_panel } else { 0 };
+            cfg.isla_ultimo_panel = if cfg.isla_recordar_panel {
+                saved.isla_ultimo_panel
+            } else {
+                0
+            };
         }
         let _ = std::fs::write(path, cfg.to_ini_text());
     }
@@ -975,8 +1003,7 @@ impl SettingsState {
         };
         let view = (height as f32 - TOP * s).max(1.0);
         let denom = (view - th).max(1.0);
-        self.scroll =
-            (self.drag_offset + (py - self.drag_start) * max / denom).clamp(0.0, max);
+        self.scroll = (self.drag_offset + (py - self.drag_start) * max / denom).clamp(0.0, max);
         self.dirty = true;
     }
 
@@ -1308,10 +1335,7 @@ fn max_scroll_for(display: &[(usize, Row)], height: i32, s: f32) -> f32 {
     if display.is_empty() {
         return 0.0;
     }
-    let content: f32 = display
-        .iter()
-        .map(|(_, row)| row_height(row, s))
-        .sum();
+    let content: f32 = display.iter().map(|(_, row)| row_height(row, s)).sum();
     let view = (height as f32 - (TOP + 16.0) * s).max(1.0);
     (content - view).max(0.0)
 }
@@ -2330,9 +2354,7 @@ pub fn run_settings_window(
                         return Some(0);
                     }
                     st.search_focus = false;
-                    if let Some(dragging) =
-                        st.scroll_mouse_down(px, py, width, height, scale)
-                    {
+                    if let Some(dragging) = st.scroll_mouse_down(px, py, width, height, scale) {
                         if dragging {
                             macdock_native::win32::set_capture(hwnd);
                         }
@@ -2921,33 +2943,32 @@ mod tests {
                 let max = st.row_max_scroll(height, scale);
                 st.scroll_wheel(120, width, height, scale);
                 assert_eq!(st.scroll, 0.0, "rueda arriba {}", st.sections[section].0);
-                let (_, ty, _, th) =
-                    match scroll_thumb(0.0, max, width, height, scale) {
-                        Some(t) => t,
-                        None => {
-                            assert_eq!(max, 0.0);
-                            st.scroll_wheel(-120, width, height, scale);
-                            assert_eq!(st.scroll, 0.0);
-                            assert_eq!(
-                                st.scroll_mouse_down(
-                                    width as f32 - 2.0,
-                                    height as f32 - 2.0,
-                                    width,
-                                    height,
-                                    scale
-                                ),
-                                None
-                            );
-                            if section == settings_windows::SECTION_INDEX {
-                                assert!(!st.scroll_key(0x28, height, scale));
-                                assert_eq!(st.scroll, 0.0);
-                                continue;
-                            }
-                            assert!(st.scroll_key(0x28, height, scale));
+                let (_, ty, _, th) = match scroll_thumb(0.0, max, width, height, scale) {
+                    Some(t) => t,
+                    None => {
+                        assert_eq!(max, 0.0);
+                        st.scroll_wheel(-120, width, height, scale);
+                        assert_eq!(st.scroll, 0.0);
+                        assert_eq!(
+                            st.scroll_mouse_down(
+                                width as f32 - 2.0,
+                                height as f32 - 2.0,
+                                width,
+                                height,
+                                scale
+                            ),
+                            None
+                        );
+                        if section == settings_windows::SECTION_INDEX {
+                            assert!(!st.scroll_key(0x28, height, scale));
                             assert_eq!(st.scroll, 0.0);
                             continue;
                         }
-                    };
+                        assert!(st.scroll_key(0x28, height, scale));
+                        assert_eq!(st.scroll, 0.0);
+                        continue;
+                    }
+                };
                 st.scroll_wheel(-120, width, height, scale);
                 assert!(st.scroll > 0.0, "rueda abajo {}", st.sections[section].0);
                 assert!(st.scroll <= max);
@@ -2960,13 +2981,7 @@ mod tests {
                 st.drag_offset = 0.0;
                 st.dragging_scroll = false;
                 assert_eq!(
-                    st.scroll_mouse_down(
-                        width as f32 - 2.0,
-                        ty + th / 2.0,
-                        width,
-                        height,
-                        scale
-                    ),
+                    st.scroll_mouse_down(width as f32 - 2.0, ty + th / 2.0, width, height, scale),
                     Some(true)
                 );
                 st.scroll_mouse_move(ty + th / 2.0 + 20.0 * scale, width, height, scale);
@@ -2974,13 +2989,7 @@ mod tests {
                 st.dragging_scroll = false;
                 st.scroll = 0.0;
                 assert_eq!(
-                    st.scroll_mouse_down(
-                        width as f32 - 2.0,
-                        ty + th + 2.0,
-                        width,
-                        height,
-                        scale
-                    ),
+                    st.scroll_mouse_down(width as f32 - 2.0, ty + th + 2.0, width, height, scale),
                     Some(false)
                 );
                 assert!(st.scroll > 0.0, "pista {}", st.sections[section].0);

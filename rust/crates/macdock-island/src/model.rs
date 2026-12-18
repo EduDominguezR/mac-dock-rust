@@ -637,9 +637,21 @@ mod tests {
         let style = IslandStyle::from_config(&cfg, false, 1.25);
         let scale = 1.5;
         let compact = |style: IslandStyle| {
-            place_bounds(&style, scale, (0, 0, 1920, 1080), false, 0, false, dimensions(&style, scale)).0
+            place_bounds(
+                &style,
+                scale,
+                (0, 0, 1920, 1080),
+                false,
+                0,
+                false,
+                dimensions(&style, scale),
+            )
+            .0
         };
-        let base = compact(IslandStyle { offset: (0, 0), ..style });
+        let base = compact(IslandStyle {
+            offset: (0, 0),
+            ..style
+        });
         let moved = compact(style);
         assert_eq!((moved.0 - base.0, moved.1 - base.1), (50, 10));
     }

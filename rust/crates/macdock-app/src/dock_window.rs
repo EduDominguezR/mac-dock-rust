@@ -11,8 +11,8 @@ use macdock_dock::layout::{
     do_layout, dock_metrics, dock_window_size, hit_index, slot_width, DockItemKind, PlacedItem,
 };
 use macdock_native::gdiplus::{BitmapImage, Brush, Pen, RectF};
-use macdock_native::window::{pump_for, wait_for_message, LayeredWindow, WM_CLOSE};
 use macdock_native::window::WM_DROPFILES;
+use macdock_native::window::{pump_for, wait_for_message, LayeredWindow, WM_CLOSE};
 use macdock_native::{capture, dwm, sys, win32, Hwnd, Rect};
 use macdock_render::canvas::{Canvas, FontKind};
 use std::cell::RefCell;
@@ -64,12 +64,19 @@ fn queue_app_volume(st: &mut DockState, target: AppVolumeTarget, delta: i32) {
         let sessions: Vec<RawSession> = macdock_native::audio_service::query_sessions()
             .into_iter()
             .map(|s| RawSession {
-                pid: s.pid, name: s.name, exe_path: s.exe_path, volume: s.volume, muted: s.muted, active: s.active,
+                pid: s.pid,
+                name: s.name,
+                exe_path: s.exe_path,
+                volume: s.volume,
+                muted: s.muted,
+                active: s.active,
             })
             .collect();
         let rows = group_sessions(&sessions, per_session, system, &hidden);
         let row = rows.into_iter().find(|row| match &target {
-            AppVolumeTarget::Path(path) => row.exe_path.eq_ignore_ascii_case(path) || row.key.eq_ignore_ascii_case(path),
+            AppVolumeTarget::Path(path) => {
+                row.exe_path.eq_ignore_ascii_case(path) || row.key.eq_ignore_ascii_case(path)
+            }
             AppVolumeTarget::Pid(pid) => row.pids.contains(pid),
         })?;
         let level = wheel_step(row.volume, delta, step);
@@ -92,9 +99,14 @@ fn install_keyboard_hook(hwnd: Hwnd, cfg: &Config) -> Option<win32::KeyboardHook
     win32::KeyboardHook::install(move |key, msg, time, injected| {
         let down = matches!(msg, 0x0100 | 0x0104);
         let win = matches!(key, 0x5B | 0x5C);
-        let modifiers = || [0x10, 0x11, 0x12, 0x5B, 0x5C].into_iter().any(win32::key_down);
+        let modifiers = || {
+            [0x10, 0x11, 0x12, 0x5B, 0x5C]
+                .into_iter()
+                .any(win32::key_down)
+        };
         if win_launcher && (win || tap.pending()) && !(injected && win && !tap.pending()) {
-            let eligible = win && !injected
+            let eligible = win
+                && !injected
                 && (!down || !modifiers())
                 && win32::sh_query_user_notification_state() == Some(5)
                 && !sys::get_dnd().unwrap_or(false);
@@ -109,8 +121,16 @@ fn install_keyboard_hook(hwnd: Hwnd, cfg: &Config) -> Option<win32::KeyboardHook
             let explorer = win32::foreground_window();
             if explorer != 0 && win32::class_name(explorer) == "CabinetWClass" {
                 if let Some(focus) = win32::foreground_focus_without_caret() {
-                    if matches!(win32::class_name(focus).as_str(), "DirectUIHWND" | "SysListView32") {
-                        return macdock_native::post_message(hwnd, WM_EXPLORER_QUICKLOOK, 0, explorer);
+                    if matches!(
+                        win32::class_name(focus).as_str(),
+                        "DirectUIHWND" | "SysListView32"
+                    ) {
+                        return macdock_native::post_message(
+                            hwnd,
+                            WM_EXPLORER_QUICKLOOK,
+                            0,
+                            explorer,
+                        );
                     }
                 }
             }
@@ -176,7 +196,10 @@ fn entry_is_explorer(item: &DockEntry) -> bool {
     if target.ends_with("\\explorer.exe") {
         return true;
     }
-    if item.aumid.eq_ignore_ascii_case("Microsoft.Windows.Explorer") {
+    if item
+        .aumid
+        .eq_ignore_ascii_case("Microsoft.Windows.Explorer")
+    {
         return true;
     }
     if item.target.is_empty() {
@@ -621,23 +644,42 @@ fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, mu
     st.refresh_due |= st.cfg.auto_refresh != cfg.auto_refresh;
     if st.taskbar.is_active() {
         if st.cfg.volume_hud != cfg.volume_hud || (cfg.volume_hud && st.system_hud.is_none()) {
-            st.system_hud = cfg.volume_hud.then(|| crate::volume_hud::Hud::register(window.hwnd())).flatten();
+            st.system_hud = cfg
+                .volume_hud
+                .then(|| crate::volume_hud::Hud::register(window.hwnd()))
+                .flatten();
         }
-        if st.cfg.quick_look_explorer != cfg.quick_look_explorer || st.cfg.lanzador_tecla_win != cfg.lanzador_tecla_win {
+        if st.cfg.quick_look_explorer != cfg.quick_look_explorer
+            || st.cfg.lanzador_tecla_win != cfg.lanzador_tecla_win
+        {
             st.keyboard_hook.take();
             st.keyboard_hook = install_keyboard_hook(window.hwnd(), &cfg);
         }
         if st.cfg.spotlight_key != cfg.spotlight_key {
-            sync_hotkey(window.hwnd(), SPOTLIGHT_HOTKEY, cfg.spotlight_key.then_some((0x4001, 0x20)), data_dir);
+            sync_hotkey(
+                window.hwnd(),
+                SPOTLIGHT_HOTKEY,
+                cfg.spotlight_key.then_some((0x4001, 0x20)),
+                data_dir,
+            );
         }
         if st.cfg.lanzador_atajo != cfg.lanzador_atajo {
-            sync_hotkey(window.hwnd(), LAUNCHER_HOTKEY, launcher_hotkey(cfg.lanzador_atajo), data_dir);
+            sync_hotkey(
+                window.hwnd(),
+                LAUNCHER_HOTKEY,
+                launcher_hotkey(cfg.lanzador_atajo),
+                data_dir,
+            );
         }
     }
     if cfg.isla_escala != st.cfg.isla_escala {
         st.island.take();
     }
-    cfg.isla_ultimo_panel = if cfg.isla_recordar_panel { st.cfg.isla_ultimo_panel } else { 0 };
+    cfg.isla_ultimo_panel = if cfg.isla_recordar_panel {
+        st.cfg.isla_ultimo_panel
+    } else {
+        0
+    };
     st.cfg = cfg;
     st.peripherals = visible_peripherals(&st.pstate.entries, &st.cfg);
     st.next_theme_check = None;
@@ -653,7 +695,11 @@ fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, mu
     );
     if let Some(isl) = st.island.as_mut() {
         isl.apply_config(&st.cfg, st.light);
-        isl.set_peripherals(if st.cfg.perifericos_isla { st.peripherals.clone() } else { Vec::new() });
+        isl.set_peripherals(if st.cfg.perifericos_isla {
+            st.peripherals.clone()
+        } else {
+            Vec::new()
+        });
         isl.apply_music(options);
     }
     if st.cfg.isla && st.island.is_none() {
@@ -663,7 +709,11 @@ fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, mu
             st.scale,
             st.light,
             (wl, wt, ww, wh),
-            if st.cfg.perifericos_isla { st.peripherals.clone() } else { Vec::new() },
+            if st.cfg.perifericos_isla {
+                st.peripherals.clone()
+            } else {
+                Vec::new()
+            },
             st.taskbar.is_active(),
             false,
             if st.cfg.menu_bar {
@@ -947,13 +997,17 @@ fn visible_peripherals(entries: &[PeripheralEntry], cfg: &Config) -> Vec<Periphe
     if !cfg.battery_hub {
         return Vec::new();
     }
-    entries.iter().filter_map(|entry| {
-        match cfg.battery_name(&entry.id) {
+    entries
+        .iter()
+        .filter_map(|entry| match cfg.battery_name(&entry.id) {
             Some("") => None,
-            Some(name) => Some(PeripheralEntry { name: name.to_owned(), ..entry.clone() }),
+            Some(name) => Some(PeripheralEntry {
+                name: name.to_owned(),
+                ..entry.clone()
+            }),
             None => Some(entry.clone()),
-        }
-    }).collect()
+        })
+        .collect()
 }
 
 /// Intervalo del temporizador de BatteryHub del juez: 5 min
@@ -1880,19 +1934,35 @@ fn move_pin(items: &mut Vec<DockEntry>, from: usize, to: usize) -> bool {
 
 fn plan_dock_drop(st: &DockState, x: f32, paths: Vec<String>, ctrl: bool) -> Option<DockDrop> {
     let first = paths.first()?;
-    if paths.iter().all(|path| pin_extension(Path::new(path)).is_some()) {
-        let at = st.items.iter().zip(&st.placed)
+    if paths
+        .iter()
+        .all(|path| pin_extension(Path::new(path)).is_some())
+    {
+        let at = st
+            .items
+            .iter()
+            .zip(&st.placed)
             .filter(|(item, placed)| item.lnk_name.is_some() && x >= placed.x + placed.w / 2.0)
             .count();
         return Some(DockDrop::Pin(paths, at));
     }
-    let kinds: Vec<_> = st.items.iter().map(|item| layout_kind(&item.kind)).collect();
+    let kinds: Vec<_> = st
+        .items
+        .iter()
+        .map(|item| layout_kind(&item.kind))
+        .collect();
     let item = st.items.get(hit_index(&st.placed, &kinds, x) as usize)?;
     match item.kind {
         ItemKind::Trash => Some(DockDrop::Recycle(paths)),
-        ItemKind::Stack | ItemKind::Downloads => Some(DockDrop::Folder(paths, item.target.clone(), ctrl)),
+        ItemKind::Stack | ItemKind::Downloads => {
+            Some(DockDrop::Folder(paths, item.target.clone(), ctrl))
+        }
         ItemKind::App if entry_is_explorer(item) => Some(DockDrop::Finder(first.clone())),
-        ItemKind::App if !item.target.is_empty() => Some(DockDrop::Launch(paths, item.target.clone(), item.args.clone())),
+        ItemKind::App if !item.target.is_empty() => Some(DockDrop::Launch(
+            paths,
+            item.target.clone(),
+            item.args.clone(),
+        )),
         _ => None,
     }
 }
@@ -1901,8 +1971,13 @@ fn pin_drop(state: &Rc<RefCell<DockState>>, data_dir: &str, paths: &[String], mu
     let (mut order, cfg, scale, peripherals) = {
         let st = state.borrow();
         (
-            st.items.iter().filter_map(|item| item.lnk_name.clone()).collect::<Vec<_>>(),
-            st.cfg.clone(), st.scale, st.peripherals.clone(),
+            st.items
+                .iter()
+                .filter_map(|item| item.lnk_name.clone())
+                .collect::<Vec<_>>(),
+            st.cfg.clone(),
+            st.scale,
+            st.peripherals.clone(),
         )
     };
     let dir = Path::new(data_dir).join("Apps");
@@ -1920,11 +1995,12 @@ fn pin_drop(state: &Rc<RefCell<DockState>>, data_dir: &str, paths: &[String], mu
         let suffix = if ext == "exe" { "lnk" } else { &ext };
         let name = format!("{}.{suffix}", stem.to_string_lossy());
         let dest = dir.join(&name);
-        let ok = dest.is_file() || if ext == "exe" {
-            macdock_native::shell_com::create_lnk(&dest, path, None)
-        } else {
-            std::fs::copy(path, &dest).is_ok()
-        };
+        let ok = dest.is_file()
+            || if ext == "exe" {
+                macdock_native::shell_com::create_lnk(&dest, path, None)
+            } else {
+                std::fs::copy(path, &dest).is_ok()
+            };
         if ok {
             order.retain(|existing| !existing.eq_ignore_ascii_case(&name));
             order.insert(at.min(order.len()), name);
@@ -1939,7 +2015,13 @@ fn pin_drop(state: &Rc<RefCell<DockState>>, data_dir: &str, paths: &[String], mu
     relayout(&mut st);
 }
 
-fn dock_item_anchor(state: &DockState, index: usize, win_x: i32, win_y: i32, dy: f32) -> (i32, i32) {
+fn dock_item_anchor(
+    state: &DockState,
+    index: usize,
+    win_x: i32,
+    win_y: i32,
+    dy: f32,
+) -> (i32, i32) {
     let m = dock_metrics(state.cfg.icon_size as f32, state.scale);
     let top = state.window_h as f32 - m.bottom_m - m.bar_h;
     let slide = state.slide * (m.bottom_m + m.bar_h + 8.0 * state.scale);
@@ -1959,14 +2041,20 @@ fn owns_window(windows: &[Hwnd], foreground: Hwnd, root_owner: impl Fn(Hwnd) -> 
         return false;
     }
     let root = root_owner(foreground);
-    windows.iter().any(|&hwnd| hwnd == foreground || hwnd == root || root_owner(hwnd) == root)
+    windows
+        .iter()
+        .any(|&hwnd| hwnd == foreground || hwnd == root || root_owner(hwnd) == root)
 }
 
 fn root_owner(hwnd: Hwnd) -> Hwnd {
     let root = win32::get_ancestor(hwnd, 2);
     let root = if root == 0 { hwnd } else { root };
     let owner = win32::get_ancestor(root, 3);
-    if owner == 0 { root } else { owner }
+    if owner == 0 {
+        root
+    } else {
+        owner
+    }
 }
 
 fn activate(state: &mut DockState, index: usize, win_x: i32, win_y: i32) {
@@ -1982,8 +2070,7 @@ fn activate(state: &mut DockState, index: usize, win_x: i32, win_y: i32) {
         }
         ItemKind::SystemMenu => {
             if state.menubar.is_some() {
-                state.open_system_menu =
-                    Some(dock_item_anchor(state, index, win_x, win_y, 8.0));
+                state.open_system_menu = Some(dock_item_anchor(state, index, win_x, win_y, 8.0));
             }
         }
         ItemKind::Clock => {
@@ -4586,11 +4673,22 @@ fn burst_loop_inner(
         }
         {
             let metrics = dock_metrics(st.cfg.icon_size as f32, st.scale);
-            let edge = if st.hidden_full || st.slide > 0.01 { y + height } else {
+            let edge = if st.hidden_full || st.slide > 0.01 {
+                y + height
+            } else {
                 y + (height as f32 - metrics.bottom_m - metrics.bar_h) as i32
             };
-            let DockState { system_hud, cfg, scale, full_app, .. } = &mut *st;
-            if system_hud.as_mut().is_some_and(|hud| !hud.tick(cfg, *scale, edge, *full_app)) {
+            let DockState {
+                system_hud,
+                cfg,
+                scale,
+                full_app,
+                ..
+            } = &mut *st;
+            if system_hud
+                .as_mut()
+                .is_some_and(|hud| !hud.tick(cfg, *scale, edge, *full_app))
+            {
                 *system_hud = None;
                 cfg.volume_hud = false;
                 let _ = std::fs::write(Path::new(data_dir).join("config.ini"), cfg.to_ini_text());
@@ -4608,19 +4706,30 @@ fn burst_loop_inner(
             if st.next_theme_check.is_none_or(|at| at <= now) {
                 st.next_theme_check = Some(now + std::time::Duration::from_secs(30));
                 let (_, _, _, _, hour, minute, _) = win32::local_time();
-                let light = scheduled_light((i32::from(hour), i32::from(minute)), st.cfg.light_from, st.cfg.dark_from);
+                let light = scheduled_light(
+                    (i32::from(hour), i32::from(minute)),
+                    st.cfg.light_from,
+                    st.cfg.dark_from,
+                );
                 let current = macdock_native::registry::system_uses_light_theme();
                 let mut applied = current;
                 if current != light {
                     let sub = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
                     let value = i32::from(light);
-                    let system = macdock_native::registry::write_hkcu_dword(sub, "SystemUsesLightTheme", value);
-                    let apps = macdock_native::registry::write_hkcu_dword(sub, "AppsUseLightTheme", value);
+                    let system = macdock_native::registry::write_hkcu_dword(
+                        sub,
+                        "SystemUsesLightTheme",
+                        value,
+                    );
+                    let apps =
+                        macdock_native::registry::write_hkcu_dword(sub, "AppsUseLightTheme", value);
                     if system {
                         applied = light;
                     }
                     if system || apps {
-                        let _ = crate::ui_worker::submit(|| win32::broadcast_setting_change("ImmersiveColorSet"));
+                        let _ = crate::ui_worker::submit(|| {
+                            win32::broadcast_setting_change("ImmersiveColorSet")
+                        });
                     }
                 }
                 apply_dock_theme(&mut st, applied);
@@ -4641,11 +4750,21 @@ fn burst_loop_inner(
                         macdock_finder::ops::recycle(window.hwnd(), &paths);
                     }
                     DockDrop::Folder(paths, target, ctrl) => {
-                        macdock_finder::ops::drop_paths(window.hwnd(), &paths, &target, ctrl, false);
+                        macdock_finder::ops::drop_paths(
+                            window.hwnd(),
+                            &paths,
+                            &target,
+                            ctrl,
+                            false,
+                        );
                     }
                     DockDrop::Finder(path) => {
                         let path = Path::new(&path);
-                        let folder = if path.is_dir() { Some(path) } else { path.parent() };
+                        let folder = if path.is_dir() {
+                            Some(path)
+                        } else {
+                            path.parent()
+                        };
                         if let Some(folder) = folder {
                             let mut st = state.borrow_mut();
                             st.finder_at = Some(folder.to_string_lossy().into_owned());
@@ -4666,8 +4785,12 @@ fn burst_loop_inner(
             }
             continue;
         }
-        let explorer_selection = if modal { None } else {
-            st.quicklook_rx.as_ref().map(std::sync::mpsc::Receiver::try_recv)
+        let explorer_selection = if modal {
+            None
+        } else {
+            st.quicklook_rx
+                .as_ref()
+                .map(std::sync::mpsc::Receiver::try_recv)
         };
         if let Some(result) = explorer_selection {
             match result {
@@ -4681,7 +4804,9 @@ fn burst_loop_inner(
                     }
                     continue;
                 }
-                Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => st.quicklook_rx = None,
+                Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    st.quicklook_rx = None
+                }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
@@ -4813,7 +4938,11 @@ fn burst_loop_inner(
             let cfg_c = st.cfg.clone();
             let scale_c = st.scale;
             let light_c = st.light;
-            let peripherals = if st.cfg.perifericos_centro { st.peripherals.clone() } else { Vec::new() };
+            let peripherals = if st.cfg.perifericos_centro {
+                st.peripherals.clone()
+            } else {
+                Vec::new()
+            };
             drop(st);
             let screen = macdock_native::monitors()
                 .into_iter()
@@ -4863,7 +4992,10 @@ fn burst_loop_inner(
                         st2.cfg.to_ini_text(),
                     );
                 }
-                apply_dock_theme(&mut st2, macdock_native::registry::system_uses_light_theme());
+                apply_dock_theme(
+                    &mut st2,
+                    macdock_native::registry::system_uses_light_theme(),
+                );
                 st2.last_cursor = (i32::MIN, i32::MIN);
             }
             continue;
@@ -5430,7 +5562,11 @@ fn burst_loop_inner(
                     (false, false, false, None, None, (0, 0))
                 };
             if st.cfg.volumen_app_menu && volume_wheel.0 != 0 {
-                queue_app_volume(&mut st, AppVolumeTarget::Pid(volume_wheel.0), volume_wheel.1);
+                queue_app_volume(
+                    &mut st,
+                    AppVolumeTarget::Pid(volume_wheel.0),
+                    volume_wheel.1,
+                );
             }
             if menu.is_some() {
                 st.menubar_menu = menu;
@@ -5513,14 +5649,19 @@ fn burst_loop_inner(
                 let changed =
                     peripheral_signature(&new_entries) != peripheral_signature(&st.peripherals);
                 {
-                    let DockState { island, cfg, peripherals, .. } = &mut *st;
+                    let DockState {
+                        island,
+                        cfg,
+                        peripherals,
+                        ..
+                    } = &mut *st;
                     if let Some(isl) = island {
                         isl.update_system_notice(cfg);
                         if changed {
                             isl.update_peripheral_notice(cfg, peripherals, &new_entries);
                         }
                         if changed && cfg.perifericos_isla {
-                        isl.set_peripherals(new_entries.clone());
+                            isl.set_peripherals(new_entries.clone());
                         }
                     }
                 }
@@ -5641,11 +5782,18 @@ fn burst_loop_inner(
             let wake = {
                 let st = state.borrow();
                 let mut w = player_wake;
-                if let Some(ms) = st.system_hud.as_ref().and_then(crate::volume_hud::Hud::wake) {
+                if let Some(ms) = st
+                    .system_hud
+                    .as_ref()
+                    .and_then(crate::volume_hud::Hud::wake)
+                {
                     w = Some(w.map_or(ms, |current| current.min(ms)));
                 }
                 if let Some(at) = st.next_theme_check.filter(|_| st.cfg.auto_theme) {
-                    let ms = (at.saturating_duration_since(std::time::Instant::now()).as_millis() as u64).max(1);
+                    let ms = (at
+                        .saturating_duration_since(std::time::Instant::now())
+                        .as_millis() as u64)
+                        .max(1);
                     w = Some(w.map_or(ms, |current| current.min(ms)));
                 }
                 if let Some(gw) = st.glass.as_ref().and_then(|glass| glass.wake()) {
@@ -5893,7 +6041,11 @@ fn setup_dock(
             scale,
             light_now,
             (wl, wt, ww, wh),
-            if cfg.perifericos_isla { peripherals.clone() } else { Vec::new() },
+            if cfg.perifericos_isla {
+                peripherals.clone()
+            } else {
+                Vec::new()
+            },
             system_integration,
             false,
             if cfg.menu_bar { bar_h } else { 0 },
@@ -6016,7 +6168,9 @@ fn setup_dock(
                 let point = macdock_native::window::drop_client_point(w);
                 let paths = crate::finder_window::drag_files(w);
                 if let (Some(point), Ok(mut st)) = (point, handler_state.try_borrow_mut()) {
-                    if let Some(request) = plan_dock_drop(&st, point.x as f32, paths, win32::key_down(0x11)) {
+                    if let Some(request) =
+                        plan_dock_drop(&st, point.x as f32, paths, win32::key_down(0x11))
+                    {
                         st.pending_drops.push(request);
                     }
                 }
@@ -6042,7 +6196,8 @@ fn setup_dock(
                         st.dragging |= (px - st.press_at.0).abs() > threshold
                             || (py - st.press_at.1).abs() > threshold;
                         if st.dragging {
-                            let kinds: Vec<_> = st.items.iter().map(|it| layout_kind(&it.kind)).collect();
+                            let kinds: Vec<_> =
+                                st.items.iter().map(|it| layout_kind(&it.kind)).collect();
                             let to = hit_index(&st.placed, &kinds, px);
                             if to >= 0 && move_pin(&mut st.items, from, to as usize) {
                                 st.drag_from = Some(to as usize);
@@ -6060,7 +6215,10 @@ fn setup_dock(
                     st.pressed = if hit >= 0 { Some(hit as usize) } else { None };
                     if st.cfg.diagnostico {
                         let kind = st.pressed.map(|i| &st.items[i].kind);
-                        crate::log_error(&diagnostic_dir, &format!("dock pulsar x={px} hit={hit} kind={kind:?}"));
+                        crate::log_error(
+                            &diagnostic_dir,
+                            &format!("dock pulsar x={px} hit={hit} kind={kind:?}"),
+                        );
                     }
                     st.drag_from = st.pressed.filter(|&i| st.items[i].lnk_name.is_some());
                     st.press_at = (px, py);
@@ -6084,15 +6242,27 @@ fn setup_dock(
                             let near = (px - st.press_at.0).abs() <= limit
                                 && (py - st.press_at.1).abs() <= limit;
                             if st.cfg.diagnostico {
-                                let kinds: Vec<_> = st.items.iter().map(|it| layout_kind(&it.kind)).collect();
+                                let kinds: Vec<_> =
+                                    st.items.iter().map(|it| layout_kind(&it.kind)).collect();
                                 let hit = hit_index(&st.placed, &kinds, px);
-                                crate::log_error(&diagnostic_dir, &format!("dock soltar x={px} hit={hit} pressed={idx} cerca={near}"));
+                                crate::log_error(
+                                    &diagnostic_dir,
+                                    &format!(
+                                        "dock soltar x={px} hit={hit} pressed={idx} cerca={near}"
+                                    ),
+                                );
                             }
                             // La lupa puede mover el mosaico entre pulsar y soltar.
                             if near && idx < st.items.len() {
                                 activate(&mut st, idx, win_x, win_y);
                                 if st.cfg.diagnostico && st.items[idx].kind == ItemKind::Clock {
-                                    crate::log_error(&diagnostic_dir, &format!("reloj flag={} anchor={:?}", st.open_centro, st.centro_anchor));
+                                    crate::log_error(
+                                        &diagnostic_dir,
+                                        &format!(
+                                            "reloj flag={} anchor={:?}",
+                                            st.open_centro, st.centro_anchor
+                                        ),
+                                    );
                                 }
                                 return Some(0);
                             }
@@ -6133,13 +6303,17 @@ fn setup_dock(
                     st.open_launcher = true;
                     Some(0)
                 }
-                WM_HOTKEY => {
-                    st.system_hud.as_mut().filter(|_| (20..=22).contains(&w)).map(|hud| {
+                WM_HOTKEY => st
+                    .system_hud
+                    .as_mut()
+                    .filter(|_| (20..=22).contains(&w))
+                    .map(|hud| {
                         hud.key(w);
                         0
-                    })
-                }
-                WM_EXPLORER_QUICKLOOK if st.cfg.quick_look_explorer && st.quicklook_rx.is_none() => {
+                    }),
+                WM_EXPLORER_QUICKLOOK
+                    if st.cfg.quick_look_explorer && st.quicklook_rx.is_none() =>
+                {
                     let (tx, rx) = std::sync::mpsc::channel();
                     st.quicklook_rx = Some(rx);
                     std::thread::spawn(move || {
@@ -6272,8 +6446,18 @@ fn setup_dock(
             }
         }
         state.borrow_mut().keyboard_hook = install_keyboard_hook(window.hwnd(), &cfg);
-        sync_hotkey(window.hwnd(), SPOTLIGHT_HOTKEY, cfg.spotlight_key.then_some((0x4001, 0x20)), data_dir);
-        sync_hotkey(window.hwnd(), LAUNCHER_HOTKEY, launcher_hotkey(cfg.lanzador_atajo), data_dir);
+        sync_hotkey(
+            window.hwnd(),
+            SPOTLIGHT_HOTKEY,
+            cfg.spotlight_key.then_some((0x4001, 0x20)),
+            data_dir,
+        );
+        sync_hotkey(
+            window.hwnd(),
+            LAUNCHER_HOTKEY,
+            launcher_hotkey(cfg.lanzador_atajo),
+            data_dir,
+        );
         let (hide, diag) = {
             let st = state.borrow();
             (st.cfg.hide_taskbar, st.cfg.diagnostico)
@@ -6311,7 +6495,9 @@ fn dock_test_wait_window(title: &str) -> Option<Hwnd> {
             if hwnd == 0 {
                 break;
             }
-            if win32::window_process_id(hwnd) == std::process::id() && win32::is_window_visible(hwnd) {
+            if win32::window_process_id(hwnd) == std::process::id()
+                && win32::is_window_visible(hwnd)
+            {
                 return Some(hwnd);
             }
         }
@@ -6430,8 +6616,20 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                     win32::set_cursor_pos(rect.left + px, rect.top + py);
                 }
                 burst_loop(
-                    &state, &canvas, &window, &mut stats, &mut last_draw, &mut last_mag,
-                    &mut last_mx, x, y, width, height, Some(350), None, data_dir,
+                    &state,
+                    &canvas,
+                    &window,
+                    &mut stats,
+                    &mut last_draw,
+                    &mut last_mag,
+                    &mut last_mx,
+                    x,
+                    y,
+                    width,
+                    height,
+                    Some(350),
+                    None,
+                    data_dir,
                 );
             }
             let (cx, cy) = {
@@ -6445,7 +6643,10 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
             };
             if real_inputs {
                 let rect = win32::get_window_rect(hwnd).unwrap();
-                let point = macdock_native::Point { x: rect.left + cx, y: rect.top + cy };
+                let point = macdock_native::Point {
+                    x: rect.left + cx,
+                    y: rect.top + cy,
+                };
                 let lp = (((cy as u32) << 16) | (cx as u32 & 0xFFFF)) as isize;
                 let routed = if std::env::var_os("MACDOCK_TEST_CLOCK_SLIP").is_some() {
                     let p = state.borrow().placed[idx];
@@ -6475,7 +6676,10 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                         }
                         let posted = dock_test_post_click(hwnd, point, lp);
                         let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
-                        while posted && win32::is_window_visible(modal) && std::time::Instant::now() < until {
+                        while posted
+                            && win32::is_window_visible(modal)
+                            && std::time::Instant::now() < until
+                        {
                             std::thread::sleep(std::time::Duration::from_millis(20));
                         }
                         if win32::is_window_visible(modal) {
@@ -6493,10 +6697,13 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                         crate::launcher_window::run_launcher_window(data_dir, &requested);
                     }
                     let routed = driver.join().unwrap_or(false);
-                    crate::log_error(data_dir, &format!(
-                        "reloj modal={scenario} click_enviado={routed} flag_al_salir={}",
-                        state.borrow().open_centro,
-                    ));
+                    crate::log_error(
+                        data_dir,
+                        &format!(
+                            "reloj modal={scenario} click_enviado={routed} flag_al_salir={}",
+                            state.borrow().open_centro,
+                        ),
+                    );
                     routed && (!close_first || dock_test_post_click(hwnd, point, lp))
                 } else {
                     dock_test_post_click(hwnd, point, lp)
@@ -6510,10 +6717,10 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                     pump_for(0, &mut || {});
                 }
             } else {
-            let lp = (((cy as u32) << 16) | (cx as u32 & 0xFFFF)) as isize;
-            win32::send_message(hwnd, 0x0200, 0, lp);
-            win32::send_message(hwnd, 0x0201, 1, lp);
-            win32::send_message(hwnd, 0x0202, 0, lp);
+                let lp = (((cy as u32) << 16) | (cx as u32 & 0xFFFF)) as isize;
+                win32::send_message(hwnd, 0x0200, 0, lp);
+                win32::send_message(hwnd, 0x0201, 1, lp);
+                win32::send_message(hwnd, 0x0202, 0, lp);
             }
             let st = state.borrow();
             match mode {
@@ -6547,10 +6754,7 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                     ok &= st.open_centro && anchor_ok && !st.open_finder;
                     detail = format!(
                         "open_centro={} anchor_ok={} anchor={:?} open_finder={}",
-                        st.open_centro,
-                        anchor_ok,
-                        st.centro_anchor,
-                        st.open_finder
+                        st.open_centro, anchor_ok, st.centro_anchor, st.open_finder
                     );
                 }
             }
@@ -6564,8 +6768,12 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                     let rect = win32::get_window_rect(center);
                     let (x, y, w, h) = crate::primary_bounds();
                     let on_screen = rect.is_some_and(|r| {
-                        r.right > r.left && r.bottom > r.top && r.left >= x && r.top >= y
-                            && r.right <= x + w && r.bottom <= y + h
+                        r.right > r.left
+                            && r.bottom > r.top
+                            && r.left >= x
+                            && r.top >= y
+                            && r.right <= x + w
+                            && r.bottom <= y + h
                             && expected_above.is_none_or(|(_, anchor_y)| r.bottom <= anchor_y)
                     });
                     macdock_native::post_message(center, WM_CLOSE, 0, 0);
@@ -6575,10 +6783,24 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                 macdock_native::post_message(hwnd, WM_CLOSE, 0, 0);
             });
             burst_loop(
-                &state, &canvas, &window, &mut stats, &mut last_draw, &mut last_mag,
-                &mut last_mx, x, y, width, height, None, None, data_dir,
+                &state,
+                &canvas,
+                &window,
+                &mut stats,
+                &mut last_draw,
+                &mut last_mag,
+                &mut last_mx,
+                x,
+                y,
+                width,
+                height,
+                None,
+                None,
+                data_dir,
             );
-            let center_in_position = rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap_or(false);
+            let center_in_position = rx
+                .recv_timeout(std::time::Duration::from_secs(1))
+                .unwrap_or(false);
             ok &= center_in_position;
             detail.push_str(&format!(" center_in_position={center_in_position}"));
         }
@@ -7055,7 +7277,12 @@ fn preferred_refresh_rate(rates: &[i32], on_battery: bool) -> Option<i32> {
     } else if rates.contains(&60) {
         Some(60)
     } else {
-        rates.iter().copied().filter(|&rate| rate >= 48).min().or_else(|| rates.iter().copied().min())
+        rates
+            .iter()
+            .copied()
+            .filter(|&rate| rate >= 48)
+            .min()
+            .or_else(|| rates.iter().copied().min())
     }
 }
 
@@ -7085,8 +7312,8 @@ fn apply_refresh_rate(enabled: bool, lowered: bool) -> bool {
     if !enabled && !lowered {
         return false;
     }
-    let on_battery = enabled
-        && sys::system_battery().is_some_and(|(_, ac, present)| present && !ac);
+    let on_battery =
+        enabled && sys::system_battery().is_some_and(|(_, ac, present)| present && !ac);
     let rates = sys::display_rates(None);
     if rates.len() < 2 {
         return lowered;
@@ -7420,8 +7647,14 @@ mod tests {
     #[test]
     fn peripheral_aliases_and_hidden_ids_apply_to_visible_surfaces() {
         let entry = |id: &str| PeripheralEntry {
-            id: id.into(), name: id.into(), device_type: "Ratón".into(),
-            glyph: macdock_battery::glyph_for("Ratón", id), percent: Some(50), charging: None, last_seen_ms: 0, connected: true,
+            id: id.into(),
+            name: id.into(),
+            device_type: "Ratón".into(),
+            glyph: macdock_battery::glyph_for("Ratón", id),
+            percent: Some(50),
+            charging: None,
+            last_seen_ms: 0,
+            connected: true,
         };
         let entries = [entry("uno"), entry("dos")];
         let mut cfg = Config::default();

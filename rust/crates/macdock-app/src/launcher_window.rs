@@ -490,8 +490,7 @@ impl LauncherState {
                     !self.hidden_tools.contains(path)
                 } else {
                     t.to_lowercase().contains(&q)
-                })
-                    && chip_matches(&self.chip, folder, &groups)
+                }) && chip_matches(&self.chip, folder, &groups)
             })
             .map(|(i, _)| i)
             .collect();
@@ -1100,7 +1099,8 @@ fn draw_launcher(
             false,
         );
         for (path, px0, py0, pw0, ph0) in recent_pill_rects(st, width, s) {
-            let name = st.recent
+            let name = st
+                .recent
                 .iter()
                 .find(|(_, p)| p == &path)
                 .map(|(name, _)| name.clone())
@@ -1602,11 +1602,26 @@ fn launcher_icon(path: &str) -> Option<(i32, i32, Vec<u32>)> {
 
 fn system_tool(folder: &str, target: &str, windows: &str) -> bool {
     const SYSTEM_FOLDERS: &[&str] = &[
-        "accessibility", "accesibilidad", "facilidad de acceso", "ease of access",
-        "accessories", "accesorios", "windows accessories", "accesorios de windows",
-        "administrative tools", "herramientas administrativas", "windows administrative tools",
-        "system tools", "herramientas del sistema", "windows system", "sistema windows",
-        "systemprogramme", "zubehör", "verwaltung", "outils système", "accessoires",
+        "accessibility",
+        "accesibilidad",
+        "facilidad de acceso",
+        "ease of access",
+        "accessories",
+        "accesorios",
+        "windows accessories",
+        "accesorios de windows",
+        "administrative tools",
+        "herramientas administrativas",
+        "windows administrative tools",
+        "system tools",
+        "herramientas del sistema",
+        "windows system",
+        "sistema windows",
+        "systemprogramme",
+        "zubehör",
+        "verwaltung",
+        "outils système",
+        "accessoires",
         "outils d'administration",
     ];
     let target = target.to_lowercase();
@@ -1627,21 +1642,30 @@ fn load_catalog(data_dir: &str, show_system_tools: bool) -> CatalogData {
     let hidden_tools = if show_system_tools {
         HashSet::new()
     } else {
-        entries.iter().filter_map(|(_, path, folder)| {
-            let tool = system_tool(folder, path, &windows)
-                || (path.to_ascii_lowercase().ends_with(".lnk")
-                    && macdock_native::shell_com::read_lnk(Path::new(path))
-                        .is_some_and(|(target, _, _)| system_tool(folder, &target, &windows)));
-            tool.then(|| path.clone())
-        }).collect()
+        entries
+            .iter()
+            .filter_map(|(_, path, folder)| {
+                let tool = system_tool(folder, path, &windows)
+                    || (path.to_ascii_lowercase().ends_with(".lnk")
+                        && macdock_native::shell_com::read_lnk(Path::new(path))
+                            .is_some_and(|(target, _, _)| system_tool(folder, &target, &windows)));
+                tool.then(|| path.clone())
+            })
+            .collect()
     };
     let packaged = macdock_native::shell_com::packaged_apps().unwrap_or_default();
     merge_packaged(&mut entries, &packaged);
-    let grouped: Vec<_> = entries.iter()
+    let grouped: Vec<_> = entries
+        .iter()
         .filter(|(_, path, _)| !hidden_tools.contains(path))
-        .cloned().collect();
+        .cloned()
+        .collect();
     let groups = launcher_groups(&grouped);
-    CatalogData { entries, hidden_tools, groups }
+    CatalogData {
+        entries,
+        hidden_tools,
+        groups,
+    }
 }
 
 /// Recientes resueltos contra el catálogo conocido (o el archivo si
@@ -2145,7 +2169,9 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
     let mut retried_catalog = false;
     let mut catalog_rx: Option<std::sync::mpsc::Receiver<(u64, CatalogData)>> = {
         let dd = data_dir.to_string();
-        Some(crate::ui_worker::submit(move || (1u64, load_catalog(&dd, show_system_tools))))
+        Some(crate::ui_worker::submit(move || {
+            (1u64, load_catalog(&dd, show_system_tools))
+        }))
     };
     let optics = crate::glass_engine::optics(&cfg, macdock_core::glass::Surface::Launcher);
     let glass_profile = GlassProfile {
@@ -2188,7 +2214,9 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
             gen_catalog += 1;
             let g = gen_catalog;
             let dd = data_dir.to_string();
-            catalog_rx = Some(crate::ui_worker::submit(move || (g, load_catalog(&dd, show_system_tools))));
+            catalog_rx = Some(crate::ui_worker::submit(move || {
+                (g, load_catalog(&dd, show_system_tools))
+            }));
             catalog_at = std::time::Instant::now();
         }
         if catalog_rx.is_some()
@@ -2199,7 +2227,9 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                 gen_catalog += 1;
                 let g = gen_catalog;
                 let dd = data_dir.to_string();
-                catalog_rx = Some(crate::ui_worker::submit(move || (g, load_catalog(&dd, show_system_tools))));
+                catalog_rx = Some(crate::ui_worker::submit(move || {
+                    (g, load_catalog(&dd, show_system_tools))
+                }));
                 catalog_at = std::time::Instant::now();
             } else {
                 catalog_rx = None;
@@ -2538,7 +2568,11 @@ mod tests {
         assert!(system_tool("", r"C:\Tools\custom.MSC", windows));
         assert!(system_tool("", r"c:\windows\System32\cmd.exe", windows));
         assert!(system_tool("", r"c:\windows\explorer.exe", windows));
-        assert!(!system_tool("Apps", r"c:\windows\System32Backup\app.exe", windows));
+        assert!(!system_tool(
+            "Apps",
+            r"c:\windows\System32Backup\app.exe",
+            windows
+        ));
     }
 
     fn entry(folder: &str) -> (String, String, String) {

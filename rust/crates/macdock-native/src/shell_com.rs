@@ -32,7 +32,9 @@ pub const PACKAGED_PREFIX: &str = "shell:AppsFolder\\";
 pub fn explorer_selected_path(hwnd: Hwnd) -> Option<String> {
     use windows::Win32::System::Com::CLSCTX_ALL;
     use windows::Win32::System::Variant::{VARIANT, VT_I4};
-    use windows::Win32::UI::Shell::{IShellFolderViewDual, IShellWindows, IWebBrowserApp, ShellWindows};
+    use windows::Win32::UI::Shell::{
+        IShellFolderViewDual, IShellWindows, IWebBrowserApp, ShellWindows,
+    };
 
     fn variant(index: i32) -> VARIANT {
         let mut value = VARIANT::default();
@@ -49,7 +51,10 @@ pub fn explorer_selected_path(hwnd: Hwnd) -> Option<String> {
     unsafe {
         let shell: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).ok()?;
         for index in 0..shell.Count().ok()? {
-            let Ok(browser) = shell.Item(&variant(index)).and_then(|item| item.cast::<IWebBrowserApp>()) else {
+            let Ok(browser) = shell
+                .Item(&variant(index))
+                .and_then(|item| item.cast::<IWebBrowserApp>())
+            else {
                 continue;
             };
             if browser.HWND().ok().map(|handle| handle.0) != Some(hwnd) {

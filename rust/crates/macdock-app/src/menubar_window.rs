@@ -1133,7 +1133,11 @@ impl MenuBarWin {
 
     pub(crate) fn take_volume_wheel(&mut self) -> (u32, i32) {
         let delta = std::mem::take(&mut self.ui.borrow_mut().wheel_on_app);
-        let pid = if delta != 0 { win32::window_process_id(self.fg_wnd) } else { 0 };
+        let pid = if delta != 0 {
+            win32::window_process_id(self.fg_wnd)
+        } else {
+            0
+        };
         (pid, delta)
     }
 

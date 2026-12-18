@@ -187,7 +187,13 @@ pub fn try_load(
         }
     }
     let weather = fetch_weather(city, fetcher)?;
-    write_cache(cache_path, city, weather.temperature, weather.code, now_ticks);
+    write_cache(
+        cache_path,
+        city,
+        weather.temperature,
+        weather.code,
+        now_ticks,
+    );
     Some(weather)
 }
 

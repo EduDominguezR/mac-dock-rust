@@ -1353,7 +1353,8 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, w: usize, l: isize) -> i
         match slot.as_mut() {
             Some(f) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 f(vk, w as u32, time, injected)
-            })).unwrap_or(false),
+            }))
+            .unwrap_or(false),
             None => false,
         }
     });

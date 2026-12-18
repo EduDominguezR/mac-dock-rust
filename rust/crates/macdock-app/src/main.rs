@@ -27,8 +27,8 @@ mod settings_window;
 mod settings_windows;
 mod taskbar;
 mod ui_worker;
-mod volume_popup;
 mod volume_hud;
+mod volume_popup;
 mod widgets;
 mod windows_tuning_backend;
 
@@ -1972,7 +1972,8 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
                         Some((hh, t, tt)) if hh == h && tt == title => {
                             if t.elapsed().as_millis() >= 200 {
                                 let (visible, nonzero, drawn) = verify_window_surface(h);
-                                let _ = verify_tx.send((title.to_string(), visible, nonzero, drawn));
+                                let _ =
+                                    verify_tx.send((title.to_string(), visible, nonzero, drawn));
                                 macdock_native::post_message(h, 0x0010, 0, 0);
                                 seen = None;
                             }

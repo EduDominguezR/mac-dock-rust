@@ -33,7 +33,8 @@ impl Hud {
             view: None,
         };
         for offset in 0..3 {
-            if !win32::register_hot_key(owner, (BASE + offset) as i32, 0x4000, 0xAD + offset as u32) {
+            if !win32::register_hot_key(owner, (BASE + offset) as i32, 0x4000, 0xAD + offset as u32)
+            {
                 return None;
             }
         }
@@ -78,13 +79,15 @@ impl Hud {
         }
         if let Some(view) = &self.view {
             let now = Instant::now();
-            if full_screen || (now >= view.expires && !win32::client_area_animation())
+            if full_screen
+                || (now >= view.expires && !win32::client_area_animation())
                 || now >= view.expires + FADE
             {
                 self.view = None;
             } else if now >= view.expires {
                 let fraction = now.duration_since(view.expires).as_secs_f32() / FADE.as_secs_f32();
-                view.window.present(view.at.0, view.at.1, (255.0 * (1.0 - fraction)) as u8);
+                view.window
+                    .present(view.at.0, view.at.1, (255.0 * (1.0 - fraction)) as u8);
             }
         }
         true
@@ -95,8 +98,15 @@ impl Hud {
             Some(20)
         } else {
             self.view.as_ref().map(|view| {
-                let remaining = view.expires.saturating_duration_since(Instant::now()).as_millis() as u64;
-                if remaining == 0 { 15 } else { remaining }
+                let remaining = view
+                    .expires
+                    .saturating_duration_since(Instant::now())
+                    .as_millis() as u64;
+                if remaining == 0 {
+                    15
+                } else {
+                    remaining
+                }
             })
         }
     }
@@ -113,7 +123,14 @@ impl Drop for Hud {
 fn volume_step(level: f32, muted: bool, direction: i32) -> (f32, Option<bool>) {
     match direction {
         0 => (level, Some(!muted)),
-        _ => ((level + direction as f32 / 16.0).clamp(0.0, 1.0), if muted && direction > 0 { Some(false) } else { None }),
+        _ => (
+            (level + direction as f32 / 16.0).clamp(0.0, 1.0),
+            if muted && direction > 0 {
+                Some(false)
+            } else {
+                None
+            },
+        ),
     }
 }
 
@@ -127,25 +144,55 @@ fn show(cfg: &Config, s: f32, edge: i32, level: f32, muted: bool) -> Option<View
         (edge - (216.0 * s).round() as i32).max(top)
     };
     let window = LayeredWindow::create_with_ex(
-        "MacDockVolumeHud", "Indicador de volumen", x, y, side, side, 0x20,
+        "MacDockVolumeHud",
+        "Indicador de volumen",
+        x,
+        y,
+        side,
+        side,
+        0x20,
         Box::new(|_, msg, _, _| (msg == 0x0084).then_some(-1)),
     )?;
     let canvas = Canvas::from_hdc(window.dc()?)?;
-    let rect = |x, y, width, height| RectF { x: x * s, y: y * s, width: width * s, height: height * s };
+    let rect = |x, y, width, height| RectF {
+        x: x * s,
+        y: y * s,
+        width: width * s,
+        height: height * s,
+    };
     canvas.clear(0, side, side);
     let transparent = macdock_native::registry::read_hkcu_dword(
-        r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency",
+        r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        "EnableTransparency",
     ) != Some(0);
     for (i, alpha) in [0x0C000000, 0x12000000, 0x1A000000].into_iter().enumerate() {
         let inset = i as f32 * 3.0;
-        canvas.fill_rounded_rect(alpha, rect(inset, 4.0 + inset, 210.0 - 2.0 * inset, 206.0 - 2.0 * inset), (41.0 - inset) * s);
+        canvas.fill_rounded_rect(
+            alpha,
+            rect(inset, 4.0 + inset, 210.0 - 2.0 * inset, 206.0 - 2.0 * inset),
+            (41.0 - inset) * s,
+        );
     }
-    canvas.fill_rounded_rect(if transparent { 0xE0202022 } else { 0xFF202022 }, rect(10.0, 10.0, 190.0, 190.0), 34.0 * s);
+    canvas.fill_rounded_rect(
+        if transparent { 0xE0202022 } else { 0xFF202022 },
+        rect(10.0, 10.0, 190.0, 190.0),
+        34.0 * s,
+    );
     let border = canvas.rounded_rect_path(rect(11.0, 11.0, 188.0, 188.0), 33.0 * s)?;
     canvas.stroke_path(&border, 0x14FFFFFF, s);
     let speaker = Path::new()?;
-    let points = [(68.0, 84.0), (82.0, 84.0), (101.0, 69.0), (104.0, 71.0),
-        (104.0, 116.0), (101.0, 119.0), (82.0, 104.0), (68.0, 104.0), (65.0, 101.0), (65.0, 87.0)];
+    let points = [
+        (68.0, 84.0),
+        (82.0, 84.0),
+        (101.0, 69.0),
+        (104.0, 71.0),
+        (104.0, 116.0),
+        (101.0, 119.0),
+        (82.0, 104.0),
+        (68.0, 104.0),
+        (65.0, 101.0),
+        (65.0, 87.0),
+    ];
     for pair in points.windows(2) {
         let [(x0, y0), (x1, y1)] = [pair[0], pair[1]];
         speaker.add_line_f(x0 * s, y0 * s, x1 * s, y1 * s);
@@ -159,7 +206,16 @@ fn show(cfg: &Config, s: f32, edge: i32, level: f32, muted: bool) -> Option<View
     } else {
         for i in 0..(level * 3.0).ceil() as i32 {
             let radius = (18 + i * 13) as f32;
-            canvas.draw_arc(ink, 4.0 * s, px(109.0 - radius), px(94.0 - radius), px(2.0 * radius), px(2.0 * radius), -50.0, 100.0);
+            canvas.draw_arc(
+                ink,
+                4.0 * s,
+                px(109.0 - radius),
+                px(94.0 - radius),
+                px(2.0 * radius),
+                px(2.0 * radius),
+                -50.0,
+                100.0,
+            );
         }
     }
     let track = canvas.rounded_rect_path(rect(29.0, 165.0, 152.0, 8.0), 4.0 * s)?;
@@ -170,10 +226,20 @@ fn show(cfg: &Config, s: f32, edge: i32, level: f32, muted: bool) -> Option<View
     let filled = Brush::solid(0xFFD7DCE8)?;
     let empty = Brush::solid(0x567787A4)?;
     if cfg.volume_hud_style == 0 {
-        let active = if muted { 0 } else { (level * 16.0 - 0.0001).ceil() as i32 };
+        let active = if muted {
+            0
+        } else {
+            (level * 16.0 - 0.0001).ceil() as i32
+        };
         for i in 0..16 {
             let brush = if i < active { &filled } else { &empty };
-            g.fill_rectangle_f(brush, (29.0 + i as f32 * 9.5) * s, 165.0 * s, 8.0 * s, 8.0 * s);
+            g.fill_rectangle_f(
+                brush,
+                (29.0 + i as f32 * 9.5) * s,
+                165.0 * s,
+                8.0 * s,
+                8.0 * s,
+            );
         }
     } else if !muted && level > 0.0 {
         g.fill_rectangle_f(&filled, 29.0 * s, 165.0 * s, 152.0 * level * s, 8.0 * s);
