@@ -1187,7 +1187,7 @@ fn spot_local_path(path: &str, kind: i32) -> bool {
         extern "system" {
             fn GetDriveTypeW(root: *const u16) -> u32;
         }
-        let w: Vec<u16> = path[..3].encode_utf16().collect();
+        let w: Vec<u16> = path[..3].encode_utf16().chain(std::iter::once(0)).collect();
         GetDriveTypeW(w.as_ptr())
     };
     if !matches!(ty, 2..=5) {
