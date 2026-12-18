@@ -1900,6 +1900,31 @@ pub fn run_spotlight_window(data_dir: &str) -> i32 {
 /// cierre automático (WM_CLOSE tras ver la ventana 200 ms). Imprime
 /// el tiempo de cada ciclo; el máximo es el coste de apertura.
 #[cfg(feature = "test-harness")]
+fn verify_window_surface(hwnd: macdock_native::Hwnd) -> (bool, bool, bool) {
+    let visible = macdock_native::win32::is_window_visible(hwnd);
+    let nonzero = macdock_native::win32::get_window_rect(hwnd)
+        .map(|r| r.right > r.left && r.bottom > r.top)
+        .unwrap_or(false);
+    let drawn = if visible && nonzero {
+        macdock_native::capture::capture_window(hwnd)
+            .map(|(w, h, pixels)| {
+                if w <= 0 || h <= 0 || pixels.is_empty() {
+                    return false;
+                }
+                let mut colors = std::collections::HashSet::new();
+                for px in pixels.iter().step_by(7) {
+                    colors.insert(*px);
+                }
+                colors.len() > 8
+            })
+            .unwrap_or(false)
+    } else {
+        false
+    };
+    (visible, nonzero, drawn)
+}
+
+#[cfg(feature = "test-harness")]
 fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
@@ -1920,27 +1945,39 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         }
     };
     let done = Arc::new(AtomicBool::new(false));
+    let (verify_tx, verify_rx) = std::sync::mpsc::channel::<(String, bool, bool, bool)>();
     let closer = {
         let done = done.clone();
         std::thread::spawn(move || {
-            let mut seen: Option<(macdock_native::Hwnd, std::time::Instant)> = None;
+            let mut seen: Option<(macdock_native::Hwnd, std::time::Instant, &'static str)> = None;
             while !done.load(Ordering::Relaxed) {
-                let found = macdock_native::find_window(None, Some("Lanzador"))
-                    .or_else(|| macdock_native::find_window(None, Some("Centro de Control")))
-                    .or_else(|| macdock_native::find_window(None, Some("Finder")))
-                    .or_else(|| macdock_native::find_window(None, Some("Spotlight")))
-                    .or_else(|| macdock_native::find_window(None, Some("Ajustes")))
-                    .or_else(|| macdock_native::find_window(None, Some("Quick Look")))
-                    .or_else(|| macdock_native::find_window(None, Some("Periféricos")));
+                let titles = [
+                    "Lanzador",
+                    "Centro de Control",
+                    "Finder",
+                    "Spotlight",
+                    "Ajustes",
+                    "Quick Look",
+                    "Periféricos",
+                ];
+                let found = titles.iter().find_map(|title| {
+                    macdock_native::find_window(None, Some(title))
+                        .filter(|&h| {
+                            macdock_native::win32::window_process_id(h) == std::process::id()
+                        })
+                        .map(|h| (h, *title))
+                });
                 match found {
-                    Some(h) => match seen {
-                        Some((hh, t)) if hh == h => {
+                    Some((h, title)) => match seen {
+                        Some((hh, t, tt)) if hh == h && tt == title => {
                             if t.elapsed().as_millis() >= 200 {
+                                let (visible, nonzero, drawn) = verify_window_surface(h);
+                                let _ = verify_tx.send((title.to_string(), visible, nonzero, drawn));
                                 macdock_native::post_message(h, 0x0010, 0, 0);
                                 seen = None;
                             }
                         }
-                        _ => seen = Some((h, std::time::Instant::now())),
+                        _ => seen = Some((h, std::time::Instant::now(), title)),
                     },
                     None => seen = None,
                 }
@@ -1948,10 +1985,39 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
             }
         })
     };
+    let mut failures = 0usize;
+    let mut verified = std::collections::HashMap::<&'static str, usize>::new();
+    let mut collect = |label: &'static str, cycle: usize| {
+        let mut verified_now = 0usize;
+        while let Ok((title, visible, nonzero, drawn)) = verify_rx.try_recv() {
+            let ok = visible && nonzero && drawn;
+            if title == label {
+                verified_now += 1;
+                *verified.entry(label).or_default() += 1;
+                if !ok {
+                    failures += 1;
+                    emit(&format!(
+                        "STABILITY FAIL {label} {cycle} visible={visible} nonzero={nonzero} drawn={drawn}"
+                    ));
+                } else {
+                    emit(&format!(
+                        "STABILITY VERIFY {label} {cycle} visible=1 nonzero=1 drawn=1"
+                    ));
+                }
+            }
+        }
+        if verified_now == 0 {
+            failures += 1;
+            emit(&format!(
+                "STABILITY FAIL {label} {cycle} sin-ventana-verificada"
+            ));
+        }
+    };
     let mut worst_l = 0u128;
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
         let rc = launcher_window::run_launcher_window(data_dir, &|| false);
+        collect("Lanzador", i);
         let ms = t0.elapsed().as_millis();
         worst_l = worst_l.max(ms);
         emit(&format!("STABILITY lanzador {i} {ms} ms rc={rc}"));
@@ -1975,6 +2041,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
             data_dir,
             &|| false,
         );
+        collect("Centro de Control", i);
         let ms = t0.elapsed().as_millis();
         worst_c = worst_c.max(ms);
         emit(&format!("STABILITY centro {i} {ms} ms tema={changed}"));
@@ -1983,6 +2050,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
         let rc = settings_window::run_settings_window(data_dir, &|| false, &|_| {});
+        collect("Ajustes", i);
         let ms = t0.elapsed().as_millis();
         worst_settings = worst_settings.max(ms);
         emit(&format!("STABILITY ajustes {i} {ms} ms rc={rc}"));
@@ -1991,6 +2059,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
         let rc = finder_window::run_finder_window(data_dir);
+        collect("Finder", i);
         let ms = t0.elapsed().as_millis();
         worst_finder = worst_finder.max(ms);
         emit(&format!("STABILITY finder {i} {ms} ms rc={rc}"));
@@ -1999,6 +2068,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
         let rc = run_spotlight_window(data_dir);
+        collect("Spotlight", i);
         let ms = t0.elapsed().as_millis();
         worst_spot = worst_spot.max(ms);
         emit(&format!("STABILITY spotlight {i} {ms} ms rc={rc}"));
@@ -2009,6 +2079,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
         let rc = finder_window::run_quicklook(&quick_path.to_string_lossy(), true);
+        collect("Quick Look", i);
         let ms = t0.elapsed().as_millis();
         worst_quick = worst_quick.max(ms);
         emit(&format!("STABILITY quicklook {i} {ms} ms rc={rc}"));
@@ -2017,6 +2088,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
         let rc = battery_popup::run_battery_popup_window(&[], scale, true, (100, 100));
+        collect("Periféricos", i);
         let ms = t0.elapsed().as_millis();
         worst_battery = worst_battery.max(ms);
         emit(&format!("STABILITY perifericos {i} {ms} ms rc={rc}"));
@@ -2029,9 +2101,10 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     done.store(true, Ordering::Relaxed);
     let _ = closer.join();
     emit(&format!(
-        "STABILITY ciclos={cycles} peor-lanzador={worst_l} ms peor-centro={worst_c} ms peor-ajustes={worst_settings} ms peor-finder={worst_finder} ms peor-spotlight={worst_spot} ms peor-quicklook={worst_quick} ms peor-perifericos={worst_battery} ms"
+        "STABILITY ciclos={cycles} peor-lanzador={worst_l} ms peor-centro={worst_c} ms peor-ajustes={worst_settings} ms peor-finder={worst_finder} ms peor-spotlight={worst_spot} ms peor-quicklook={worst_quick} ms peor-perifericos={worst_battery} ms fallos={failures} verificadas={:?}",
+        verified
     ));
-    0
+    i32::from(failures != 0)
 }
 
 #[cfg(feature = "test-harness")]
@@ -2586,6 +2659,15 @@ fn test_window_cycles(cycles: usize, data_dir: &str) -> i32 {
         window.show_no_activate();
         window.present(wl + 10, wt + 10, 255);
         pump_for(2, &mut || {});
+        let (visible, nonzero, drawn) = verify_window_surface(window.hwnd());
+        if !(visible && nonzero && drawn) {
+            log(&format!(
+                "CICLOS_FAIL {} visible={visible} nonzero={nonzero} drawn={drawn}",
+                i + 1
+            ));
+            window.destroy();
+            return 1;
+        }
         window.destroy();
         drop(window);
         if (i + 1) % 10 == 0 || i + 1 == cycles {
