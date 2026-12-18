@@ -427,6 +427,7 @@ struct DockState {
     taskbar_pins_scan: Option<std::time::Instant>,
     taskbar_pins_initialized: bool,
     pending_drops: Vec<DockDrop>,
+    ole_drop: Option<macdock_native::ole::DropTargetHandle>,
     keyboard_hook: Option<win32::KeyboardHook>,
     quicklook_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
     system_hud: Option<crate::volume_hud::Hud>,
@@ -6356,6 +6357,7 @@ fn setup_dock(
         taskbar_pins_scan: None,
         taskbar_pins_initialized: false,
         pending_drops: Vec::new(),
+        ole_drop: None,
         keyboard_hook: None,
         quicklook_rx: None,
         system_hud: None,
@@ -6370,6 +6372,7 @@ fn setup_dock(
     let msg_trim = macdock_native::register_window_message("MacDockTrim");
     let msg_launcher = macdock_native::register_window_message("MacDockOpenLauncher");
     let msg_win_tap = macdock_native::register_window_message("MacDockWinTap");
+    let msg_ole_drop = macdock_native::register_window_message("MacDockOleDrop");
     let msg_settings = macdock_native::register_window_message("MacDockOpenSettings");
     let msg_desktop_menu = macdock_native::register_window_message("MacDockDesktopMenu");
     let msg_taskbar_created = macdock_native::register_window_message("TaskbarCreated");
@@ -6511,6 +6514,20 @@ fn setup_dock(
                 }
                 m if m == msg_launcher => {
                     st.open_launcher = true;
+                    Some(0)
+                }
+                m if m == msg_ole_drop => {
+                    let drop = st.ole_drop.as_ref().and_then(|target| target.take_drop());
+                    if let Some((paths, x, _y)) = drop {
+                        if let Some(request) = plan_dock_drop(
+                            &st,
+                            x as f32 - st.reflow.as_ref().map_or(win_x, |view| view.bounds.0) as f32,
+                            paths,
+                            win32::key_down(0x11),
+                        ) {
+                            st.pending_drops.push(request);
+                        }
+                    }
                     Some(0)
                 }
                 m if m == msg_win_tap => {
@@ -6661,6 +6678,9 @@ fn setup_dock(
     window.show_no_activate();
     if system_integration {
         macdock_native::window::accept_dropped_files(window.hwnd(), false);
+        let ole_msg = macdock_native::register_window_message("MacDockOleDrop");
+        state.borrow_mut().ole_drop =
+            macdock_native::ole::register_drop_target(window.hwnd(), ole_msg);
     }
     if system_integration && state.borrow().cfg.desktop_menu {
         let hook = install_desktop_hook(window.hwnd(), msg_desktop_menu);

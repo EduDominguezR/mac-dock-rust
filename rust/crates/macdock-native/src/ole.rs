@@ -79,6 +79,10 @@ struct DropVtable {
 
 extern "system" {
     fn DoDragDrop(data: *mut c_void, effects: u32, effect: *mut u32) -> HResult;
+    fn RegisterDragDrop(hwnd: isize, target: *mut c_void) -> HResult;
+    fn RevokeDragDrop(hwnd: isize) -> HResult;
+    fn OleInitialize(reserved: *mut c_void) -> HResult;
+    fn ReleaseStgMedium(medium: *mut StgMedium);
     fn GlobalAlloc(flags: u32, bytes: usize) -> isize;
     fn GlobalLock(handle: isize) -> *mut u8;
     fn GlobalUnlock(handle: isize) -> i32;
@@ -638,6 +642,253 @@ pub fn do_drag_drop_files(files: &[String]) -> bool {
     hr == 0
 }
 
+const IID_IDROP_TARGET: [u8; 16] = [
+    0x22, 0x01, 0, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46,
+];
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DropPoint {
+    x: i32,
+    y: i32,
+}
+
+#[repr(C)]
+struct DropTarget {
+    vtbl: *const DropTargetVtable,
+    ref_count: AtomicUsize,
+    files: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    point: std::sync::Arc<std::sync::Mutex<(i32, i32)>>,
+    hwnd: isize,
+    message: u32,
+}
+
+#[repr(C)]
+struct DropTargetVtable {
+    query_interface: unsafe extern "system" fn(*mut c_void, *const u8, *mut *mut c_void) -> HResult,
+    add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+    release: unsafe extern "system" fn(*mut c_void) -> u32,
+    drag_enter: unsafe extern "system" fn(
+        *mut c_void,
+        *mut c_void,
+        u32,
+        DropPoint,
+        *mut u32,
+    ) -> HResult,
+    drag_over:
+        unsafe extern "system" fn(*mut c_void, u32, DropPoint, *mut u32) -> HResult,
+    drag_leave: unsafe extern "system" fn(*mut c_void) -> HResult,
+    drop: unsafe extern "system" fn(*mut c_void, *mut c_void, u32, DropPoint, *mut u32) -> HResult,
+}
+
+fn drop_effect(files: &[String]) -> u32 {
+    if files.is_empty() {
+        return 0;
+    }
+    let all_apps = files.iter().all(|path| {
+        let lower = path.to_lowercase();
+        lower.ends_with(".lnk")
+            || lower.ends_with(".exe")
+            || lower.ends_with(".url")
+            || lower.ends_with(".appref-ms")
+    });
+    if all_apps {
+        4 // DROPEFFECT_LINK
+    } else {
+        3 // DROPEFFECT_COPY | DROPEFFECT_MOVE
+    }
+}
+
+unsafe fn data_object_files(data: *mut c_void) -> Vec<String> {
+    if data.is_null() {
+        return Vec::new();
+    }
+    let vtbl = *(data as *const *const DropVtable);
+    let fmt = FormatEtc {
+        cf_format: CF_HDROP,
+        _pad: 0,
+        ptd: std::ptr::null_mut(),
+        dw_aspect: DVASPECT_CONTENT,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL,
+    };
+    let mut medium: StgMedium = std::mem::zeroed();
+    if ((*vtbl).get_data)(data, &fmt, &mut medium) != S_OK {
+        return Vec::new();
+    }
+    let size = GlobalSize(medium.h_global);
+    let ptr = GlobalLock(medium.h_global) as *const u8;
+    let files = if ptr.is_null() || size == 0 {
+        Vec::new()
+    } else {
+        parse_dropfiles(std::slice::from_raw_parts(ptr, size))
+    };
+    if !ptr.is_null() {
+        GlobalUnlock(medium.h_global);
+    }
+    ReleaseStgMedium(&mut medium);
+    files
+}
+
+unsafe extern "system" fn target_add_ref(this: *mut c_void) -> u32 {
+    let obj = &*(this as *const DropTarget);
+    (obj.ref_count.fetch_add(1, Ordering::SeqCst) + 1) as u32
+}
+
+unsafe extern "system" fn target_release(this: *mut c_void) -> u32 {
+    let obj = &*(this as *const DropTarget);
+    let prev = obj.ref_count.fetch_sub(1, Ordering::SeqCst);
+    if prev == 1 {
+        drop(Box::from_raw(this as *mut DropTarget));
+        0
+    } else {
+        (prev - 1) as u32
+    }
+}
+
+unsafe extern "system" fn target_qi(
+    this: *mut c_void,
+    iid: *const u8,
+    out: *mut *mut c_void,
+) -> HResult {
+    if iid.is_null() || out.is_null() {
+        return E_INVALIDARG;
+    }
+    let id = std::slice::from_raw_parts(iid, 16);
+    if id == IID_UNKNOWN || id == IID_IDROP_TARGET {
+        *out = this;
+        target_add_ref(this);
+        S_OK
+    } else {
+        *out = std::ptr::null_mut();
+        E_NOINTERFACE
+    }
+}
+
+unsafe extern "system" fn target_drag_enter(
+    this: *mut c_void,
+    data: *mut c_void,
+    _keys: u32,
+    point: DropPoint,
+    effect: *mut u32,
+) -> HResult {
+    let files = data_object_files(data);
+    let obj = &*(this as *const DropTarget);
+    *obj.files.lock().unwrap_or_else(|e| e.into_inner()) = files.clone();
+    *obj.point.lock().unwrap_or_else(|e| e.into_inner()) = (point.x, point.y);
+    if !effect.is_null() {
+        *effect = drop_effect(&files);
+    }
+    if obj.hwnd != 0 {
+        let _ = crate::post_message(obj.hwnd as crate::Hwnd, obj.message, 0, 0);
+    }
+    S_OK
+}
+
+unsafe extern "system" fn target_drag_over(
+    this: *mut c_void,
+    _keys: u32,
+    point: DropPoint,
+    effect: *mut u32,
+) -> HResult {
+    let obj = &*(this as *const DropTarget);
+    *obj.point.lock().unwrap_or_else(|e| e.into_inner()) = (point.x, point.y);
+    if !effect.is_null() {
+        let files = obj.files.lock().unwrap_or_else(|e| e.into_inner());
+        *effect = drop_effect(&files);
+    }
+    S_OK
+}
+
+unsafe extern "system" fn target_drag_leave(_this: *mut c_void) -> HResult {
+    S_OK
+}
+
+unsafe extern "system" fn target_drop(
+    this: *mut c_void,
+    data: *mut c_void,
+    _keys: u32,
+    point: DropPoint,
+    effect: *mut u32,
+) -> HResult {
+    let files = data_object_files(data);
+    let obj = &*(this as *const DropTarget);
+    *obj.files.lock().unwrap_or_else(|e| e.into_inner()) = files.clone();
+    *obj.point.lock().unwrap_or_else(|e| e.into_inner()) = (point.x, point.y);
+    if !effect.is_null() {
+        *effect = drop_effect(&files);
+    }
+    if obj.hwnd != 0 {
+        let _ = crate::post_message(obj.hwnd as crate::Hwnd, obj.message, 0, 0);
+    }
+    S_OK
+}
+
+static DROP_TARGET_VTABLE: DropTargetVtable = DropTargetVtable {
+    query_interface: target_qi,
+    add_ref: target_add_ref,
+    release: target_release,
+    drag_enter: target_drag_enter,
+    drag_over: target_drag_over,
+    drag_leave: target_drag_leave,
+    drop: target_drop,
+};
+
+pub struct DropTargetHandle {
+    ptr: *mut c_void,
+    hwnd: isize,
+    files: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    point: std::sync::Arc<std::sync::Mutex<(i32, i32)>>,
+}
+
+impl DropTargetHandle {
+    pub fn take_drop(&self) -> Option<(Vec<String>, i32, i32)> {
+        let files = std::mem::take(&mut *self.files.lock().unwrap_or_else(|e| e.into_inner()));
+        let (x, y) = *self.point.lock().unwrap_or_else(|e| e.into_inner());
+        (!files.is_empty()).then_some((files, x, y))
+    }
+}
+
+impl Drop for DropTargetHandle {
+    fn drop(&mut self) {
+        unsafe {
+            if self.hwnd != 0 {
+                RevokeDragDrop(self.hwnd);
+            }
+            let release = (*(*(self.ptr as *const DropTarget)).vtbl).release;
+            release(self.ptr);
+        }
+    }
+}
+
+pub fn register_drop_target(hwnd: isize, message: u32) -> Option<DropTargetHandle> {
+    unsafe { let _ = OleInitialize(std::ptr::null_mut()); }
+    let files = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let point = std::sync::Arc::new(std::sync::Mutex::new((0, 0)));
+    let target = Box::new(DropTarget {
+        vtbl: &DROP_TARGET_VTABLE,
+        ref_count: AtomicUsize::new(1),
+        files: files.clone(),
+        point: point.clone(),
+        hwnd,
+        message,
+    });
+    let ptr = Box::into_raw(target) as *mut c_void;
+    if hwnd != 0 && unsafe { RegisterDragDrop(hwnd, ptr) } != S_OK {
+        unsafe {
+            let release = (*(*(ptr as *const DropTarget)).vtbl).release;
+            release(ptr);
+        }
+        return None;
+    }
+    Some(DropTargetHandle {
+        ptr,
+        hwnd,
+        files,
+        point,
+    })
+}
+
 extern "system" {
     fn AssocQueryStringW(
         flags: u32,
@@ -843,6 +1094,47 @@ mod tests {
         assert_eq!(g.data3, 0x4c1c);
         assert_eq!(g.data4[0], 0xa5);
         assert!(parse_clsid("basura").is_none());
+    }
+
+    #[test]
+    fn drop_target_reports_effect_and_keeps_dropped_files() {
+        let target = register_drop_target(0, 0).expect("drop target");
+        let data = create_file_drop_object(vec![r"C:\app.exe".into()]);
+        let ptr = target.ptr;
+        let vtbl = unsafe { &*(*(ptr as *const DropTarget)).vtbl };
+        let mut effect = 0;
+        assert_eq!(
+            unsafe {
+                (vtbl.drag_enter)(
+                    ptr,
+                    data,
+                    0,
+                    DropPoint { x: 10, y: 20 },
+                    &mut effect,
+                )
+            },
+            S_OK
+        );
+        assert_eq!(effect, 4, "aplicaciones: enlace");
+        assert_eq!(
+            unsafe {
+                (vtbl.drop)(
+                    ptr,
+                    data,
+                    0,
+                    DropPoint { x: 30, y: 40 },
+                    &mut effect,
+                )
+            },
+            S_OK
+        );
+        let (files, x, y) = target.take_drop().expect("archivos soltados");
+        assert_eq!(files, vec![r"C:\app.exe"]);
+        assert_eq!((x, y), (30, 40));
+        unsafe {
+            let release = (*(*(data as *const FileDropObject)).vtbl).release;
+            release(data);
+        }
     }
 
     #[test]
