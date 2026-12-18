@@ -137,6 +137,8 @@ fn cfg_bool(cfg: &Config, field: &str) -> bool {
         "hide_taskbar" => cfg.hide_taskbar,
         "perifericos_centro" => cfg.perifericos_centro,
         "perifericos_dock" => cfg.perifericos_dock,
+        "perifericos_isla" => cfg.perifericos_isla,
+        "perifericos_porcentaje" => cfg.perifericos_porcentaje,
         "volume_hud" => cfg.volume_hud,
         "volumen_app_dock" => cfg.volumen_app_dock,
         "volumen_app_menu" => cfg.volumen_app_menu,
@@ -259,6 +261,8 @@ fn set_cfg_bool(cfg: &mut Config, field: &str, v: bool) {
         "hide_taskbar" => cfg.hide_taskbar = v,
         "perifericos_centro" => cfg.perifericos_centro = v,
         "perifericos_dock" => cfg.perifericos_dock = v,
+        "perifericos_isla" => cfg.perifericos_isla = v,
+        "perifericos_porcentaje" => cfg.perifericos_porcentaje = v,
         "volume_hud" => cfg.volume_hud = v,
         "volumen_app_dock" => cfg.volumen_app_dock = v,
         "volumen_app_menu" => cfg.volumen_app_menu = v,
@@ -287,6 +291,7 @@ fn cfg_f32(cfg: &Config, field: &str) -> f32 {
     }
     match field {
         "icon_size" => cfg.icon_size as f32,
+        "perifericos_color" => cfg.perifericos_color as f32,
         "magnification" => cfg.magnification * 100.0,
         "light_from_h" => cfg.light_from.0 as f32,
         "dark_from_h" => cfg.dark_from.0 as f32,
@@ -322,6 +327,7 @@ fn set_cfg_f32(cfg: &mut Config, field: &str, v: f32) {
     }
     match field {
         "icon_size" => cfg.icon_size = v.round() as i32,
+        "perifericos_color" => cfg.perifericos_color = v.round().clamp(0.0, 8.0) as i32,
         "magnification" => cfg.magnification = v / 100.0,
         "light_from_h" => cfg.light_from.0 = v.round() as i32,
         "dark_from_h" => cfg.dark_from.0 = v.round() as i32,
@@ -366,6 +372,9 @@ fn cfg_int(cfg: &Config, field: &str) -> i32 {
     }
     match field {
         "finder_default_view" => cfg.finder_default_view,
+        "perifericos_lado" => cfg.perifericos_lado,
+        "perifericos_color" => cfg.perifericos_color,
+        "perifericos_forma" => cfg.perifericos_forma,
         "lanzador_atajo" => cfg.lanzador_atajo,
         "volume_hud_style" => cfg.volume_hud_style,
         "volume_hud_position" => cfg.volume_hud_position,
@@ -421,6 +430,9 @@ fn set_cfg_int(cfg: &mut Config, field: &str, v: i32) {
     }
     match field {
         "finder_default_view" => cfg.finder_default_view = v,
+        "perifericos_lado" => cfg.perifericos_lado = v.clamp(0, 1),
+        "perifericos_color" => cfg.perifericos_color = v.clamp(0, 8),
+        "perifericos_forma" => cfg.perifericos_forma = v.clamp(0, 1),
         "lanzador_atajo" => cfg.lanzador_atajo = v,
         "volume_hud_style" => cfg.volume_hud_style = v.clamp(0, 1),
         "volume_hud_position" => cfg.volume_hud_position = v.clamp(0, 1),
@@ -526,6 +538,11 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 ),
                 Toggle("Pantalla a 60 Hz con batería", "auto_refresh"),
                 Toggle("Periféricos en el Dock", "perifericos_dock"),
+                Toggle("Periféricos en la Isla", "perifericos_isla"),
+                Toggle("Porcentaje de periféricos", "perifericos_porcentaje"),
+                Choice("Lado del Dock", "perifericos_lado", &["Izquierda", "Derecha"]),
+                Choice("Forma del anillo", "perifericos_forma", &["270°", "360°"]),
+                Slider("Color de la batería", "perifericos_color", 0.0, 8.0),
             ],
         ),
         (
@@ -3365,7 +3382,7 @@ mod tests {
                 assert!(st.scroll > 0.0, "flecha {}", st.sections[section].0);
                 assert!(st.scroll_key(0x22, height, scale));
                 let paged = st.scroll;
-                assert!(paged >= ROW_H * scale);
+                assert!(paged >= ROW_H * scale || paged == max);
                 assert!(st.scroll_key(0x23, height, scale));
                 assert_eq!(st.scroll, max);
                 assert!(st.scroll_key(0x21, height, scale));
