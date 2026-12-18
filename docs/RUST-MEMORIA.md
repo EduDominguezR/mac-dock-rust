@@ -371,3 +371,30 @@ Resultados en `%TEMP%\opencode\Q1-20261216-202644\repro`, subcarpetas
   agregado en el proceso único (arriba, 16/12/2026); sigue sin
   desglose por componente (ETW/heap snapshot).
 - Windows 10, multimonitor y DPI mixto: NO VERIFICADO.
+
+## Widgets de escritorio: BASE y COMPLETO (18/12/2026)
+
+Binario release GNU `MacDock.exe` 1 801 728 B SHA-256
+`4F8AFD99EF6E168D27C7CDB66859D87059AC26BBA37DA0191E099A83C8235683`,
+medido con `tools\medir.ps1` (agregado de todos los procesos `MacDock`,
+mediana de 60 muestras de 1 s × 3 corridas, `--datos` bajo
+`%TEMP%\opencode\WIDGET3`). Configuración base: `MenuBar=1`, `Isla=1`,
+`HideTaskbar=0`, `DesktopMenu=0`, `Diagnostico=0`, `AppNap=0`. Los
+widgets se activan con `WidgetReloj`, `WidgetCalendario` y
+`WidgetBateria` a `1,<cristal>,1,1,95,0,1` (cristal 0 = Static,
+2 = Live). Sin exclusiones para cumplir ningún umbral.
+
+| Estado | Private | WS | WS privado | CPU | Handles | GDI/USER |
+|---|---:|---:|---:|---:|---:|---:|
+| BASE (sin widgets) | **9,52 MiB** | 32,27 MiB | 9,52 MiB | 0,000 % | 375 | 50/11 |
+| COMPLETO, widgets Static | **10,63 MiB** | 34,49 MiB | 10,63 MiB | 0,000 % | 373 | 56/16 |
+| COMPLETO, widgets Live | **10,79 MiB** | 38,64 MiB | 10,79 MiB | 0,000 % | 377 | 56/17 |
+
+- Incremento de los tres widgets: **+1,11 MiB** Private en Static y
+  **+1,27 MiB** en Live; WS +2,22 y +6,37 MiB; GDI +6, USER +5/+6,
+  handles -2/+2.
+- Mediana de CPU 0,000 %; los máximos de muestra fueron 0,194-0,195 %
+  (cuantización de `GetProcessTimes`).
+- Corridas definitivas: `mem-base2.txt`, `mem-widgets2.txt` y
+  `mem-widgets-live2.txt` en `%TEMP%\opencode\WIDGET3`. Detalle de la
+  auditoría y de la fidelidad pendiente en `docs\RUST-WIDGETS.md`.

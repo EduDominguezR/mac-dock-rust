@@ -41,6 +41,25 @@ extern "system" {
         rect: *const Rect,
     ) -> i32;
     fn DestroyMenu(menu: isize) -> i32;
+    fn TrackMouseEvent(data: *mut TrackMouseEventData) -> i32;
+}
+
+#[repr(C)]
+struct TrackMouseEventData {
+    cb_size: u32,
+    flags: u32,
+    hwnd: Hwnd,
+    hover_time: u32,
+}
+
+fn track_leave(hwnd: Hwnd) {
+    let mut data = TrackMouseEventData {
+        cb_size: std::mem::size_of::<TrackMouseEventData>() as u32,
+        flags: 0x0002,
+        hwnd,
+        hover_time: 0,
+    };
+    unsafe { TrackMouseEvent(&mut data) };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,6 +226,8 @@ fn place(
 enum Input {
     Press(Point),
     Menu(Point),
+    Hover(f32, f32),
+    Leave,
     Scroll(i16),
     Display,
     Visibility,
@@ -262,12 +283,20 @@ impl WidgetWindow {
             rect.top,
             rect.right - rect.left,
             rect.bottom - rect.top,
-            Box::new(move |hwnd, msg, w, _| {
+            Box::new(move |hwnd, msg, w, l| {
                 let event = match msg {
                     0x0010 => return Some(0),
                     0x0021 => return Some(3), // MA_NOACTIVATE
                     0x0201 => Input::Press(macdock_native::cursor_pos()),
                     0x0205 => Input::Menu(macdock_native::cursor_pos()),
+                    0x0200 if kind == Widget::Calendar => {
+                        track_leave(hwnd);
+                        Input::Hover(
+                            ((l & 0xffff) as i16) as f32,
+                            (((l >> 16) & 0xffff) as i16) as f32,
+                        )
+                    }
+                    0x02A3 if kind == Widget::Calendar => Input::Leave,
                     0x020A if kind == Widget::Battery => Input::Scroll((w >> 16) as i16),
                     0x007E | 0x001A | 0x001E | 0x02E0 | 0x031A => Input::Display,
                     0x0018 => Input::Visibility,
@@ -415,6 +444,7 @@ impl WidgetWindow {
                     self.battery_offset,
                     now,
                     fg,
+                    macdock_native::sys::system_battery(),
                 );
                 if self.drag.is_none() {
                     if let Some(delay) = battery::next_update(&self.batteries, now) {
@@ -633,6 +663,20 @@ fn tick(host: &mut Host, hwnd: Hwnd, id: usize) {
                     moved: false,
                 });
             }
+            Input::Hover(x, y) => {
+                if kind == Widget::Calendar {
+                    let now = clock::LocalTime::now();
+                    let day = widget
+                        .calendar
+                        .hover_at(x / widget.zoom, y / widget.zoom, now);
+                    widget.calendar.set_hover(day, now);
+                }
+            }
+            Input::Leave => {
+                if kind == Widget::Calendar {
+                    widget.calendar.set_hover(None, clock::LocalTime::now());
+                }
+            }
             Input::Menu(point) => {
                 let mut items = vec![
                     ("Más pequeño", 1),
@@ -831,7 +875,9 @@ mod tests {
                             Widget::Calendar => {
                                 calendar::Calendar::default().draw(&canvas, s, time, fg, fg)
                             }
-                            Widget::Battery => battery::draw(&canvas, s, &entries, 0, now_ms, fg),
+                            Widget::Battery => {
+                                battery::draw(&canvas, s, &entries, 0, now_ms, fg, None)
+                            }
                         }
                     }
                     let (_, _, content) = capture::bitmap_to_argb(surface.dib_handle()).unwrap();
@@ -846,6 +892,213 @@ mod tests {
                     assert_eq!(content[0] >> 24, 0);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn widgets_offscreen_matrix_covers_scales_themes_and_states() {
+        use macdock_native::{capture, LayeredSurface};
+
+        let time = clock::LocalTime::fixed();
+        let now_ms = 1_800_000;
+        let mut entries = vec![
+            PeripheralEntry {
+                name: "Rat?n".into(),
+                percent: Some(60),
+                charging: Some(true),
+                last_seen_ms: now_ms,
+                connected: true,
+                ..PeripheralEntry::new("mouse")
+            },
+            PeripheralEntry {
+                name: "Teclado".into(),
+                percent: Some(40),
+                charging: None,
+                last_seen_ms: now_ms,
+                connected: true,
+                ..PeripheralEntry::new("keyboard")
+            },
+            PeripheralEntry {
+                name: "Auriculares".into(),
+                percent: Some(20),
+                charging: Some(false),
+                last_seen_ms: now_ms,
+                connected: true,
+                ..PeripheralEntry::new("headset")
+            },
+            PeripheralEntry {
+                name: "Mando".into(),
+                percent: Some(10),
+                charging: Some(true),
+                last_seen_ms: now_ms - 600_000,
+                connected: false,
+                ..PeripheralEntry::new("gamepad")
+            },
+            PeripheralEntry {
+                name: "Reloj".into(),
+                percent: Some(5),
+                charging: None,
+                last_seen_ms: now_ms - 1_900_000,
+                connected: true,
+                ..PeripheralEntry::new("watch")
+            },
+        ];
+        entries[0].device_type = "Rat?n".into();
+        let options = WidgetOptions {
+            opacity: 90,
+            ..WidgetOptions::default()
+        };
+        let out_dir = std::env::var_os("MACDOCK_TEST_WIDGET_DIR").map(PathBuf::from);
+        if let Some(dir) = &out_dir {
+            let allowed = std::env::temp_dir().join("opencode");
+            assert!(
+                dir.starts_with(&allowed),
+                "las capturas solo pueden guardarse bajo %TEMP%\\opencode"
+            );
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        type StateDraw = (&'static str, Box<dyn Fn(&Canvas)>);
+        let mut manifest = String::from("referencia=ausente (fidelidad PENDIENTE)\n");
+        let mut rendered = 0usize;
+        for light in [true, false] {
+            let (theme, fg) = if light {
+                ("claro", 0xFF181818)
+            } else {
+                ("oscuro", 0xFFFAFAFA)
+            };
+            let accent = if light { 0xFF103774 } else { 0xFFC6DEFF };
+            for s in [1.0f32, 1.25, 1.5] {
+                for kind in Widget::ALL {
+                    let states: Vec<StateDraw> = match kind {
+                        Widget::Clock => [
+                            (
+                                "digital",
+                                ClockOptions {
+                                    analog: false,
+                                    twelve_hour: false,
+                                    seconds: false,
+                                    date: true,
+                                },
+                            ),
+                            (
+                                "digital-12h-seg",
+                                ClockOptions {
+                                    analog: false,
+                                    twelve_hour: true,
+                                    seconds: true,
+                                    date: true,
+                                },
+                            ),
+                            (
+                                "analogica",
+                                ClockOptions {
+                                    analog: true,
+                                    twelve_hour: false,
+                                    seconds: false,
+                                    date: true,
+                                },
+                            ),
+                            (
+                                "analogica-seg",
+                                ClockOptions {
+                                    analog: true,
+                                    twelve_hour: true,
+                                    seconds: true,
+                                    date: false,
+                                },
+                            ),
+                        ]
+                        .into_iter()
+                        .map(|(name, opt)| {
+                            let draw = move |canvas: &Canvas| {
+                                clock::draw(canvas, s, opt, time, fg, accent)
+                            };
+                            (name, Box::new(draw) as Box<dyn Fn(&Canvas)>)
+                        })
+                        .collect(),
+                        Widget::Calendar => {
+                            let plain = calendar::Calendar::default();
+                            let mut hovered = calendar::Calendar::default();
+                            hovered.set_hover(Some(15), time);
+                            let mut selected = calendar::Calendar::default();
+                            selected.apply(calendar::Action::Day(20), time);
+                            [("mes", plain), ("hover", hovered), ("seleccion", selected)]
+                                .into_iter()
+                                .map(|(name, cal)| {
+                                    let draw = move |canvas: &Canvas| {
+                                        cal.draw(canvas, s, time, fg, accent)
+                                    };
+                                    (name, Box::new(draw) as Box<dyn Fn(&Canvas)>)
+                                })
+                                .collect()
+                        }
+                        Widget::Battery => {
+                            let all = entries.clone();
+                            let first = entries[..4].to_vec();
+                            [
+                                ("vacio", Vec::new(), None, 0usize),
+                                ("estados", first, Some((85, true, true)), 0),
+                                ("sin-sistema", all[..4].to_vec(), None, 0),
+                                ("scroll", all, Some((40, false, true)), 1),
+                            ]
+                            .into_iter()
+                            .map(|(name, list, system, offset)| {
+                                let draw = move |canvas: &Canvas| {
+                                    battery::draw(canvas, s, &list, offset, now_ms, fg, system)
+                                };
+                                (name, Box::new(draw) as Box<dyn Fn(&Canvas)>)
+                            })
+                            .collect()
+                        }
+                    };
+                    let (base_w, base_h) = base_size(kind);
+                    let (w, h) = ((base_w as f32 * s) as i32, (base_h as f32 * s) as i32);
+                    let surface = LayeredSurface::create(0, w, h).unwrap();
+                    {
+                        let canvas = Canvas::from_hdc(surface.dc()).unwrap();
+                        canvas.clear(0, w, h);
+                        appearance::Glass::default().background(&canvas, w, h, s, options, light);
+                    }
+                    let (_, _, background) = capture::bitmap_to_argb(surface.dib_handle()).unwrap();
+                    // Cada estado se pinta sobre su propio fondo limpio.
+                    for (state, draw) in states {
+                        let surface = LayeredSurface::create(0, w, h).unwrap();
+                        {
+                            let canvas = Canvas::from_hdc(surface.dc()).unwrap();
+                            canvas.clear(0, w, h);
+                            appearance::Glass::default()
+                                .background(&canvas, w, h, s, options, light);
+                        }
+                        {
+                            let canvas = Canvas::from_hdc(surface.dc()).unwrap();
+                            draw(&canvas);
+                        }
+                        let (_, _, pixels) = capture::bitmap_to_argb(surface.dib_handle()).unwrap();
+                        let changed = pixels
+                            .iter()
+                            .zip(&background)
+                            .filter(|(a, b)| a != b)
+                            .count();
+                        assert!(changed > 80, "{kind:?} {state} sin contenido");
+                        assert_eq!(pixels[0] >> 24, 0);
+                        if let Some(dir) = &out_dir {
+                            let name = format!(
+                                "{}-{theme}-{}-{state}.bmp",
+                                kind.key(),
+                                (s * 100.0) as i32
+                            );
+                            let bmp = capture::encode_bmp_argb(w, h, &pixels);
+                            std::fs::write(dir.join(&name), bmp).unwrap();
+                            manifest.push_str(&format!("{name} {w}x{h} cambiados={changed}\n"));
+                        }
+                        rendered += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(rendered, 66);
+        if let Some(dir) = &out_dir {
+            std::fs::write(dir.join("manifiesto.txt"), manifest).unwrap();
         }
     }
 }

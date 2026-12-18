@@ -11,6 +11,9 @@
 | L2 · Música | SUPERADA (código y pruebas) | Un propietario MTA de GSMTC para Isla, Centro y reproductor flotante. Se comparte la carátula y su paleta; el flotante tiene transporte, nivel del endpoint y letras sincronizadas con estados. Ajustes ▸ Reproductor aplica presencia, visualizador y consulta optativa de letras. Clippy y 89 pruebas de app + 37 nativas superadas. Reproducción, transporte y letras reales NO VERIFICADOS. |
 | M2 · Volumen por aplicación | SUPERADA (código y pruebas unitarias) | Servicio MTA persistente por eventos con liberación a 10 s (`8735641`), menú contextual Volumen/Silenciar (`b50188d`), filtro sistema/ocultas y gestión inicial (`5be9ee2`), cajón real Aplicaciones en Cápsulas con teclado/foco/seis filas y `VolumenAppAgrupar` en cajón y popup (`d9d8665`), gestión individual Ocultar/Mostrar por app incluidas ocultas sin sonido (`a903b63`). Pruebas del servicio serializadas para evitar la carrera que colgaba la suite nativa. `fmt --check`, Clippy `-D warnings`, 233 pruebas sin arnés y 233 con `macdock-app/test-harness`. NO VERIFICADA la interacción visual en escritorio y los reproductores reales. |
 | N2 · Widgets | SUPERADA (código y pruebas) | Host independiente (`6060890`), reloj (`248305f`), calendario (`7fe750f`), batería de periféricos (`64a223a`), cristal por widget (`53bc02d`) y Ajustes en vivo (`0c28166`). Recolocación al volver de pantalla completa y dibujo fuera de pantalla (`d0a4de6`); pausa cuando Windows oculta la ventana (`becb3e3`). 242 pruebas superadas por variante, con y sin `test-harness`. |
+| W1 · Widgets: hover, batería y validación | SUPERADA (código y pruebas; fidelidad visual PENDIENTE) | Hover del calendario con `WM_MOUSEMOVE`/`WM_MOUSELEAVE` y `TrackMouseEvent`, sin temporizador nuevo; batería con «Carga no disponible» y línea separada del equipo; matriz de 66 renders fuera de pantalla; 60 ciclos con `fallos=0`; memoria BASE/COMPLETO medida. Detalle en `docs/RUST-WIDGETS.md`. |
+| D1 · Explorador desde el Dock | SUPERADA (código y pruebas) | `fce81ad`: `.lnk` y AUMID reales, `shell:AppsFolder` de respaldo, `plan_app_action`/`plan_launch_action` con backend falso, foco `AttachThreadInput`/`SwitchToThisWindow` y arnés `MACDOCK_TEST_DOCK_EXPLORER_ACTIONS`. Escritorio real NO VERIFICADO. |
+| T1 · Barra de tareas | SUPERADA (código y pruebas; real NO VERIFICADA) | `e5f2af5`: backend falso y 10 pruebas de política/eventos; `TaskbarCreated`, primer plano, pantalla y pantalla completa; marcador y restauración. Barra real NO VERIFICADA. |
 | O2 · Ajustes | SUPERADA (código y pruebas) | «Restablecer» por sección (Dock, Isla, Centro, Lanzador…), valores de Windows en solo lectura y aplicación en caliente del Dock (tamaño, posición, tema, cristal, widgets, música, barra, isla, gancho de escritorio y tarea). Verificado por Clippy y 95 pruebas de app; interacción visual y escritura real de Windows NO VERIFICADAS. |
 | P2 · Validación y paquete | PENDIENTE (tras validación del usuario) | `validar-rust.ps1` ampliado con los arneses Q2; no se ejecutó en escritorio. No se generó paquete. |
 | Q2 · Escritorio | NO VERIFICADA | El arnés compila y las pruebas unitarias pasan; la ejecución en escritorio real queda para el usuario. |
@@ -70,6 +73,64 @@ actuales de Rust.
   **NO VERIFICADO**: interacción manual sobre el escritorio, cambios de
   monitor y DPI físicos, cristal sobre un fondo real y periféricos reales.
   Sin mediciones de rendimiento ni paquete.
+
+### W1 · Widgets: fidelidad, hover y batería
+
+- **Referencia**: no hay imágenes ni material visual de los widgets en el
+  repositorio ni aportados por el usuario. Se recrean con Rust/Win32 y APIs
+  documentadas; no se copia código ni recursos de FamiliarDesktop. La
+  fidelidad visual queda **PENDIENTE** y la lista exacta de lo que falta
+  está en `docs/RUST-WIDGETS.md`.
+- **Calendario**: se añadió hover de celda con `WM_MOUSEMOVE` y
+  `WM_MOUSELEAVE`, `TrackMouseEvent(TME_LEAVE)`, `day_at`/`hover_at`/
+  `set_hover` y resaltado que respeta hoy y el día seleccionado. No hay
+  sondeo ni temporizador nuevo.
+- **Batería**: `status` distingue conectado, desconectado, sin lectura,
+  lectura antigua, cargando y «Carga no disponible» (solo muestra
+  «Cargando» con `Some(true)`). La batería interna del equipo se pinta en
+  una línea separada con `system_battery()`; las filas de periféricos
+  siguen saliendo de `visible_peripherals`, la misma lista y orden que el
+  Dock y el Centro.
+- **Validación fuera de pantalla**: 66 renders en
+  `%TEMP%\opencode\WIDGET3\capturas` (3 widgets × 2 temas × 3 escalas ×
+  estados), con manifiesto de tamaño y píxeles cambiados. Nada se guardó
+  fuera de `%TEMP%\opencode`.
+- **Pruebas**: 292 superadas, 0 fallidas, con y sin `test-harness`;
+  `fmt --check` y Clippy `-D warnings` limpios. 60 ciclos de ventanas con
+  los tres widgets: `fallos=0`, 60 verificaciones y peor ciclo de widgets
+  187 ms. Un primer intento abortó en Ajustes 28 por un `APPCRASH` en
+  `CoreMessaging.dll`; la repetición completa pasó y no se reprodujo.
+- **Memoria** (release, `--datos` aislado, mediana 3×60 s): BASE 9,52 MiB
+  Private / 32,27 MiB WS; widgets Static 10,63 / 34,49 MiB; widgets Live
+  10,79 / 38,64 MiB. Handles 375/373/377; GDI/USER 50/11, 56/16 y 56/17.
+  CPU 0,000 % de mediana (máximos de muestra 0,194-0,195 %). Sin
+  exclusiones para cumplir un umbral.
+- **NO VERIFICADO**: escritorio real, cristal sobre fondo real, cambios
+  físicos de monitor/DPI, multi-monitor, Windows 10, periféricos reales y
+  batería interna de un portátil. Sin paquete ni cambios en `dist-rust\`
+  o `Releases-rust\`.
+
+### D1 · Explorador desde el Dock
+
+- `fce81ad` guarda la ruta del `.lnk` y su AUMID, usa
+  `shell:AppsFolder` como respaldo y decide con funciones puras
+  (`plan_app_action`, `plan_launch_action`) sobre un backend real o de
+  prueba. El foco replica `AttachThreadInput`/`SwitchToThisWindow`.
+- El arnés `MACDOCK_TEST_DOCK_EXPLORER_ACTIONS` devolvió `cargado ok=1`,
+  `finder_ok=1`, `nativo_lnk_ok=1`, las dos variantes de `UseFinder`,
+  minimizar, carpeta anclada, soltar en el Explorador, botón central y
+  lupa. **NO VERIFICADO**: clic y foco reales en el escritorio.
+
+### T1 · Barra de tareas
+
+- `e5f2af5` separa la política en un `TaskbarBackend` con implementación
+  real y falsa. Cubre ocultar/restaurar con marcador y dos ganchos, volver
+  a ocultar tras un `SHOW`, menú Inicio, cambio en caliente, reinicio del
+  Explorador con nueva bandeja, segundo monitor y `WM_DISPLAYCHANGE`,
+  auto-ocultar cambiado por Windows, pantalla completa y restauración tras
+  un cierre con marcador.
+- **NO VERIFICADO**: barra de tareas real, tecla Windows física, bandeja
+  real y reinicio real del Explorador.
 
 - Partida: `f50bac1`. Las tres detecciones preexistentes del 16/12/2026
   (`Behavior:Win32/DefenseEvasion.A!ml`, UTC−08:00) se registraron antes de

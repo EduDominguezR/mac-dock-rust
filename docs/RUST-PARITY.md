@@ -96,6 +96,9 @@ en pruebas. La lista de configuración se contrastó campo a campo con
 | Watcher de ventanas | `WinWatch.cs` | HECHO | Hilo propio; eventos reales: ESCRITORIO |
 | Manifiesto/icono/x64 | `app.config`, `dock.ico` | HECHO | Incrustado con windres; MSVC no probado (no hay `link.exe`) |
 | `Config.Widgets`, `WidgetClock`, `BatteryNames` | `Dock.cs` | HECHO | Widgets, reloj y alias/ocultación tienen consumidor y editor; `AnimApertura` es migración legacy |
+| Widgets de escritorio (reloj, calendario, batería) | Especificación de la tarea (sin juez C# de widgets) | HECHO (código y pruebas; fidelidad visual PENDIENTE) | Hover del calendario y batería con estados explícitos y línea del equipo (`docs/RUST-WIDGETS.md`); 292 pruebas; 66 renders fuera de pantalla; 60 ciclos con `fallos=0`. Sin referencia visual: capturas necesarias en `docs/RUST-WIDGETS.md` |
+| Explorador desde el Dock | `Dock.cs` (`Explorer`) | HECHO (código y pruebas; escritorio NO VERIFICADO) | `fce81ad`: `.lnk`/AUMID, `shell:AppsFolder`, backend falso, foco `AttachThreadInput`/`SwitchToThisWindow` y arnés `MACDOCK_TEST_DOCK_EXPLORER_ACTIONS` |
+| Barra de tareas (`HideTaskbar`, bandeja) | `Dock.cs` (`Taskbar`) | HECHO (código y pruebas; real NO VERIFICADO) | `e5f2af5`: `TaskbarBackend` real/falso, 10 pruebas de política y eventos (`TaskbarCreated`, primer plano, pantalla, pantalla completa, marcador y restauración) |
 | Resto de claves INI | `Dock.cs` | HECHO | `AutoTheme`, `AutoRefresh`, `VolumeHud*`, `Lanzador*`, `Isla*`, `Perifericos*`, `SpotlightHistory`, `QuickLookExplorer` y `MenuBar*` llegan a ejecución; las que dependen de hardware quedan arriba |
 
 ## Hallazgos del Paso 0 (14/12/2026)

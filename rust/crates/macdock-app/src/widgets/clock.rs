@@ -44,6 +44,20 @@ impl LocalTime {
         time
     }
 
+    #[cfg(test)]
+    pub(super) fn fixed() -> Self {
+        Self {
+            year: 2026,
+            month: 12,
+            weekday: 5,
+            day: 18,
+            hour: 15,
+            minute: 30,
+            second: 45,
+            milliseconds: 250,
+        }
+    }
+
     pub fn date(self, format: &str) -> Option<String> {
         let format: Vec<u16> = format.encode_utf16().chain([0]).collect();
         let mut text = [0; 128];

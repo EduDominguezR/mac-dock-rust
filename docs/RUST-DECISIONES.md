@@ -2194,4 +2194,39 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   ventana en el escritorio queda NO VERIFICADA.
 - DXGI sigue fuera de la compilación de producto. No hay una
   medición nueva que desplace K0 (+19,3 MiB de Private al crear
-  el dispositivo frente a +0,3–1,2 MiB de la ruta ligera).
+  el dispositivo frente a +0,3-1,2 MiB de la ruta ligera).
+
+## W1/T1/D1: widgets, barra de tareas y Explorador (18/12/2026)
+
+- **FamiliarDesktop**: se mantiene la regla de referencia solo visual. No
+  se leyó, copió ni tradujo su código ni sus recursos. No hay imágenes de
+  widgets en el repositorio ni aportadas por el usuario, así que la
+  fidelidad visual de los widgets queda **PENDIENTE**; la recreación es
+  independiente con Rust/Win32 y APIs documentadas. La lista de capturas
+  necesarias está en `docs/RUST-WIDGETS.md`.
+- **Calendario**: el hover se resuelve con eventos (`WM_MOUSEMOVE` y
+  `WM_MOUSELEAVE`, `TrackMouseEvent(TME_LEAVE)`) y un resaltado que no tapa
+  hoy ni el día seleccionado. No se añade temporizador ni sondeo. «Hoy»
+  sigue siendo el texto de interfaz en español; los nombres de mes/día y
+  el primer día de la semana salen de Windows.
+- **Batería**: la fuente manda. «Cargando» solo se muestra con
+  `charging == Some(true)` y lectura fresca; una lectura conectada sin
+  estado de carga muestra «Carga no disponible». La batería interna del
+  equipo se pinta en una línea separada mediante `system_battery()`, sin
+  mezclarla con la lista compartida de periféricos. No se inventan estados
+  ni lecturas.
+- **Validación visual**: las capturas fuera de pantalla solo pueden
+  escribirse bajo `%TEMP%\opencode` (guarda en la prueba). La referencia
+  visual no existe; no hay diferencia numérica contra referencia. La
+  matriz de 66 renders cubre las tres escalas, ambos temas y los estados
+  documentados.
+- **Memoria**: sin exclusiones para entrar en un umbral. BASE 9,52 MiB
+  Private; widgets Static 10,63 MiB; widgets Live 10,79 MiB (mediana
+  3×60 s). El detalle y las tablas están en `docs/RUST-WIDGETS.md` y
+  `docs/RUST-MEMORIA.md`.
+- **Barra de tareas**: la política y los eventos se prueban con backend
+  falso; el comportamiento real de la barra, la tecla Windows física, la
+  bandeja y el reinicio del Explorador siguen **NO VERIFICADOS**.
+- **Explorador**: el acceso directo, el AUMID y el foco se prueban con
+  backend falso y arnés; el clic y el foco reales en el escritorio siguen
+  **NO VERIFICADOS**.

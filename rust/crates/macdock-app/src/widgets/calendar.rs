@@ -79,6 +79,7 @@ pub(super) struct Calendar {
     year: u16,
     month: u16,
     selected: u16,
+    hover: Option<u16>,
 }
 
 #[derive(Clone, Copy)]
@@ -114,6 +115,7 @@ impl Calendar {
                 year: now.year,
                 month: now.month,
                 selected: now.day,
+                hover: None,
             }
         } else {
             self
@@ -122,6 +124,7 @@ impl Calendar {
 
     pub(super) fn apply(&mut self, action: Action, now: LocalTime) {
         *self = self.view(now);
+        self.hover = None;
         match action {
             Action::Today => *self = Self::default(),
             Action::Day(day) => self.selected = day,
@@ -140,6 +143,27 @@ impl Calendar {
         }
     }
 
+    fn day_at(self, x: f32, y: f32) -> Option<u16> {
+        if !(TOP..TOP + 6.0 * CELL_H).contains(&y) || !(LEFT..LEFT + 7.0 * CELL_W).contains(&x) {
+            return None;
+        }
+        let cell = ((y - TOP) / CELL_H) as u16 * 7 + ((x - LEFT) / CELL_W) as u16;
+        let first = first_cell(self.year, self.month, Locale::windows().first_day);
+        let day = cell.checked_sub(first)? + 1;
+        (day <= days(self.year, self.month)).then_some(day)
+    }
+
+    pub(super) fn hover_at(self, x: f32, y: f32, now: LocalTime) -> Option<u16> {
+        self.view(now).day_at(x, y)
+    }
+
+    pub(super) fn set_hover(&mut self, day: Option<u16>, now: LocalTime) {
+        if self.year == 0 {
+            *self = self.view(now);
+        }
+        self.hover = day;
+    }
+
     pub(super) fn hit(self, x: f32, y: f32, now: LocalTime) -> Option<Action> {
         if (6.0..38.0).contains(&y) {
             return match x {
@@ -151,14 +175,7 @@ impl Calendar {
         if (220.0..246.0).contains(&y) && (106.0..186.0).contains(&x) {
             return Some(Action::Today);
         }
-        if !(TOP..TOP + 6.0 * CELL_H).contains(&y) || !(LEFT..LEFT + 7.0 * CELL_W).contains(&x) {
-            return None;
-        }
-        let view = self.view(now);
-        let cell = ((y - TOP) / CELL_H) as u16 * 7 + ((x - LEFT) / CELL_W) as u16;
-        let first = first_cell(view.year, view.month, Locale::windows().first_day);
-        let day = cell.checked_sub(first)? + 1;
-        (day <= days(view.year, view.month)).then_some(Action::Day(day))
+        self.view(now).day_at(x, y).map(Action::Day)
     }
 
     pub(super) fn draw(self, canvas: &Canvas, s: f32, now: LocalTime, fg: u32, accent: u32) {
@@ -214,6 +231,13 @@ impl Calendar {
                 );
             }
             let today = (view.year, view.month, day) == (now.year, now.month, now.day);
+            if view.hover == Some(day) && view.selected != day && !today {
+                canvas.fill_rounded_rect(
+                    (accent & 0x00FF_FFFF) | 0x2200_0000,
+                    box_at(s, x + 5.0, y + 1.0, CELL_W - 10.0, CELL_H - 2.0),
+                    6.0 * s,
+                );
+            }
             canvas.draw_text(
                 &day.to_string(),
                 if today {
@@ -261,6 +285,7 @@ mod tests {
             year: 2024,
             month: 1,
             selected: 31,
+            hover: None,
         };
         view.apply(Action::Next, LocalTime::default());
         assert_eq!((view.year, view.month, view.selected), (2024, 2, 29));
@@ -268,5 +293,26 @@ mod tests {
         view.apply(Action::Previous, LocalTime::default());
         view.apply(Action::Previous, LocalTime::default());
         assert_eq!((view.year, view.month, view.selected), (2023, 12, 12));
+    }
+
+    #[test]
+    fn hover_tracks_valid_day_cells_only() {
+        let now = LocalTime::fixed();
+        let cal = Calendar::default().view(now);
+        let first = first_cell(2026, 12, Locale::windows().first_day);
+        let col = (first % 7) as f32;
+        let row = (first / 7) as f32;
+        let point = |c: f32, r: f32| (LEFT + (c + 0.5) * CELL_W, TOP + (r + 0.5) * CELL_H);
+        assert_eq!(cal.day_at(point(col, row).0, point(col, row).1), Some(1));
+        let (x, y) = point(col, row);
+        assert_eq!(cal.hover_at(x, y, now), Some(1));
+        assert_eq!(cal.hover_at(1.0, 1.0, now), None);
+        assert_eq!(cal.hover_at(x, 250.0, now), None);
+        let mut cal = Calendar::default();
+        cal.set_hover(Some(15), now);
+        assert_eq!(
+            (cal.year, cal.month, cal.selected, cal.hover),
+            (2026, 12, 18, Some(15))
+        );
     }
 }
