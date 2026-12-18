@@ -1,10 +1,13 @@
 use super::{box_at, clock::LocalTime};
 use macdock_render::canvas::{Canvas, FontKind};
 
-const TOP: f32 = 61.0;
-const LEFT: f32 = 13.0;
-const CELL_W: f32 = 38.0;
-const CELL_H: f32 = 26.5;
+pub(super) const SIZE: (i32, i32) = (264, 306);
+const TOP: f32 = 100.0;
+const LEFT: f32 = 20.0;
+const CELL_W: f32 = 32.0;
+const CELL_H: f32 = 28.0;
+const PREV_X: f32 = 160.0;
+const NEXT_X: f32 = 207.0;
 
 #[link(name = "kernel32")]
 extern "system" {
@@ -108,6 +111,24 @@ fn first_cell(year: u16, month: u16, first_day: u16) -> u16 {
     ((year_days + previous_months + 7 - u32::from(first_day)) % 7) as u16
 }
 
+fn cell_day(year: u16, month: u16, first: u16, cell: u16) -> (u16, bool) {
+    if cell < first {
+        let (y, m) = if month == 1 {
+            (year - 1, 12)
+        } else {
+            (year, month - 1)
+        };
+        return (days(y, m) - (first - cell) + 1, false);
+    }
+    let day = cell - first + 1;
+    let count = days(year, month);
+    if day <= count {
+        (day, true)
+    } else {
+        (day - count, false)
+    }
+}
+
 impl Calendar {
     fn view(self, now: LocalTime) -> Self {
         if self.year == 0 {
@@ -165,14 +186,15 @@ impl Calendar {
     }
 
     pub(super) fn hit(self, x: f32, y: f32, now: LocalTime) -> Option<Action> {
-        if (6.0..38.0).contains(&y) {
-            return match x {
-                12.0..48.0 => Some(Action::Previous),
-                244.0..280.0 => Some(Action::Next),
-                _ => None,
-            };
+        if (14.0..58.0).contains(&y) {
+            if (PREV_X..PREV_X + 44.0).contains(&x) {
+                return Some(Action::Previous);
+            }
+            if (NEXT_X..NEXT_X + 44.0).contains(&x) {
+                return Some(Action::Next);
+            }
         }
-        if (220.0..246.0).contains(&y) && (106.0..186.0).contains(&x) {
+        if (272.0..300.0).contains(&y) && (92.0..172.0).contains(&x) {
             return Some(Action::Today);
         }
         self.view(now).day_at(x, y).map(Action::Day)
@@ -184,22 +206,32 @@ impl Calendar {
         let month = locale
             .name(0x15 + u32::from(view.month - 1))
             .unwrap_or_else(|| view.month.to_string());
-        let heading = format!("{month} {}", view.year);
+        let dark = fg & 0xff > 128;
+        let coral = if dark { 0xffff7067 } else { 0xffb12f2a };
+        let muted = if dark { 0xffa2a7ac } else { 0xff585d62 };
         canvas.draw_text(
-            &heading,
+            &month.to_uppercase(),
             FontKind::SemiBold,
             15.0 * s,
-            box_at(s, 48.0, 6.0, 196.0, 32.0),
-            fg,
-            true,
+            box_at(s, 20.0, 26.0, 138.0, 22.0),
+            coral,
+            false,
         );
-        for (label, x) in [("‹", 12.0), ("›", 244.0)] {
+        canvas.draw_text(
+            &view.year.to_string(),
+            FontKind::Regular,
+            14.0 * s,
+            box_at(s, 20.0, 47.0, 138.0, 20.0),
+            muted,
+            false,
+        );
+        for (label, x) in [("‹", PREV_X), ("›", NEXT_X)] {
             canvas.draw_text(
                 label,
                 FontKind::SemiBold,
                 23.0 * s,
-                box_at(s, x, 6.0, 36.0, 32.0),
-                accent,
+                box_at(s, x, 14.0, 44.0, 44.0),
+                fg,
                 true,
             );
         }
@@ -209,29 +241,34 @@ impl Calendar {
                 .name(0x31 + u32::from(day))
                 .unwrap_or_else(|| ["Lu", "Ma", "Mi", "Ju", "Vi", "Sá", "Do"][day as usize].into());
             canvas.draw_text(
-                &name,
+                &name
+                    .chars()
+                    .take(1)
+                    .flat_map(char::to_uppercase)
+                    .collect::<String>(),
                 FontKind::Medium,
                 11.0 * s,
-                box_at(s, LEFT + f32::from(col) * CELL_W, 39.0, CELL_W, 20.0),
-                fg,
+                box_at(s, LEFT + f32::from(col) * CELL_W, 76.0, CELL_W, 20.0),
+                muted,
                 true,
             );
         }
         let first = first_cell(view.year, view.month, locale.first_day);
-        for day in 1..=days(view.year, view.month) {
-            let cell = first + day - 1;
+        for cell in 0..42 {
+            let (day, current) = cell_day(view.year, view.month, first, cell);
             let x = LEFT + f32::from(cell % 7) * CELL_W;
             let y = TOP + f32::from(cell / 7) * CELL_H;
-            if view.selected == day {
+            let today = current && (view.year, view.month, day) == (now.year, now.month, now.day);
+            if today {
+                canvas.fill_ellipse_f(0xffbb352e, (x + 3.0) * s, (y + 1.0) * s, 26.0 * s, 26.0 * s);
+            } else if current && view.selected == day {
                 canvas.stroke_rounded_rect(
                     accent,
                     s,
                     box_at(s, x + 5.0, y + 1.0, CELL_W - 10.0, CELL_H - 2.0),
                     6.0 * s,
                 );
-            }
-            let today = (view.year, view.month, day) == (now.year, now.month, now.day);
-            if view.hover == Some(day) && view.selected != day && !today {
+            } else if current && view.hover == Some(day) {
                 canvas.fill_rounded_rect(
                     (accent & 0x00FF_FFFF) | 0x2200_0000,
                     box_at(s, x + 5.0, y + 1.0, CELL_W - 10.0, CELL_H - 2.0),
@@ -246,25 +283,22 @@ impl Calendar {
                     FontKind::Regular
                 },
                 13.0 * s,
-                box_at(s, x, y - if today { 2.0 } else { 0.0 }, CELL_W, CELL_H),
-                if today { accent } else { fg },
+                box_at(s, x, y, CELL_W, CELL_H),
+                if today {
+                    0xffffffff
+                } else if current {
+                    fg
+                } else {
+                    muted
+                },
                 true,
             );
-            if today {
-                canvas.fill_ellipse_f(
-                    accent,
-                    (x + CELL_W / 2.0 - 1.5) * s,
-                    (y + CELL_H - 5.0) * s,
-                    3.0 * s,
-                    3.0 * s,
-                );
-            }
         }
         canvas.draw_text(
             "Hoy",
             FontKind::SemiBold,
             12.0 * s,
-            box_at(s, 106.0, 220.0, 80.0, 26.0),
+            box_at(s, 92.0, 272.0, 80.0, 28.0),
             accent,
             true,
         );
@@ -274,6 +308,19 @@ impl Calendar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reference_grid_fits_and_includes_adjacent_months() {
+        assert_eq!(SIZE, (264, 306));
+        assert!(std::hint::black_box(TOP + 6.0 * CELL_H) < 272.0);
+        assert_eq!(cell_day(2026, 12, 2, 0), (29, false));
+        assert_eq!(cell_day(2026, 12, 2, 2), (1, true));
+        assert_eq!(cell_day(2026, 12, 2, 41), (9, false));
+        let now = LocalTime::fixed();
+        let view = Calendar::default();
+        assert!(matches!(view.hit(182.0, 35.0, now), Some(Action::Previous)));
+        assert!(matches!(view.hit(229.0, 35.0, now), Some(Action::Next)));
+    }
 
     #[test]
     fn grid_honors_week_start_leap_years_and_month_turns() {

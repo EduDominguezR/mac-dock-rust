@@ -102,7 +102,7 @@ impl Placement {
 fn base_size(kind: Widget) -> (i32, i32) {
     match kind {
         Widget::Clock => (256, 188),
-        Widget::Calendar => (292, 252),
+        Widget::Calendar => calendar::SIZE,
         Widget::Battery => (270, 200),
     }
 }

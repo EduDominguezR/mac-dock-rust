@@ -111,6 +111,12 @@ siguen vigentes para el reloj y para los estados no mostrados.
 
 ## 4. Cambios de esta tanda
 
+- **Ronda final, calendario:** tarjeta lógica de 264 × 306, mes en coral
+  y año gris, navegación a la derecha, iniciales localizadas y 42 celdas.
+  Hoy tiene un disco sólido; los días de otros meses se dibujan atenuados
+  y no aceptan selección. Se conservan hover y el acceso «Hoy».
+  Las tres pruebas de calendario pasan; revisión visual en escritorio pendiente.
+
 - **Calendario**: estado de hover y resaltado de celda. El host escucha
   `WM_MOUSEMOVE` y `WM_MOUSELEAVE` solo para el calendario, activa
   `TrackMouseEvent(TME_LEAVE)` y pasa la celda a `set_hover`. No hay
