@@ -154,7 +154,7 @@ impl Player {
             meter: PeakMeter::new(),
             metering: false,
             options,
-            hidden: false,
+            hidden: true,
             glass: None,
         })
     }
