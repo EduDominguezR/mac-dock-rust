@@ -2779,7 +2779,7 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 }
 
 /// Rutas soltadas (WM_DROPFILES): copia y `DragFinish` siempre.
-fn drag_files(w: usize) -> Vec<String> {
+pub(crate) fn drag_files(w: usize) -> Vec<String> {
     let drop = w as isize;
     let count = unsafe { DragQueryFileW(drop, 0xFFFF_FFFF, std::ptr::null_mut(), 0) };
     let mut out = Vec::new();
@@ -4295,7 +4295,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
     };
     window.show_no_activate();
     window.activate();
-    macdock_native::window::accept_dropped_files(window.hwnd());
+    macdock_native::window::accept_dropped_files(window.hwnd(), true);
     let mut bitmaps: HashMap<String, BitmapImage> = HashMap::new();
     let mut stats = macdock_render::FrameStats::default();
     let _ = state.borrow_mut().update_gallery(width, scale);

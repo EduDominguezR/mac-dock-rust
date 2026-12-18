@@ -12,6 +12,7 @@ use macdock_dock::layout::{
 };
 use macdock_native::gdiplus::{BitmapImage, Brush, Pen, RectF};
 use macdock_native::window::{pump_for, wait_for_message, LayeredWindow, WM_CLOSE};
+use macdock_native::window::WM_DROPFILES;
 use macdock_native::{capture, dwm, sys, win32, Hwnd, Rect};
 use macdock_render::canvas::{Canvas, FontKind};
 use std::cell::RefCell;
@@ -79,6 +80,19 @@ struct DockEntry {
     badge: usize,
     launch_at_ms: i64,
     aumid: String,
+}
+
+enum DockDrop {
+    Pin(Vec<String>, usize),
+    Recycle(Vec<String>),
+    Folder(Vec<String>, String, bool),
+    Finder(String),
+    Launch(Vec<String>, String, String),
+}
+
+fn pin_extension(path: &Path) -> Option<String> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    matches!(ext.as_str(), "lnk" | "exe" | "url" | "appref-ms").then_some(ext)
 }
 
 /// `DockItem.IsExplorer` (Dock.cs:3138): ruta de explorer, nombre sin
@@ -254,6 +268,7 @@ struct DockState {
     refresh_due: bool,
     refresh_lowered: bool,
     next_theme_check: Option<std::time::Instant>,
+    pending_drops: Vec<DockDrop>,
     light: bool,
     window_w: i32,
     window_h: i32,
@@ -361,7 +376,7 @@ fn load_items(
     if let Ok(rd) = std::fs::read_dir(&apps_dir) {
         for entry in rd.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.to_lowercase().ends_with(".lnk") {
+            if pin_extension(Path::new(&name)).is_some_and(|ext| ext != "exe") {
                 by_name.insert(
                     name.to_lowercase(),
                     entry.path().to_string_lossy().into_owned(),
@@ -382,9 +397,13 @@ fn load_items(
         let lnk_name = Path::new(&lnk)
             .file_name()
             .map(|n| n.to_string_lossy().into_owned());
-        let (target, args) = macdock_native::shell_com::read_lnk(Path::new(&lnk))
-            .map(|(t, a, _)| (t, a))
-            .unwrap_or_default();
+        let (target, args) = if lnk.to_ascii_lowercase().ends_with(".lnk") {
+            macdock_native::shell_com::read_lnk(Path::new(&lnk))
+                .map(|(t, a, _)| (t, a))
+                .unwrap_or_default()
+        } else {
+            (lnk.clone(), String::new())
+        };
         let lnk_stem = Path::new(&lnk)
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
@@ -1763,6 +1782,67 @@ fn move_pin(items: &mut Vec<DockEntry>, from: usize, to: usize) -> bool {
     let item = items.remove(from);
     items.insert(to, item);
     true
+}
+
+fn plan_dock_drop(st: &DockState, x: f32, paths: Vec<String>, ctrl: bool) -> Option<DockDrop> {
+    let first = paths.first()?;
+    if paths.iter().all(|path| pin_extension(Path::new(path)).is_some()) {
+        let at = st.items.iter().zip(&st.placed)
+            .filter(|(item, placed)| item.lnk_name.is_some() && x >= placed.x + placed.w / 2.0)
+            .count();
+        return Some(DockDrop::Pin(paths, at));
+    }
+    let kinds: Vec<_> = st.items.iter().map(|item| layout_kind(&item.kind)).collect();
+    let item = st.items.get(hit_index(&st.placed, &kinds, x) as usize)?;
+    match item.kind {
+        ItemKind::Trash => Some(DockDrop::Recycle(paths)),
+        ItemKind::Stack | ItemKind::Downloads => Some(DockDrop::Folder(paths, item.target.clone(), ctrl)),
+        ItemKind::App if entry_is_explorer(item) => Some(DockDrop::Finder(first.clone())),
+        ItemKind::App if !item.target.is_empty() => Some(DockDrop::Launch(paths, item.target.clone(), item.args.clone())),
+        _ => None,
+    }
+}
+
+fn pin_drop(state: &Rc<RefCell<DockState>>, data_dir: &str, paths: &[String], mut at: usize) {
+    let (mut order, cfg, scale, peripherals) = {
+        let st = state.borrow();
+        (
+            st.items.iter().filter_map(|item| item.lnk_name.clone()).collect::<Vec<_>>(),
+            st.cfg.clone(), st.scale, st.peripherals.clone(),
+        )
+    };
+    let dir = Path::new(data_dir).join("Apps");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    for path in paths {
+        let path = Path::new(path);
+        let (Some(ext), Some(stem)) = (pin_extension(path), path.file_stem()) else {
+            continue;
+        };
+        if !path.is_file() {
+            continue;
+        }
+        let suffix = if ext == "exe" { "lnk" } else { &ext };
+        let name = format!("{}.{suffix}", stem.to_string_lossy());
+        let dest = dir.join(&name);
+        let ok = dest.is_file() || if ext == "exe" {
+            macdock_native::shell_com::create_lnk(&dest, path, None)
+        } else {
+            std::fs::copy(path, &dest).is_ok()
+        };
+        if ok {
+            order.retain(|existing| !existing.eq_ignore_ascii_case(&name));
+            order.insert(at.min(order.len()), name);
+            at += 1;
+        }
+    }
+    let _ = std::fs::write(Path::new(data_dir).join("order.txt"), order.join("\r\n"));
+    let items = load_items(&cfg, data_dir, scale, &peripherals);
+    let mut st = state.borrow_mut();
+    st.items = items;
+    st.last_cursor = (i32::MIN, i32::MIN);
+    relayout(&mut st);
 }
 
 fn dock_item_anchor(state: &DockState, index: usize, win_x: i32, win_y: i32, dy: f32) -> (i32, i32) {
@@ -4446,6 +4526,41 @@ fn burst_loop_inner(
             st.stack = None;
             st.preview = None;
         }
+        if !modal && !st.pending_drops.is_empty() {
+            let drops = std::mem::take(&mut st.pending_drops);
+            drop(st);
+            for request in drops {
+                match request {
+                    DockDrop::Pin(paths, at) => pin_drop(state, data_dir, &paths, at),
+                    DockDrop::Recycle(paths) => {
+                        macdock_finder::ops::recycle(window.hwnd(), &paths);
+                    }
+                    DockDrop::Folder(paths, target, ctrl) => {
+                        macdock_finder::ops::drop_paths(window.hwnd(), &paths, &target, ctrl, false);
+                    }
+                    DockDrop::Finder(path) => {
+                        let path = Path::new(&path);
+                        let folder = if path.is_dir() { Some(path) } else { path.parent() };
+                        if let Some(folder) = folder {
+                            let mut st = state.borrow_mut();
+                            st.finder_at = Some(folder.to_string_lossy().into_owned());
+                            st.open_finder = true;
+                        }
+                    }
+                    DockDrop::Launch(paths, target, mut args) => {
+                        for path in paths {
+                            if !args.is_empty() {
+                                args.push(' ');
+                            }
+                            let trailing = path.len() - path.trim_end_matches('\\').len();
+                            args.push_str(&format!("\"{path}{}\"", "\\".repeat(trailing)));
+                        }
+                        macdock_native::shell_execute_open_args(Path::new(&target), &args);
+                    }
+                }
+            }
+            continue;
+        }
         if !modal && st.open_finder {
             st.open_finder = false;
             let at = st.finder_at.take();
@@ -5505,6 +5620,7 @@ fn modal_switch_requested(st: &DockState) -> bool {
         || st.open_desktop_menu.is_some()
         || st.open_system_menu.is_some()
         || st.menubar_menu.is_some()
+        || !st.pending_drops.is_empty()
 }
 
 /// Artefactos de la ventana del Dock ya creada (setup compartido por el
@@ -5735,6 +5851,7 @@ fn setup_dock(
         refresh_due: cfg.auto_refresh,
         refresh_lowered: false,
         next_theme_check: None,
+        pending_drops: Vec::new(),
         light: macdock_native::registry::system_uses_light_theme(),
         window_w: width,
         window_h: height,
@@ -5757,6 +5874,16 @@ fn setup_dock(
         width,
         height,
         Box::new(move |hwnd, msg, w, l| {
+            if msg == WM_DROPFILES {
+                let point = macdock_native::window::drop_client_point(w);
+                let paths = crate::finder_window::drag_files(w);
+                if let (Some(point), Ok(mut st)) = (point, handler_state.try_borrow_mut()) {
+                    if let Some(request) = plan_dock_drop(&st, point.x as f32, paths, win32::key_down(0x11)) {
+                        st.pending_drops.push(request);
+                    }
+                }
+                return Some(0);
+            }
             // try_borrow: un mensaje síncrono reentrante durante el
             // bucle (p. ej. al abrir el Centro) no debe tumbar el Dock;
             // el siguiente tick ya redibuja/actualiza el estado.
@@ -6009,6 +6136,9 @@ fn setup_dock(
         return None;
     };
     window.show_no_activate();
+    if system_integration {
+        macdock_native::window::accept_dropped_files(window.hwnd(), false);
+    }
     if system_integration && state.borrow().cfg.desktop_menu {
         let hook = install_desktop_hook(window.hwnd(), msg_desktop_menu);
         state.borrow_mut().desktop_hook = hook;
@@ -7162,6 +7292,15 @@ mod tests {
 
     fn bmp() -> BitmapImage {
         BitmapImage::new_argb_allocated(4, 4).expect("bitmap de prueba")
+    }
+
+    #[test]
+    fn dock_drop_pins_only_application_files() {
+        for ext in ["lnk", "EXE", "url", "appref-ms"] {
+            assert!(pin_extension(Path::new(&format!("Ejemplo.{ext}"))).is_some());
+        }
+        assert!(pin_extension(Path::new("Ejemplo.jpg")).is_none());
+        assert!(pin_extension(Path::new("Ejemplo.lnk.txt")).is_none());
     }
 
     #[test]

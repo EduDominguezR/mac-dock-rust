@@ -160,12 +160,22 @@ pub fn activate_window(hwnd: Hwnd) {
 
 /// Acepta soltadas de archivos (WM_DROPFILES) en esta ventana y
 /// levanta el filtro UIPI para el mensaje.
-pub fn accept_dropped_files(hwnd: Hwnd) {
+pub fn accept_dropped_files(hwnd: Hwnd, allow_lower_integrity: bool) {
     const MSGFLT_ALLOW: u32 = 1;
     unsafe {
         DragAcceptFiles(hwnd, 1);
-        ChangeWindowMessageFilterEx(hwnd, WM_DROPFILES, MSGFLT_ALLOW, std::ptr::null_mut());
+        if allow_lower_integrity {
+            ChangeWindowMessageFilterEx(hwnd, WM_DROPFILES, MSGFLT_ALLOW, std::ptr::null_mut());
+        }
     }
+}
+
+pub fn drop_client_point(drop: usize) -> Option<crate::Point> {
+    extern "system" {
+        fn DragQueryPoint(drop: isize, point: *mut crate::Point) -> i32;
+    }
+    let mut point = crate::Point { x: 0, y: 0 };
+    (unsafe { DragQueryPoint(drop as isize, &mut point) } != 0).then_some(point)
 }
 
 extern "system" {
