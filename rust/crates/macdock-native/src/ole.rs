@@ -642,9 +642,7 @@ pub fn do_drag_drop_files(files: &[String]) -> bool {
     hr == 0
 }
 
-const IID_IDROP_TARGET: [u8; 16] = [
-    0x22, 0x01, 0, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46,
-];
+const IID_IDROP_TARGET: [u8; 16] = [0x22, 0x01, 0, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46];
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -668,15 +666,9 @@ struct DropTargetVtable {
     query_interface: unsafe extern "system" fn(*mut c_void, *const u8, *mut *mut c_void) -> HResult,
     add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
     release: unsafe extern "system" fn(*mut c_void) -> u32,
-    drag_enter: unsafe extern "system" fn(
-        *mut c_void,
-        *mut c_void,
-        u32,
-        DropPoint,
-        *mut u32,
-    ) -> HResult,
-    drag_over:
-        unsafe extern "system" fn(*mut c_void, u32, DropPoint, *mut u32) -> HResult,
+    drag_enter:
+        unsafe extern "system" fn(*mut c_void, *mut c_void, u32, DropPoint, *mut u32) -> HResult,
+    drag_over: unsafe extern "system" fn(*mut c_void, u32, DropPoint, *mut u32) -> HResult,
     drag_leave: unsafe extern "system" fn(*mut c_void) -> HResult,
     drop: unsafe extern "system" fn(*mut c_void, *mut c_void, u32, DropPoint, *mut u32) -> HResult,
 }
@@ -862,7 +854,9 @@ impl Drop for DropTargetHandle {
 }
 
 pub fn register_drop_target(hwnd: isize, message: u32) -> Option<DropTargetHandle> {
-    unsafe { let _ = OleInitialize(std::ptr::null_mut()); }
+    unsafe {
+        let _ = OleInitialize(std::ptr::null_mut());
+    }
     let files = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let point = std::sync::Arc::new(std::sync::Mutex::new((0, 0)));
     let target = Box::new(DropTarget {
@@ -1104,28 +1098,12 @@ mod tests {
         let vtbl = unsafe { &*(*(ptr as *const DropTarget)).vtbl };
         let mut effect = 0;
         assert_eq!(
-            unsafe {
-                (vtbl.drag_enter)(
-                    ptr,
-                    data,
-                    0,
-                    DropPoint { x: 10, y: 20 },
-                    &mut effect,
-                )
-            },
+            unsafe { (vtbl.drag_enter)(ptr, data, 0, DropPoint { x: 10, y: 20 }, &mut effect,) },
             S_OK
         );
         assert_eq!(effect, 4, "aplicaciones: enlace");
         assert_eq!(
-            unsafe {
-                (vtbl.drop)(
-                    ptr,
-                    data,
-                    0,
-                    DropPoint { x: 30, y: 40 },
-                    &mut effect,
-                )
-            },
+            unsafe { (vtbl.drop)(ptr, data, 0, DropPoint { x: 30, y: 40 }, &mut effect,) },
             S_OK
         );
         let (files, x, y) = target.take_drop().expect("archivos soltados");

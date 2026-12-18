@@ -606,7 +606,11 @@ fn main() {
             exit(battery_popup::run_battery_popup_test(&data_dir));
         }
         if std::env::var_os("MACDOCK_TEST_SETTINGS_TEXT").is_some() {
-            exit(settings_window::run_settings_window(&data_dir, &|| false, &|_| {}));
+            exit(settings_window::run_settings_window(
+                &data_dir,
+                &|| false,
+                &|_| {},
+            ));
         }
         if std::env::var_os("MACDOCK_TEST_FINDER_WINDOW").is_some() {
             exit(finder_window::run_finder_test(&data_dir));
@@ -2121,7 +2125,9 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         collect("Centro de Control", i);
         let ms = t0.elapsed().as_millis();
         worst_mixer = worst_mixer.max(ms);
-        emit(&format!("STABILITY centro-mezclador {i} {ms} ms tema={changed}"));
+        emit(&format!(
+            "STABILITY centro-mezclador {i} {ms} ms tema={changed}"
+        ));
     }
     std::env::remove_var("MACDOCK_TEST_CENTRO_MIXER");
     let mut worst_widgets = 0u128;
@@ -2137,7 +2143,9 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         let mut ok = true;
         for title in titles {
             let found = macdock_native::find_window(None, Some(title));
-            let surface = found.map(verify_window_surface).unwrap_or((false, false, false));
+            let surface = found
+                .map(verify_window_surface)
+                .unwrap_or((false, false, false));
             ok &= surface.0 && surface.1 && surface.2;
         }
         crate::widgets::close();
@@ -2147,7 +2155,9 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
             failures += 1;
             emit(&format!("STABILITY FAIL widgets {i}"));
         } else {
-            emit(&format!("STABILITY VERIFY widgets {i} visible=1 nonzero=1 drawn=1"));
+            emit(&format!(
+                "STABILITY VERIFY widgets {i} visible=1 nonzero=1 drawn=1"
+            ));
         }
     }
     let mut worst_player = 0u128;
@@ -2161,13 +2171,17 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
             macdock_native::window::pump_for(16, &mut || {});
         }
         let found = macdock_native::find_window(None, Some("Reproductor de MacDock"));
-        let (visible, nonzero, drawn) = found.map(verify_window_surface).unwrap_or((false, false, false));
+        let (visible, nonzero, drawn) = found
+            .map(verify_window_surface)
+            .unwrap_or((false, false, false));
         crate::player_window::close();
         let ok = visible && nonzero && drawn;
         let ms = t0.elapsed().as_millis();
         worst_player = worst_player.max(ms);
         if ok {
-            emit(&format!("STABILITY VERIFY reproductor {i} visible=1 nonzero=1 drawn=1"));
+            emit(&format!(
+                "STABILITY VERIFY reproductor {i} visible=1 nonzero=1 drawn=1"
+            ));
         } else {
             failures += 1;
             emit(&format!(

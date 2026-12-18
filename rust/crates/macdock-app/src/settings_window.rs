@@ -333,9 +333,7 @@ fn set_cfg_f32(cfg: &mut Config, field: &str, v: f32) {
         "dark_from_h" => cfg.dark_from.0 = v.round() as i32,
         "isla_aviso_seg" => cfg.isla_aviso_seg = v.round().clamp(1.0, 20.0) as i32,
         "isla_separacion" => cfg.isla_separacion = v.round().clamp(4.0, 16.0) as i32,
-        "isla_auto_contraer_seg" => {
-            cfg.isla_auto_contraer_seg = v.round().clamp(1.0, 30.0) as i32
-        }
+        "isla_auto_contraer_seg" => cfg.isla_auto_contraer_seg = v.round().clamp(1.0, 30.0) as i32,
         "isla_expandir_hover_ms" => {
             cfg.isla_expandir_hover_ms = v.round().clamp(0.0, 2000.0) as i32
         }
@@ -540,7 +538,11 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 Toggle("Periféricos en el Dock", "perifericos_dock"),
                 Toggle("Periféricos en la Isla", "perifericos_isla"),
                 Toggle("Porcentaje de periféricos", "perifericos_porcentaje"),
-                Choice("Lado del Dock", "perifericos_lado", &["Izquierda", "Derecha"]),
+                Choice(
+                    "Lado del Dock",
+                    "perifericos_lado",
+                    &["Izquierda", "Derecha"],
+                ),
                 Choice("Forma del anillo", "perifericos_forma", &["270°", "360°"]),
                 Slider("Color de la batería", "perifericos_color", 0.0, 8.0),
             ],
@@ -606,7 +608,11 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                     "isla_modo",
                     &["Fija", "Asomar", "Inteligente"],
                 ),
-                Choice("Ancho en reposo", "isla_ancho", &["Compacto", "Normal", "Ancho"]),
+                Choice(
+                    "Ancho en reposo",
+                    "isla_ancho",
+                    &["Compacto", "Normal", "Ancho"],
+                ),
                 Choice(
                     "Posición de la Isla",
                     "isla_posicion",
@@ -627,9 +633,19 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 Toggle("Brillo de carátula", "isla_brillo_caratula"),
                 Toggle("Permitir arrastrar", "isla_movible"),
                 Toggle("Auto-contraer", "isla_auto_contraer"),
-                Slider("Segundos para auto-contraer", "isla_auto_contraer_seg", 1.0, 30.0),
+                Slider(
+                    "Segundos para auto-contraer",
+                    "isla_auto_contraer_seg",
+                    1.0,
+                    30.0,
+                ),
                 Toggle("Expandir al pasar el ratón", "isla_expandir_hover"),
-                Slider("Retardo de expansión (ms)", "isla_expandir_hover_ms", 0.0, 2000.0),
+                Slider(
+                    "Retardo de expansión (ms)",
+                    "isla_expandir_hover_ms",
+                    0.0,
+                    2000.0,
+                ),
                 Toggle("Expandir con eventos", "isla_expandir_eventos"),
                 Slider("Duración del aviso (s)", "isla_aviso_seg", 1.0, 20.0),
                 Slider("Separación de la barra", "isla_separacion", 4.0, 16.0),
@@ -946,8 +962,7 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
         }
     }
     let mut peripheral_rows = vec![Info(
-        "Nombres guardados de periféricos. Escribe un nombre para editar el alias."
-            .into(),
+        "Nombres guardados de periféricos. Escribe un nombre para editar el alias.".into(),
     )];
     for (id, name) in &cfg.battery_names {
         peripheral_rows.push(Row::Text(
@@ -2183,7 +2198,11 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
                     format!("{}|", st.text_buf)
                 } else {
                     let v = cfg_text(&st.cfg, field.as_str());
-                    if v.is_empty() { "—".into() } else { v }
+                    if v.is_empty() {
+                        "—".into()
+                    } else {
+                        v
+                    }
                 };
                 canvas.draw_text(
                     &value,
@@ -2936,9 +2955,7 @@ pub fn run_settings_window(
             let display = st.display_rows();
             let row_y = layout_rows(&display, 0.0, height, scale)
                 .into_iter()
-                .find(|(_, row, _, _)| {
-                    matches!(row, Row::Text(_, field) if field == "isla_ciudad")
-                })
+                .find(|(_, row, _, _)| matches!(row, Row::Text(_, field) if field == "isla_ciudad"))
                 .map(|(_, _, y, h)| y + h / 2.0);
             (SIDE_W * scale, row_y)
         };
@@ -2958,7 +2975,11 @@ pub fn run_settings_window(
         }
         let alias_y = {
             let mut st = state.borrow_mut();
-            let Some(index) = st.sections.iter().position(|(name, _)| name == "Periféricos") else {
+            let Some(index) = st
+                .sections
+                .iter()
+                .position(|(name, _)| name == "Periféricos")
+            else {
                 return 1;
             };
             st.section = index;
@@ -2976,7 +2997,13 @@ pub fn run_settings_window(
             macdock_native::post_message(window.hwnd(), WM_LBUTTONDOWN, 1, lp);
             macdock_native::post_message(window.hwnd(), 0x0202, 0, lp);
             macdock_native::window::pump_for(0, &mut || {});
-            let old_len = state.borrow().cfg.battery_name("mouse-1").unwrap_or_default().chars().count();
+            let old_len = state
+                .borrow()
+                .cfg
+                .battery_name("mouse-1")
+                .unwrap_or_default()
+                .chars()
+                .count();
             for _ in 0..old_len {
                 macdock_native::post_message(window.hwnd(), WM_KEYDOWN, 0x08, 0);
             }

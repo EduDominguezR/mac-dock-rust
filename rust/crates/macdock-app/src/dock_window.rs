@@ -28,7 +28,6 @@ const SPOTLIGHT_HOTKEY: i32 = 7;
 const LAUNCHER_HOTKEY: i32 = 8;
 const WM_EXPLORER_QUICKLOOK: u32 = 0x8056;
 
-
 fn launcher_hotkey(value: i32) -> Option<(u32, u32)> {
     match value {
         1 => Some((0x4006, 0x7B)),
@@ -127,12 +126,8 @@ impl WinTapGate {
         if !win && !self.tap.pending() {
             return macdock_core::WinTapResult::None;
         }
-        let eligible = win
-            && !injected
-            && (!down || !modifiers)
-            && !full_app
-            && !dnd
-            && !session_locked;
+        let eligible =
+            win && !injected && (!down || !modifiers) && !full_app && !dnd && !session_locked;
         self.tap
             .input(if injected { 0 } else { key }, down, time, eligible)
     }
@@ -714,8 +709,7 @@ fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, mu
             || st.cfg.lanzador_tecla_win != cfg.lanzador_tecla_win
         {
             st.keyboard_hook.take();
-            st.keyboard_hook =
-                install_keyboard_hook(window.hwnd(), &cfg, st.full_app_gate.clone());
+            st.keyboard_hook = install_keyboard_hook(window.hwnd(), &cfg, st.full_app_gate.clone());
         }
         if st.cfg.spotlight_key != cfg.spotlight_key {
             sync_hotkey(
@@ -2015,7 +2009,10 @@ fn taskbar_pins_folder() -> Option<std::path::PathBuf> {
     })
 }
 
-fn new_taskbar_pins(folder: &std::path::Path, seen: &mut std::collections::HashSet<String>) -> Vec<String> {
+fn new_taskbar_pins(
+    folder: &std::path::Path,
+    seen: &mut std::collections::HashSet<String>,
+) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
@@ -5797,8 +5794,8 @@ fn burst_loop_inner(
                         }
                         draw_dock(canvas, window, &mut st, stats);
                         let metrics = dock_metrics(st.cfg.icon_size as f32, st.scale);
-                        let spy = (st.slide * (metrics.bottom_m + metrics.bar_h + 8.0 * st.scale))
-                            as i32;
+                        let spy =
+                            (st.slide * (metrics.bottom_m + metrics.bar_h + 8.0 * st.scale)) as i32;
                         drop(st);
                         present(x, y + spy);
                     }
@@ -6521,7 +6518,8 @@ fn setup_dock(
                     if let Some((paths, x, _y)) = drop {
                         if let Some(request) = plan_dock_drop(
                             &st,
-                            x as f32 - st.reflow.as_ref().map_or(win_x, |view| view.bounds.0) as f32,
+                            x as f32
+                                - st.reflow.as_ref().map_or(win_x, |view| view.bounds.0) as f32,
                             paths,
                             win32::key_down(0x11),
                         ) {
@@ -7116,18 +7114,45 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
     if let Ok(folder) = std::env::var("MACDOCK_TEST_DOWNLOADS") {
         let _ = std::fs::create_dir_all(&folder);
         burst_loop(
-            &state, &canvas, &window, &mut stats, &mut last_draw, &mut last_mag, &mut last_mx,
-            x, y, width, height, Some(1200), None, data_dir,
+            &state,
+            &canvas,
+            &window,
+            &mut stats,
+            &mut last_draw,
+            &mut last_mag,
+            &mut last_mx,
+            x,
+            y,
+            width,
+            height,
+            Some(1200),
+            None,
+            data_dir,
         );
         let name = format!("macdock-nuevo-{}.txt", std::process::id());
         let _ = std::fs::write(Path::new(&folder).join(&name), b"descarga");
         burst_loop(
-            &state, &canvas, &window, &mut stats, &mut last_draw, &mut last_mag, &mut last_mx,
-            x, y, width, height, Some(1400), None, data_dir,
+            &state,
+            &canvas,
+            &window,
+            &mut stats,
+            &mut last_draw,
+            &mut last_mag,
+            &mut last_mx,
+            x,
+            y,
+            width,
+            height,
+            Some(1400),
+            None,
+            data_dir,
         );
         let (badge, init, seen, target) = {
             let st = state.borrow();
-            let item = st.items.iter().find(|item| item.kind == ItemKind::Downloads);
+            let item = st
+                .items
+                .iter()
+                .find(|item| item.kind == ItemKind::Downloads);
             (
                 item.map(|item| item.badge).unwrap_or(0),
                 st.downloads_initialized,
@@ -8068,7 +8093,15 @@ mod tests {
 
     #[test]
     fn download_observer_ignores_temporary_and_hidden_files() {
-        for name in ["~temp", ".oculto", "x.crdownload", "x.part", "x.tmp", "x.partial", "desktop.ini"] {
+        for name in [
+            "~temp",
+            ".oculto",
+            "x.crdownload",
+            "x.part",
+            "x.tmp",
+            "x.partial",
+            "desktop.ini",
+        ] {
             assert!(!download_name(name), "{name}");
         }
         assert!(download_name("informe.pdf"));
