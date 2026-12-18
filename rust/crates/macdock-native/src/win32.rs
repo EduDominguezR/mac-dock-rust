@@ -755,7 +755,27 @@ extern "system" {
     fn SHEmptyRecycleBinW2(hwnd: Hwnd, root: *const u16, flags: u32) -> i32;
 }
 
-/// SHQueryUserNotificationState: 2=ocupado, 3/4=presentación/D3D.
+// SHQueryUserNotificationState: 2=ocupado, 3/4=presentación/D3D.
+extern "system" {
+    fn OpenInputDesktop(flags: u32, inherit: i32, access: u32) -> isize;
+    fn CloseDesktop(desktop: isize) -> i32;
+}
+
+/// Sesión bloqueada: C# usa `WTS_SESSION_LOCK`; aquí una sesión sin
+/// escritorio de entrada o con una pantalla de bloqueo delante cuenta igual.
+pub fn session_locked() -> bool {
+    const DESKTOP_READOBJECTS: u32 = 0x0001;
+    let desktop = unsafe { OpenInputDesktop(0, 0, DESKTOP_READOBJECTS) };
+    if desktop == 0 {
+        return true;
+    }
+    unsafe { CloseDesktop(desktop) };
+    matches!(
+        class_name(foreground_window()).as_str(),
+        "LockApp" | "LogonUI"
+    )
+}
+
 pub fn sh_query_user_notification_state() -> Option<i32> {
     let mut state: i32 = 0;
     if unsafe { SHQueryUserNotificationState(&mut state) } == 0 {

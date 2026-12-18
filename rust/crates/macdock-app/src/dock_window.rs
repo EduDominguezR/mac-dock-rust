@@ -28,6 +28,7 @@ const SPOTLIGHT_HOTKEY: i32 = 7;
 const LAUNCHER_HOTKEY: i32 = 8;
 const WM_EXPLORER_QUICKLOOK: u32 = 0x8056;
 
+
 fn launcher_hotkey(value: i32) -> Option<(u32, u32)> {
     match value {
         1 => Some((0x4006, 0x7B)),
@@ -88,33 +89,87 @@ fn queue_app_volume(st: &mut DockState, target: AppVolumeTarget, delta: i32) {
     }));
 }
 
-fn install_keyboard_hook(hwnd: Hwnd, cfg: &Config) -> Option<win32::KeyboardHook> {
-    let quicklook = cfg.quick_look_explorer;
-    let win_launcher = cfg.lanzador_tecla_win;
-    if !quicklook && !win_launcher {
+fn keyboard_hook_needed(cfg: &Config) -> bool {
+    cfg.quick_look_explorer || cfg.lanzador_tecla_win
+}
+
+/// Gancho de teclado: la tecla Windows sola abre el Lanzador; una
+/// combinación Win+X se deja pasar a Windows (Dock.cs:1012-1031).
+struct WinTapGate {
+    tap: macdock_core::WinTapState,
+    enabled: bool,
+}
+
+impl WinTapGate {
+    fn new(enabled: bool) -> Self {
+        Self {
+            tap: macdock_core::WinTapState::new(),
+            enabled,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)] // espejo de HandleWinTap
+    fn input(
+        &mut self,
+        key: i32,
+        down: bool,
+        time: u32,
+        injected: bool,
+        full_app: bool,
+        dnd: bool,
+        session_locked: bool,
+        modifiers: bool,
+    ) -> macdock_core::WinTapResult {
+        let win = matches!(key, 0x5B | 0x5C);
+        if !self.enabled || (injected && win && !self.tap.pending()) {
+            return macdock_core::WinTapResult::None;
+        }
+        if !win && !self.tap.pending() {
+            return macdock_core::WinTapResult::None;
+        }
+        let eligible = win
+            && !injected
+            && (!down || !modifiers)
+            && !full_app
+            && !dnd
+            && !session_locked;
+        self.tap
+            .input(if injected { 0 } else { key }, down, time, eligible)
+    }
+}
+
+fn install_keyboard_hook(
+    hwnd: Hwnd,
+    cfg: &Config,
+    full_app: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Option<win32::KeyboardHook> {
+    if !keyboard_hook_needed(cfg) {
         return None;
     }
-    let launcher = macdock_native::register_window_message("MacDockOpenLauncher");
-    let mut tap = macdock_core::WinTapState::new();
+    let quicklook = cfg.quick_look_explorer;
+    let win_launcher = cfg.lanzador_tecla_win;
+    let win_tap = macdock_native::register_window_message("MacDockWinTap");
+    let mut gate = WinTapGate::new(win_launcher);
     win32::KeyboardHook::install(move |key, msg, time, injected| {
         let down = matches!(msg, 0x0100 | 0x0104);
-        let win = matches!(key, 0x5B | 0x5C);
         let modifiers = || {
             [0x10, 0x11, 0x12, 0x5B, 0x5C]
                 .into_iter()
                 .any(win32::key_down)
         };
-        if win_launcher && (win || tap.pending()) && !(injected && win && !tap.pending()) {
-            let eligible = win
-                && !injected
-                && (!down || !modifiers())
-                && win32::sh_query_user_notification_state() == Some(5)
-                && !sys::get_dnd().unwrap_or(false);
-            let key = if injected { 0 } else { key };
-            if tap.input(key, down, time, eligible) == macdock_core::WinTapResult::Tap
-                && win32::mask_windows_tap()
-            {
-                macdock_native::post_message(hwnd, launcher, 0, 0);
+        if win_launcher {
+            let result = gate.input(
+                key,
+                down,
+                time,
+                injected,
+                full_app.load(std::sync::atomic::Ordering::Relaxed),
+                sys::get_dnd().unwrap_or(false),
+                win32::session_locked(),
+                if down { modifiers() } else { false },
+            );
+            if result == macdock_core::WinTapResult::Tap && win32::mask_windows_tap() {
+                macdock_native::post_message(hwnd, win_tap, 1, 0);
             }
         }
         if quicklook && !injected && key == 0x20 && msg == 0x0100 && !modifiers() {
@@ -352,6 +407,7 @@ struct DockState {
     slide_target: f32,
     hidden_full: bool,
     full_app: bool,
+    full_app_gate: std::sync::Arc<std::sync::atomic::AtomicBool>,
     last_fg: isize,
     peeking: bool,
     leave_since: Option<std::time::Instant>,
@@ -653,7 +709,8 @@ fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, mu
             || st.cfg.lanzador_tecla_win != cfg.lanzador_tecla_win
         {
             st.keyboard_hook.take();
-            st.keyboard_hook = install_keyboard_hook(window.hwnd(), &cfg);
+            st.keyboard_hook =
+                install_keyboard_hook(window.hwnd(), &cfg, st.full_app_gate.clone());
         }
         if st.cfg.spotlight_key != cfg.spotlight_key {
             sync_hotkey(
@@ -5204,7 +5261,12 @@ fn burst_loop_inner(
                     state.borrow().full_app
                 };
                 if full_now != state.borrow().full_app {
-                    state.borrow_mut().full_app = full_now;
+                    {
+                        let mut st = state.borrow_mut();
+                        st.full_app = full_now;
+                        st.full_app_gate
+                            .store(full_now, std::sync::atomic::Ordering::Relaxed);
+                    }
                     crate::widgets::hide(full_now);
                     crate::player_window::apply((&state.borrow().cfg).into(), data_dir, full_now);
                     if let Some(mb) = state.borrow_mut().menubar.as_mut() {
@@ -6126,6 +6188,7 @@ fn setup_dock(
         slide_target: 0.0,
         hidden_full: false,
         full_app: false,
+        full_app_gate: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         last_fg: 0,
         peeking: false,
         leave_since: None,
@@ -6152,6 +6215,7 @@ fn setup_dock(
     let msg_spot = macdock_native::register_window_message("MacDockOpenSpotlight");
     let msg_trim = macdock_native::register_window_message("MacDockTrim");
     let msg_launcher = macdock_native::register_window_message("MacDockOpenLauncher");
+    let msg_win_tap = macdock_native::register_window_message("MacDockWinTap");
     let msg_settings = macdock_native::register_window_message("MacDockOpenSettings");
     let msg_desktop_menu = macdock_native::register_window_message("MacDockDesktopMenu");
     let msg_taskbar_created = macdock_native::register_window_message("TaskbarCreated");
@@ -6293,6 +6357,18 @@ fn setup_dock(
                 }
                 m if m == msg_launcher => {
                     st.open_launcher = true;
+                    Some(0)
+                }
+                m if m == msg_win_tap => {
+                    if w == 1
+                        && st.cfg.lanzador_tecla_win
+                        && !st.full_app
+                        && !st.full_app_gate.load(std::sync::atomic::Ordering::Relaxed)
+                        && !sys::get_dnd().unwrap_or(false)
+                        && !win32::session_locked()
+                    {
+                        st.open_launcher = true;
+                    }
                     Some(0)
                 }
                 WM_HOTKEY if w as i32 == SPOTLIGHT_HOTKEY && st.cfg.spotlight_key => {
@@ -6445,7 +6521,9 @@ fn setup_dock(
                 let _ = std::fs::write(dir.join("config.ini"), st.cfg.to_ini_text());
             }
         }
-        state.borrow_mut().keyboard_hook = install_keyboard_hook(window.hwnd(), &cfg);
+        let full_app_gate = state.borrow().full_app_gate.clone();
+        state.borrow_mut().keyboard_hook =
+            install_keyboard_hook(window.hwnd(), &cfg, full_app_gate);
         sync_hotkey(
             window.hwnd(),
             SPOTLIGHT_HOTKEY,
@@ -6809,6 +6887,53 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
             ok as i32
         );
         let _ = std::fs::write(dir.join("dock-click.txt"), &line);
+        crate::out(&line);
+        window.destroy();
+        return if ok { 0 } else { 1 };
+    }
+
+    if std::env::var_os("MACDOCK_TEST_WIN_TAP").is_some() {
+        let hwnd = window.hwnd();
+        let msg = macdock_native::register_window_message("MacDockWinTap");
+        let gate = state.borrow().full_app_gate.clone();
+        let mut ok = state.borrow().cfg.lanzador_tecla_win;
+        let mut detail = String::new();
+        if ok {
+            macdock_native::post_message(hwnd, msg, 1, 0);
+            pump_for(0, &mut || {});
+            let opened = state.borrow().open_launcher;
+            ok &= opened;
+            detail.push_str(&format!("tap_open={opened}"));
+            state.borrow_mut().open_launcher = false;
+
+            state.borrow_mut().full_app = true;
+            gate.store(true, std::sync::atomic::Ordering::Relaxed);
+            macdock_native::post_message(hwnd, msg, 1, 0);
+            pump_for(0, &mut || {});
+            let blocked_full = !state.borrow().open_launcher;
+            ok &= blocked_full;
+            detail.push_str(&format!(" fullscreen_blocked={blocked_full}"));
+            state.borrow_mut().full_app = false;
+            gate.store(false, std::sync::atomic::Ordering::Relaxed);
+
+            state.borrow_mut().cfg.lanzador_tecla_win = false;
+            macdock_native::post_message(hwnd, msg, 1, 0);
+            pump_for(0, &mut || {});
+            let blocked_off = !state.borrow().open_launcher;
+            ok &= blocked_off;
+            detail.push_str(&format!(" option_off_blocked={blocked_off}"));
+            state.borrow_mut().cfg.lanzador_tecla_win = true;
+        }
+        let line = format!(
+            "WIN_TAP ok={} enabled={} visible={} nonzero={} drawn={} {}",
+            ok as i32,
+            state.borrow().cfg.lanzador_tecla_win,
+            win32::is_window_visible(hwnd),
+            win32::get_window_rect(hwnd).is_some_and(|r| r.right > r.left && r.bottom > r.top),
+            crate::verify_window_surface(hwnd).2,
+            detail
+        );
+        let _ = std::fs::write(dir.join("win-tap.txt"), &line);
         crate::out(&line);
         window.destroy();
         return if ok { 0 } else { 1 };
@@ -7642,6 +7767,59 @@ mod tests {
 
     fn bmp() -> BitmapImage {
         BitmapImage::new_argb_allocated(4, 4).expect("bitmap de prueba")
+    }
+
+    #[test]
+    fn win_tap_opens_only_when_enabled_and_unblocked() {
+        let tap = |dnd, full, locked| {
+            let mut gate = WinTapGate::new(true);
+            gate.input(0x5B, true, 100, false, full, dnd, locked, false);
+            gate.input(0x5B, false, 300, false, full, dnd, locked, false)
+        };
+        assert_eq!(tap(false, false, false), macdock_core::WinTapResult::Tap);
+        assert_eq!(tap(true, false, false), macdock_core::WinTapResult::None);
+        assert_eq!(tap(false, true, false), macdock_core::WinTapResult::None);
+        assert_eq!(tap(false, false, true), macdock_core::WinTapResult::None);
+        let mut disabled = WinTapGate::new(false);
+        assert_eq!(
+            disabled.input(0x5B, true, 100, false, false, false, false, false),
+            macdock_core::WinTapResult::None
+        );
+    }
+
+    #[test]
+    fn win_combinations_are_not_intercepted() {
+        for key in [0x45, 0x44, 0x4C, 0x25, 0x26, 0x27, 0x28] {
+            let mut gate = WinTapGate::new(true);
+            assert_eq!(
+                gate.input(0x5B, true, 100, false, false, false, false, false),
+                macdock_core::WinTapResult::None
+            );
+            assert_eq!(
+                gate.input(key, true, 120, false, false, false, false, false),
+                macdock_core::WinTapResult::Shortcut
+            );
+            assert_eq!(
+                gate.input(0x5B, false, 140, false, false, false, false, false),
+                macdock_core::WinTapResult::None
+            );
+        }
+    }
+
+    #[test]
+    fn keyboard_hook_is_only_installed_when_an_option_is_on() {
+        let off = Config::default();
+        let gate = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        assert!(!keyboard_hook_needed(&off));
+        assert!(install_keyboard_hook(0, &off, gate.clone()).is_none());
+        let on = Config {
+            lanzador_tecla_win: true,
+            ..off
+        };
+        assert!(keyboard_hook_needed(&on));
+        let hook = install_keyboard_hook(0, &on, gate);
+        assert!(hook.is_some(), "el hook real debe instalarse");
+        drop(hook);
     }
 
     #[test]
