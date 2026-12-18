@@ -50,6 +50,54 @@ Un modelo puro o una ventana de prueba NO cuentan como integrados.
 | `WinWatch.cs` | Hook de ventana 0x03–0x17 + 0x8000–0x8003 | `native/win32` | MIGRADO | Hilo propio con bucle bloqueante probado | — |
 | `app.config` / manifiesto / `dock.ico` / fuentes | PerMonitorV2 asInvoker, x64 | `build-rust.ps1` (windres) | PARCIAL | Recursos incrustados si hay windres | MSVC NO VERIFICADO (sin link.exe en esta máquina) |
 
+## Cierre de huecos (17/12/2026)
+
+Estados: **HECHO** = implementado y con prueba automática o de arnés;
+**FALTA** = implementación pendiente; **ESCRITORIO/HARDWARE** = no se puede
+cerrar sin la sesión real, un dispositivo o una acción que las reglas prohíben
+en pruebas. La lista de configuración se contrastó campo a campo con
+`macdock-core/src/config.rs`.
+
+| Elemento | Referencia C# | Estado | Evidencia o bloqueo |
+|---|---|---|---|
+| Tecla Windows sola / combinaciones / DND / pantalla completa | `Dock.cs:828-1100` | HECHO | `WinTapGate`, pruebas de toque/atajo y arnés `WIN_TAP`; teclas físicas reales: ESCRITORIO |
+| Atajo Spotlight y atajo del Lanzador | `Dock.cs:849-859, 4591-4607` | HECHO | `sync_hotkey`, mensajes `WM_HOTKEY`; teclas globales reales: ESCRITORIO |
+| Quick Look del Explorador | `Dock.cs:1035-1097` | HECHO | Gancho, consulta COM fuera de UI y prueba de clasificación; Explorador real: ESCRITORIO |
+| Ciudad del clima | `Dock.cs:2547-2551` | HECHO | Fila de texto, arnés `SETTINGS_TEXT` (Madrid guardado) |
+| Editor de Isla | `Dock.cs:2415-2540` | HECHO | Filas de tamaño, ojos, reposo, modo, ancho, posición, animaciones, prioridad, brillo, cristal, arrastre, auto-contraer, hover, aviso, separación, desplazamiento y escala; paridad visual: ESCRITORIO |
+| Alias y ocultación de periféricos | `MenuBar.cs:1512`, `Dock.cs:305-316` | HECHO | Filas `BatteryHubDevice` y `battery_hidden`; arnés `SETTINGS_TEXT`; descubrir un dispositivo nuevo: HARDWARE |
+| Observador de Descargas | `Dock.cs:1100-1134` | HECHO | Sondeo 1 s, insignia y rebote; arnés `DOWNLOADS` en carpeta temporal |
+| Anclados nuevos de la barra de tareas | `Dock.cs:1180-1206` | HECHO | Sondeo 2 s y copia al Dock; prueba de filtro `.lnk`; anclado real de Windows: ESCRITORIO |
+| Efecto OLE al arrastrar sobre el Dock | `Dock.cs:1208-1283` | HECHO | `IDropTarget` mínimo con CF_HDROP; prueba con `IDataObject` real; arrastre externo real: ESCRITORIO |
+| Categorías, anclados UWP y búsqueda web del Lanzador | `Launcher.cs` | HECHO | Rutas existentes y pruebas del Lanzador; captura/puerta numérica: ESCRITORIO |
+| Menú de periféricos, Ajustes y Lanzador del Dock | `Dock.cs` | HECHO | Menús conectados; clic visual real: ESCRITORIO |
+| Auto-hide, esquinas y barra superior | `Dock.cs`, `MenuBar.cs` | HECHO | Código y pruebas de layout; comportamiento con apps reales: ESCRITORIO |
+| Barra de tareas y bandeja | `Dock.cs`, `Taskbar` | HECHO | `HideTaskbar`/`ShowTray`, WinEvent y `TaskbarCreated`; barra real: ESCRITORIO |
+| Pila, vista previa, miniaturas y +N | `Stack.cs`, `DockPreview.cs` | HECHO | Pila y preview integradas; +N/ventanas reales: ESCRITORIO |
+| Log, trim y deduplicación | `Dock.cs` | HECHO | Pruebas de rotación/dedup; GC/recorte de Working Set no se hace (límite deliberado) |
+| Audio de Saver, `IContextMenu3` extra y `SHCreateStreamOnFileEx` | `Saver.cs`, `Native.cs` | FALTA | No son hardware, pero son rutas COM/audio sin consumidor; se dejan fuera de esta entrega para no abrir una regresión de audio |
+| Tokens, menús y sombras de `Ui.cs` | `Ui.cs` | HECHO | Tokens y menús usados; igualdad visual: ESCRITORIO |
+| BatteryHub/PnP y popup | `BatteryHub.cs`, `PeripheralBattery.cs` | HECHO | Escaneo, anillos, popup y propagación; periféricos reales: HARDWARE |
+| MediaMonitor/GSMTC | `MediaMonitor.cs` | ESCRITORIO/HARDWARE | Requiere una pista real; no se inicia reproducción en pruebas |
+| Isla: carátulas, transiciones y microinteracciones | `Island.cs` | ESCRITORIO | Modelo/ventana y pruebas; igualdad visual y movimiento real: ESCRITORIO |
+| Centro de Control/Cápsulas | `ControlCenterCapsules.cs` | HECHO | Ventana, estilos, cristal y mezclador; puerta numérica: ESCRITORIO |
+| Cajón de dispositivos | `DeviceDrawer.cs` | HECHO | Cajón integrado y abierto desde el Centro; hardware real: ESCRITORIO |
+| Finder y FileOps | `Finder.cs`, `FileOps.cs` | HECHO | Ventana, navegación, operaciones y arnés; puerta numérica: ESCRITORIO |
+| Spotlight | `Spotlight.cs` | HECHO | Ventana, calc, apps, recientes y Quick Look; índice OLE DB del juez no portado (índice propio del HOME) |
+| Quick Look: abrir con app y scroll real | `QuickLook.cs` | ESCRITORIO | No se lanzan apps en pruebas |
+| Lanzador: clic simple y captura | `Launcher.cs` | ESCRITORIO | El clic abriría apps; índice y puerta visual pendientes |
+| Animaciones de ventanas | `WindowAnimations.cs` | ESCRITORIO | Motor probado; integración con apps reales no verificada |
+| Ajustes y Windows y energía | `Ajustes.cs`, `WindowsPreferences.cs` | ESCRITORIO | UI y backend falso probados; escrituras reales de registro/plan no se ejecutan |
+| SysToggles/radios/Bluetooth/volumen real | `SysToggles.cs`, `Saver.cs` | HARDWARE | Sin Bluetooth/audio real en pruebas; volumen solo lectura |
+| Energía real | `PowerActions.cs` | HARDWARE | Backend falso; no se bloquea/suspende/apaga el equipo |
+| Instalador, desinstalador, elevación y auto-inicio | `Setup.cs`, `AdminRestart.cs` | ESCRITORIO | Solo planes en seco; no se ejecutan instaladores ni UAC |
+| Recuperación de iconos de Explorer | `ShellIconRecovery.cs`, `ShellIconRecovery` | ESCRITORIO | Flujo elevado no ejecutado |
+| Menú contextual real del shell/escritorio | `ShellMenu.cs` | ESCRITORIO | Estructura probada; clic derecho real no ejecutado |
+| Watcher de ventanas | `WinWatch.cs` | HECHO | Hilo propio; eventos reales: ESCRITORIO |
+| Manifiesto/icono/x64 | `app.config`, `dock.ico` | HECHO | Incrustado con windres; MSVC no probado (no hay `link.exe`) |
+| `Config.Widgets`, `WidgetClock`, `BatteryNames` | `Dock.cs` | HECHO | Widgets, reloj y alias/ocultación tienen consumidor y editor; `AnimApertura` es migración legacy |
+| Resto de claves INI | `Dock.cs` | HECHO | `AutoTheme`, `AutoRefresh`, `VolumeHud*`, `Lanzador*`, `Isla*`, `Perifericos*`, `SpotlightHistory`, `QuickLookExplorer` y `MenuBar*` llegan a ejecución; las que dependen de hardware quedan arriba |
+
 ## Hallazgos del Paso 0 (14/12/2026)
 
 - `cargo fmt --check`, `clippy -D warnings`, `cargo test` (106), build de

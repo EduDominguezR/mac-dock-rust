@@ -41,6 +41,61 @@ function Invoke-Arnes($Binary, [string]$Flag, [string]$Value, [int]$TimeoutMs) {
     }
 }
 
+function Invoke-ArnesEnv($Binary, [hashtable]$Vars, [string[]]$ExtraConfig, [int]$TimeoutMs) {
+    Assert-ValidationSession
+    Assert-ValidationNoMacDock
+    Assert-ValidationDefender $started @($Binary.Path)
+    if ((Get-FileHash -LiteralPath $Binary.Path -Algorithm SHA256).Hash -ne $Binary.Hash) { throw 'Cambió el arnés escaneado.' }
+    $name = ($Vars.Keys | Sort-Object) -join '-'
+    $data = Join-Path $run ($name -replace '[^A-Za-z0-9_.-]', '_')
+    New-Item -ItemType Directory -Path $data | Out-Null
+    @('HideTaskbar=0', 'AppNap=0', 'DesktopMenu=0', 'MenuBar=0', 'Isla=0') + $ExtraConfig |
+        Set-Content -Encoding ASCII -LiteralPath (Join-Path $data 'config.ini')
+    $saved = @{}
+    try {
+        foreach ($key in $Vars.Keys) {
+            $saved[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
+            [Environment]::SetEnvironmentVariable($key, [string]$Vars[$key], 'Process')
+        }
+        $proc = Start-Process -FilePath $Binary.Path -ArgumentList @('--datos', ('"' + $data + '"')) -PassThru
+        if (!$proc.WaitForExit($TimeoutMs)) {
+            throw "FALLIDA: $name no terminó; PID de prueba $($proc.Id)."
+        }
+        Assert-ValidationDefender $started @($Binary.Path)
+        Assert-ValidationSession
+        if ($proc.ExitCode -ne 0) { throw "FALLIDA: $name salió con $($proc.ExitCode)." }
+    } finally {
+        foreach ($key in $saved.Keys) {
+            [Environment]::SetEnvironmentVariable($key, $saved[$key], 'Process')
+        }
+        Assert-ValidationDefender $started @($Binary.Path)
+    }
+}
+
+function New-CompleteConfig {
+    $dir = Join-Path $temp 'RUST-COMPLETO'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $dest = Join-Path $dir 'config.ini'
+    $real = Join-Path $env:LOCALAPPDATA 'MacDock\config.ini'
+    $lines = if (Test-Path -LiteralPath $real) { @(Get-Content -LiteralPath $real) } else { @() }
+    $overrides = [ordered]@{
+        'MenuBar' = '1'; 'Isla' = '1'; 'BatteryHub' = '1';
+        'PerifericosDock' = '1'; 'PerifericosIsla' = '1'; 'PerifericosCentro' = '1';
+        'LanzadorEnDock' = '1'; 'LanzadorCategorias' = '1'; 'LanzadorHerramientas' = '1';
+        'AnimVentanas' = '1'; 'UseFinder' = '1'; 'SpotlightHistory' = '1';
+        'HideTaskbar' = '0'; 'DesktopMenu' = '0'; 'AppNap' = '0';
+        'ReserveSpace' = '0'; 'Diagnostico' = '0'; 'AutoRefresh' = '0';
+        'AutoTheme' = '0'; 'VolumeHud' = '0'; 'IslaClima' = '0'
+    }
+    $out = @($lines | Where-Object {
+        $key = ($_ -split '=', 2)[0]
+        !$overrides.Contains($key)
+    })
+    foreach ($key in $overrides.Keys) { $out += "$key=$($overrides[$key])" }
+    [IO.File]::WriteAllLines($dest, [string[]]$out)
+    $dest
+}
+
 function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath) {
     Assert-ValidationSession
     Assert-ValidationNoMacDock
@@ -147,7 +202,12 @@ $release = Test-ValidationBinary $ReleaseExe $started
 Invoke-Arnes $harness 'MACDOCK_TEST_STABILITY_CYCLES' '60' 300000
 Invoke-Arnes $harness 'MACDOCK_TEST_STABILITY_SWITCH' '1' 90000
 Invoke-Arnes $harness 'MACDOCK_TEST_Q2_TICKS' '1' 30000
-Write-Host 'SUPERADA en arnés de escritorio solo si los tres arneses anteriores terminan con salida 0 (60 ciclos por modal, cesión/cierre y ticks de reloj/hover).'
+$downloads = Join-Path $run 'descargas-arnes'
+New-Item -ItemType Directory -Force -Path $downloads | Out-Null
+Invoke-ArnesEnv $harness @{ 'MACDOCK_TEST_DOCK_WINDOW' = '1'; 'MACDOCK_TEST_WIN_TAP' = '1' } @('LanzadorTeclaWin=1') 30000
+Invoke-ArnesEnv $harness @{ 'MACDOCK_TEST_SETTINGS_TEXT' = '1' } @('BatteryHubDevice=mouse-1|Viejo') 30000
+Invoke-ArnesEnv $harness @{ 'MACDOCK_TEST_DOCK_WINDOW' = '1'; 'MACDOCK_TEST_DOWNLOADS' = $downloads } @() 30000
+Write-Host 'SUPERADA en arnés de escritorio solo si todos los arneses anteriores terminan con salida 0 (60 ciclos por modal, cesión/cierre, ticks, WIN_TAP, SETTINGS_TEXT y DOWNLOADS).'
 
 if ($OriginalExe) {
     Assert-ValidationSession
@@ -162,12 +222,12 @@ if ($OriginalExe) {
     Write-Host 'NO VERIFICADA (Dock): no se indicó un juez original autorizado.'
 }
 
-$profiles = @([pscustomobject]@{Label = 'BASE'; Config = ''})
-if ($ConfigCompleto) {
-    $profiles += [pscustomobject]@{Label = 'COMPLETO'; Config = $ConfigCompleto}
-} else {
-    Write-Host 'NO VERIFICADA (COMPLETO): no se indicó config.ini con las funciones completas.'
+if (!$ConfigCompleto) {
+    $ConfigCompleto = New-CompleteConfig
+    Write-Host "COMPLETO generado: $ConfigCompleto"
 }
+$profiles = @([pscustomobject]@{Label = 'BASE'; Config = ''})
+$profiles += [pscustomobject]@{Label = 'COMPLETO'; Config = $ConfigCompleto}
 for ($i = 0; $i -lt $ConfigIncrementos.Count; $i++) {
     $profiles += [pscustomobject]@{Label = "incremento-$($i+1)"; Config = $ConfigIncrementos[$i]}
 }
