@@ -423,7 +423,7 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                     "Menú de Mac al hacer clic derecho en el escritorio",
                     "desktop_menu",
                 ),
-                Toggle("Actualizar el Dock al cambiar la carpeta", "auto_refresh"),
+                Toggle("Pantalla a 60 Hz con batería", "auto_refresh"),
                 Toggle("Periféricos en el Dock", "perifericos_dock"),
             ],
         ),

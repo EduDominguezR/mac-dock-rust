@@ -251,6 +251,8 @@ struct DockState {
     startup_compacted: bool,
     nap: sys::AppNap,
     last_nap: Option<std::time::Instant>,
+    refresh_due: bool,
+    refresh_lowered: bool,
     light: bool,
     window_w: i32,
     window_h: i32,
@@ -520,6 +522,7 @@ fn load_items(
 /// Aplica una configuración nueva mientras Ajustes sigue abierto:
 /// actualiza las superficies afectadas y recompone el Dock si cambió su tamaño.
 fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, mut cfg: Config) {
+    st.refresh_due |= st.cfg.auto_refresh != cfg.auto_refresh;
     if st.taskbar.is_active() {
         if st.cfg.spotlight_key != cfg.spotlight_key {
             sync_hotkey(window.hwnd(), SPOTLIGHT_HOTKEY, cfg.spotlight_key.then_some((0x4001, 0x20)), data_dir);
@@ -4379,6 +4382,13 @@ fn burst_loop_inner(
         if st.closed {
             break;
         }
+        if std::mem::take(&mut st.refresh_due) && st.taskbar.is_active() {
+            let enabled = st.cfg.auto_refresh;
+            let lowered = st.refresh_lowered;
+            drop(st);
+            state.borrow_mut().refresh_lowered = apply_refresh_rate(enabled, lowered);
+            continue;
+        }
         if !modal && modal_switch_requested(&st) {
             st.menu = None;
             st.stack = None;
@@ -5666,6 +5676,8 @@ fn setup_dock(
         startup_compacted: false,
         nap: sys::AppNap::new(),
         last_nap: None,
+        refresh_due: cfg.auto_refresh,
+        refresh_lowered: false,
         light: macdock_native::registry::system_uses_light_theme(),
         window_w: width,
         window_h: height,
@@ -5880,6 +5892,10 @@ fn setup_dock(
                         st.battery_reconnect_at = Some(std::time::Instant::now());
                     }
                     Some(0)
+                }
+                0x0218 if matches!(w, 7 | 10 | 18) && st.cfg.auto_refresh => {
+                    st.refresh_due = true;
+                    Some(1)
                 }
                 0x0205 => {
                     // WM_RBUTTONUP: menú contextual (ShowMenu, Dock.cs:4932).
@@ -6678,11 +6694,48 @@ pub fn run_dock_window(data_dir: &str, system_integration: bool) -> i32 {
     }
     state.borrow_mut().taskbar.restore();
     if system_integration {
+        apply_refresh_rate(false, state.borrow().refresh_lowered);
         win32::unregister_hot_key(window.hwnd(), SPOTLIGHT_HOTKEY);
         win32::unregister_hot_key(window.hwnd(), LAUNCHER_HOTKEY);
     }
     drop(window);
     0
+}
+
+fn preferred_refresh_rate(rates: &[i32], on_battery: bool) -> Option<i32> {
+    if !on_battery {
+        rates.iter().copied().max()
+    } else if rates.contains(&60) {
+        Some(60)
+    } else {
+        rates.iter().copied().filter(|&rate| rate >= 48).min().or_else(|| rates.iter().copied().min())
+    }
+}
+
+fn apply_refresh_rate(enabled: bool, lowered: bool) -> bool {
+    if !enabled && !lowered {
+        return false;
+    }
+    let on_battery = enabled
+        && sys::system_battery().is_some_and(|(_, ac, present)| present && !ac);
+    let rates = sys::display_rates(None);
+    if rates.len() < 2 {
+        return lowered;
+    }
+    let Some(target) = preferred_refresh_rate(&rates, on_battery) else {
+        return lowered;
+    };
+    let Some(current) = sys::display_frequency(None) else {
+        return lowered;
+    };
+    if current == target {
+        return lowered && on_battery;
+    }
+    if sys::set_display_frequency(None, target) {
+        on_battery
+    } else {
+        lowered
+    }
 }
 
 #[cfg(test)]
@@ -6692,6 +6745,16 @@ fn launcher_shortcut_ids_match_persisted_csharp_options() {
     assert_eq!(launcher_hotkey(1), Some((0x4006, 0x7B)));
     assert_eq!(launcher_hotkey(2), Some((0x4006, 0x7A)));
     assert_eq!(launcher_hotkey(3), Some((0x4003, 0x20)));
+}
+
+#[cfg(test)]
+#[test]
+fn refresh_rate_matches_csharp_battery_and_ac_selection() {
+    assert_eq!(preferred_refresh_rate(&[144, 48, 60], true), Some(60));
+    assert_eq!(preferred_refresh_rate(&[144, 48, 30], true), Some(48));
+    assert_eq!(preferred_refresh_rate(&[40, 30], true), Some(30));
+    assert_eq!(preferred_refresh_rate(&[60, 144, 48], false), Some(144));
+    assert_eq!(preferred_refresh_rate(&[], true), None);
 }
 
 fn st_is_settled(state: &Rc<RefCell<DockState>>) -> bool {
