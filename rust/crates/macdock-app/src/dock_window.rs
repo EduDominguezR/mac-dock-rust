@@ -423,6 +423,9 @@ struct DockState {
     downloads_seen: std::collections::HashSet<String>,
     downloads_scan: Option<std::time::Instant>,
     downloads_initialized: bool,
+    taskbar_pins_seen: std::collections::HashSet<String>,
+    taskbar_pins_scan: Option<std::time::Instant>,
+    taskbar_pins_initialized: bool,
     pending_drops: Vec<DockDrop>,
     keyboard_hook: Option<win32::KeyboardHook>,
     quicklook_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
@@ -1998,6 +2001,34 @@ fn downloads_folder_for_test() -> String {
     macdock_native::downloads_folder()
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+fn taskbar_pins_folder() -> Option<std::path::PathBuf> {
+    #[cfg(feature = "test-harness")]
+    if let Ok(path) = std::env::var("MACDOCK_TEST_TASKBAR_PINS") {
+        return Some(std::path::PathBuf::from(path));
+    }
+    std::env::var("APPDATA").ok().map(|appdata| {
+        std::path::Path::new(&appdata)
+            .join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar")
+    })
+}
+
+fn new_taskbar_pins(folder: &std::path::Path, seen: &mut std::collections::HashSet<String>) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.metadata().map(|m| m.is_file()).unwrap_or(false))
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.to_lowercase().ends_with(".lnk") || !seen.insert(name.clone()) {
+                return None;
+            }
+            Some(entry.path().to_string_lossy().into_owned())
+        })
+        .collect()
 }
 
 fn download_files(folder: &str) -> Vec<String> {
@@ -5773,6 +5804,36 @@ fn burst_loop_inner(
                 }
             }
         }
+        // Anclados de la barra de tareas de Windows: se copian al Dock
+        // cuando aparece un .lnk nuevo (Dock.cs:1180-1206).
+        {
+            let due = state
+                .borrow()
+                .taskbar_pins_scan
+                .map_or(true, |t| t.elapsed().as_millis() >= 2000);
+            if due {
+                let folder = taskbar_pins_folder().filter(|folder| folder.is_dir());
+                if let Some(folder) = folder {
+                    let initialized = state.borrow().taskbar_pins_initialized;
+                    let new = {
+                        let mut st = state.borrow_mut();
+                        st.taskbar_pins_scan = Some(std::time::Instant::now());
+                        new_taskbar_pins(&folder, &mut st.taskbar_pins_seen)
+                    };
+                    if !initialized {
+                        state.borrow_mut().taskbar_pins_initialized = true;
+                    } else if !new.is_empty() {
+                        let at = state
+                            .borrow()
+                            .items
+                            .iter()
+                            .filter(|item| item.lnk_name.is_some())
+                            .count();
+                        pin_drop(state, data_dir, &new, at);
+                    }
+                }
+            }
+        }
         // BatteryHub periódico (Dock.cs:2035-2086): escaneo cada 5 min
         // solo si algo muestra los periféricos; el plazo de 2 s lo
         // aplica el proveedor dentro del barrido PnP.
@@ -6291,6 +6352,9 @@ fn setup_dock(
         downloads_seen: std::collections::HashSet::new(),
         downloads_scan: None,
         downloads_initialized: false,
+        taskbar_pins_seen: std::collections::HashSet::new(),
+        taskbar_pins_scan: None,
+        taskbar_pins_initialized: false,
         pending_drops: Vec::new(),
         keyboard_hook: None,
         quicklook_rx: None,
@@ -7967,6 +8031,19 @@ mod tests {
         assert_eq!(entries[0].name, "uno");
         cfg.battery_hub = false;
         assert!(visible_peripherals(&entries, &cfg).is_empty());
+    }
+
+    #[test]
+    fn taskbar_pin_observer_reports_only_new_lnk_files() {
+        let dir = std::env::temp_dir().join(format!("macdock-taskbar-pins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.lnk"), b"x").unwrap();
+        std::fs::write(dir.join("b.txt"), b"x").unwrap();
+        let mut seen = std::collections::HashSet::new();
+        assert_eq!(new_taskbar_pins(&dir, &mut seen).len(), 1);
+        assert!(new_taskbar_pins(&dir, &mut seen).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
