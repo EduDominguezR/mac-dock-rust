@@ -54,6 +54,10 @@
   visibilidad tras ocultar/restaurar. Los archivos nuevos solo se habilitan
   en una carpeta canónica bajo `%TEMP%\opencode`. Pasaron 16 pruebas
   de barra con backend falso; no se cambió la barra ni se abrió Explorer.
+- **8, K3/K2:** verificados los perfiles, la captura agrupada y el
+  requisito WDA contra `glass_engine.rs` y sus llamadores. La nota
+  vigente de `RUST-DECISIONES.md` distingue Centro Clásico de Cápsulas
+  y separa la cadencia de captura de la decisión de repintar.
 
 | Paso | Estado | Auditoría al iniciar |
 |---|---|---|

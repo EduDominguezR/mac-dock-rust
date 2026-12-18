@@ -2183,6 +2183,16 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
 ## K3: condición previa de exclusión
 
+- Estado vigente: Dock, barra, Isla y reproductor admiten Static, Frosted
+  y Live mediante `glass_engine::Layer`; Static es su valor de respaldo.
+  Centro Cápsulas y Lanzador usan el mismo trabajador con sus propios
+  perfiles y mantienen compatibilidad con las opciones anteriores. Centro
+  Clásico no usa el fondo Live de Cápsulas. Los widgets tienen su propio
+  adaptador de apariencia sobre el mismo motor. Las peticiones próximas se
+  agrupan en una captura acotada y se recortan por superficie. Live puede
+  capturar hasta una vez por segundo mientras esté visible; detectar que
+  el fondo no cambió evita repintar, no evita la captura que lo comprueba.
+  La sección K2 de arriba describe el estado histórico.
 - El Centro y el Lanzador encolan la primera captura solo después de
   que Windows acepte `WDA_EXCLUDEFROMCAPTURE`. Antes, el Centro encolaba
   antes de crear la ventana; el Lanzador encolaba aunque fallara WDA.
