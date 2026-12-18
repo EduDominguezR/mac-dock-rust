@@ -32,6 +32,7 @@ enum Row {
     Toggle(&'static str, &'static str),
     Slider(&'static str, &'static str, f32, f32),
     Choice(&'static str, &'static str, &'static [&'static str]),
+    Text(String, String),
     Button(&'static str, Act),
     Info(String),
 }
@@ -86,6 +87,9 @@ fn cfg_bool(cfg: &Config, field: &str) -> bool {
             .iter()
             .any(|item| item.eq_ignore_ascii_case(key));
     }
+    if let Some(id) = field.strip_prefix("battery_hidden:") {
+        return cfg.battery_hidden(id);
+    }
     match field {
         "menu_bar" => cfg.menu_bar,
         "isla" => cfg.isla,
@@ -106,6 +110,15 @@ fn cfg_bool(cfg: &Config, field: &str) -> bool {
         "musica_ventana" => cfg.musica_ventana,
         "musica_visualizador" => cfg.musica_visualizador,
         "isla_bateria" => cfg.isla_bateria,
+        "isla_letras" => cfg.isla_letras,
+        "isla_brillo" => cfg.isla_brillo,
+        "isla_vidrio" => cfg.isla_vidrio,
+        "isla_brillo_caratula" => cfg.isla_brillo_caratula,
+        "isla_panel_sistema" => cfg.isla_panel_sistema,
+        "isla_movible" => cfg.isla_movible,
+        "isla_auto_contraer" => cfg.isla_auto_contraer,
+        "isla_expandir_hover" => cfg.isla_expandir_hover,
+        "isla_expandir_eventos" => cfg.isla_expandir_eventos,
         "isla_clima" => cfg.isla_clima,
         "isla_parpadeo" => cfg.isla_parpadeo,
         "isla_recordar_panel" => cfg.isla_recordar_panel,
@@ -134,6 +147,24 @@ fn cfg_bool(cfg: &Config, field: &str) -> bool {
         "lanzador_categorias" => cfg.lanzador_categorias,
         "lanzador_herramientas" => cfg.lanzador_herramientas,
         _ => false,
+    }
+}
+
+fn cfg_text(cfg: &Config, field: &str) -> String {
+    if field == "isla_ciudad" {
+        return cfg.isla_ciudad.clone();
+    }
+    if let Some(id) = field.strip_prefix("battery_alias:") {
+        return cfg.battery_name(id).unwrap_or_default().to_string();
+    }
+    String::new()
+}
+
+fn set_cfg_text(cfg: &mut Config, field: &str, value: &str) {
+    if field == "isla_ciudad" {
+        cfg.isla_ciudad = macdock_core::config::clean_city(value);
+    } else if let Some(id) = field.strip_prefix("battery_alias:") {
+        cfg.set_battery_name(id, value.trim());
     }
 }
 
@@ -167,6 +198,15 @@ fn set_cfg_bool(cfg: &mut Config, field: &str, v: bool) {
         }
         return;
     }
+    if let Some(id) = field.strip_prefix("battery_hidden:") {
+        if v {
+            cfg.set_battery_name(id, "");
+        } else {
+            cfg.battery_names
+                .retain(|(stored, _)| !stored.eq_ignore_ascii_case(id));
+        }
+        return;
+    }
     match field {
         "menu_bar" => cfg.menu_bar = v,
         "isla" => cfg.isla = v,
@@ -187,6 +227,15 @@ fn set_cfg_bool(cfg: &mut Config, field: &str, v: bool) {
         "musica_ventana" => cfg.musica_ventana = v,
         "musica_visualizador" => cfg.musica_visualizador = v,
         "isla_bateria" => cfg.isla_bateria = v,
+        "isla_letras" => cfg.isla_letras = v,
+        "isla_brillo" => cfg.isla_brillo = v,
+        "isla_vidrio" => cfg.isla_vidrio = v,
+        "isla_brillo_caratula" => cfg.isla_brillo_caratula = v,
+        "isla_panel_sistema" => cfg.isla_panel_sistema = v,
+        "isla_movible" => cfg.isla_movible = v,
+        "isla_auto_contraer" => cfg.isla_auto_contraer = v,
+        "isla_expandir_hover" => cfg.isla_expandir_hover = v,
+        "isla_expandir_eventos" => cfg.isla_expandir_eventos = v,
         "isla_clima" => cfg.isla_clima = v,
         "isla_parpadeo" => cfg.isla_parpadeo = v,
         "isla_recordar_panel" => {
@@ -241,6 +290,12 @@ fn cfg_f32(cfg: &Config, field: &str) -> f32 {
         "magnification" => cfg.magnification * 100.0,
         "light_from_h" => cfg.light_from.0 as f32,
         "dark_from_h" => cfg.dark_from.0 as f32,
+        "isla_aviso_seg" => cfg.isla_aviso_seg as f32,
+        "isla_separacion" => cfg.isla_separacion as f32,
+        "isla_auto_contraer_seg" => cfg.isla_auto_contraer_seg as f32,
+        "isla_expandir_hover_ms" => cfg.isla_expandir_hover_ms as f32,
+        "isla_dx" => cfg.isla_dx as f32,
+        "isla_dy" => cfg.isla_dy as f32,
         "anim_genie_vel" => cfg.anim_genie_vel as f32,
         "volume_hud_duration_ms" => cfg.volume_hud_duration_ms as f32,
         "volumen_app_paso" => cfg.volumen_app_paso as f32,
@@ -270,6 +325,16 @@ fn set_cfg_f32(cfg: &mut Config, field: &str, v: f32) {
         "magnification" => cfg.magnification = v / 100.0,
         "light_from_h" => cfg.light_from.0 = v.round() as i32,
         "dark_from_h" => cfg.dark_from.0 = v.round() as i32,
+        "isla_aviso_seg" => cfg.isla_aviso_seg = v.round().clamp(1.0, 20.0) as i32,
+        "isla_separacion" => cfg.isla_separacion = v.round().clamp(4.0, 16.0) as i32,
+        "isla_auto_contraer_seg" => {
+            cfg.isla_auto_contraer_seg = v.round().clamp(1.0, 30.0) as i32
+        }
+        "isla_expandir_hover_ms" => {
+            cfg.isla_expandir_hover_ms = v.round().clamp(0.0, 2000.0) as i32
+        }
+        "isla_dx" => cfg.isla_dx = macdock_core::config::bound_offset(v.round() as i32),
+        "isla_dy" => cfg.isla_dy = macdock_core::config::bound_offset(v.round() as i32),
         "anim_genie_vel" => cfg.anim_genie_vel = v.round() as i32,
         "volume_hud_duration_ms" => cfg.volume_hud_duration_ms = v.round() as i32,
         "volumen_app_paso" => cfg.volumen_app_paso = (v.round() as i32).clamp(1, 10),
@@ -306,6 +371,20 @@ fn cfg_int(cfg: &Config, field: &str) -> i32 {
         "volume_hud_position" => cfg.volume_hud_position,
         "lanzador_buscador_web" => cfg.lanzador_buscador_web,
         "isla_tema" => cfg.isla_tema,
+        "isla_tamano" => cfg.isla_tamano,
+        "isla_ojos" => cfg.isla_ojos,
+        "isla_reposo" => cfg.isla_reposo,
+        "isla_modo" => cfg.isla_modo,
+        "isla_ancho" => cfg.isla_ancho,
+        "isla_posicion" => cfg.isla_posicion,
+        "isla_animaciones" => cfg.isla_animaciones,
+        "isla_prioridad" => cfg.isla_prioridad,
+        "isla_aviso_seg" => cfg.isla_aviso_seg,
+        "isla_separacion" => cfg.isla_separacion,
+        "isla_auto_contraer_seg" => cfg.isla_auto_contraer_seg,
+        "isla_expandir_hover_ms" => cfg.isla_expandir_hover_ms,
+        "isla_dx" => cfg.isla_dx,
+        "isla_dy" => cfg.isla_dy,
         "isla_escala" => (cfg.isla_escala - 80) / 10,
         "isla_umbral_bateria" => (cfg.isla_umbral_bateria - 5) / 5,
         "centro_estilo" => cfg.centro_estilo,
@@ -347,6 +426,20 @@ fn set_cfg_int(cfg: &mut Config, field: &str, v: i32) {
         "volume_hud_position" => cfg.volume_hud_position = v.clamp(0, 1),
         "lanzador_buscador_web" => cfg.lanzador_buscador_web = v,
         "isla_tema" => cfg.isla_tema = v.clamp(0, 2),
+        "isla_tamano" => cfg.isla_tamano = v.clamp(0, 2),
+        "isla_ojos" => cfg.isla_ojos = v.clamp(0, 3),
+        "isla_reposo" => cfg.isla_reposo = v.clamp(0, 1),
+        "isla_modo" => cfg.isla_modo = v.clamp(0, 2),
+        "isla_ancho" => cfg.isla_ancho = v.clamp(0, 2),
+        "isla_posicion" => cfg.isla_posicion = v.clamp(0, 1),
+        "isla_animaciones" => cfg.isla_animaciones = v.clamp(0, 2),
+        "isla_prioridad" => cfg.isla_prioridad = v.clamp(0, 1),
+        "isla_aviso_seg" => cfg.isla_aviso_seg = v.clamp(1, 20),
+        "isla_separacion" => cfg.isla_separacion = v.clamp(4, 16),
+        "isla_auto_contraer_seg" => cfg.isla_auto_contraer_seg = v.clamp(1, 30),
+        "isla_expandir_hover_ms" => cfg.isla_expandir_hover_ms = v.clamp(0, 2000),
+        "isla_dx" => cfg.isla_dx = macdock_core::config::bound_offset(v),
+        "isla_dy" => cfg.isla_dy = macdock_core::config::bound_offset(v),
         "isla_escala" => cfg.isla_escala = 80 + v.clamp(0, 5) * 10,
         "isla_umbral_bateria" => cfg.isla_umbral_bateria = 5 + v.clamp(0, 9) * 5,
         "centro_estilo" => cfg.centro_estilo = v.clamp(0, 1),
@@ -476,7 +569,55 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 ),
                 Toggle("Parpadeo", "isla_parpadeo"),
                 Toggle("Panel Hoy", "isla_panel_hoy"),
+                Toggle("Panel Sistema", "isla_panel_sistema"),
+                Toggle("Letras", "isla_letras"),
                 Toggle("Clima", "isla_clima"),
+                Text("Ciudad del clima".into(), "isla_ciudad".into()),
+                Choice(
+                    "Tamaño de la Isla",
+                    "isla_tamano",
+                    &["Pequeña", "Mediana", "Grande"],
+                ),
+                Choice(
+                    "Color de los ojos",
+                    "isla_ojos",
+                    &["Blanco", "Verde", "Azul", "Ámbar"],
+                ),
+                Choice("Contenido en reposo", "isla_reposo", &["Ojos", "Reloj"]),
+                Choice(
+                    "Modo de visibilidad",
+                    "isla_modo",
+                    &["Fija", "Asomar", "Inteligente"],
+                ),
+                Choice("Ancho en reposo", "isla_ancho", &["Compacto", "Normal", "Ancho"]),
+                Choice(
+                    "Posición de la Isla",
+                    "isla_posicion",
+                    &["Integrada en la barra", "Flotante debajo"],
+                ),
+                Choice(
+                    "Animaciones de la Isla",
+                    "isla_animaciones",
+                    &["Apagadas", "Suaves", "Completas"],
+                ),
+                Choice(
+                    "Prioridad",
+                    "isla_prioridad",
+                    &["Hoy primero", "Música primero"],
+                ),
+                Toggle("Brillo", "isla_brillo"),
+                Toggle("Cristal", "isla_vidrio"),
+                Toggle("Brillo de carátula", "isla_brillo_caratula"),
+                Toggle("Permitir arrastrar", "isla_movible"),
+                Toggle("Auto-contraer", "isla_auto_contraer"),
+                Slider("Segundos para auto-contraer", "isla_auto_contraer_seg", 1.0, 30.0),
+                Toggle("Expandir al pasar el ratón", "isla_expandir_hover"),
+                Slider("Retardo de expansión (ms)", "isla_expandir_hover_ms", 0.0, 2000.0),
+                Toggle("Expandir con eventos", "isla_expandir_eventos"),
+                Slider("Duración del aviso (s)", "isla_aviso_seg", 1.0, 20.0),
+                Slider("Separación de la barra", "isla_separacion", 4.0, 16.0),
+                Slider("Desplazamiento X", "isla_dx", -300.0, 300.0),
+                Slider("Desplazamiento Y", "isla_dy", -300.0, 300.0),
                 Choice(
                     "Escala",
                     "isla_escala",
@@ -724,7 +865,7 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
     for (index, (_, rows)) in sections.iter_mut().enumerate() {
         let editable = rows
             .iter()
-            .any(|row| matches!(row, Toggle(..) | Slider(..) | Choice(..)));
+            .any(|row| matches!(row, Toggle(..) | Slider(..) | Choice(..) | Text(..)));
         let resets = rows.iter().any(|row| {
             matches!(
                 row,
@@ -787,6 +928,23 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
             rows.push(Row::Toggle(label, field));
         }
     }
+    let mut peripheral_rows = vec![Info(
+        "Nombres guardados de periféricos. Escribe un nombre para editar el alias."
+            .into(),
+    )];
+    for (id, name) in &cfg.battery_names {
+        peripheral_rows.push(Row::Text(
+            format!("Nombre de {id}"),
+            format!("battery_alias:{id}"),
+        ));
+        let hidden = name.is_empty();
+        let label = Box::leak(
+            format!("{} {id}", if hidden { "Mostrar" } else { "Ocultar" }).into_boxed_str(),
+        );
+        let field = Box::leak(format!("battery_hidden:{id}").into_boxed_str());
+        peripheral_rows.push(Row::Toggle(label, field));
+    }
+    sections.push(("Periféricos".into(), peripheral_rows));
     sections
 }
 
@@ -818,6 +976,7 @@ fn settings_matches(text: &str, query: &str) -> bool {
 fn row_label_of(row: &Row) -> &str {
     match row {
         Row::Toggle(l, _) | Row::Slider(l, _, _, _) | Row::Choice(l, _, _) | Row::Button(l, _) => l,
+        Row::Text(l, _) => l,
         Row::Info(_) => "",
     }
 }
@@ -848,6 +1007,8 @@ struct SettingsState {
     hidden_rx: Option<std::sync::mpsc::Receiver<Vec<String>>>,
     reset_widget_layout: bool,
     widget_focus: Option<usize>,
+    text_field: Option<String>,
+    text_buf: String,
 }
 
 impl SettingsState {
@@ -888,6 +1049,7 @@ impl SettingsState {
                 Row::Choice(_, field, _) => {
                     set_cfg_int(&mut self.cfg, field, cfg_int(&defaults, field))
                 }
+                Row::Text(_, field) => set_cfg_text(&mut self.cfg, field, ""),
                 _ => {}
             }
         }
@@ -1750,6 +1912,7 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
             Row::Toggle(l, _) => l,
             Row::Slider(l, _, _, _) => l,
             Row::Choice(l, _, _) => l,
+            Row::Text(ref l, _) => l.as_str(),
             Row::Button(l, _) => l,
             Row::Info(t) => {
                 canvas.draw_text(
@@ -1970,6 +2133,54 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
                         true,
                     );
                 }
+            }
+            Row::Text(_, field) => {
+                let bw = 190.0 * s;
+                let bh = 28.0 * s;
+                let bx = ctrl_x - bw;
+                let by = ry + (rh - bh) / 2.0;
+                canvas.fill_rounded_rect(
+                    box_bg,
+                    RectF {
+                        x: bx,
+                        y: by,
+                        width: bw,
+                        height: bh,
+                    },
+                    8.0 * s,
+                );
+                if st.text_field.as_deref() == Some(field.as_str()) {
+                    canvas.stroke_rounded_rect(
+                        accent,
+                        1.0 * s,
+                        RectF {
+                            x: bx + 1.0 * s,
+                            y: by + 1.0 * s,
+                            width: bw - 2.0 * s,
+                            height: bh - 2.0 * s,
+                        },
+                        7.0 * s,
+                    );
+                }
+                let value = if st.text_field.as_deref() == Some(field.as_str()) {
+                    format!("{}|", st.text_buf)
+                } else {
+                    let v = cfg_text(&st.cfg, field.as_str());
+                    if v.is_empty() { "—".into() } else { v }
+                };
+                canvas.draw_text(
+                    &value,
+                    FontKind::Regular,
+                    12.5 * s,
+                    RectF {
+                        x: bx + 8.0 * s,
+                        y: by + 5.0 * s,
+                        width: bw - 16.0 * s,
+                        height: 18.0 * s,
+                    },
+                    fg,
+                    false,
+                );
             }
             Row::Button(_, _) => {
                 let bw = 190.0 * s;
@@ -2206,6 +2417,8 @@ pub fn run_settings_window(
         hidden_rx: None,
         reset_widget_layout: false,
         widget_focus: None,
+        text_field: None,
+        text_buf: String::new(),
     }));
     let state_handler = state.clone();
     let Some(mut window) = LayeredWindow::create(
@@ -2246,6 +2459,8 @@ pub fn run_settings_window(
                 }
                 WM_LBUTTONDOWN => {
                     st.widget_focus = None;
+                    st.text_field = None;
+                    st.text_buf.clear();
                     st.dirty = true;
                     activate_window(hwnd);
                     // Confirmación abierta: solo Sí/No.
@@ -2435,6 +2650,13 @@ pub fn run_settings_window(
                                 st.save();
                             }
                         }
+                        Row::Text(_, field) => {
+                            st.text_field = Some(field.clone());
+                            st.text_buf = cfg_text(&st.cfg, field.as_str());
+                            st.search_focus = false;
+                            st.widget_focus = None;
+                            st.dirty = true;
+                        }
                         Row::Button(_, Act::OpenDataDir) => {
                             let d = st.data_dir.clone();
                             macdock_native::shell_execute_open(Path::new(&d));
@@ -2556,6 +2778,27 @@ pub fn run_settings_window(
                         st.confirm_shell_icons = false;
                         return Some(0);
                     }
+                    if let Some(field) = st.text_field.clone() {
+                        match w {
+                            0x08 => {
+                                st.text_buf.pop();
+                                st.dirty = true;
+                            }
+                            0x0D => {
+                                let value = st.text_buf.clone();
+                                set_cfg_text(&mut st.cfg, &field, &value);
+                                st.text_field = None;
+                                st.text_buf.clear();
+                                st.save();
+                            }
+                            0x1B => {
+                                st.text_field = None;
+                                st.text_buf.clear();
+                            }
+                            _ => {}
+                        }
+                        return Some(0);
+                    }
                     // Edición numérica de Windows y energía.
                     if !st.filtering()
                         && st.section == settings_windows::SECTION_INDEX
@@ -2615,7 +2858,14 @@ pub fn run_settings_window(
                     Some(0)
                 }
                 WM_CHAR => {
-                    if !st.filtering()
+                    if st.text_field.is_some() {
+                        if let Some(c) = char::from_u32(w as u32) {
+                            if !c.is_control() {
+                                st.text_buf.push(c);
+                                st.dirty = true;
+                            }
+                        }
+                    } else if !st.filtering()
                         && st.section == settings_windows::SECTION_INDEX
                         && st.windows.focus.is_some()
                     {
@@ -2655,6 +2905,99 @@ pub fn run_settings_window(
     draw_settings(&canvas, &state.borrow(), width, height, scale);
     state.borrow_mut().dirty = false;
     window.present(x, y, 255);
+    if std::env::var_os("MACDOCK_TEST_SETTINGS_TEXT").is_some() {
+        let (sw, row_y) = {
+            let mut st = state.borrow_mut();
+            let index = st
+                .sections
+                .iter()
+                .position(|(name, _)| name == "Isla dinámica")
+                .unwrap_or(0);
+            st.section = index;
+            st.scroll = 0.0;
+            st.query.clear();
+            let display = st.display_rows();
+            let row_y = layout_rows(&display, 0.0, height, scale)
+                .into_iter()
+                .find(|(_, row, _, _)| {
+                    matches!(row, Row::Text(_, field) if field == "isla_ciudad")
+                })
+                .map(|(_, _, y, h)| y + h / 2.0);
+            (SIDE_W * scale, row_y)
+        };
+        let mut ok = false;
+        if let Some(row_y) = row_y {
+            let lp = (((row_y as u32) << 16) | ((sw + 30.0) as u32 & 0xFFFF)) as isize;
+            macdock_native::post_message(window.hwnd(), WM_LBUTTONDOWN, 1, lp);
+            macdock_native::post_message(window.hwnd(), 0x0202, 0, lp);
+            macdock_native::window::pump_for(0, &mut || {});
+            for c in "Madrid".chars() {
+                macdock_native::post_message(window.hwnd(), WM_CHAR, c as usize, 0);
+            }
+            macdock_native::post_message(window.hwnd(), WM_KEYDOWN, 0x0D, 0);
+            macdock_native::window::pump_for(0, &mut || {});
+            let st = state.borrow();
+            ok = st.cfg.isla_ciudad == "Madrid" && st.text_field.is_none();
+        }
+        let alias_y = {
+            let mut st = state.borrow_mut();
+            let Some(index) = st.sections.iter().position(|(name, _)| name == "Periféricos") else {
+                return 1;
+            };
+            st.section = index;
+            st.scroll = 0.0;
+            let display = st.display_rows();
+            layout_rows(&display, 0.0, height, scale)
+                .into_iter()
+                .find(|(_, row, _, _)| {
+                    matches!(row, Row::Text(_, field) if field.starts_with("battery_alias:"))
+                })
+                .map(|(_, _, y, h)| y + h / 2.0)
+        };
+        if let Some(alias_y) = alias_y {
+            let lp = (((alias_y as u32) << 16) | ((sw + 30.0) as u32 & 0xFFFF)) as isize;
+            macdock_native::post_message(window.hwnd(), WM_LBUTTONDOWN, 1, lp);
+            macdock_native::post_message(window.hwnd(), 0x0202, 0, lp);
+            macdock_native::window::pump_for(0, &mut || {});
+            let old_len = state.borrow().cfg.battery_name("mouse-1").unwrap_or_default().chars().count();
+            for _ in 0..old_len {
+                macdock_native::post_message(window.hwnd(), WM_KEYDOWN, 0x08, 0);
+            }
+            for c in "Nuevo".chars() {
+                macdock_native::post_message(window.hwnd(), WM_CHAR, c as usize, 0);
+            }
+            macdock_native::post_message(window.hwnd(), WM_KEYDOWN, 0x0D, 0);
+            macdock_native::window::pump_for(0, &mut || {});
+            ok &= state.borrow().cfg.battery_name("mouse-1") == Some("Nuevo");
+            let hide_y = {
+                let st = state.borrow();
+                let display = st.display_rows();
+                layout_rows(&display, 0.0, height, scale)
+                    .into_iter()
+                    .find(|(_, row, _, _)| {
+                        matches!(row, Row::Toggle(_, field) if *field == "battery_hidden:mouse-1")
+                    })
+                    .map(|(_, _, y, h)| y + h / 2.0)
+            };
+            if let Some(hide_y) = hide_y {
+                let lp = (((hide_y as u32) << 16) | ((sw + 30.0) as u32 & 0xFFFF)) as isize;
+                macdock_native::post_message(window.hwnd(), WM_LBUTTONDOWN, 1, lp);
+                macdock_native::post_message(window.hwnd(), 0x0202, 0, lp);
+                macdock_native::window::pump_for(0, &mut || {});
+                ok &= state.borrow().cfg.battery_hidden("mouse-1");
+            }
+        }
+        let line = format!(
+            "SETTINGS_TEXT ok={} ciudad={:?} alias={:?}",
+            ok,
+            state.borrow().cfg.isla_ciudad,
+            state.borrow().cfg.battery_name("mouse-1")
+        );
+        let _ = std::fs::write(Path::new(data_dir).join("settings-text.txt"), &line);
+        crate::out(&line);
+        window.destroy();
+        return i32::from(!ok);
+    }
     loop {
         let found = state
             .borrow()
@@ -2746,6 +3089,8 @@ mod tests {
             hidden_rx: None,
             reset_widget_layout: false,
             widget_focus: None,
+            text_field: None,
+            text_buf: String::new(),
             cfg: Config::default(),
             sections: sections(&std::env::temp_dir().to_string_lossy()),
             section: 0,
@@ -2801,11 +3146,33 @@ mod tests {
         st.query = "animaciones".into();
         let rows = st.display_rows();
         assert!(!rows.is_empty());
-        assert!(rows.iter().all(|(si, _)| *si == 4));
+        assert!(rows.iter().any(|(si, _)| *si == 4));
         // Sin coincidencias: sin secciones ni filas.
         st.query = "zzzsincoincidencias".into();
         assert!(st.visible_sections().is_empty());
         assert!(st.display_rows().is_empty());
+    }
+
+    #[test]
+    fn text_fields_edit_city_and_peripheral_aliases() {
+        let mut cfg = Config::default();
+        set_cfg_text(&mut cfg, "isla_ciudad", "  Madrid  ");
+        assert_eq!(cfg.isla_ciudad, "Madrid");
+        assert_eq!(cfg_text(&cfg, "isla_ciudad"), "Madrid");
+        set_cfg_text(&mut cfg, "battery_alias:mouse-1", "Ratón");
+        assert_eq!(cfg.battery_name("MOUSE-1"), Some("Ratón"));
+        assert_eq!(cfg_text(&cfg, "battery_alias:mouse-1"), "Ratón");
+        set_cfg_bool(&mut cfg, "battery_hidden:mouse-1", true);
+        assert!(cfg.battery_hidden("mouse-1"));
+        set_cfg_bool(&mut cfg, "battery_hidden:mouse-1", false);
+        assert!(!cfg.battery_hidden("mouse-1"));
+        let sections = sections(&std::env::temp_dir().to_string_lossy());
+        assert!(sections.iter().any(|(name, rows)| {
+            name == "Isla dinámica"
+                && rows.iter().any(|row| {
+                    matches!(row, Row::Text(label, field) if label == "Ciudad del clima" && field == "isla_ciudad")
+                })
+        }));
     }
 
     #[test]

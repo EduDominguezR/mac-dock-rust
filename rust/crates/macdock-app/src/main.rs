@@ -605,6 +605,9 @@ fn main() {
         if std::env::var_os("MACDOCK_TEST_BATTERY_POPUP_WINDOW").is_some() {
             exit(battery_popup::run_battery_popup_test(&data_dir));
         }
+        if std::env::var_os("MACDOCK_TEST_SETTINGS_TEXT").is_some() {
+            exit(settings_window::run_settings_window(&data_dir, &|| false, &|_| {}));
+        }
         if std::env::var_os("MACDOCK_TEST_FINDER_WINDOW").is_some() {
             exit(finder_window::run_finder_test(&data_dir));
         }
