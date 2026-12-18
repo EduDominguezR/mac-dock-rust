@@ -2941,6 +2941,7 @@ pub fn run_settings_window(
     draw_settings(&canvas, &state.borrow(), width, height, scale);
     state.borrow_mut().dirty = false;
     window.present(x, y, 255);
+    #[cfg(feature = "test-harness")]
     if std::env::var_os("MACDOCK_TEST_SETTINGS_TEXT").is_some() {
         let (sw, row_y) = {
             let mut st = state.borrow_mut();
