@@ -201,7 +201,7 @@ struct DockState {
     hover: Option<usize>,
     pressed: Option<usize>,
     drag_from: Option<usize>,
-    drag_start_x: f32,
+    press_at: (f32, f32),
     dragging: bool,
     last_cursor: (i32, i32),
     peripherals: Vec<PeripheralEntry>,
@@ -5655,7 +5655,7 @@ fn setup_dock(
         hover: None,
         pressed: None,
         drag_from: None,
-        drag_start_x: 0.0,
+        press_at: (0.0, 0.0),
         dragging: false,
         last_cursor: (i32::MIN, i32::MIN),
         peripherals,
@@ -5756,8 +5756,9 @@ fn setup_dock(
                         let kind = st.pressed.map(|i| &st.items[i].kind);
                         crate::log_error(&diagnostic_dir, &format!("dock pulsar x={px} hit={hit} kind={kind:?}"));
                     }
+            let py = (l >> 16) as i16 as f32;
                     st.drag_from = st.pressed;
-                    st.drag_start_x = px;
+                    st.press_at = (px, py);
                     st.dragging = false;
                     Some(0)
                 }
@@ -5774,15 +5775,17 @@ fn setup_dock(
                     st.dragging = false;
                     st.drag_from = None;
                     if !was_dragging {
-                        if let Some(idx) = st.pressed {
-                            let kinds: Vec<DockItemKind> =
-                                st.items.iter().map(|it| layout_kind(&it.kind)).collect();
-                            let hit = hit_index(&st.placed, &kinds, px);
+                        if let Some(idx) = st.pressed.take() {
+                            let limit = st.cfg.icon_size as f32 * st.scale / 2.0;
+                            let near = (px - st.press_at.0).abs() <= limit
+                                && (py - st.press_at.1).abs() <= limit;
                             if st.cfg.diagnostico {
-                                crate::log_error(&diagnostic_dir, &format!("dock soltar x={px} hit={hit} pressed={idx}"));
+                                let kinds: Vec<_> = st.items.iter().map(|it| layout_kind(&it.kind)).collect();
+                                let hit = hit_index(&st.placed, &kinds, px);
+                                crate::log_error(&diagnostic_dir, &format!("dock soltar x={px} hit={hit} pressed={idx} cerca={near}"));
                             }
-                            if hit == idx as i32 {
-                                st.pressed = None;
+                            // La lupa puede mover el mosaico entre pulsar y soltar.
+                            if near && idx < st.items.len() {
                                 activate(&mut st, idx, win_x, win_y);
                                 if st.cfg.diagnostico && st.items[idx].kind == ItemKind::Clock {
                                     crate::log_error(&diagnostic_dir, &format!("reloj flag={} anchor={:?}", st.open_centro, st.centro_anchor));
@@ -6139,7 +6142,21 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                 let rect = win32::get_window_rect(hwnd).unwrap();
                 let point = macdock_native::Point { x: rect.left + cx, y: rect.top + cy };
                 let lp = (((cy as u32) << 16) | (cx as u32 & 0xFFFF)) as isize;
-                let routed = if let Ok(scenario) = std::env::var("MACDOCK_TEST_CLOCK_MODAL") {
+                let routed = if std::env::var_os("MACDOCK_TEST_CLOCK_SLIP").is_some() {
+                    let p = state.borrow().placed[idx];
+                    let right_edge = (p.x + p.w).ceil() as i32;
+                    let down_x = right_edge - (5.0 * scale).ceil() as i32;
+                    let up_x = right_edge + 2;
+                    let at = |px| (((cy as u32) << 16) | (px as u32 & 0xFFFF)) as isize;
+                    win32::set_cursor_pos(rect.left + down_x, point.y);
+                    let routed = win32::window_from_point(macdock_native::cursor_pos()) == hwnd;
+                    macdock_native::post_message(hwnd, WM_LBUTTONDOWN, 1, at(down_x));
+                    pump_for(0, &mut || {});
+                    win32::set_cursor_pos(rect.left + up_x, point.y);
+                    macdock_native::post_message(hwnd, WM_MOUSEMOVE, 1, at(up_x));
+                    macdock_native::post_message(hwnd, WM_LBUTTONUP, 0, at(up_x));
+                    routed
+                } else if let Ok(scenario) = std::env::var("MACDOCK_TEST_CLOCK_MODAL") {
                     let settings = scenario.starts_with("settings");
                     let close_first = scenario.ends_with("-closed");
                     let driver = std::thread::spawn(move || {
