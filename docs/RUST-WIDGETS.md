@@ -33,6 +33,20 @@ Medidas aproximadas sobre las capturas, en píxeles de imagen:
 Las capturas muestran un único tema y estado cada una; no establecen
 colores de tema claro, interacción ni comportamiento en otros DPI.
 
+Muestras RGB puntuales, tomadas de las imágenes originales y no de renders:
+
+| Archivo | Coordenada | RGB | Uso observado |
+|---|---:|---:|---|
+| `calendario.png` | (80, 91) | (194, 70, 56) | Borde rojo del anillo de batería |
+| `calendario.png` | (80, 164) | (243, 244, 245) | Porcentaje claro |
+| `calendario.png` | (135, 45) | (19, 29, 35) | Fondo oscuro de la tarjeta |
+| `bateria.png` | (300, 150) | (26, 33, 43) | Fondo oscuro del calendario |
+| `escritorio-layout.png` | (255, 276) | (250, 250, 248) | Texto claro del reproductor |
+| `escritorio-layout.png` | (319, 325) | (255, 254, 251) | Indicador de progreso |
+
+Son muestras de una captura compuesta con fondo, no valores exactos de
+una paleta ni una prueba de contraste para las superficies implementadas.
+
 Los widgets se recrean de forma independiente con Rust, Win32 y las APIs
 documentadas. No se ha leído, copiado ni traducido código ni recursos de
 FamiliarDesktop ni de otro repositorio de terceros. La referencia funcional

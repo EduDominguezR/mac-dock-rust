@@ -20,7 +20,9 @@
   equivale a un clic real ni prueba que el fallo sea exclusivo del arnés
   o que la aplicación esté libre del fallo. El supervisor `validar-rust.ps1`
   cuenta el código `0xe0464645` en los ciclos y reintenta una sola vez;
-  los demás códigos siguen siendo fallos. No se seguirá investigando en esta ronda.
+  los demás códigos siguen siendo fallos. Prueba simulada del supervisor:
+  cierre y éxito posterior ejecutan dos intentos; otro código falla sin
+  reintento. No se seguirá investigando en esta ronda.
 - **Pruebas nativas:** inicializar COM antes de consultar asociaciones
   superó 100 ejecuciones completas del binario de pruebas nativas; formato,
   Clippy nativo y 38 pruebas nativas superados antes del commit `1c041e9`.
