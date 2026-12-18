@@ -217,6 +217,7 @@ struct DockEntry {
     target: String,
     args: String,
     lnk_name: Option<String>,
+    lnk_path: Option<String>,
     kind: ItemKind,
     icon: Option<(i32, i32, Vec<u32>)>,
     running: bool,
@@ -226,6 +227,7 @@ struct DockEntry {
     aumid: String,
 }
 
+#[derive(Debug, PartialEq)]
 enum DockDrop {
     Pin(Vec<String>, usize),
     Recycle(Vec<String>),
@@ -242,6 +244,13 @@ fn pin_extension(path: &Path) -> Option<String> {
 /// `DockItem.IsExplorer` (Dock.cs:3138): ruta de explorer, nombre sin
 /// destino que lo menciona o AUMID del Explorador.
 fn entry_is_explorer(item: &DockEntry) -> bool {
+    if item
+        .args
+        .to_ascii_lowercase()
+        .contains("shell:appsfolder\\")
+    {
+        return false;
+    }
     let target = item.target.to_lowercase();
     if target.ends_with("\\explorer.exe") {
         return true;
@@ -479,6 +488,7 @@ fn load_items(
             target: String::new(),
             args: String::new(),
             lnk_name: None,
+            lnk_path: None,
             kind: ItemKind::SystemMenu,
             icon: None,
             running: false,
@@ -494,6 +504,7 @@ fn load_items(
             target: String::new(),
             args: String::new(),
             lnk_name: None,
+            lnk_path: None,
             kind: ItemKind::Start,
             icon: None,
             running: false,
@@ -509,6 +520,7 @@ fn load_items(
             target: String::new(),
             args: String::new(),
             lnk_name: None,
+            lnk_path: None,
             kind: ItemKind::Launcher,
             icon: None,
             running: false,
@@ -566,9 +578,20 @@ fn load_items(
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "App".into());
         let lnk_lower = lnk_stem.to_lowercase();
-        let explorer_lnk = target.to_lowercase().ends_with("\\explorer.exe")
-            || (target.is_empty()
-                && (lnk_lower.contains("explorer") || lnk_lower.contains("explorador")));
+        let args_lower = args.to_ascii_lowercase();
+        let bundled_at = args_lower.find("shell:appsfolder\\");
+        let mut aumid = macdock_native::shell_com::path_aumid(Path::new(&lnk)).unwrap_or_default();
+        if aumid.is_empty() {
+            if let Some(at) = bundled_at {
+                aumid = args[at + "shell:appsfolder\\".len()..].trim().to_string();
+            }
+        }
+        let bundled = bundled_at.is_some();
+        let explorer_lnk = !bundled
+            && (target.to_lowercase().ends_with("\\explorer.exe")
+                || (target.is_empty()
+                    && (lnk_lower.contains("explorer") || lnk_lower.contains("explorador")))
+                || aumid.eq_ignore_ascii_case("Microsoft.Windows.Explorer"));
         let stem = if explorer_lnk {
             "Explorador de archivos".to_string()
         } else {
@@ -584,13 +607,14 @@ fn load_items(
             target,
             args,
             lnk_name,
+            lnk_path: Some(lnk),
             kind: ItemKind::App,
             icon,
             running,
             windows: Vec::new(),
             badge: 0,
             launch_at_ms: 0,
-            aumid: String::new(),
+            aumid,
         });
     }
     // Transitorias tras las ancladas (Compose: pinned + transient).
@@ -601,6 +625,7 @@ fn load_items(
         target: String::new(),
         args: String::new(),
         lnk_name: None,
+        lnk_path: None,
         kind: ItemKind::Separator,
         icon: None,
         running: false,
@@ -615,6 +640,7 @@ fn load_items(
         target: String::new(),
         args: String::new(),
         lnk_name: None,
+        lnk_path: None,
         kind: ItemKind::Clock,
         icon: None,
         running: false,
@@ -633,6 +659,7 @@ fn load_items(
         target: desktop,
         args: String::new(),
         lnk_name: None,
+        lnk_path: None,
         kind: ItemKind::Stack,
         running: false,
         windows: Vec::new(),
@@ -646,6 +673,7 @@ fn load_items(
         target: downloads,
         args: String::new(),
         lnk_name: None,
+        lnk_path: None,
         kind: ItemKind::Downloads,
         running: false,
         windows: Vec::new(),
@@ -663,6 +691,7 @@ fn load_items(
         target: "shell:RecycleBinFolder".into(),
         args: String::new(),
         lnk_name: None,
+        lnk_path: None,
         kind: ItemKind::Trash,
         running: false,
         windows: Vec::new(),
@@ -676,6 +705,7 @@ fn load_items(
             target: String::new(),
             args: String::new(),
             lnk_name: None,
+            lnk_path: None,
             kind: ItemKind::Peripheral,
             icon: None,
             running: false,
@@ -2056,25 +2086,30 @@ fn move_pin(items: &mut Vec<DockEntry>, from: usize, to: usize) -> bool {
 }
 
 fn plan_dock_drop(st: &DockState, x: f32, paths: Vec<String>, ctrl: bool) -> Option<DockDrop> {
+    plan_drop_over(&st.items, &st.placed, x, paths, ctrl)
+}
+
+fn plan_drop_over(
+    items: &[DockEntry],
+    placed: &[macdock_dock::layout::PlacedItem],
+    x: f32,
+    paths: Vec<String>,
+    ctrl: bool,
+) -> Option<DockDrop> {
     let first = paths.first()?;
     if paths
         .iter()
         .all(|path| pin_extension(Path::new(path)).is_some())
     {
-        let at = st
-            .items
+        let at = items
             .iter()
-            .zip(&st.placed)
+            .zip(placed)
             .filter(|(item, placed)| item.lnk_name.is_some() && x >= placed.x + placed.w / 2.0)
             .count();
         return Some(DockDrop::Pin(paths, at));
     }
-    let kinds: Vec<_> = st
-        .items
-        .iter()
-        .map(|item| layout_kind(&item.kind))
-        .collect();
-    let item = st.items.get(hit_index(&st.placed, &kinds, x) as usize)?;
+    let kinds: Vec<_> = items.iter().map(|item| layout_kind(&item.kind)).collect();
+    let item = items.get(hit_index(placed, &kinds, x) as usize)?;
     match item.kind {
         ItemKind::Trash => Some(DockDrop::Recycle(paths)),
         ItemKind::Stack | ItemKind::Downloads => {
@@ -2218,47 +2253,120 @@ fn activate(state: &mut DockState, index: usize, win_x: i32, win_y: i32) {
         }
         ItemKind::Separator => {}
         ItemKind::App => {
-            let (hwnds, explorer, target, args) = {
+            let action = {
                 let item = &state.items[index];
-                (
-                    if item.windows.is_empty() {
-                        find_item_windows(item)
-                    } else {
-                        item.windows.clone()
-                    },
-                    entry_is_explorer(item),
-                    item.target.clone(),
-                    item.args.clone(),
-                )
+                let hwnds = find_item_windows(item);
+                let fg_owns = !hwnds.is_empty()
+                    && owns_window(&hwnds, win32::foreground_window(), root_owner);
+                plan_app_action(item, &hwnds, state.cfg.use_finder, fg_owns)
             };
-            if hwnds.is_empty() {
-                if explorer && state.cfg.use_finder {
+            match action {
+                AppAction::OpenFinder => {
                     state.open_finder = true;
                     state.finder_at = None;
-                    return;
                 }
-                if !target.is_empty() {
-                    macdock_native::shell_execute_open_args(Path::new(&target), &args);
+                other => {
+                    execute_app_action(&other, &mut RealAppBackend);
                 }
-            } else if owns_window(&hwnds, win32::foreground_window(), root_owner) {
-                for h in &hwnds {
-                    if !win32::is_iconic(*h) {
-                        win32::show_window(*h, 6);
-                    }
-                }
-            } else {
-                let target_h = hwnds
-                    .iter()
-                    .find(|h| !win32::is_iconic(**h))
-                    .copied()
-                    .unwrap_or(hwnds[0]);
-                if win32::is_iconic(target_h) {
-                    win32::show_window(target_h, 9);
-                }
-                win32::bring_window_to_top(target_h);
-                win32::set_foreground_window(target_h);
             }
         }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum AppAction {
+    OpenFinder,
+    LaunchLnk(String),
+    LaunchExe { file: String, args: String },
+    Minimize(Vec<isize>),
+    Focus(Vec<isize>),
+    None,
+}
+
+fn plan_launch_action(item: &DockEntry) -> AppAction {
+    if let Some(lnk) = item.lnk_path.as_ref().filter(|p| !p.is_empty()) {
+        AppAction::LaunchLnk(lnk.clone())
+    } else if !item.target.is_empty() {
+        AppAction::LaunchExe {
+            file: item.target.clone(),
+            args: item.args.clone(),
+        }
+    } else {
+        AppAction::None
+    }
+}
+
+/// Decisión de `Dock.cs:4737-4754 Activate` para una app anclada.
+fn plan_app_action(
+    item: &DockEntry,
+    hwnds: &[isize],
+    use_finder: bool,
+    foreground_owned: bool,
+) -> AppAction {
+    if hwnds.is_empty() {
+        if entry_is_explorer(item) && use_finder {
+            return AppAction::OpenFinder;
+        }
+        return plan_launch_action(item);
+    }
+    if foreground_owned {
+        AppAction::Minimize(hwnds.to_vec())
+    } else {
+        AppAction::Focus(hwnds.to_vec())
+    }
+}
+
+trait AppActionBackend {
+    fn open_shell(&mut self, file: &str, args: &str) -> bool;
+    fn is_iconic(&self, hwnd: isize) -> bool;
+    fn show_window(&mut self, hwnd: isize, cmd: i32);
+    fn focus_window(&mut self, hwnd: isize) -> bool;
+}
+
+struct RealAppBackend;
+
+impl AppActionBackend for RealAppBackend {
+    fn open_shell(&mut self, file: &str, args: &str) -> bool {
+        macdock_native::shell_execute_open_args(Path::new(file), args)
+    }
+    fn is_iconic(&self, hwnd: isize) -> bool {
+        win32::is_iconic(hwnd)
+    }
+    fn show_window(&mut self, hwnd: isize, cmd: i32) {
+        win32::show_window(hwnd, cmd);
+    }
+    fn focus_window(&mut self, hwnd: isize) -> bool {
+        win32::focus_window(hwnd)
+    }
+}
+
+fn execute_app_action(action: &AppAction, backend: &mut dyn AppActionBackend) -> bool {
+    match action {
+        AppAction::LaunchLnk(lnk) => backend.open_shell(lnk, ""),
+        AppAction::LaunchExe { file, args } => backend.open_shell(file, args),
+        AppAction::Minimize(hwnds) => {
+            for &h in hwnds {
+                if !backend.is_iconic(h) {
+                    backend.show_window(h, 6);
+                }
+            }
+            true
+        }
+        AppAction::Focus(hwnds) => {
+            let Some(&first) = hwnds.first() else {
+                return false;
+            };
+            let target = hwnds
+                .iter()
+                .copied()
+                .find(|h| !backend.is_iconic(*h))
+                .unwrap_or(first);
+            if backend.is_iconic(target) {
+                backend.show_window(target, 9);
+            }
+            backend.focus_window(target)
+        }
+        AppAction::OpenFinder | AppAction::None => false,
     }
 }
 
@@ -2431,7 +2539,11 @@ fn find_item_windows(item: &DockEntry) -> Vec<isize> {
         let matched = if explorer_target {
             lp.ends_with("\\explorer.exe") && win32::class_name(h) == "CabinetWClass"
         } else {
-            !item.target.is_empty() && norm_path(&path) == norm_path(&item.target)
+            // Las apps empaquetadas usan explorer.exe como lanzador; sus
+            // ventanas no son las del Explorador ni deben coincidir por ruta.
+            !lp.ends_with("\\explorer.exe")
+                && !item.target.is_empty()
+                && norm_path(&path) == norm_path(&item.target)
         };
         if matched {
             out.push(h);
@@ -4576,15 +4688,20 @@ fn execute_menu_action(
         MenuAction::TogglePeripherals => {
             state.borrow_mut().open_battery = true;
         }
-        MenuAction::Launch(i) | MenuAction::ActivateItem(i) => {
+        MenuAction::Launch(i) => {
+            let action = state
+                .borrow()
+                .items
+                .get(*i)
+                .map(plan_launch_action)
+                .unwrap_or(AppAction::None);
+            execute_app_action(&action, &mut RealAppBackend);
+        }
+        MenuAction::ActivateItem(i) => {
             activate(&mut state.borrow_mut(), *i, wx, wy);
         }
         MenuAction::FocusWindow(h) => {
-            if win32::is_iconic(*h) {
-                win32::show_window(*h, 9);
-            }
-            win32::bring_window_to_top(*h);
-            win32::set_foreground_window(*h);
+            win32::focus_window(*h);
         }
         MenuAction::MinimizeAll(hs) => {
             for h in hs {
@@ -6782,6 +6899,272 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
     } = setup;
     let mut window = window;
     let dir = Path::new(data_dir);
+    if std::env::var_os("MACDOCK_TEST_DOCK_EXPLORER_ACTIONS").is_some() {
+        struct Spy {
+            iconic: Vec<isize>,
+            commands: Vec<(String, String)>,
+            shown: Vec<(isize, i32)>,
+            focused: Vec<isize>,
+        }
+        impl AppActionBackend for Spy {
+            fn open_shell(&mut self, file: &str, args: &str) -> bool {
+                self.commands.push((file.to_string(), args.to_string()));
+                true
+            }
+            fn is_iconic(&self, hwnd: isize) -> bool {
+                self.iconic.contains(&hwnd)
+            }
+            fn show_window(&mut self, hwnd: isize, cmd: i32) {
+                self.shown.push((hwnd, cmd));
+            }
+            fn focus_window(&mut self, hwnd: isize) -> bool {
+                self.focused.push(hwnd);
+                true
+            }
+        }
+        fn spy() -> Spy {
+            Spy {
+                iconic: Vec::new(),
+                commands: Vec::new(),
+                shown: Vec::new(),
+                focused: Vec::new(),
+            }
+        }
+        let mut ok = true;
+        let mut lines = Vec::new();
+        let explorer = state
+            .borrow()
+            .items
+            .iter()
+            .find(|it| it.kind == ItemKind::App && entry_is_explorer(it))
+            .cloned();
+        let Some(explorer) = explorer else {
+            let _ = std::fs::write(dir.join("explorer-actions.txt"), "sin explorador\n");
+            window.destroy();
+            return 1;
+        };
+        let lnk = explorer.lnk_path.clone().unwrap_or_default();
+        let loaded_ok = !lnk.is_empty() && entry_is_explorer(&explorer);
+        ok &= loaded_ok;
+        lines.push(format!(
+            "cargado ok={} lnk={:?} aumid={} target={:?} args={:?}",
+            loaded_ok as i32, lnk, explorer.aumid, explorer.target, explorer.args
+        ));
+
+        let finder = plan_app_action(&explorer, &[], true, false);
+        let mut s = spy();
+        execute_app_action(&finder, &mut s);
+        let finder_ok = finder == AppAction::OpenFinder && s.commands.is_empty();
+        ok &= finder_ok;
+        lines.push(format!("finder_ok={}", finder_ok as i32));
+
+        let native = plan_app_action(&explorer, &[], false, false);
+        let mut s = spy();
+        execute_app_action(&native, &mut s);
+        let native_ok = native == AppAction::LaunchLnk(lnk.clone())
+            && s.commands == vec![(lnk.clone(), String::new())];
+        ok &= native_ok;
+        lines.push(format!(
+            "nativo_lnk_ok={} comandos={:?}",
+            native_ok as i32, s.commands
+        ));
+
+        let menu = build_menu_items(
+            &state.borrow(),
+            Some(
+                state
+                    .borrow()
+                    .items
+                    .iter()
+                    .position(|it| it.kind == ItemKind::App && entry_is_explorer(it))
+                    .unwrap_or(0),
+            ),
+        );
+        let menu_ok = menu.first().is_some_and(|m| {
+            matches!(m.action, MenuAction::Launch(_))
+                && (m.label == "Abrir" || m.label == "Nueva ventana")
+        });
+        let menu_launch = plan_launch_action(&explorer);
+        let mut s = spy();
+        execute_app_action(&menu_launch, &mut s);
+        let menu_cmd_ok = menu_ok
+            && menu_launch == AppAction::LaunchLnk(lnk.clone())
+            && s.commands == vec![(lnk.clone(), String::new())];
+        ok &= menu_cmd_ok;
+        lines.push(format!(
+            "menu_abrir_ok={} etiqueta={:?} comandos={:?}",
+            menu_cmd_ok as i32,
+            menu.first().map(|m| m.label.as_str()),
+            s.commands
+        ));
+
+        for use_finder in [true, false] {
+            let action = plan_app_action(&explorer, &[50], use_finder, false);
+            let mut s = spy();
+            execute_app_action(&action, &mut s);
+            let f_ok = action == AppAction::Focus(vec![50])
+                && s.focused == vec![50]
+                && s.commands.is_empty();
+            let action = plan_app_action(&explorer, &[40, 50], use_finder, false);
+            let mut s = spy();
+            s.iconic = vec![40, 50];
+            execute_app_action(&action, &mut s);
+            let r_ok = s.shown == vec![(40, 9)] && s.focused == vec![40] && s.commands.is_empty();
+            ok &= f_ok && r_ok;
+            lines.push(format!(
+                "ventana_use_finder_{}={} enfocar={} restaurar={}",
+                use_finder as i32,
+                (f_ok && r_ok) as i32,
+                f_ok as i32,
+                r_ok as i32
+            ));
+        }
+        let min_action = plan_app_action(&explorer, &[50, 51], true, true);
+        let mut s = spy();
+        execute_app_action(&min_action, &mut s);
+        let min_ok =
+            s.shown == vec![(50, 6), (51, 6)] && s.focused.is_empty() && s.commands.is_empty();
+        ok &= min_ok;
+        lines.push(format!(
+            "minimizar_ok={} mostrado={:?}",
+            min_ok as i32, s.shown
+        ));
+
+        let folder_entry = DockEntry {
+            name: "Documentos".into(),
+            target: r"C:\Users\reyes\Documentos".into(),
+            args: String::new(),
+            lnk_name: Some("Documentos.lnk".into()),
+            lnk_path: Some(r"C:\Datos\Apps\Documentos.lnk".into()),
+            kind: ItemKind::App,
+            icon: None,
+            running: false,
+            windows: Vec::new(),
+            badge: 0,
+            launch_at_ms: 0,
+            aumid: String::new(),
+        };
+        let mut folder_ok = true;
+        for use_finder in [true, false] {
+            let action = plan_app_action(&folder_entry, &[], use_finder, false);
+            folder_ok &= action == AppAction::LaunchLnk(r"C:\Datos\Apps\Documentos.lnk".into());
+        }
+        ok &= folder_ok;
+        lines.push(format!("carpeta_anclada_ok={}", folder_ok as i32));
+
+        relayout(&mut state.borrow_mut());
+        let drop_ok = {
+            let st = state.borrow();
+            let ex_idx = st
+                .items
+                .iter()
+                .position(|it| it.kind == ItemKind::App && entry_is_explorer(it));
+            let Some(ex_idx) = ex_idx else { return 1 };
+            let cx = st.placed.get(ex_idx).map(|p| p.cx).unwrap_or(0.0);
+            let folder = r"C:\Users\reyes\Documentos\Informe".to_string();
+            let request = plan_drop_over(&st.items, &st.placed, cx, vec![folder.clone()], false);
+            request == Some(DockDrop::Finder(folder))
+        };
+        ok &= drop_ok;
+        lines.push(format!("soltar_en_explorador_ok={}", drop_ok as i32));
+
+        // Botón central: no pulsar ni abrir nada.
+        let before_pressed = state.borrow().pressed;
+        let before_finder = state.borrow().open_finder;
+        let (hx, hy) = {
+            let st = state.borrow();
+            let i = st
+                .items
+                .iter()
+                .position(|it| it.kind == ItemKind::App && entry_is_explorer(it))
+                .unwrap_or(0);
+            let cx = st.placed.get(i).map(|p| p.cx).unwrap_or(0.0) as i32;
+            (cx, height - (20.0 * scale) as i32)
+        };
+        let lp = (((hy as u32) << 16) | (hx as u32 & 0xFFFF)) as isize;
+        win32::send_message(window.hwnd(), 0x0207, 1, lp);
+        win32::send_message(window.hwnd(), 0x0208, 0, lp);
+        pump_for(40, &mut || {});
+        let middle_ok = before_pressed.is_none()
+            && !before_finder
+            && state.borrow().pressed.is_none()
+            && !state.borrow().open_finder;
+        ok &= middle_ok;
+        lines.push(format!("boton_central_ok={}", middle_ok as i32));
+
+        // Lupa activada/desactivada: pulsar el mosaico del Explorador lo marca.
+        let mut mag_ok = true;
+        let original_mag = state.borrow().cfg.magnify;
+        for mag_on in [false, true] {
+            let lp_press = {
+                let mut st = state.borrow_mut();
+                st.cfg.magnify = mag_on;
+                let ex_idx = st
+                    .items
+                    .iter()
+                    .position(|it| it.kind == ItemKind::App && entry_is_explorer(it))
+                    .unwrap_or(0);
+                let rest_cx = st.placed.get(ex_idx).map(|p| p.cx).unwrap_or(0.0);
+                st.mag = if mag_on { 1.0 } else { 0.0 };
+                st.mag_x = if mag_on { rest_cx } else { -1000.0 };
+                st.mouse_x = st.mag_x;
+                relayout(&mut st);
+                let cx = st.placed.get(ex_idx).map(|p| p.cx).unwrap_or(rest_cx) as i32;
+                (((hy as u32) << 16) | (cx as u32 & 0xFFFF)) as isize
+            };
+            win32::send_message(window.hwnd(), WM_LBUTTONDOWN, 1, lp_press);
+            let picked = state.borrow().pressed.is_some();
+            win32::send_message(window.hwnd(), 0x0215, 0, 0);
+            let cleared = state.borrow().pressed.is_none();
+            mag_ok &= picked && cleared;
+        }
+        {
+            let mut st = state.borrow_mut();
+            st.cfg.magnify = original_mag;
+            st.mag = 0.0;
+            st.mag_x = -1000.0;
+            st.mouse_x = -1000.0;
+            relayout(&mut st);
+        }
+        ok &= mag_ok;
+        lines.push(format!("lupa_ok={}", mag_ok as i32));
+
+        let line = format!(
+            "DOCK_EXPLORER_ACTIONS ok={} {}\n",
+            ok as i32,
+            lines.join(" | ")
+        );
+        let _ = std::fs::write(dir.join("explorer-actions.txt"), &line);
+        crate::out(&line.trim_end());
+        window.destroy();
+        return if ok { 0 } else { 1 };
+    }
+    if std::env::var_os("MACDOCK_TEST_DOCK_ITEMS").is_some() {
+        let text = {
+            let st = state.borrow();
+            let mut lines = vec![format!(
+                "use_finder={} magnify={} diagnostico={}",
+                st.cfg.use_finder, st.cfg.magnify, st.cfg.diagnostico
+            )];
+            for it in st.items.iter().filter(|it| it.kind == ItemKind::App) {
+                lines.push(format!(
+                    "name={} target={} args={} lnk_name={:?} lnk_path={:?} aumid={} explorer={}",
+                    it.name,
+                    it.target,
+                    it.args,
+                    it.lnk_name,
+                    it.lnk_path,
+                    it.aumid,
+                    entry_is_explorer(it),
+                ));
+            }
+            lines.join("\n")
+        };
+        let _ = std::fs::write(dir.join("dock-items.txt"), &text);
+        crate::out(&text);
+        window.destroy();
+        return 0;
+    }
     if real_inputs {
         let real = state.borrow().cfg.keys();
         let baseline = Config::parse(
@@ -7962,6 +8345,7 @@ fn collect_transients(items: &mut [DockEntry]) -> Vec<DockEntry> {
             target,
             args: String::new(),
             lnk_name: None,
+            lnk_path: None,
             kind: ItemKind::App,
             icon,
             running: true,
@@ -8123,6 +8507,7 @@ mod tests {
             target: String::new(),
             args: String::new(),
             lnk_name: pin.map(str::to_owned),
+            lnk_path: None,
             kind: ItemKind::App,
             icon: None,
             running: false,
@@ -8146,6 +8531,7 @@ mod tests {
             target: target.into(),
             args: String::new(),
             lnk_name: None,
+            lnk_path: None,
             kind: ItemKind::App,
             icon: None,
             running: false,
@@ -8171,6 +8557,320 @@ mod tests {
             "Notas"
         )));
         assert!(!entry_is_explorer(&entry("", "", "Editor")));
+        // App de la Store: explorer.exe solo es el lanzador de shell:AppsFolder.
+        let mut bundled = entry(
+            r"C:\Windows\explorer.exe",
+            "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
+            "Calculadora",
+        );
+        bundled.args = r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into();
+        assert!(!entry_is_explorer(&bundled));
+    }
+
+    struct SpyBackend {
+        iconic: Vec<isize>,
+        commands: Vec<(String, String)>,
+        shown: Vec<(isize, i32)>,
+        focused: Vec<isize>,
+    }
+
+    impl AppActionBackend for SpyBackend {
+        fn open_shell(&mut self, file: &str, args: &str) -> bool {
+            self.commands.push((file.to_string(), args.to_string()));
+            true
+        }
+        fn is_iconic(&self, hwnd: isize) -> bool {
+            self.iconic.contains(&hwnd)
+        }
+        fn show_window(&mut self, hwnd: isize, cmd: i32) {
+            self.shown.push((hwnd, cmd));
+        }
+        fn focus_window(&mut self, hwnd: isize) -> bool {
+            self.focused.push(hwnd);
+            true
+        }
+    }
+
+    fn app_entry(target: &str, lnk: Option<&str>, name: &str) -> DockEntry {
+        DockEntry {
+            name: name.into(),
+            target: target.into(),
+            args: String::new(),
+            lnk_name: lnk.map(|p| {
+                Path::new(p)
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            }),
+            lnk_path: lnk.map(str::to_owned),
+            kind: ItemKind::App,
+            icon: None,
+            running: false,
+            windows: Vec::new(),
+            badge: 0,
+            launch_at_ms: 0,
+            aumid: String::new(),
+        }
+    }
+
+    #[test]
+    fn explorer_click_uses_lnk_when_native_and_finder_when_enabled() {
+        let explorer = app_entry(
+            r"C:\Windows\explorer.exe",
+            Some(r"C:\Datos\Apps\File Explorer.lnk"),
+            "Explorador de archivos",
+        );
+        let finder = plan_app_action(&explorer, &[], true, false);
+        assert_eq!(finder, AppAction::OpenFinder);
+        let mut spy = SpyBackend {
+            iconic: Vec::new(),
+            commands: Vec::new(),
+            shown: Vec::new(),
+            focused: Vec::new(),
+        };
+        execute_app_action(&finder, &mut spy);
+        assert!(spy.commands.is_empty());
+
+        let native = plan_app_action(&explorer, &[], false, false);
+        assert_eq!(
+            native,
+            AppAction::LaunchLnk(r"C:\Datos\Apps\File Explorer.lnk".into())
+        );
+        execute_app_action(&native, &mut spy);
+        assert_eq!(
+            spy.commands,
+            vec![(
+                r"C:\Datos\Apps\File Explorer.lnk".to_string(),
+                String::new()
+            )]
+        );
+
+        // Un acceso directo a carpeta no es el Explorador: se abre su .lnk.
+        let folder = app_entry(
+            r"C:\Users\reyes\Documentos",
+            Some(r"C:\Datos\Apps\Documentos.lnk"),
+            "Documentos",
+        );
+        for use_finder in [true, false] {
+            let action = plan_app_action(&folder, &[], use_finder, false);
+            assert_eq!(
+                action,
+                AppAction::LaunchLnk(r"C:\Datos\Apps\Documentos.lnk".into())
+            );
+        }
+    }
+
+    #[test]
+    fn explorer_with_open_window_focuses_it_without_duplicating() {
+        let explorer = app_entry(
+            r"C:\Windows\explorer.exe",
+            Some(r"C:\Datos\Apps\File Explorer.lnk"),
+            "Explorador de archivos",
+        );
+        for use_finder in [true, false] {
+            let action = plan_app_action(&explorer, &[50], use_finder, false);
+            assert_eq!(action, AppAction::Focus(vec![50]));
+            let mut spy = SpyBackend {
+                iconic: Vec::new(),
+                commands: Vec::new(),
+                shown: Vec::new(),
+                focused: Vec::new(),
+            };
+            execute_app_action(&action, &mut spy);
+            assert_eq!(spy.commands, Vec::<(String, String)>::new());
+            assert_eq!(spy.focused, vec![50]);
+
+            // Icono minimizado: primero se restaura (SW_RESTORE) y luego se enfoca.
+            let action = plan_app_action(&explorer, &[40, 50], use_finder, false);
+            let mut spy = SpyBackend {
+                iconic: vec![40],
+                commands: Vec::new(),
+                shown: Vec::new(),
+                focused: Vec::new(),
+            };
+            execute_app_action(&action, &mut spy);
+            assert_eq!(spy.focused, vec![50]);
+            assert!(spy.commands.is_empty());
+        }
+    }
+
+    #[test]
+    fn explorer_front_window_minimizes_and_iconic_target_restores() {
+        let explorer = app_entry(
+            r"C:\Windows\explorer.exe",
+            Some(r"C:\Datos\Apps\File Explorer.lnk"),
+            "Explorador de archivos",
+        );
+        let action = plan_app_action(&explorer, &[50, 51], true, true);
+        assert_eq!(action, AppAction::Minimize(vec![50, 51]));
+        let mut spy = SpyBackend {
+            iconic: vec![50],
+            commands: Vec::new(),
+            shown: Vec::new(),
+            focused: Vec::new(),
+        };
+        execute_app_action(&action, &mut spy);
+        assert_eq!(spy.shown, vec![(51, 6)]);
+        assert!(spy.commands.is_empty());
+        assert!(spy.focused.is_empty());
+
+        let action = plan_app_action(&explorer, &[50, 51], false, false);
+        let mut spy = SpyBackend {
+            iconic: vec![50, 51],
+            commands: Vec::new(),
+            shown: Vec::new(),
+            focused: Vec::new(),
+        };
+        execute_app_action(&action, &mut spy);
+        assert_eq!(spy.shown, vec![(50, 9)]);
+        assert_eq!(spy.focused, vec![50]);
+    }
+
+    #[test]
+    fn bundled_store_app_launches_its_lnk_instead_of_finder_or_explorer() {
+        let mut calc = app_entry(
+            r"C:\Windows\explorer.exe",
+            Some(r"C:\Datos\Apps\Calculadora.lnk"),
+            "Calculadora",
+        );
+        calc.args = r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into();
+        calc.aumid = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into();
+        assert!(!entry_is_explorer(&calc));
+        for use_finder in [true, false] {
+            let action = plan_app_action(&calc, &[], use_finder, false);
+            assert_eq!(
+                action,
+                AppAction::LaunchLnk(r"C:\Datos\Apps\Calculadora.lnk".into())
+            );
+        }
+    }
+
+    #[test]
+    fn menu_open_always_launches_lnk_even_with_finder_and_open_windows() {
+        let explorer = app_entry(
+            r"C:\Windows\explorer.exe",
+            Some(r"C:\Datos\Apps\File Explorer.lnk"),
+            "Explorador de archivos",
+        );
+        for use_finder in [true, false] {
+            let _ = plan_app_action(&explorer, &[50], use_finder, true);
+            let action = plan_launch_action(&explorer);
+            assert_eq!(
+                action,
+                AppAction::LaunchLnk(r"C:\Datos\Apps\File Explorer.lnk".into())
+            );
+            let mut spy = SpyBackend {
+                iconic: Vec::new(),
+                commands: Vec::new(),
+                shown: Vec::new(),
+                focused: Vec::new(),
+            };
+            execute_app_action(&action, &mut spy);
+            assert_eq!(
+                spy.commands,
+                vec![(
+                    r"C:\Datos\Apps\File Explorer.lnk".to_string(),
+                    String::new()
+                )]
+            );
+            assert!(spy.focused.is_empty());
+        }
+        // Sin .lnk (transitoria) cae al destino con sus argumentos.
+        let mut app = app_entry(r"C:\Program Files\Visor\visor.exe", None, "Visor");
+        app.args = "--nuevo".into();
+        assert_eq!(
+            plan_launch_action(&app),
+            AppAction::LaunchExe {
+                file: r"C:\Program Files\Visor\visor.exe".into(),
+                args: "--nuevo".into()
+            }
+        );
+    }
+
+    #[test]
+    fn load_items_stores_lnk_path_and_detects_bundled_app() {
+        let dir = std::env::temp_dir().join(format!("macdock-load-items-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let apps = dir.join("Apps");
+        std::fs::create_dir_all(&apps).unwrap();
+        let explorer_lnk = apps.join("File Explorer.lnk");
+        assert!(macdock_native::shell_com::create_lnk(
+            &explorer_lnk,
+            Path::new(r"C:\Windows\explorer.exe"),
+            None
+        ));
+        let calc_lnk = apps.join("Calculadora.lnk");
+        let aumid = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
+        assert!(macdock_native::shell_com::create_lnk(
+            &calc_lnk,
+            Path::new(r"C:\Windows\explorer.exe"),
+            Some(&format!("shell:AppsFolder\\{aumid}"))
+        ));
+        std::fs::write(
+            dir.join("order.txt"),
+            "File Explorer.lnk\r\nCalculadora.lnk\r\n",
+        )
+        .unwrap();
+        let mut cfg = Config::default();
+        cfg.inicio_en_dock = false;
+        cfg.lanzador_en_dock = false;
+        cfg.barra_minima = false;
+        let items = load_items(&cfg, &dir.to_string_lossy(), 1.0, &[]);
+        let explorer = items
+            .iter()
+            .find(|it| it.lnk_name.as_deref() == Some("File Explorer.lnk"))
+            .expect("explorer item");
+        assert_eq!(
+            explorer.lnk_path.as_deref(),
+            Some(explorer_lnk.to_string_lossy().as_ref())
+        );
+        assert!(entry_is_explorer(explorer));
+        let calc = items
+            .iter()
+            .find(|it| it.lnk_name.as_deref() == Some("Calculadora.lnk"))
+            .expect("calc item");
+        assert!(!entry_is_explorer(calc));
+        assert_eq!(calc.aumid, aumid);
+        assert_eq!(
+            plan_app_action(explorer, &[], false, false),
+            AppAction::LaunchLnk(explorer_lnk.to_string_lossy().into_owned())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn drop_on_explorer_opens_finder_and_drop_on_app_passes_paths() {
+        let placed: Vec<macdock_dock::layout::PlacedItem> = [0.0f32, 100.0f32]
+            .into_iter()
+            .map(|x| macdock_dock::layout::PlacedItem {
+                cx: x + 50.0,
+                x,
+                w: 100.0,
+                scale: 1.0,
+            })
+            .collect();
+        let explorer = app_entry(
+            r"C:\Windows\explorer.exe",
+            Some(r"C:\Datos\Apps\File Explorer.lnk"),
+            "Explorador de archivos",
+        );
+        let mut app = app_entry(r"C:\Program Files\Visor\visor.exe", None, "Visor");
+        app.args = "--nuevo".into();
+        let items = [explorer, app];
+        let folder = r"C:\Users\reyes\Documentos\Informe".to_string();
+        assert_eq!(
+            plan_drop_over(&items, &placed, 50.0, vec![folder.clone()], false),
+            Some(DockDrop::Finder(folder.clone()))
+        );
+        assert_eq!(
+            plan_drop_over(&items, &placed, 150.0, vec![folder.clone()], false),
+            Some(DockDrop::Launch(
+                vec![folder],
+                r"C:\Program Files\Visor\visor.exe".into(),
+                "--nuevo".into()
+            ))
+        );
     }
 
     #[test]

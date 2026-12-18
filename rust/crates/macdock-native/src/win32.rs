@@ -177,6 +177,8 @@ extern "system" {
     fn GetForegroundWindow() -> Hwnd;
     fn SetForegroundWindow(hwnd: Hwnd) -> i32;
     fn BringWindowToTop(hwnd: Hwnd) -> i32;
+    fn AttachThreadInput(id_attach: u32, id_attach_to: u32, attach: i32) -> i32;
+    fn SwitchToThisWindow(hwnd: Hwnd, alt_tab: i32);
     fn ShowWindow(hwnd: Hwnd, cmd: i32) -> i32;
     fn SetWindowPos(hwnd: Hwnd, after: Hwnd, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
     fn GetWindowLongPtrW(hwnd: Hwnd, index: i32) -> isize;
@@ -330,6 +332,38 @@ pub fn set_foreground_window(hwnd: Hwnd) -> bool {
 }
 pub fn bring_window_to_top(hwnd: Hwnd) -> bool {
     unsafe { BringWindowToTop(hwnd) != 0 }
+}
+
+/// `Dock.cs:4811 Focus`: trae al frente una ventana ajena uniendo
+/// temporalmente la cola de entrada con la del hilo en primer plano.
+pub fn focus_window(hwnd: Hwnd) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    let fg = foreground_window();
+    let tid = unsafe { GetWindowThreadProcessId(hwnd, std::ptr::null_mut()) };
+    let ftid = if fg != 0 {
+        unsafe { GetWindowThreadProcessId(fg, std::ptr::null_mut()) }
+    } else {
+        0
+    };
+    let attach = tid != 0 && ftid != 0 && tid != ftid;
+    if attach {
+        unsafe { AttachThreadInput(ftid, tid, 1) };
+    }
+    if is_iconic(hwnd) {
+        show_window(hwnd, 9);
+    }
+    bring_window_to_top(hwnd);
+    let mut ok = set_foreground_window(hwnd);
+    if foreground_window() != hwnd {
+        unsafe { SwitchToThisWindow(hwnd, 1) };
+        ok = foreground_window() == hwnd || ok;
+    }
+    if attach {
+        unsafe { AttachThreadInput(ftid, tid, 0) };
+    }
+    ok
 }
 pub fn show_window(hwnd: Hwnd, cmd: i32) -> bool {
     unsafe { ShowWindow(hwnd, cmd) != 0 }
