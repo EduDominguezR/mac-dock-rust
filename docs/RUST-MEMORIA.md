@@ -1,5 +1,33 @@
 # RUST-MEMORIA — Presupuesto y desglose de memoria (MacDock Rust)
 
+## Ronda final: BASE y perfil parcial con Live
+
+Release `1E9B26E1E8C6ED9B80081D001590B954F998F5E26B0C0B42AAA5D4C1504CED7D`;
+un proceso, datos aislados, 36 muestras cada 5 s con `tools\medir.ps1`,
+agrupadas en tres ventanas de 60 s. CPU del equipo acumulada durante toda
+la corrida; el primer plano se mantuvo. Working Set solo informativo.
+
+| Perfil | Private MiB (3 ventanas → mediana) | WS MiB | CPU equipo | GDI/USER | Handles | Hilos |
+|---|---|---:|---:|---:|---:|---:|
+| BASE, 180,73 s | 9,53 / 9,49 / 9,43 → **9,49** | 31,80 | 0,0043 % | 50/11 | 375 | 7 |
+| Parcial con Live, 180,67 s | 12,62 / 12,90 / 14,64 → **12,90** | 50,10 | 0,7805 % | 58/22 | 430 | 10 |
+| Incremento conjunto | **+3,41** | +18,30 | +0,7762 pp | +8/+11 | +55 | +3 |
+
+El perfil parcial activa periféricos, tres widgets, reproductor y los
+perfiles Live; Centro y Lanzador permanecen cerrados. No se controló
+ningún reproductor. El binario no publica una sesión SMTC propia y no
+hay captura PCM por loopback. Por tanto no se midió COMPLETO ni los
+incrementos individuales. Datos: `%TEMP%\opencode\FINAL-medicion-base-141208`
+y `%TEMP%\opencode\FINAL-medicion-parcial-141608`.
+
+Se propone **16 MiB de Private como límite provisional del perfil parcial**
+(máximo observado 15,57 MiB). Falta medir para fijar el de COMPLETO.
+El CPU parcial requiere confirmación antes de aceptar Live generalizado.
+Centro, Lanzador, mezclador y letras son bajo demanda; la consulta de
+letras por red sigue apagada. Decisiones pendientes: Live frente a Static
+en superficies persistentes, widgets y reproductor visibles de inicio,
+y consulta de letras en línea.
+
 Commit base: `f4c4760` (puerta visual del Dock). Fecha de medición: 14/12/2026.
 Magnitud oficial: **Private Bytes** (`tools/medir.ps1`, agregado de todos los
 procesos `MacDock`, mediana 3×60 s). Working Set solo como dato.

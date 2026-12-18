@@ -58,6 +58,11 @@
   requisito WDA contra `glass_engine.rs` y sus llamadores. La nota
   vigente de `RUST-DECISIONES.md` distingue Centro Clásico de Cápsulas
   y separa la cadencia de captura de la decisión de repintar.
+- **9, memoria:** BASE y perfil parcial medidos (9,49 y 12,90 MiB
+  Private). **COMPLETO PENDIENTE**: falta una sesión SMTC propia y la
+  captura PCM; las dos variantes del Centro y el mezclador abierto no
+  se incluyeron en la corrida parcial. Datos y límite provisional en
+  `RUST-MEMORIA.md`.
 
 | Paso | Estado | Auditoría al iniciar |
 |---|---|---|
