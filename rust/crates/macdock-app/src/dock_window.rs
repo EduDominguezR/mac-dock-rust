@@ -420,6 +420,9 @@ struct DockState {
     refresh_due: bool,
     refresh_lowered: bool,
     next_theme_check: Option<std::time::Instant>,
+    downloads_seen: std::collections::HashSet<String>,
+    downloads_scan: Option<std::time::Instant>,
+    downloads_initialized: bool,
     pending_drops: Vec<DockDrop>,
     keyboard_hook: Option<win32::KeyboardHook>,
     quicklook_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
@@ -621,9 +624,7 @@ fn load_items(
         launch_at_ms: 0,
         aumid: String::new(),
     });
-    let downloads = macdock_native::downloads_folder()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let downloads = downloads_folder_for_test();
     let desktop = macdock_native::desktop_folder()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
@@ -1975,6 +1976,42 @@ fn save_order(state: &DockState, data_dir: &str) {
         .collect();
     let text = names.join("\r\n");
     let _ = std::fs::write(Path::new(data_dir).join("order.txt"), text);
+}
+
+fn download_name(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    !lower.starts_with('~')
+        && !lower.starts_with('.')
+        && !lower.ends_with(".crdownload")
+        && !lower.ends_with(".part")
+        && !lower.ends_with(".tmp")
+        && !lower.ends_with(".download")
+        && !lower.ends_with(".partial")
+        && lower != "desktop.ini"
+}
+
+fn downloads_folder_for_test() -> String {
+    #[cfg(feature = "test-harness")]
+    if let Ok(path) = std::env::var("MACDOCK_TEST_DOWNLOADS") {
+        return path;
+    }
+    macdock_native::downloads_folder()
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn download_files(folder: &str) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.metadata().map(|m| m.is_file()).unwrap_or(false))
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            download_name(&name).then_some(name)
+        })
+        .collect()
 }
 
 fn move_pin(items: &mut Vec<DockEntry>, from: usize, to: usize) -> bool {
@@ -5686,6 +5723,56 @@ fn burst_loop_inner(
                 st.taskbar_created = false;
             }
         }
+        // Aviso de descargas: equivalente al FileSystemWatcher de C#
+        // (Dock.cs:1100-1134), con sondeo de 1 s para no bloquear el tick.
+        {
+            let due = state
+                .borrow()
+                .downloads_scan
+                .map_or(true, |t| t.elapsed().as_millis() >= 1000);
+            if due {
+                let target = {
+                    let mut st = state.borrow_mut();
+                    st.downloads_scan = Some(std::time::Instant::now());
+                    st.items
+                        .iter()
+                        .find(|item| item.kind == ItemKind::Downloads)
+                        .map(|item| item.target.clone())
+                };
+                if let Some(target) = target.filter(|target| !target.is_empty()) {
+                    let initialized = state.borrow().downloads_initialized;
+                    let names = download_files(&target);
+                    let (added, index) = {
+                        let mut st = state.borrow_mut();
+                        let mut added = 0usize;
+                        for name in names {
+                            if st.downloads_seen.insert(name) && initialized {
+                                added += 1;
+                            }
+                        }
+                        st.downloads_initialized = true;
+                        let index = st
+                            .items
+                            .iter()
+                            .position(|item| item.kind == ItemKind::Downloads);
+                        (added, index)
+                    };
+                    if added > 0 {
+                        let mut st = state.borrow_mut();
+                        if let Some(index) = index {
+                            st.items[index].badge += added;
+                            st.items[index].launch_at_ms = crate::anim_engine::now_ms();
+                        }
+                        draw_dock(canvas, window, &mut st, stats);
+                        let metrics = dock_metrics(st.cfg.icon_size as f32, st.scale);
+                        let spy = (st.slide * (metrics.bottom_m + metrics.bar_h + 8.0 * st.scale))
+                            as i32;
+                        drop(st);
+                        present(x, y + spy);
+                    }
+                }
+            }
+        }
         // BatteryHub periódico (Dock.cs:2035-2086): escaneo cada 5 min
         // solo si algo muestra los periféricos; el plazo de 2 s lo
         // aplica el proveedor dentro del barrido PnP.
@@ -6201,6 +6288,9 @@ fn setup_dock(
         refresh_due: cfg.auto_refresh,
         refresh_lowered: false,
         next_theme_check: None,
+        downloads_seen: std::collections::HashSet::new(),
+        downloads_scan: None,
+        downloads_initialized: false,
         pending_drops: Vec::new(),
         keyboard_hook: None,
         quicklook_rx: None,
@@ -6937,6 +7027,39 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
         crate::out(&line);
         window.destroy();
         return if ok { 0 } else { 1 };
+    }
+
+    if let Ok(folder) = std::env::var("MACDOCK_TEST_DOWNLOADS") {
+        let _ = std::fs::create_dir_all(&folder);
+        burst_loop(
+            &state, &canvas, &window, &mut stats, &mut last_draw, &mut last_mag, &mut last_mx,
+            x, y, width, height, Some(1200), None, data_dir,
+        );
+        let name = format!("macdock-nuevo-{}.txt", std::process::id());
+        let _ = std::fs::write(Path::new(&folder).join(&name), b"descarga");
+        burst_loop(
+            &state, &canvas, &window, &mut stats, &mut last_draw, &mut last_mag, &mut last_mx,
+            x, y, width, height, Some(1400), None, data_dir,
+        );
+        let (badge, init, seen, target) = {
+            let st = state.borrow();
+            let item = st.items.iter().find(|item| item.kind == ItemKind::Downloads);
+            (
+                item.map(|item| item.badge).unwrap_or(0),
+                st.downloads_initialized,
+                st.downloads_seen.len(),
+                item.map(|item| item.target.clone()).unwrap_or_default(),
+            )
+        };
+        let _ = std::fs::remove_file(Path::new(&folder).join(name));
+        let line = format!(
+            "DOWNLOADS badge={badge} init={init} seen={seen} target={target} ok={}",
+            i32::from(badge > 0)
+        );
+        let _ = std::fs::write(dir.join("downloads.txt"), &line);
+        crate::out(&line);
+        window.destroy();
+        return i32::from(badge == 0);
     }
 
     // Banco continuo de lupa (Diagnostico): barrido triangular del cursor
@@ -7844,6 +7967,14 @@ mod tests {
         assert_eq!(entries[0].name, "uno");
         cfg.battery_hub = false;
         assert!(visible_peripherals(&entries, &cfg).is_empty());
+    }
+
+    #[test]
+    fn download_observer_ignores_temporary_and_hidden_files() {
+        for name in ["~temp", ".oculto", "x.crdownload", "x.part", "x.tmp", "x.partial", "desktop.ini"] {
+            assert!(!download_name(name), "{name}");
+        }
+        assert!(download_name("informe.pdf"));
     }
 
     #[test]
