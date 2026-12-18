@@ -588,6 +588,11 @@ fn main() {
             return;
         }
         if std::env::var_os("MACDOCK_TEST_DOCK_WINDOW").is_some() {
+            if std::env::var_os("MACDOCK_TEST_DOCK_REAL_INPUTS").is_some()
+                && raw_args.first().map(String::as_str) != Some("--datos")
+            {
+                exit(2);
+            }
             exit(dock_window::run_dock_test(&data_dir));
         }
         if std::env::var_os("MACDOCK_TEST_BATTERY_POPUP_WINDOW").is_some() {
@@ -711,7 +716,7 @@ fn main() {
     install_crash_log(&data_dir);
     macdock_native::sys::gamma_init(&data_dir);
     append_log(&data_dir, "arranque.log", "arranque");
-    let code = dock_window::run_dock_window(&data_dir);
+    let code = dock_window::run_dock_window(&data_dir, true);
     macdock_native::sys::restore_gamma();
     exit(code);
 }

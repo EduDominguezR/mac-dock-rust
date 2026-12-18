@@ -4486,6 +4486,12 @@ fn burst_loop_inner(
             let state_for_centro2 = state.clone();
             let t0 = std::time::Instant::now();
             let diag_c = cfg_c.diagnostico;
+            if cfg_c.diagnostico {
+                crate::log_error(
+                    data_dir,
+                    &format!("centro snapshot: flag consumida anchor={anch:?} screen={screen:?} scale={scale_c} estilo={}", cfg_c.centro_estilo),
+                );
+            }
             let theme_changed = crate::centro_window::run_centro_window(
                 &cfg_c,
                 scale_c,
@@ -5349,6 +5355,13 @@ fn burst_loop_inner(
                 Some(ms) => wait_for_message(Some(ms as u32)),
                 None => wait_for_message(None),
             };
+            let wake = match (wake, duration_ms) {
+                (wake, Some(limit)) => {
+                    let remaining = limit.saturating_sub(started.elapsed().as_millis() as u64);
+                    Some(wake.map_or(remaining, |ms| ms.min(remaining)))
+                }
+                (wake, None) => wake,
+            };
             if waited {
                 pump_for(0, &mut || {});
             }
@@ -5409,7 +5422,12 @@ struct DockSetup {
     scale: f32,
 }
 
-fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockSetup> {
+fn setup_dock(
+    data_dir: &str,
+    seed_demo: bool,
+    system_integration: bool,
+    class_name: &str,
+) -> Option<DockSetup> {
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let _ = std::fs::create_dir_all(data_dir);
     let dir = Path::new(data_dir);
@@ -5443,6 +5461,15 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
     // Periféricos reales (PnP) para el anillo del Dock.
     let mut perr = Vec::new();
     let pnp = macdock_battery::pnp::PnpBatteryProvider;
+    #[cfg(feature = "test-harness")]
+    let scale = if !system_integration
+        && std::env::var_os("MACDOCK_TEST_DOCK_REAL_INPUTS").is_some()
+        && std::env::var_os("MACDOCK_TEST_DOCK_LAYOUT_100").is_some()
+    {
+        1.0
+    } else {
+        scale
+    };
     let readings = macdock_battery::scan_hub(&[&pnp], &|| false, &|| 0, &mut perr);
     let mut pstate = macdock_battery::PeripheralState::default();
     if readings.is_empty() && seed_demo {
@@ -5520,7 +5547,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
     let y = wt + wh - height;
     let state = Rc::new(RefCell::new(DockState {
         cfg: cfg.clone(),
-        taskbar: crate::taskbar::TaskbarRuntime::new(data_dir, !seed_demo),
+        taskbar: crate::taskbar::TaskbarRuntime::new(data_dir, system_integration),
         taskbar_created: false,
         last_taskbar_poll: None,
         volume_osd: None,
@@ -5602,6 +5629,7 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         class_name,
         "MacDockWindow",
         x,
+    let diagnostic_dir = data_dir.to_owned();
         y,
         width,
         height,
@@ -5632,6 +5660,10 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                     st.drag_start_x = px;
                     st.dragging = false;
                     Some(0)
+                    if st.cfg.diagnostico {
+                        let kind = st.pressed.map(|i| &st.items[i].kind);
+                        crate::log_error(&diagnostic_dir, &format!("dock pulsar x={px} hit={hit} kind={kind:?}"));
+                    }
                 }
                 WM_LBUTTONUP => {
                     let was_dragging = st.dragging;
@@ -5654,9 +5686,15 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
                                 st.pressed = None;
                                 activate(&mut st, idx, win_x, win_y);
                                 return Some(0);
+                            if st.cfg.diagnostico {
+                                crate::log_error(&diagnostic_dir, &format!("dock soltar x={px} hit={hit} pressed={idx}"));
+                            }
                             }
                         }
                     }
+                                if st.cfg.diagnostico && st.items[idx].kind == ItemKind::Clock {
+                                    crate::log_error(&diagnostic_dir, &format!("reloj flag={} anchor={:?}", st.open_centro, st.centro_anchor));
+                                }
                     st.pressed = None;
                     Some(0)
                 }
@@ -5813,11 +5851,11 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
         return None;
     };
     window.show_no_activate();
-    if state.borrow().cfg.desktop_menu {
+    if system_integration && state.borrow().cfg.desktop_menu {
         let hook = install_desktop_hook(window.hwnd(), msg_desktop_menu);
         state.borrow_mut().desktop_hook = hook;
     }
-    if !seed_demo {
+    if system_integration {
         let (hide, diag) = {
             let st = state.borrow();
             (st.cfg.hide_taskbar, st.cfg.diagnostico)
@@ -5838,8 +5876,45 @@ fn setup_dock(data_dir: &str, seed_demo: bool, class_name: &str) -> Option<DockS
 
 #[cfg(feature = "test-harness")]
 pub fn run_dock_test(data_dir: &str) -> i32 {
-    let Some(setup) = setup_dock(data_dir, true, "MacDockDockTest") else {
+    let real_inputs = std::env::var_os("MACDOCK_TEST_DOCK_REAL_INPUTS").is_some();
+    let Some(setup) = setup_dock(data_dir, !real_inputs, false, "MacDockDockTest") else {
         return 1;
+#[cfg(feature = "test-harness")]
+fn dock_test_tile_point(st: &DockState, idx: usize) -> Option<(i32, i32)> {
+    let item = st.placed.get(idx)?;
+    let metrics = dock_metrics(st.cfg.icon_size as f32, st.scale);
+    let top = st.window_h as f32 - metrics.bottom_m - metrics.bar_h;
+    let center_y = top + metrics.pad_y + metrics.ic - metrics.ic * item.scale / 2.0;
+    Some(((item.x + item.w / 2.0) as i32, center_y as i32))
+}
+
+#[cfg(feature = "test-harness")]
+fn dock_test_wait_window(title: &str) -> Option<Hwnd> {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    while std::time::Instant::now() < until {
+        let mut hwnd = 0;
+        loop {
+            hwnd = win32::find_window_ex(0, hwnd, None, Some(title));
+            if hwnd == 0 {
+                break;
+            }
+            if win32::window_process_id(hwnd) == std::process::id() && win32::is_window_visible(hwnd) {
+                return Some(hwnd);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    None
+}
+
+#[cfg(feature = "test-harness")]
+fn dock_test_post_click(hwnd: Hwnd, point: macdock_native::Point, lp: isize) -> bool {
+    win32::set_cursor_pos(point.x, point.y);
+    win32::window_from_point(point) == hwnd
+        && macdock_native::post_message(hwnd, WM_LBUTTONDOWN, 1, lp)
+        && macdock_native::post_message(hwnd, WM_LBUTTONUP, 0, lp)
+}
+
     };
     let DockSetup {
         state,
@@ -5857,6 +5932,20 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
     let mut last_draw = std::time::Instant::now();
     let mut last_mag = -1.0f32;
     let mut last_mx = f32::MAX;
+    if real_inputs {
+        let real = state.borrow().cfg.keys();
+        let baseline = Config::parse(
+            "UseFinder=1\nIsla=0\nMenuBar=1\nCentroEstilo=1\nCentroPiezas=895\n\
+             Clock12h=1\nHideTaskbar=0\nDesktopMenu=0\nDiagnostico=0\n",
+        )
+        .keys();
+        let differences: Vec<_> = real
+            .iter()
+            .filter(|(key, value)| baseline.get(*key) != Some(*value))
+            .map(|(key, _)| key.as_str())
+            .collect();
+        let _ = std::fs::write(dir.join("config-diff-keys.txt"), differences.join("\n"));
+    }
 
     let click_mode = if std::env::var_os("MACDOCK_TEST_DOCK_CLICK_EXPLORER").is_some() {
         Some("explorer")
@@ -5920,16 +6009,84 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
             let (cx, cy) = {
                 let st = state.borrow();
                 let cx = st.placed.get(idx).map_or(width / 2, |p| p.cx as i32);
-                (cx, height - (20.0 * scale) as i32)
+                if real_inputs {
+                    dock_test_tile_point(&st, idx).unwrap()
+                } else {
+                    (cx, height - (20.0 * scale) as i32)
+                }
+            if real_inputs {
+                if let Some((px, py)) = dock_test_tile_point(&state.borrow(), idx) {
+                    let rect = win32::get_window_rect(hwnd).unwrap();
+                    win32::set_cursor_pos(rect.left + px, rect.top + py);
+                }
+                burst_loop(
+                    &state, &canvas, &window, &mut stats, &mut last_draw, &mut last_mag,
+                    &mut last_mx, x, y, width, height, Some(350), None, data_dir,
+                );
+            }
             };
             let lp = (((cy as u32) << 16) | (cx as u32 & 0xFFFF)) as isize;
             win32::send_message(hwnd, 0x0200, 0, lp);
             win32::send_message(hwnd, 0x0201, 1, lp);
             win32::send_message(hwnd, 0x0202, 0, lp);
+            if real_inputs {
+                let rect = win32::get_window_rect(hwnd).unwrap();
+                let point = macdock_native::Point { x: rect.left + cx, y: rect.top + cy };
+                let lp = (((cy as u32) << 16) | (cx as u32 & 0xFFFF)) as isize;
+                let routed = if let Ok(scenario) = std::env::var("MACDOCK_TEST_CLOCK_MODAL") {
+                    let settings = scenario.starts_with("settings");
+                    let close_first = scenario.ends_with("-closed");
+                    let driver = std::thread::spawn(move || {
+                        let title = if settings { "Ajustes" } else { "Lanzador" };
+                        let Some(modal) = dock_test_wait_window(title) else {
+                            macdock_native::post_message(hwnd, WM_CLOSE, 0, 0);
+                            return false;
+                        };
+                        if close_first {
+                            return macdock_native::post_message(modal, WM_CLOSE, 0, 0);
+                        }
+                        let posted = dock_test_post_click(hwnd, point, lp);
+                        let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
+                        while posted && win32::is_window_visible(modal) && std::time::Instant::now() < until {
+                            std::thread::sleep(std::time::Duration::from_millis(20));
+                        }
+                        if win32::is_window_visible(modal) {
+                            macdock_native::post_message(modal, WM_CLOSE, 0, 0);
+                        }
+                        posted
+                    });
+                    let requested = || {
+                        let st = state.borrow();
+                        st.open_centro || st.closed
+                    };
+                    if settings {
+                        crate::settings_window::run_settings_window(data_dir, &requested, &|_| {});
+                    } else {
+                        crate::launcher_window::run_launcher_window(data_dir, &requested);
+                    }
+                    let routed = driver.join().unwrap_or(false);
+                    crate::log_error(data_dir, &format!(
+                        "reloj modal={scenario} click_enviado={routed} flag_al_salir={}",
+                        state.borrow().open_centro,
+                    ));
+                    routed && (!close_first || dock_test_post_click(hwnd, point, lp))
+                } else {
+                    dock_test_post_click(hwnd, point, lp)
+                };
+                crate::log_error(data_dir, &format!(
+                    "reloj hover: escala={scale} lupa={} dock=({}, {}) punto=({}, {}) destino_dock={routed}",
+                    state.borrow().cfg.magnify, rect.left, rect.top, point.x, point.y,
+                ));
+                ok &= routed;
+                if routed {
+                    pump_for(0, &mut || {});
+                }
+            } else {
             let st = state.borrow();
             match mode {
                 "explorer" => {
                     // Con `UseFinder=1` el clic abre Finder y no lanza explorer.exe.
+            }
                     ok &= st.cfg.use_finder
                         && st.open_finder
                         && st.finder_at.is_none()
@@ -5974,30 +6131,17 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
         if mode == "clock" && std::env::var_os("MACDOCK_TEST_CLOCK_FULL").is_some() {
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
-                let start = std::time::Instant::now();
-                let mut visible = false;
-                while start.elapsed() < std::time::Duration::from_secs(5) {
-                    let mut center = 0;
-                    loop {
-                        center = win32::find_window_ex(
-                            0, center, None, Some("Centro de Control"),
-                        );
-                        if center == 0 {
-                            break;
-                        }
-                        if win32::window_process_id(center) == std::process::id()
-                            && win32::is_window_visible(center)
-                        {
-                            visible = true;
-                            macdock_native::post_message(center, WM_CLOSE, 0, 0);
-                            break;
-                        }
-                    }
-                    if visible {
-                        break;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                }
+                let center = dock_test_wait_window("Centro de Control");
+                let visible = center.is_some_and(|center| {
+                    let rect = win32::get_window_rect(center);
+                    let (x, y, w, h) = crate::primary_bounds();
+                    let on_screen = rect.is_some_and(|r| {
+                        r.right > r.left && r.bottom > r.top && r.left >= x && r.top >= y
+                            && r.right <= x + w && r.bottom <= y + h
+                    });
+                    macdock_native::post_message(center, WM_CLOSE, 0, 0);
+                    on_screen
+                });
                 let _ = tx.send(visible);
                 macdock_native::post_message(hwnd, WM_CLOSE, 0, 0);
             });
@@ -6352,8 +6496,8 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
 
 /// Runtime real (Ola 0): bucle bloqueante del Dock con cursor real hasta
 /// WM_CLOSE (`--exit`). Sin fases guionizadas ni capturas.
-pub fn run_dock_window(data_dir: &str) -> i32 {
-    let Some(setup) = setup_dock(data_dir, false, "MacDockDock") else {
+pub fn run_dock_window(data_dir: &str, system_integration: bool) -> i32 {
+    let Some(setup) = setup_dock(data_dir, false, system_integration, "MacDockDock") else {
         return 1;
     };
     let DockSetup {

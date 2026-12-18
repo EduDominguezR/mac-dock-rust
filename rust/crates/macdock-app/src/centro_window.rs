@@ -3111,6 +3111,9 @@ pub fn run_centro_window(
             }
         }),
     ) else {
+        if cfg.diagnostico {
+            crate::log_error(data_dir, "centro: fallo al crear la ventana");
+        }
         return false;
     };
     use crate::glass_engine::{GlassMode, GlassProfile};
@@ -3145,7 +3148,11 @@ pub fn run_centro_window(
     if cfg.diagnostico {
         crate::log_error(
             data_dir,
-            &format!("centro paso mostrar {} ms", opened_at.elapsed().as_millis()),
+            &format!(
+                "centro paso mostrar {} ms: rect=({x},{y},{width},{height}) visible={}",
+                opened_at.elapsed().as_millis(),
+                win32::is_window_visible(window.hwnd()),
+            ),
         );
     }
     // Datos al trabajador único (Ola S); el bucle sondea sin bloquear.
@@ -3153,6 +3160,9 @@ pub fn run_centro_window(
     let mut gen_media = 0u64;
     gen_data += 1;
     let gd = gen_data;
+    if cfg.diagnostico {
+        crate::log_error(data_dir, "centro: solicitud de datos a ui_worker");
+    }
     let mut data_rx: Option<std::sync::mpsc::Receiver<(u64, CentroData)>> =
         Some(crate::ui_worker::submit(move || {
             (gd, load_centro_data(media_enabled))
@@ -3177,6 +3187,9 @@ pub fn run_centro_window(
         // Otra ventana modal pidió paso (Ola S): cerrar y dejar que
         // el Dock abra la que espera (una sola abierta a la vez).
         if other_open() {
+            if cfg.diagnostico {
+                crate::log_error(data_dir, "centro: cede el paso a otra ventana");
+            }
             break;
         }
         // Plazo de 3 s sin datos (P2): aviso, un reintento automático
