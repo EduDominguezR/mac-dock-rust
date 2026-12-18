@@ -5,13 +5,39 @@ reloj, calendario y batería de periféricos del host de widgets.
 
 ## 1. Regla de referencia
 
+### Referencias recibidas para la ronda final
+
+Los nombres de los archivos no coinciden con su contenido visual:
+
+| Archivo | Contenido visual | Tamaño |
+|---|---|---|
+| `referencias/widgets/calendario.png` | Baterías, dos columnas de anillos | 274 × 316 px |
+| `referencias/widgets/bateria.png` | Calendario con cabecera roja y día actual circular | 759 × 480 px |
+| `referencias/widgets/escritorio-layout.png` | Reproductor con disco, onda y transporte | 741 × 505 px |
+| `referencias/widgets/reproductor.png` | Distribución de escritorio con mosaicos a la izquierda | 527 × 299 px |
+
+Las dimensiones incluyen el fondo cuando aparece. Son referencias
+visuales, no recursos que se incorporen al programa. La referencia del
+reloj sigue pendiente; el temporizador 25:00 y el visualizador circular
+del escritorio quedan fuera del alcance de esta ronda.
+
+Medidas aproximadas sobre las capturas, en píxeles de imagen:
+
+| Contenido | Superficie visible | Elementos observados |
+|---|---|---|
+| Calendario | x=231–493, y=90–395 (263 × 306) | Cabecera en dos líneas, flechas a la derecha, siete columnas y seis filas; día actual en círculo rojo. |
+| Baterías | x=8–270, y=13–315 (263 × 303) | Dos columnas; anillos de unos 60 px, icono central, porcentaje y nombre debajo. |
+| Reproductor | x=229–491, y=101–406 (263 × 306) | Disco de unos 116 px, onda a su derecha, título y artista, barra de progreso y tres controles. |
+| Escritorio | 527 × 299 | Mosaicos agrupados arriba a la izquierda y Dock centrado abajo; no determina los márgenes reales a otras escalas. |
+
+Las capturas muestran un único tema y estado cada una; no establecen
+colores de tema claro, interacción ni comportamiento en otros DPI.
+
 Los widgets se recrean de forma independiente con Rust, Win32 y las APIs
 documentadas. No se ha leído, copiado ni traducido código ni recursos de
-FamiliarDesktop ni de otro repositorio de terceros. La única referencia
-funcional es el juez C# del propio proyecto (`src\*.cs`) y la especificación
-de la tarea. Al no existir una referencia visual de los widgets, la
-fidelidad visual queda **PENDIENTE**: no se declara parecido ni identidad
-con ninguna aplicación externa.
+FamiliarDesktop ni de otro repositorio de terceros. La referencia funcional
+es el juez C# del propio proyecto (`src\*.cs`) y la especificación de la
+tarea. La fidelidad visual queda **PENDIENTE** de validación en escritorio.
 
 ## 2. Auditoría por widget
 
@@ -32,10 +58,9 @@ con ninguna aplicación externa.
 
 ## 3. Hoja de referencia por widget
 
-No hay imágenes, capturas ni material de referencia de los widgets en el
-repositorio ni aportados por el usuario. Las siguientes hojas fijan lo que
-se ha implementado y lo que falta para poder comparar de verdad. Todo lo
-marcado como **SIN REFERENCIA** impide declarar fidelidad.
+Las siguientes hojas describen la auditoría anterior a la recepción de las
+imágenes indicadas arriba. Sus marcas **SIN REFERENCIA** son históricas y
+siguen vigentes para el reloj y para los estados no mostrados.
 
 ### Reloj
 

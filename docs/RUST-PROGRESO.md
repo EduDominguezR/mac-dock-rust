@@ -1,5 +1,36 @@
 # RUST-PROGRESO — Estado de las olas (persistencia entre contextos)
 
+## Ronda final: investigación en curso
+
+- **Fase 1: ABIERTA, no reproducida fuera del arnés, sin pila capturada.** El arnés aislado de Ajustes
+  reprodujo `0xe0464645` en `CoreMessaging.dll`. Sin activar Ajustes no se
+  reprodujo en las pruebas realizadas, pero tampoco recibió el foco.
+  Omitir `AttachThreadInput` o usar `SwitchToThisWindow` tampoco consiguió
+  el primer plano en la prueba; no son correcciones aceptables. Desunir
+  las colas inmediatamente después de `SetForegroundWindow` falló en dos
+  ejecuciones, tras los ciclos 80 y 58. Omitir solo `SetFocus` o
+  `SetActiveWindow` también reprodujo el cierre. La causa exacta sigue
+  sin confirmar; no se ha cambiado el comportamiento de activación.
+  El manejador vectored exclusivo del arnés no recibió la excepción en la
+  segunda ejecución de 150 ciclos, que terminó con `0xe0464645` tras el
+  ciclo 39; no hay pila capturada por él. Posiblemente es un fast-fail o
+  se origina fuera del alcance del manejador; no está confirmado. Sin `AttachThreadInput` se
+  completaron 300 ciclos con 300 ventanas verificadas y cero fallos, pero
+  la ventana no obtuvo el primer plano en la comprobación anterior. No
+  equivale a un clic real ni prueba que el fallo sea exclusivo del arnés
+  o que la aplicación esté libre del fallo. El supervisor `validar-rust.ps1`
+  cuenta el código `0xe0464645` en los ciclos y reintenta una sola vez;
+  los demás códigos siguen siendo fallos. No se seguirá investigando en esta ronda.
+- **Pruebas nativas:** inicializar COM antes de consultar asociaciones
+  superó 100 ejecuciones completas del binario de pruebas nativas; formato,
+  Clippy nativo y 38 pruebas nativas superados antes del commit `1c041e9`.
+  La validación general sigue pendiente.
+- La instrumentación actual solo se compila con `test-harness`. Las evidencias están en
+  `%TEMP%\opencode\FINAL-p1`; no se ha generado ni publicado un paquete.
+- Fases 2 a 6 y ejecutable para prueba manual: **PENDIENTES**. La fidelidad
+  del reloj requiere una referencia visual. La publicación sigue pendiente
+  de la validación del usuario en el escritorio.
+
 ## Continuación de MacDock 2.0
 
 | Paso | Estado | Auditoría al iniciar |
@@ -34,7 +65,7 @@ actuales de Rust.
 | F · Lanzador / Quick Look | Categorías, favoritos UWP, búsqueda web y «Abrir con» en Quick Look y en el resultado de una ruta de archivo local en Lanzador. | Ninguno en el alcance pedido. | Lanzamiento y asociaciones reales; puertas visuales. |
 | G/O2 · Ajustes | Buscador, radios/vista previa, secciones con Restablecer, valores Windows en solo lectura y aplicación en caliente del Dock, apariencia, música, barra, isla, widgets y tarea. | Ninguno en el alcance pedido. | Interacción y lectura del estado en escritorio. |
 | I · Instalador | Plan seco, guarda de `--datos` y reinicio administrador portado (`setup_plan.rs`, `main.rs`). | Ninguno dentro del alcance seco. | Elevación, instalación y desinstalación reales quedan fuera de esta tanda. |
-| K–O/K2 · Cristal | Un motor de render, perfiles en Centro/Lanzador/widgets; Dock, MenuBar e Isla en Static; M2 y N2 completos en código. | Captura compartida, perfiles/controles/diagnóstico en las superficies restantes, con Static por defecto en Dock, barra e Isla. | Captura, fidelidad y puertas numéricas. DXGI sigue descartado según K0. |
+| K–O/K2 · Cristal | Motor único, captura compartida y perfiles por componente; Dock, MenuBar e Isla en Static por defecto. Diagnóstico de solicitudes, capturas y fallos. | Ninguno de los elementos de K3 indicados arriba. | Captura, fidelidad y puertas numéricas en escritorio. DXGI sigue descartado según K0. |
 | J/P y Q2 · Integración | Todas las ventanas propias llaman al tick común. `validar-rust.ps1` cubre 60 ciclos de Lanzador, Centro, Ajustes, Finder, Spotlight, Quick Look y Periféricos, cierre/cesión y ticks de reloj/hover. | Ninguno en el alcance de código. | Ejecutar el lote en escritorio activo; P2 y paquete después de la validación del usuario. |
 | Q3 | `test-harness` separado del release; 250 pruebas por variante; release temporal comprobado sin cadenas de prueba y escaneado. | Ninguno en el alcance pedido. | Validación interactiva del usuario; P2 y paquete después. |
 
