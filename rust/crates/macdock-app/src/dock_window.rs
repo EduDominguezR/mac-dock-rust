@@ -1722,7 +1722,7 @@ fn dock_item_anchor(state: &DockState, index: usize, win_x: i32, win_y: i32, dy:
     let cx = state
         .placed
         .get(index)
-        .map(|p| p.cx)
+        .map(|p| p.x + p.w / 2.0)
         .unwrap_or(state.window_w as f32 / 2.0);
     (
         win_x + cx as i32,
@@ -4472,9 +4472,8 @@ fn burst_loop_inner(
                 .centro_target
                 .take()
                 .unwrap_or(crate::centro_drawer::Target::Home);
-            let anch = st
-                .centro_anchor
-                .take()
+            let dock_anchor = st.centro_anchor.take();
+            let anch = dock_anchor
                 .or_else(|| st.menubar.as_ref().map(|mb| mb.centro_anchor()))
                 .unwrap_or((
                     x + width - (12.0 * st.scale) as i32,
@@ -4485,11 +4484,21 @@ fn burst_loop_inner(
             let light_c = st.light;
             let peripherals = st.peripherals.clone();
             drop(st);
-            let screen = crate::primary_bounds();
+            let screen = macdock_native::monitors()
+                .into_iter()
+                .find(|monitor| {
+                    let b = monitor.bounds;
+                    anch.0 >= b.left && anch.0 < b.right && anch.1 >= b.top && anch.1 < b.bottom
+                })
+                .map(|monitor| {
+                    let w = monitor.work;
+                    (w.left, w.top, w.right - w.left, w.bottom - w.top)
+                })
+                .unwrap_or_else(crate::primary_bounds);
             if cfg_c.diagnostico {
                 crate::log_error(
                     data_dir,
-                    &format!("centro snapshot: flag consumida anchor={anch:?} screen={screen:?} scale={scale_c} estilo={}", cfg_c.centro_estilo),
+                    &format!("centro snapshot: flag consumida anchor={anch:?} dock={} screen={screen:?} scale={scale_c} estilo={}", dock_anchor.is_some(), cfg_c.centro_estilo),
                 );
             }
             let state_for_centro = state.clone();
@@ -4501,7 +4510,7 @@ fn burst_loop_inner(
                 scale_c,
                 light_c,
                 anch,
-                true,
+                dock_anchor.is_none(),
                 screen,
                 &peripherals,
                 target,
@@ -6113,7 +6122,7 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                         .map(|(ax, ay)| {
                             let stx = state.borrow();
                             let want_x = if let Some(p) = stx.placed.get(idx) {
-                                x + p.cx as i32
+                                x + (p.x + p.w / 2.0) as i32
                             } else {
                                 x + width / 2
                             };
@@ -6134,6 +6143,7 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
         }
         if mode == "clock" && std::env::var_os("MACDOCK_TEST_CLOCK_FULL").is_some() {
             let (tx, rx) = std::sync::mpsc::channel();
+            let expected_above = state.borrow().centro_anchor;
             std::thread::spawn(move || {
                 let center = dock_test_wait_window("Centro de Control");
                 let visible = center.is_some_and(|center| {
@@ -6142,6 +6152,7 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                     let on_screen = rect.is_some_and(|r| {
                         r.right > r.left && r.bottom > r.top && r.left >= x && r.top >= y
                             && r.right <= x + w && r.bottom <= y + h
+                            && expected_above.is_none_or(|(_, anchor_y)| r.bottom <= anchor_y)
                     });
                     macdock_native::post_message(center, WM_CLOSE, 0, 0);
                     on_screen
@@ -6153,9 +6164,9 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                 &state, &canvas, &window, &mut stats, &mut last_draw, &mut last_mag,
                 &mut last_mx, x, y, width, height, None, None, data_dir,
             );
-            let center_visible = rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap_or(false);
-            ok &= center_visible;
-            detail.push_str(&format!(" center_visible={center_visible}"));
+            let center_in_position = rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap_or(false);
+            ok &= center_in_position;
+            detail.push_str(&format!(" center_in_position={center_in_position}"));
         }
         let line = format!(
             "DOCK_CLICK {mode} ok={} visible={visible} nonzero={nonzero} drawn={drawn} saved={saved} idx={idx:?} {detail}",
