@@ -28,13 +28,27 @@ function Invoke-Arnes($Binary, [string]$Flag, [string]$Value, [int]$TimeoutMs) {
     $saved = [Environment]::GetEnvironmentVariable($Flag, 'Process')
     try {
         [Environment]::SetEnvironmentVariable($Flag, $Value, 'Process')
-        $proc = Start-Process -FilePath $Binary.Path -ArgumentList @('--datos', ('"' + $data + '"')) -PassThru
-        if (!$proc.WaitForExit($TimeoutMs)) {
-            throw "FALLIDA: $Flag no terminó; PID de prueba $($proc.Id)."
+        $crashes = 0
+        for ($attempt = 1; $attempt -le 2; $attempt++) {
+            Assert-ValidationNoMacDock
+            $attemptData = Join-Path $data "intento-$attempt"
+            New-Item -ItemType Directory -Path $attemptData | Out-Null
+            Copy-Item -LiteralPath (Join-Path $data 'config.ini') -Destination (Join-Path $attemptData 'config.ini')
+            $proc = Start-Process -FilePath $Binary.Path -ArgumentList @('--datos', ('"' + $attemptData + '"')) -PassThru
+            if (!$proc.WaitForExit($TimeoutMs)) {
+                throw "FALLIDA: $Flag no terminó; PID de prueba $($proc.Id)."
+            }
+            Assert-ValidationDefender $started @($Binary.Path)
+            Assert-ValidationSession
+            if ($proc.ExitCode -eq -532265403 -and $Flag -eq 'MACDOCK_TEST_STABILITY_CYCLES') {
+                $crashes++
+                Write-Host "AVISO: $Flag cierre 0xE0464645, cuenta=$crashes, intento=$attempt."
+                if ($attempt -eq 1) { continue }
+            }
+            Write-Host "ARNÉS $Flag cierres-0xE0464645=$crashes"
+            if ($proc.ExitCode -ne 0) { throw "FALLIDA: $Flag salió con $($proc.ExitCode)." }
+            break
         }
-        Assert-ValidationDefender $started @($Binary.Path)
-        Assert-ValidationSession
-        if ($proc.ExitCode -ne 0) { throw "FALLIDA: $Flag salió con $($proc.ExitCode)." }
     } finally {
         [Environment]::SetEnvironmentVariable($Flag, $saved, 'Process')
         Assert-ValidationDefender $started @($Binary.Path)

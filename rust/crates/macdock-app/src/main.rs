@@ -13,6 +13,8 @@ mod battery_popup;
 mod centro_drawer;
 mod centro_window;
 mod context_menu;
+#[cfg(feature = "test-harness")]
+mod crash_stack;
 mod desktop_menu;
 mod dock_window;
 mod finder_window;
@@ -470,6 +472,10 @@ fn run_shell_icon_recovery(data_dir: &str) -> i32 {
 }
 
 fn main() {
+    #[cfg(feature = "test-harness")]
+    if std::env::var_os("MACDOCK_TEST_CRASH_STACK").is_some() {
+        crash_stack::install();
+    }
     let raw_args: Vec<String> = std::env::args_os()
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
@@ -2022,6 +2028,23 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         }
     };
     let mut worst_l = 0u128;
+    if std::env::var_os("MACDOCK_TEST_ONLY_AJUSTES").is_some() {
+        let mut worst = 0u128;
+        for i in 0..cycles {
+            let t0 = std::time::Instant::now();
+            let rc = settings_window::run_settings_window(data_dir, &|| false, &|_| {});
+            collect("Ajustes", i);
+            let ms = t0.elapsed().as_millis();
+            worst = worst.max(ms);
+            emit(&format!("STABILITY ajustes {i} {ms} ms rc={rc}"));
+        }
+        done.store(true, Ordering::Relaxed);
+        let _ = closer.join();
+        emit(&format!(
+            "STABILITY only-ajustes ciclos={cycles} peor={worst} ms fallos={failures} verificadas={verified:?}"
+        ));
+        return i32::from(failures != 0);
+    }
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
         let rc = launcher_window::run_launcher_window(data_dir, &|| false);

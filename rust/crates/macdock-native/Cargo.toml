@@ -8,6 +8,7 @@ description.workspace = true
 [features]
 default = ["native-audio-runtime"]
 native-audio-runtime = []
+test-harness = []
 
 [dependencies]
 # COM/Shell/DWM/Consola vía el crate oficial (features mínimas, ver

@@ -146,8 +146,13 @@ pub fn activate_window(hwnd: Hwnd) {
             0
         };
         let my_thread = GetCurrentThreadId();
+        #[cfg(feature = "test-harness")]
+        let force_attach = std::env::var_os("MACDOCK_TEST_NO_ATTACH").is_none();
+        #[cfg(not(feature = "test-harness"))]
+        let force_attach = true;
         let attached = fg_thread != 0
             && fg_thread != my_thread
+            && force_attach
             && AttachThreadInput(my_thread, fg_thread, 1) != 0;
         SetForegroundWindow(hwnd);
         SetActiveWindow(hwnd);
