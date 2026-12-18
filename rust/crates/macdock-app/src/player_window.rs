@@ -300,20 +300,53 @@ impl Player {
             return;
         };
         let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
-        let s = self.scale;
+        let light = macdock_native::registry::system_uses_light_theme();
+        self.canvas.clear(0, w, h);
+        let time = self.sample.as_ref().map(|track| {
+            let mut time = track.clone();
+            time.advance(now.duration_since(self.sampled_at));
+            time
+        });
+        let position = time
+            .as_ref()
+            .and_then(|t| (t.position >= 0.0 && t.duration > 0.0).then_some(t.position));
+        PlayerFrame {
+            sample: time.as_ref(),
+            art: self.art.as_ref(),
+            accent: self.accent,
+            rotation: self.rotation,
+            peaks: self.metering.then_some(&self.peaks),
+            lyric: self.lyrics.text(position, self.options.online),
+            glass: self.glass.as_deref(),
+        }
+        .draw(&self.canvas, self.scale, light);
+        self.window.present(rect.left, rect.top, 255);
+    }
+}
+
+#[derive(Default)]
+struct PlayerFrame<'a> {
+    sample: Option<&'a NowPlaying>,
+    art: Option<&'a BitmapImage>,
+    accent: u32,
+    rotation: f32,
+    peaks: Option<&'a [f32; 24]>,
+    lyric: &'a str,
+    glass: Option<&'a crate::glass_engine::Layer>,
+}
+
+impl PlayerFrame<'_> {
+    fn draw(&self, c: &Canvas, s: f32, light: bool) {
         let r = |x, y, width, height| RectF {
             x: x * s,
             y: y * s,
             width: width * s,
             height: height * s,
         };
-        let light = macdock_native::registry::system_uses_light_theme();
         let ink = if light { 0xFF191919 } else { 0xFFF5F5F5 };
         let bg = if light { 0xFFFAFAFA } else { 0xFF242424 };
-        let c = &self.canvas;
-        c.clear(0, w, h);
         c.fill_rounded_rect(bg, r(0.0, 0.0, WIDTH, HEIGHT), 26.0 * s);
-        if let Some(glass) = &self.glass {
+        if let Some(glass) = self.glass {
             glass.draw(c, r(0.0, 0.0, WIDTH, HEIGHT), 26.0 * s, bg);
         }
         c.fill_ellipse_f(0xff121417, 26.0 * s, 26.0 * s, 116.0 * s, 116.0 * s);
@@ -339,7 +372,7 @@ impl Player {
             42.0 * s,
             42.0 * s,
         );
-        if let Some(art) = &self.art {
+        if let Some(art) = self.art {
             c.draw_image_rect_f(art, r(73.0, 73.0, 22.0, 22.0));
         }
         c.fill_ellipse_f(
@@ -370,13 +403,9 @@ impl Player {
                 true,
             );
         }
-        let mut position = None;
-        if let Some(track) = &self.sample {
-            let mut time = track.clone();
-            time.advance(now.duration_since(self.sampled_at));
-            if time.position >= 0.0 && time.duration > 0.0 {
-                position = Some(time.position);
-                let progress = 220.0 * (time.position / time.duration).clamp(0.0, 1.0) as f32;
+        if let Some(track) = self.sample {
+            if track.position >= 0.0 && track.duration > 0.0 {
+                let progress = 220.0 * (track.position / track.duration).clamp(0.0, 1.0) as f32;
                 c.fill_rect_f(muted, 22.0 * s, 223.0 * s, 220.0 * s, 2.0 * s);
                 c.fill_rect_f(ink, 22.0 * s, 223.0 * s, progress * s, 2.0 * s);
                 c.fill_ellipse_f(ink, (17.0 + progress) * s, 219.0 * s, 10.0 * s, 10.0 * s);
@@ -404,7 +433,7 @@ impl Player {
                 );
             }
             c.draw_text(
-                self.lyrics.text(position, self.options.online),
+                self.lyric,
                 FontKind::Medium,
                 12.0 * s,
                 r(22.0, 136.0, 220.0, 19.0),
@@ -412,7 +441,7 @@ impl Player {
                 true,
             );
         }
-        if self.metering {
+        if let Some(peaks) = self.peaks {
             c.draw_text(
                 "Mezcla del sistema",
                 FontKind::Regular,
@@ -421,7 +450,7 @@ impl Player {
                 muted,
                 true,
             );
-            for (i, pair) in self.peaks.windows(2).enumerate() {
+            for (i, pair) in peaks.windows(2).enumerate() {
                 let x = 158.0 + i as f32 * 3.5;
                 let a = pair[0].sqrt() * 30.0;
                 let b = pair[1].sqrt() * 30.0;
@@ -437,7 +466,6 @@ impl Player {
                 }
             }
         }
-        self.window.present(rect.left, rect.top, 255);
     }
 }
 
@@ -509,6 +537,68 @@ pub(crate) fn close() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offscreen_player_reference_geometry() {
+        use macdock_native::{capture, LayeredSurface};
+        let output = std::env::var_os("MACDOCK_TEST_WIDGET_DIR").map(PathBuf::from);
+        if let Some(dir) = &output {
+            std::fs::create_dir_all(dir).unwrap();
+            assert!(dir.canonicalize().unwrap().starts_with(
+                std::env::temp_dir()
+                    .join("opencode")
+                    .canonicalize()
+                    .unwrap()
+            ));
+        }
+        for light in [true, false] {
+            for scale in [1.0, 1.25, 1.5] {
+                for (state, playing) in [
+                    ("vacio", None),
+                    ("pausa", Some(false)),
+                    ("en-curso", Some(true)),
+                ] {
+                    let (w, h) = ((WIDTH * scale) as i32, (HEIGHT * scale) as i32);
+                    let surface = LayeredSurface::create(0, w, h).unwrap();
+                    let track = NowPlaying {
+                        title: "Pista de prueba".into(),
+                        artist: "Artista de prueba".into(),
+                        playing: playing.unwrap_or(false),
+                        position: 30.0,
+                        duration: 100.0,
+                        ..Default::default()
+                    };
+                    let frame = PlayerFrame {
+                        sample: playing.map(|_| &track),
+                        peaks: track.playing.then_some(&[0.0; 24]),
+                        ..Default::default()
+                    };
+                    {
+                        let canvas = Canvas::from_hdc(surface.dc()).unwrap();
+                        canvas.clear(0, w, h);
+                        frame.draw(&canvas, scale, light);
+                    }
+                    let (_, _, pixels) = capture::bitmap_to_argb(surface.dib_handle()).unwrap();
+                    let pixel = |x: f32, y: f32| {
+                        pixels[(y * scale) as usize * w as usize + (x * scale) as usize] & 0xffffff
+                    };
+                    assert_eq!(pixel(84.0, 84.0), 0xd84035);
+                    assert_eq!(pixel(84.0, 42.0), 0x121417);
+                    if playing.is_some() {
+                        assert_eq!(pixel(88.0, 224.0), if light { 0x191919 } else { 0xf5f5f5 });
+                    }
+                    if let Some(dir) = &output {
+                        let theme = if light { "claro" } else { "oscuro" };
+                        let file = dir.join(format!(
+                            "reproductor-{theme}-{}-{state}.bmp",
+                            (scale * 100.0) as i32
+                        ));
+                        std::fs::write(file, capture::encode_bmp_argb(w, h, &pixels)).unwrap();
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn button_gaps_and_unavailable_timeline_do_not_fabricate_a_lyric() {

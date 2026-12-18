@@ -111,6 +111,30 @@ siguen vigentes para el reloj y para los estados no mostrados.
 
 ## 4. Cambios de esta tanda
 
+### Ronda final: comparación fuera de pantalla
+
+En `%TEMP%\opencode\FINAL-renders` quedaron 84 BMP: 18 de calendario,
+24 de batería, 18 de reproductor y 24 de reloj (regresión, sin referencia).
+Se probaron los dos temas y 100/125/150 %. Los tres tests de render pasaron.
+Los estados de pista son datos de prueba en memoria; no se inicia ni se
+controla ningún reproductor.
+
+| Elemento | Referencia relativa al ancho | Render |
+|---|---:|---:|
+| Calendario, diámetro de hoy | ≈26/263 | 26/264 |
+| Baterías, diámetro exterior del anillo | ≈60/263 | 59/264 |
+| Reproductor, disco | ≈116/263 | 116/264 |
+| Reproductor, pista de progreso | ≈218/263 | 220/264 |
+
+Muestras a las tres escalas: pista del anillo de batería en (74,76),
+RGB (80,86,92) claro y (171,177,181) oscuro; centro del disco sin
+carátula en (84,84), RGB (216,64,53) en ambos temas. Se verificó
+también el color del indicador de progreso en ambos temas. La muestra
+del anillo corresponde a la pista, no al arco rojo de la referencia.
+Cristal sobre fondo real, contraste e interacción en escritorio siguen
+sin validación. La gráfica del reproductor muestra picos de endpoint,
+no muestras PCM.
+
 - **Ronda final, calendario:** tarjeta lógica de 264 × 306, mes en coral
   y año gris, navegación a la derecha, iniciales localizadas y 42 celdas.
   Hoy tiene un disco sólido; los días de otros meses se dibujan atenuados
