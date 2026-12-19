@@ -475,3 +475,26 @@ no duplica, FIFO desaloja la más antigua) y
 `finder_gallery_only_requests_thumbnails_for_media`.
 PENDIENTE: verificación visual con archivos reales y proveedores lentos en
 el lote de escritorio.
+
+### Ítem 5 — Finder: hover, foco y barra superior
+
+- Resalte bajo el puntero (`hover_at`, `HoverState`) con `WM_MOUSEMOVE`,
+  `WM_MOUSELEAVE` (`TrackMouseEvent(TME_LEAVE)`, sin temporizador) y
+  `dirty` solo si cambia el estado.
+- Barra lateral: fila hover con el color `tokens::hover` del juez
+  (`sideHoverBrush`), sin resaltar encabezados ni filas fuera del área
+  visible; se conserva el acento de la carpeta activa.
+- Barra superior: semáforos con símbolos al pasar el puntero sobre el
+  grupo (equis, guion y dos triángulos, como `TrafficLights.Draw`) y
+  apagados cuando la ventana está inactiva (`WM_ACTIVATE`), como el juez.
+  Hover en atrás/adelante (solo si están habilitados), orden y selector
+  de vista; la caja de búsqueda muestra anillo de foco (`tokens::focus`)
+  con ventana activa y cursor visible al final del texto.
+- Corregido de paso un aviso de Clippy (`collapsible_if` en
+  `enumerate_batches`).
+
+Prueba `finder_hover_rows_and_lights` (rect del grupo de semáforos, fila
+encabezado sin hover, fila visible, desplazamiento, barra lateral fuera y
+barra de filtros).
+PENDIENTE: gestos de primer plano y verificación visual real; arrastrar la
+ventana, minimizar y maximizar siguen fuera de esta ventana en capa.

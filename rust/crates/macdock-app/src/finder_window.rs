@@ -8,7 +8,7 @@ use macdock_finder::model::*;
 use macdock_native::gdiplus::{BitmapImage, RectF};
 #[cfg(feature = "test-harness")]
 use macdock_native::window::pump_for;
-use macdock_native::window::{activate_window, LayeredWindow, WM_DROPFILES};
+use macdock_native::window::{activate_window, track_mouse_leave, LayeredWindow, WM_DROPFILES};
 use macdock_render::canvas::{Canvas, FontKind};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -18,6 +18,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 const WM_CLOSE: u32 = 0x0010;
+const WM_ACTIVATE: u32 = 0x0006;
+const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONUP: u32 = 0x0202;
 const WM_LBUTTONDBLCLK: u32 = 0x0203;
@@ -390,6 +392,10 @@ struct FinderState {
     pending: Vec<FinderAction>,
     drag_src: Option<(i32, i32)>,
     search_focus: bool,
+    hover_side: Option<usize>,
+    hover_hit: Hit,
+    lights_hover: bool,
+    window_active: bool,
     filters_shown: bool,
     type_index: i32,
     date_index: i32,
@@ -1110,6 +1116,105 @@ fn finder_hit(px: f32, py: f32, width: i32, height: i32, scale: f32, st: &Finder
     Hit::None
 }
 
+/// Estado de resalte bajo el puntero: fila de la barra lateral, control de
+/// la barra superior y grupo de semáforos (como `sideHover`/`lightsHover`
+/// del juez).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct HoverState {
+    side: Option<usize>,
+    hit: Hit,
+    lights: bool,
+}
+
+fn lights_group_rect(scale: f32) -> (f32, f32, f32, f32) {
+    let d = 12.5 * scale;
+    let cy = TOP_H * scale / 2.0;
+    (
+        18.0 * scale - 4.0 * scale,
+        cy - d / 2.0 - 4.0 * scale,
+        20.0 * scale * 2.0 + d + 8.0 * scale,
+        d + 8.0 * scale,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sidebar_hover_row(
+    px: f32,
+    py: f32,
+    height: i32,
+    scale: f32,
+    side_width: f32,
+    filters_shown: bool,
+    len: usize,
+    scroll: usize,
+    is_header: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    if px >= side_width {
+        return None;
+    }
+    let top = content_top(filters_shown, scale);
+    let bottom = height as f32 - PATH_H * scale;
+    if py < top || py >= bottom {
+        return None;
+    }
+    let rh = sidebar_row_h(scale);
+    let start = sidebar_top_clamped(len, scroll, height, scale, filters_shown);
+    let off = ((py - top) / rh).floor() as usize;
+    let idx = start + off;
+    if idx >= len || is_header(idx) || top + (off + 1) as f32 * rh > bottom + 0.5 * scale {
+        return None;
+    }
+    Some(idx)
+}
+
+fn sidebar_hover_index(
+    px: f32,
+    py: f32,
+    height: i32,
+    scale: f32,
+    st: &FinderState,
+) -> Option<usize> {
+    sidebar_hover_row(
+        px,
+        py,
+        height,
+        scale,
+        st.side_width,
+        st.filters_shown,
+        st.sidebar.len(),
+        st.sidebar_scroll,
+        |i| st.sidebar[i].path.is_empty(),
+    )
+}
+
+fn hover_at(px: f32, py: f32, width: i32, height: i32, scale: f32, st: &FinderState) -> HoverState {
+    let mut out = HoverState {
+        side: None,
+        hit: Hit::None,
+        lights: false,
+    };
+    if st.drag_favorite.is_some() || st.side_press.is_some() {
+        out.side = sidebar_hover_index(px, py, height, scale, st);
+        return out;
+    }
+    if py < TOP_H * scale {
+        let (gx, gy, gw, gh) = lights_group_rect(scale);
+        if in_rect(px, py, gx, gy, gw, gh) {
+            out.lights = true;
+            return out;
+        }
+        out.hit = match finder_hit(px, py, width, height, scale, st) {
+            Hit::Back if !st.back.is_empty() => Hit::Back,
+            Hit::Fwd if !st.fwd.is_empty() => Hit::Fwd,
+            h @ (Hit::SortBtn | Hit::ViewIcons | Hit::ViewList | Hit::SearchBox) => h,
+            _ => Hit::None,
+        };
+        return out;
+    }
+    out.side = sidebar_hover_index(px, py, height, scale, st);
+    out
+}
+
 fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
     ((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | b as u32
 }
@@ -1244,16 +1349,15 @@ fn enumerate_batches(
         if let Some(e) = read_entry(entry, show_hidden, &mut first_error) {
             out.push(e);
         }
-        if out.len() >= LOAD_BATCH {
-            if tx
+        if out.len() >= LOAD_BATCH
+            && tx
                 .send(ListMsg::Batch {
                     gen,
                     entries: std::mem::take(&mut out),
                 })
                 .is_err()
-            {
-                return;
-            }
+        {
+            return;
         }
     }
     if cancel.load(Ordering::Relaxed) {
@@ -2462,20 +2566,130 @@ fn draw_finder(
         argb(255, 222, 161, 35),
         argb(255, 26, 171, 41),
     ];
+    let lights_on = state.window_active || state.lights_hover;
+    let lights_off = if light {
+        argb(255, 206, 206, 210)
+    } else {
+        argb(255, 78, 78, 84)
+    };
+    let sym_colors = [
+        argb(255, 120, 10, 6),
+        argb(255, 150, 87, 0),
+        argb(255, 0, 100, 0),
+    ];
     for i in 0..3 {
         let x = lx + i as f32 * step;
-        canvas.fill_ellipse_f(light_fill[i], x, ly, d, d);
+        canvas.fill_ellipse_f(
+            if lights_on { light_fill[i] } else { lights_off },
+            x,
+            ly,
+            d,
+            d,
+        );
         canvas.stroke_ellipse(
-            light_edge[i],
+            if lights_on {
+                light_edge[i]
+            } else {
+                argb(40, 0, 0, 0)
+            },
             (0.6 * scale).max(0.8),
             x as i32,
             ly as i32,
             d.ceil() as i32,
             d.ceil() as i32,
         );
+        if state.lights_hover {
+            let cx = x + d / 2.0;
+            let cyc = ly + d / 2.0;
+            let k = d * 0.24;
+            let sym = sym_colors[i];
+            let pen_w = (1.25 * scale).max(1.1);
+            if i == 0 {
+                canvas.draw_line(
+                    sym,
+                    pen_w,
+                    (cx - k) as i32,
+                    (cyc - k) as i32,
+                    (cx + k) as i32,
+                    (cyc + k) as i32,
+                );
+                canvas.draw_line(
+                    sym,
+                    pen_w,
+                    (cx - k) as i32,
+                    (cyc + k) as i32,
+                    (cx + k) as i32,
+                    (cyc - k) as i32,
+                );
+            } else if i == 1 {
+                canvas.draw_line(
+                    sym,
+                    pen_w,
+                    (cx - k * 1.25) as i32,
+                    cyc as i32,
+                    (cx + k * 1.25) as i32,
+                    cyc as i32,
+                );
+            } else if let Some(path) = macdock_native::gdiplus::Path::new() {
+                let q = k * 1.15;
+                path.add_polygon_f(&[
+                    macdock_native::gdiplus::PointF {
+                        x: cx - q,
+                        y: cyc - q,
+                    },
+                    macdock_native::gdiplus::PointF {
+                        x: cx + q * 0.35,
+                        y: cyc - q,
+                    },
+                    macdock_native::gdiplus::PointF {
+                        x: cx - q,
+                        y: cyc + q * 0.35,
+                    },
+                ]);
+                path.add_polygon_f(&[
+                    macdock_native::gdiplus::PointF {
+                        x: cx + q,
+                        y: cyc + q,
+                    },
+                    macdock_native::gdiplus::PointF {
+                        x: cx - q * 0.35,
+                        y: cyc + q,
+                    },
+                    macdock_native::gdiplus::PointF {
+                        x: cx + q,
+                        y: cyc - q * 0.35,
+                    },
+                ]);
+                canvas.fill_path(&path, sym);
+            }
+        }
     }
     let x0 = sw + 14.0 * scale;
     let disabled = blend(sub, 90.0 / 255.0, side_bg);
+    let hover_bg = macdock_core::tokens::hover(light).to_u32_argb();
+    let hover_rect = |r: (f32, f32, f32, f32)| {
+        canvas.fill_rounded_rect(
+            hover_bg,
+            RectF {
+                x: r.0,
+                y: r.1,
+                width: r.2,
+                height: r.3,
+            },
+            6.0 * scale,
+        );
+    };
+    if state.hover_hit == Hit::Back && !state.back.is_empty() {
+        hover_rect((x0, cy - 14.0 * scale, 28.0 * scale, 28.0 * scale));
+    }
+    if state.hover_hit == Hit::Fwd && !state.fwd.is_empty() {
+        hover_rect((
+            x0 + 30.0 * scale,
+            cy - 14.0 * scale,
+            28.0 * scale,
+            28.0 * scale,
+        ));
+    }
     draw_chevron(
         canvas,
         x0,
@@ -2552,6 +2766,9 @@ fn draw_finder(
         },
         7.0 * scale,
     );
+    if state.hover_hit == Hit::SortBtn {
+        hover_rect(r_sort);
+    }
     canvas.draw_text_named_styled(
         "\u{E8CB}",
         "Segoe MDL2 Assets",
@@ -2598,6 +2815,12 @@ fn draw_finder(
             6.0 * scale,
         );
     }
+    if state.hover_hit == Hit::ViewIcons && state.view != FinderView::Icons {
+        hover_rect(r_icons);
+    }
+    if state.hover_hit == Hit::ViewList && state.view != FinderView::List {
+        hover_rect(r_list);
+    }
     let q = 4.2 * scale;
     let gap = 1.6 * scale;
     let ox = r_icons.0 + r_icons.2 / 2.0 - q - gap / 2.0;
@@ -2623,6 +2846,7 @@ fn draw_finder(
         236.0 * scale,
         search_h + 12.0 * scale,
     );
+    let search_focused = state.window_active && state.search_focus;
     canvas.fill_rounded_rect(
         if light {
             argb(255, 226, 226, 232)
@@ -2637,6 +2861,9 @@ fn draw_finder(
         },
         7.0 * scale,
     );
+    if state.hover_hit == Hit::SearchBox && !search_focused {
+        hover_rect(sr);
+    }
     let mx = sr.0 + 14.0 * scale;
     let my = cy - 1.0 * scale;
     let mr = 5.0 * scale;
@@ -2674,6 +2901,28 @@ fn draw_finder(
         if state.query.is_empty() { sub } else { fg },
         false,
     );
+    if search_focused {
+        canvas.stroke_rounded_rect(
+            macdock_core::tokens::focus(light).to_u32_argb(),
+            (1.5 * scale).max(1.0),
+            RectF {
+                x: sr.0 + 0.75 * scale,
+                y: sr.1 + 0.75 * scale,
+                width: (sr.2 - 1.5 * scale).max(1.0),
+                height: (sr.3 - 1.5 * scale).max(1.0),
+            },
+            7.0 * scale,
+        );
+        let (tw, _) = canvas.measure_text_named(&search_text, "Inter", 13.0 * scale);
+        let caret_x = (search_left + tw + 2.0 * scale).min(sr.0 + sr.2 - 6.0 * scale);
+        canvas.fill_rect(
+            fg,
+            caret_x as i32,
+            (cy - 8.0 * scale) as i32,
+            (1.0 * scale).max(1.0).round() as i32,
+            (16.0 * scale) as i32,
+        );
+    }
     canvas.fill_rect(line, 0, top_h as i32 - 1, width, 1);
     // Barra de filtros (36·s, Ctrl+Mayús+F): chips de tipo/fecha/alcance
     // y botones Buscar/Cancelar, con línea inferior como el juez.
@@ -2745,7 +2994,8 @@ fn draw_finder(
             scale,
             state.filters_shown,
         );
-        for item in state.sidebar.iter().skip(start) {
+        let side_hover = macdock_core::tokens::hover(light).to_u32_argb();
+        for (i, item) in state.sidebar.iter().enumerate().skip(start) {
             if sy + rh > bottom + 0.5 * scale {
                 break;
             }
@@ -2770,9 +3020,9 @@ fn draw_finder(
                         || (state.current.len() == item.path.len() + 1
                             && state.current.ends_with('\\')
                             && state.current[..item.path.len()].eq_ignore_ascii_case(&item.path)));
-                if on {
+                if on || state.hover_side == Some(i) {
                     canvas.fill_rounded_rect(
-                        accent,
+                        if on { accent } else { side_hover },
                         RectF {
                             x: 8.0 * scale,
                             y: sy + 2.0 * scale,
@@ -4009,6 +4259,10 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         pending: Vec::new(),
         drag_src: None,
         search_focus: false,
+        hover_side: None,
+        hover_hit: Hit::None,
+        lights_hover: false,
+        window_active: true,
         filters_shown: false,
         type_index: 0,
         date_index: 0,
@@ -4481,6 +4735,10 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
         pending: Vec::new(),
         drag_src: None,
         search_focus: false,
+        hover_side: None,
+        hover_hit: Hit::None,
+        lights_hover: false,
+        window_active: true,
         filters_shown: false,
         type_index: 0,
         date_index: 0,
@@ -4699,7 +4957,35 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                     }
                     Some(0)
                 }
+                WM_MOUSELEAVE => {
+                    if st.hover_side.is_some() || st.hover_hit != Hit::None || st.lights_hover {
+                        st.hover_side = None;
+                        st.hover_hit = Hit::None;
+                        st.lights_hover = false;
+                        st.dirty = true;
+                    }
+                    Some(0)
+                }
+                WM_ACTIVATE => {
+                    let active = (w & 0xFFFF) != 0;
+                    if st.window_active != active {
+                        st.window_active = active;
+                        st.dirty = true;
+                    }
+                    None
+                }
                 WM_MOUSEMOVE => {
+                    track_mouse_leave(hwnd);
+                    let hv = hover_at(px, py, width, height, scale, &st);
+                    if hv.side != st.hover_side
+                        || hv.hit != st.hover_hit
+                        || hv.lights != st.lights_hover
+                    {
+                        st.hover_side = hv.side;
+                        st.hover_hit = hv.hit;
+                        st.lights_hover = hv.lights;
+                        st.dirty = true;
+                    }
                     if st.scroll_drag.is_some() {
                         st.apply_scroll_drag(width, height, scale, py);
                     }
@@ -5835,6 +6121,49 @@ mod tests {
         assert_eq!(content_visible_rows(FinderView::Icons, 660, 1.0, false), 5);
         // El mismo modelo en DPI 150 %.
         assert_eq!(icon_columns(1500.0, 1.5), 10);
+    }
+
+    #[test]
+    fn finder_hover_rows_and_lights() {
+        use super::{in_rect, lights_group_rect, sidebar_hover_row};
+        let (gx, gy, gw, gh) = lights_group_rect(1.0);
+        let cy = 50.0 / 2.0;
+        assert!(in_rect(18.0, cy, gx, gy, gw, gh));
+        assert!(in_rect(58.0, cy, gx, gy, gw, gh));
+        assert!(!in_rect(5.0, 5.0, gx, gy, gw, gh));
+        let header = |i: usize| i == 0;
+        // Fila de encabezado no tiene resalte; la siguiente sí.
+        assert_eq!(
+            sidebar_hover_row(20.0, 60.0, 660, 1.0, 196.0, false, 5, 0, header),
+            None
+        );
+        assert_eq!(
+            sidebar_hover_row(20.0, 87.0, 660, 1.0, 196.0, false, 5, 0, header),
+            Some(1)
+        );
+        // Fuera de la barra, fuera del área o fila inexistente.
+        assert_eq!(
+            sidebar_hover_row(250.0, 87.0, 660, 1.0, 196.0, false, 5, 0, header),
+            None
+        );
+        assert_eq!(
+            sidebar_hover_row(20.0, 640.0, 660, 1.0, 196.0, false, 5, 0, header),
+            None
+        );
+        // Desplazamiento: la primera fila visible es la 5.
+        assert_eq!(
+            sidebar_hover_row(20.0, 52.0, 660, 1.0, 196.0, false, 30, 5, |_| false),
+            Some(5)
+        );
+        // Barra de filtros: el origen baja 36 px.
+        assert_eq!(
+            sidebar_hover_row(20.0, 90.0, 660, 1.0, 196.0, true, 5, 0, header),
+            None
+        );
+        assert_eq!(
+            sidebar_hover_row(20.0, 123.0, 660, 1.0, 196.0, true, 5, 0, header),
+            Some(1)
+        );
     }
 
     #[test]
