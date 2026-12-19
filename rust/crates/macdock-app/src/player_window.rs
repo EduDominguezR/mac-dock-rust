@@ -394,6 +394,7 @@ impl PlayerFrame<'_> {
         if let Some(art) = self.art {
             c.draw_image_rect_f(art, r(73.0, 73.0, 22.0, 22.0));
         }
+        c.fill_ellipse_f(0xff121417, 81.0 * s, 81.0 * s, 6.0 * s, 6.0 * s);
         c.fill_ellipse_f(
             0xfffafafa,
             (82.0 + self.rotation.cos() * 16.0) * s,
@@ -615,7 +616,8 @@ mod tests {
                     let pixel = |x: f32, y: f32| {
                         pixels[(y * scale) as usize * w as usize + (x * scale) as usize] & 0xffffff
                     };
-                    assert_eq!(pixel(84.0, 84.0), 0xd84035);
+                    assert_eq!(pixel(84.0, 84.0), 0x121417);
+                    assert_eq!(pixel(72.0, 84.0), 0xd84035);
                     assert_eq!(pixel(84.0, 42.0), 0x121417);
                     if playing.is_some() {
                         assert_eq!(pixel(88.0, 224.0), if light { 0x191919 } else { 0xf5f5f5 });

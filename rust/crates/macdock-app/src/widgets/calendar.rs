@@ -208,6 +208,7 @@ impl Calendar {
             .unwrap_or_else(|| view.month.to_string());
         let dark = fg & 0xff > 128;
         let coral = if dark { 0xffff7067 } else { 0xffb12f2a };
+        let today_ink = if dark { 0xff181818 } else { 0xffffffff };
         let muted = if dark { 0xffa2a7ac } else { 0xff585d62 };
         canvas.draw_text(
             &month.to_uppercase(),
@@ -260,7 +261,7 @@ impl Calendar {
             let y = TOP + f32::from(cell / 7) * CELL_H;
             let today = current && (view.year, view.month, day) == (now.year, now.month, now.day);
             if today {
-                canvas.fill_ellipse_f(0xffbb352e, (x + 3.0) * s, (y + 1.0) * s, 26.0 * s, 26.0 * s);
+                canvas.fill_ellipse_f(coral, (x + 3.0) * s, (y + 1.0) * s, 26.0 * s, 26.0 * s);
             } else if current && view.selected == day {
                 canvas.stroke_rounded_rect(
                     accent,
@@ -285,7 +286,7 @@ impl Calendar {
                 13.0 * s,
                 box_at(s, x, y, CELL_W, CELL_H),
                 if today {
-                    0xffffffff
+                    today_ink
                 } else if current {
                     fg
                 } else {

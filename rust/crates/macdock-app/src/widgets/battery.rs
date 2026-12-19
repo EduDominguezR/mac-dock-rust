@@ -66,10 +66,10 @@ pub(super) fn draw(
     fg: u32,
     system: Option<(i32, bool, bool)>,
 ) {
-    let muted = if fg & 0xff > 128 {
-        0xffabb1b5
+    let (muted, track, charge) = if fg & 0xff > 128 {
+        (0xffabb1b5, 0xff363c3e, 0xffff7067)
     } else {
-        0xff50565c
+        (0xff50565c, 0xffdcdfdf, 0xffa72d28)
     };
     canvas.draw_text(
         "Baterías",
@@ -96,10 +96,10 @@ pub(super) fn draw(
         let ring_x = ((x + 31.0) * s) as i32;
         let ring_y = ((y + 4.0) * s) as i32;
         let diameter = (54.0 * s) as i32;
-        canvas.stroke_ellipse(muted, 5.0 * s, ring_x, ring_y, diameter, diameter);
+        canvas.stroke_ellipse(track, 5.0 * s, ring_x, ring_y, diameter, diameter);
         if let Some(percent) = reading.filter(|p| *p > 0) {
             canvas.draw_arc(
-                0xffd64134,
+                charge,
                 5.0 * s,
                 ring_x,
                 ring_y,
@@ -124,9 +124,10 @@ pub(super) fn draw(
             canvas.stroke_rounded_rect(
                 fg,
                 2.4 * s,
-                box_at(s, x + 47.0, y + 22.0, 22.0, 15.0),
+                box_at(s, x + 47.0, y + 21.0, 22.0, 15.0),
                 2.0 * s,
             );
+            canvas.fill_rect_f(fg, (x + 43.0) * s, (y + 38.0) * s, 30.0 * s, 2.0 * s);
         }
         let percent = reading
             .map(|p| format!("{p}%"))

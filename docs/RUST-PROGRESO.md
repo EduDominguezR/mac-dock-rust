@@ -544,3 +544,16 @@ Primera apertura, escritura real y tiempos de escritorio: no verificados.
 los resultados del trabajador y la política de expulsión de la caché.
 La ventana conserva la selección, la programación del trabajo y el dibujo.
 Las 15 pruebas `finder_` pasan tras el escaneo de Defender.
+
+### Ítem 10 — Widgets: ajuste a las referencias de escritorio
+
+Se conserva la cuadrícula existente. El día actual del calendario usa
+coral con texto de contraste 6,35:1 en claro y 6,57:1 en oscuro. En
+Baterías el arco de carga se distingue de la pista (5,14:1 en claro y
+4,15:1 en oscuro) y el equipo tiene glifo de portátil. El reproductor
+incorpora el orificio central del disco. No hay cambios de diseño en el
+reloj, que carece de referencia.
+
+Tras el escaneo de Defender: 12 pruebas de widgets y 2 del reproductor
+superadas, con renders fuera de pantalla. Fondo real y fidelidad visual
+en escritorio: no verificados.
