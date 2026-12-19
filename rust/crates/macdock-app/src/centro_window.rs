@@ -1,7 +1,7 @@
 //! Centro de Control (`MenuBar.cs:726+` clásico y
 //! `ControlCenterCapsules.cs` cápsulas, Ola D): ventana opaca creada al
-//! abrir y destruida al cerrar; se pinta en `WM_PAINT` directo sobre el
-//! DC real (ClearTypeGridFit, como el original). Las cápsulas usan el
+//! abrir y destruida al cerrar; `WM_PAINT` compone el fotograma en memoria
+//! antes de copiarlo al DC de la ventana. Las cápsulas usan el
 //! material Static neutro (sin captura trasera; el Live es la Ola K).
 //! Cajones de conexiones y dispositivos dentro de la misma ventana.
 
@@ -413,16 +413,17 @@ fn load_media_data(enabled: bool) -> MediaData {
     }
 }
 
-fn apply_media(st: &mut CentroState, m: &MediaData) {
+fn apply_media(st: &mut CentroState, m: &MediaData) -> bool {
+    let text_changed =
+        st.media_title != m.title || st.media_app != m.app || st.media_playing != m.playing;
+    let art_changed = st.media_thumb != m.thumb;
+    if !text_changed && !art_changed {
+        return false;
+    }
     st.media_title = m.title.clone();
     st.media_app = m.app.clone();
     st.media_playing = m.playing;
-    let unchanged = match (&st.media_thumb, &m.thumb) {
-        (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
-        (None, None) => true,
-        _ => false,
-    };
-    if !unchanged {
+    if art_changed {
         st.media_thumb = m.thumb.clone();
         st.media_art = m
             .thumb
@@ -440,6 +441,7 @@ fn apply_media(st: &mut CentroState, m: &MediaData) {
             })
             .unwrap_or(0);
     }
+    true
 }
 
 fn apply_centro_data(st: &mut CentroState, d: &CentroData) {
@@ -2820,6 +2822,7 @@ pub fn run_centro_window(
     }));
     let shared_h = shared.clone();
     let ui_h = ui.clone();
+    let buffer = macdock_native::LayeredSurface::create(0, width.max(1), height.max(1));
     let Some(mut window) = LayeredWindow::create_opaque(
         "MacDockCentro",
         "Centro de Control",
@@ -2831,9 +2834,14 @@ pub fn run_centro_window(
             if msg == macdock_native::window::WM_PAINT {
                 let (dc, ps) = begin_paint(hwnd);
                 if dc != 0 {
-                    if let Some(canvas) = Canvas::from_hdc(dc) {
+                    let paint_dc = buffer.as_ref().map_or(dc, |surface| surface.dc());
+                    if let Some(canvas) = Canvas::from_hdc(paint_dc) {
                         let st = shared_h.borrow();
                         draw_centro(&canvas, &st);
+                        drop(canvas);
+                        if buffer.is_some() {
+                            macdock_native::capture::blit(dc, paint_dc, width, height);
+                        }
                     }
                     end_paint(hwnd, &ps);
                 }
@@ -2972,6 +2980,7 @@ pub fn run_centro_window(
                     } else {
                         classic_hit(&st, px, py)
                     };
+                    let hover_changed = st.hover_part != part;
                     st.hover_part = part;
                     // Arrastre de sliders (brillo/sonido).
                     let drag = ui_h.borrow().drag_slider;
@@ -2987,13 +2996,16 @@ pub fn run_centro_window(
                             true,
                         ));
                         let v = slider_value_at(track, px, st.s, st.capsules);
-                        if bright {
+                        if bright && st.brightness != v.max(0.10) {
                             st.brightness = v.max(0.10);
-                        } else {
+                            queued =
+                                Some((bright, st.brightness, st.volume, st.muted, st.capsules));
+                        } else if !bright && (st.volume != v || st.muted != (v <= 0.005)) {
                             st.volume = v;
                             st.muted = v <= 0.005;
+                            queued =
+                                Some((bright, st.brightness, st.volume, st.muted, st.capsules));
                         }
-                        queued = Some((bright, st.brightness, st.volume, st.muted, st.capsules));
                     }
                     drop(st);
                     // En vivo como el juez: a la cola del trabajador
@@ -3005,7 +3017,9 @@ pub fn run_centro_window(
                             macdock_native::sys::queue_master_volume(v, Some(m));
                         }
                     }
-                    macdock_native::window::invalidate(hwnd);
+                    if hover_changed || queued.is_some() {
+                        macdock_native::window::invalidate(hwnd);
+                    }
                     Some(0)
                 }
                 0x0201 => {
@@ -3321,14 +3335,16 @@ pub fn run_centro_window(
             match rx.try_recv() {
                 Ok((g, m)) => {
                     if g == gen_media {
-                        apply_media(&mut shared.borrow_mut(), &m);
+                        let changed = apply_media(&mut shared.borrow_mut(), &m);
                         let refresh = if m.playing { 2 } else { 5 };
                         let mut u = ui.borrow_mut();
                         if u.media_at.is_none() {
                             u.media_at =
                                 Some(Instant::now() + std::time::Duration::from_secs(refresh));
                         }
-                        invalidate(window.hwnd());
+                        if changed {
+                            invalidate(window.hwnd());
+                        }
                     }
                     media_rx = None;
                 }
@@ -3769,6 +3785,26 @@ fn apply_click(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn centro_media_refresh_only_repaints_visible_changes() {
+        for capsules in [false, true] {
+            let mut state = skeleton_state(&Config::default(), 1.25, true, capsules, 0);
+            let mut sample = MediaData {
+                title: "Prueba".into(),
+                app: "MacDock".into(),
+                playing: false,
+                thumb: None,
+            };
+            assert!(apply_media(&mut state, &sample));
+            for _ in 0..10 {
+                assert!(!apply_media(&mut state, &sample));
+            }
+            sample.playing = true;
+            assert!(apply_media(&mut state, &sample));
+            assert!(!apply_media(&mut state, &sample));
+        }
+    }
 
     #[test]
     fn classic_layout_rows_stack() {

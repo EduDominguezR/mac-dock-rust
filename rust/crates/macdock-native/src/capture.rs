@@ -250,6 +250,11 @@ pub fn capture_rect_scaled(rect: Rect, width: i32, height: i32) -> Option<(i32, 
     })
 }
 
+/// Copia un fotograma completo sin escalado; respeta el recorte del DC destino.
+pub fn blit(dst: isize, src: isize, width: i32, height: i32) -> bool {
+    unsafe { BitBlt(dst, 0, 0, width, height, src, 0, 0, SRCCOPY) != 0 }
+}
+
 /// StretchBlt HALFTONE entre DCs (segmentos Genie del motor de animación).
 pub fn stretch_blt(
     dst_dc: isize,
