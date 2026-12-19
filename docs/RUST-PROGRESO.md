@@ -401,3 +401,28 @@ Prueba `finder_listing_sees_real_folders_and_reports_errors` (casos reales:
 carpeta, archivo, oculto, enlace a carpeta, ruta de más de MAX_PATH, ruta
 inexistente, archivo usado como carpeta, carpeta vacía). Falla con el código
 anterior en los casos 1–3 y pasa con el actual.
+
+### Ítem 2 — Finder: desplazamiento en todas las vistas
+
+Un solo modelo (`content_scroll` en filas para Iconos y Lista; `scroll` en
+cada columna para Columnas) compartido por dibujo, acierto de ratón y
+selección:
+
+- Rueda sobre el contenido desplaza la vista (3 filas); en Columnas, la
+  columna bajo el puntero.
+- Flechas, RePág/AvPág, Inicio/Fin mueven la selección y `ensure_visible`
+  la mantiene a la vista (también en Columnas y con DPI escalado).
+- `column_layout` recibe la columna activa: la activa siempre queda
+  completa a la vista y las primeras columnas reaparecen al navegar a la
+  izquierda.
+- Barra de posición discreta (4·s de ancho, solo si hay desbordamiento)
+  en Iconos/Lista y en cada columna, con pulgar proporcional (mínimo
+  24·s), zona de arrastre y color de acento mientras se arrastra.
+- Al cambiar de vista, de carpeta o de filtro se vuelve arriba; al
+  recargar (F5, renombrar, nueva carpeta) se conserva la posición.
+
+Pruebas: `finder_scroll_thumb_and_drag_share_one_model` (pulgar, arrastre
+ida y vuelta, sin pulgar si cabe, geometría Lista/Iconos a 100 y 150 %) y
+`finder_view_mapping_layout_and_gallery_width` (columna activa visible).
+PENDIENTE: prueba automatizada del bucle de mensajes real (rueda, teclado
+y arrastre sobre la ventana creada); el lote de escritorio la valida.

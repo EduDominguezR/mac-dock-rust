@@ -256,6 +256,7 @@ enum CtxTarget {
 #[derive(Clone)]
 struct ColumnView {
     listing_issue: Option<String>,
+    scroll: usize,
     path: String,
     entries: Vec<EntryInfo>,
     selected: Option<usize>,
@@ -263,10 +264,12 @@ struct ColumnView {
 
 /// Columnas visibles y desplazamiento horizontal (la última queda
 /// siempre a la vista, como ScrollControlIntoView).
-fn column_layout(count: usize, content_w: f32, scale: f32) -> (usize, f32) {
+fn column_layout(count: usize, active: usize, content_w: f32, scale: f32) -> (usize, f32) {
     let step = 221.0 * scale;
     let visible = (content_w / step).floor().max(1.0) as usize;
-    let first = count.saturating_sub(visible);
+    // La columna activa queda siempre completa a la vista; las primeras
+    // columnas vuelven al desplazarse a la izquierda.
+    let first = active.min(count.saturating_sub(visible));
     (first, first as f32 * step)
 }
 
@@ -310,6 +313,8 @@ enum SearchMsg {
 
 struct FinderState {
     listing_issue: Option<String>,
+    content_scroll: usize,
+    scroll_drag: Option<ScrollDrag>,
     current: String,
     entries: Vec<EntryInfo>,
     visible: Vec<usize>,
@@ -705,6 +710,88 @@ fn sidebar_top_clamped(
     scroll.min(len.saturating_sub(rows))
 }
 
+/// Filas que caben en el área de contenido (Lista: 26·s bajo la cabecera
+/// de 22·s; Iconos: 112·s por fila de celdas).
+fn content_visible_rows(view: FinderView, height: i32, scale: f32, filters: bool) -> usize {
+    let top = content_top(filters, scale);
+    let bottom = height as f32 - PATH_H * scale;
+    let extra = if view == FinderView::List {
+        22.0 * scale
+    } else {
+        0.0
+    };
+    let row_h = if view == FinderView::Icons {
+        112.0 * scale
+    } else {
+        26.0 * scale
+    };
+    (((bottom - top - extra) / row_h).floor().max(1.0)) as usize
+}
+
+fn icon_columns(content_w: f32, scale: f32) -> usize {
+    ((content_w - 24.0 * scale) / (92.0 * scale))
+        .floor()
+        .max(1.0) as usize
+}
+
+/// Pista y totales del desplazamiento del contenido (Iconos y Lista).
+fn content_scroll_geometry(
+    st: &FinderState,
+    height: i32,
+    scale: f32,
+    content_w: f32,
+) -> (f32, f32, usize, usize) {
+    let top = content_top(st.filters_shown, scale);
+    let track_y = if st.view == FinderView::List {
+        top + 22.0 * scale
+    } else {
+        top
+    };
+    let track_h = (height as f32 - PATH_H * scale - track_y).max(0.0);
+    let rows = content_visible_rows(st.view, height, scale, st.filters_shown);
+    let total = if st.view == FinderView::Icons {
+        st.visible.len().div_ceil(icon_columns(content_w, scale))
+    } else {
+        st.visible.len()
+    };
+    (track_y, track_h, total, rows)
+}
+
+/// Caja del pulgar dentro de una pista vertical; `None` si todo cabe.
+fn scroll_thumb(
+    track_y: f32,
+    track_h: f32,
+    total: usize,
+    visible: usize,
+    scroll: usize,
+    min_thumb: f32,
+) -> Option<(f32, f32)> {
+    if total <= visible || track_h <= 0.0 {
+        return None;
+    }
+    let th = (track_h * visible as f32 / total as f32).clamp(min_thumb.min(track_h), track_h);
+    let max = (total - visible) as f32;
+    let ty = track_y + (track_h - th) * (scroll.min(total - visible) as f32 / max);
+    Some((ty, th))
+}
+
+/// Índice de desplazamiento al arrastrar el pulgar hasta `py`.
+fn scroll_from_thumb(
+    track_y: f32,
+    track_h: f32,
+    thumb_h: f32,
+    total: usize,
+    visible: usize,
+    py: f32,
+) -> usize {
+    let max = total.saturating_sub(visible);
+    if max == 0 || track_h <= thumb_h {
+        return 0;
+    }
+    let rel = ((py - track_y) / (track_h - thumb_h)).clamp(0.0, 1.0);
+    (rel * max as f32).round() as usize
+}
+
 /// Zona pulsada en la ventana (espejo del layout de `draw_finder`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hit {
@@ -722,6 +809,22 @@ enum Hit {
     Item(usize),
     SortCol(usize),
     ColumnItem(usize, usize),
+    Scrollbar,
+    ColumnScrollbar(usize),
+}
+
+/// Arrastre de la barra de posición: `grab` es la distancia entre el
+/// puntero y el borde superior del pulgar.
+#[derive(Clone, Copy, Debug)]
+struct ScrollDrag {
+    target: ScrollTarget,
+    grab: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ScrollTarget {
+    Content,
+    Column(usize),
 }
 
 fn finder_hit(px: f32, py: f32, width: i32, height: i32, scale: f32, st: &FinderState) -> Hit {
@@ -839,10 +942,28 @@ fn finder_hit(px: f32, py: f32, width: i32, height: i32, scale: f32, st: &Finder
     let content_w = (width as f32 - content_x - gallery_w).max(0.0);
     let top = content_top(st.filters_shown, scale);
     let visible_len = st.visible.len();
+    if st.view != FinderView::Columns {
+        let (track_y, track_h, total, rows) = content_scroll_geometry(st, height, scale, content_w);
+        let sx = content_x + content_w - 8.0 * scale;
+        if px >= sx && px < content_x + content_w {
+            if let Some((ty, th)) = scroll_thumb(
+                track_y,
+                track_h,
+                total,
+                rows,
+                st.content_scroll,
+                24.0 * scale,
+            ) {
+                if py >= ty - 2.0 * scale && py <= ty + th + 2.0 * scale {
+                    return Hit::Scrollbar;
+                }
+            }
+        }
+    }
     if st.view == FinderView::Columns {
         let col_w = 220.0 * scale;
         let col_step = 221.0 * scale;
-        let (_first, offset) = column_layout(st.columns.len(), content_w, scale);
+        let (_first, offset) = column_layout(st.columns.len(), st.active_col, content_w, scale);
         if py < top || px < content_x || px >= content_x + content_w {
             return Hit::None;
         }
@@ -851,14 +972,31 @@ fn finder_hit(px: f32, py: f32, width: i32, height: i32, scale: f32, st: &Finder
         if ci < 0 || rel_x - ci as f32 * col_step >= col_w {
             return Hit::None;
         }
+        let Some(col) = st.columns.get(ci as usize) else {
+            return Hit::None;
+        };
+        let panel_h = (height as f32 - top - PATH_H * scale).max(0.0);
+        let rows = ((panel_h / (26.0 * scale)).floor().max(1.0)) as usize;
+        let x = content_x + ci as f32 * col_step - offset;
+        if px >= x + col_w - 7.0 * scale && px < x + col_w {
+            if let Some((ty, th)) = scroll_thumb(
+                top,
+                panel_h,
+                col.entries.len(),
+                rows,
+                col.scroll,
+                24.0 * scale,
+            ) {
+                if py >= ty - 2.0 * scale && py <= ty + th + 2.0 * scale {
+                    return Hit::ColumnScrollbar(ci as usize);
+                }
+            }
+        }
         let vi = ((py - top) / (26.0 * scale)).floor() as i64;
         if vi < 0 {
             return Hit::None;
         }
-        let Some(col) = st.columns.get(ci as usize) else {
-            return Hit::None;
-        };
-        let vi = vi as usize;
+        let vi = vi as usize + col.scroll;
         if vi < col.entries.len() {
             return Hit::ColumnItem(ci as usize, vi);
         }
@@ -871,11 +1009,11 @@ fn finder_hit(px: f32, py: f32, width: i32, height: i32, scale: f32, st: &Finder
             return Hit::None;
         }
         let col = ((px - content_x - 12.0 * scale) / cell_w).floor() as i64;
-        let row = ((py - top) / cell_h).floor() as i64;
+        let row = ((py - top) / cell_h).floor() as i64 + st.content_scroll as i64;
         if col < 0 || row < 0 {
             return Hit::None;
         }
-        let cols = ((content_w - 24.0 * scale) / cell_w).floor().max(1.0) as i64;
+        let cols = icon_columns(content_w, scale) as i64;
         let vi = (row * cols + col) as usize;
         if vi < visible_len {
             return Hit::Item(vi);
@@ -896,7 +1034,7 @@ fn finder_hit(px: f32, py: f32, width: i32, height: i32, scale: f32, st: &Finder
     }
     let ry0 = top + 22.0 * scale;
     if py >= ry0 && px >= content_x {
-        let vi = ((py - ry0) / (26.0 * scale)) as usize;
+        let vi = ((py - ry0) / (26.0 * scale)) as usize + st.content_scroll;
         if vi < visible_len {
             return Hit::Item(vi);
         }
@@ -1140,6 +1278,7 @@ impl FinderState {
         let (entries, listing_issue) = load_entries(path, show_hidden);
         ColumnView {
             listing_issue,
+            scroll: 0,
             path: path.to_string(),
             entries: ordered(&entries, sort),
             selected: None,
@@ -1182,6 +1321,8 @@ impl FinderState {
         }
         let was_columns = self.view == FinderView::Columns;
         self.view = view;
+        self.content_scroll = 0;
+        self.scroll_drag = None;
         self.rename_buf = None;
         self.search_focus = false;
         self.gallery_loaded = None;
@@ -1311,6 +1452,7 @@ impl FinderState {
         self.back.push(self.current.clone());
         self.fwd.clear();
         self.current = path.to_string();
+        self.content_scroll = 0;
         self.search_mode = false;
         self.query.clear();
         self.selected = 0;
@@ -1328,6 +1470,7 @@ impl FinderState {
             }
             self.fwd.push(self.current.clone());
             self.current = prev;
+            self.content_scroll = 0;
             self.search_mode = false;
             self.query.clear();
             self.selected = 0;
@@ -1345,6 +1488,7 @@ impl FinderState {
             }
             self.back.push(self.current.clone());
             self.current = next;
+            self.content_scroll = 0;
             self.search_mode = false;
             self.query.clear();
             self.selected = 0;
@@ -1443,6 +1587,7 @@ impl FinderState {
         self.multi = vec![false; self.entries.len()];
         self.rename_buf = None;
         self.selected = 0;
+        self.content_scroll = 0;
         self.apply_filter();
         self.dirty = true;
     }
@@ -1487,6 +1632,156 @@ impl FinderState {
             self.selected = self.visible.len().saturating_sub(1);
         }
     }
+    /// Ancho útil del contenido (a la derecha de la barra lateral).
+    fn content_width(&self, width: i32, scale: f32) -> f32 {
+        let content_x = self.side_width + 1.0 * scale;
+        let gallery_w = if self.view == FinderView::Gallery {
+            gallery_width(width, scale, self.side_width)
+        } else {
+            0.0
+        };
+        (width as f32 - content_x - gallery_w).max(0.0)
+    }
+
+    /// Mantiene visible la selección en la vista activa (equivale al
+    /// `ScrollControlIntoView` de Win32).
+    fn ensure_visible(&mut self, width: i32, height: i32, scale: f32) {
+        let content_w = self.content_width(width, scale);
+        match self.view {
+            FinderView::Columns => {
+                let top = content_top(self.filters_shown, scale);
+                let panel_h = (height as f32 - top - PATH_H * scale).max(0.0);
+                let rows = ((panel_h / (26.0 * scale)).floor().max(1.0)) as usize;
+                if let Some(c) = self.columns.get_mut(self.active_col) {
+                    let max = c.entries.len().saturating_sub(rows);
+                    if let Some(sel) = c.selected {
+                        if sel < c.scroll {
+                            c.scroll = sel;
+                        } else if sel >= c.scroll + rows {
+                            c.scroll = sel + 1 - rows;
+                        }
+                    }
+                    c.scroll = c.scroll.min(max);
+                }
+            }
+            FinderView::Icons => {
+                let cols = icon_columns(content_w, scale);
+                let rows = content_visible_rows(self.view, height, scale, self.filters_shown);
+                let total = self.visible.len().div_ceil(cols);
+                let sel_row = self.selected / cols;
+                if sel_row < self.content_scroll {
+                    self.content_scroll = sel_row;
+                } else if sel_row >= self.content_scroll + rows {
+                    self.content_scroll = sel_row + 1 - rows;
+                }
+                self.content_scroll = self.content_scroll.min(total.saturating_sub(rows));
+            }
+            FinderView::List => {
+                let rows = content_visible_rows(self.view, height, scale, self.filters_shown);
+                if self.selected < self.content_scroll {
+                    self.content_scroll = self.selected;
+                } else if self.selected >= self.content_scroll + rows {
+                    self.content_scroll = self.selected + 1 - rows;
+                }
+                self.content_scroll = self
+                    .content_scroll
+                    .min(self.visible.len().saturating_sub(rows));
+            }
+            FinderView::Gallery => {}
+        }
+    }
+
+    /// Rueda del ratón sobre el contenido. `dir > 0` baja.
+    fn scroll_by(&mut self, dir: i32, width: i32, height: i32, scale: f32, col: Option<usize>) {
+        let content_w = self.content_width(width, scale);
+        match self.view {
+            FinderView::Columns => {
+                let top = content_top(self.filters_shown, scale);
+                let panel_h = (height as f32 - top - PATH_H * scale).max(0.0);
+                let rows = ((panel_h / (26.0 * scale)).floor().max(1.0)) as usize;
+                let ci = col.unwrap_or(self.active_col);
+                if let Some(c) = self.columns.get_mut(ci) {
+                    let max = c.entries.len().saturating_sub(rows);
+                    c.scroll = if dir > 0 {
+                        (c.scroll + 3).min(max)
+                    } else {
+                        c.scroll.saturating_sub(3)
+                    };
+                }
+                self.dirty = true;
+            }
+            FinderView::Icons | FinderView::List => {
+                let rows = content_visible_rows(self.view, height, scale, self.filters_shown);
+                let total = if self.view == FinderView::Icons {
+                    self.visible.len().div_ceil(icon_columns(content_w, scale))
+                } else {
+                    self.visible.len()
+                };
+                let max = total.saturating_sub(rows);
+                let next = if dir > 0 {
+                    (self.content_scroll + 3).min(max)
+                } else {
+                    self.content_scroll.saturating_sub(3).min(max)
+                };
+                if next != self.content_scroll {
+                    self.content_scroll = next;
+                    self.dirty = true;
+                }
+            }
+            FinderView::Gallery => {}
+        }
+    }
+
+    /// Columna bajo el puntero en la vista Columnas.
+    fn column_at(&self, px: f32, width: i32, scale: f32) -> Option<usize> {
+        let content_x = self.side_width + 1.0 * scale;
+        let content_w = self.content_width(width, scale);
+        let col_w = 220.0 * scale;
+        let col_step = 221.0 * scale;
+        let (_first, offset) = column_layout(self.columns.len(), self.active_col, content_w, scale);
+        let rel = px - content_x + offset;
+        let ci = (rel / col_step).floor();
+        if ci < 0.0 || rel - ci * col_step >= col_w {
+            return None;
+        }
+        let ci = ci as usize;
+        (ci < self.columns.len()).then_some(ci)
+    }
+
+    fn apply_scroll_drag(&mut self, width: i32, height: i32, scale: f32, py: f32) {
+        let Some(drag) = self.scroll_drag else {
+            return;
+        };
+        match drag.target {
+            ScrollTarget::Content => {
+                let content_w = self.content_width(width, scale);
+                let (ty, th, total, rows) = content_scroll_geometry(self, height, scale, content_w);
+                if let Some((_, thumb_h)) =
+                    scroll_thumb(ty, th, total, rows, self.content_scroll, 24.0 * scale)
+                {
+                    self.content_scroll =
+                        scroll_from_thumb(ty, th, thumb_h, total, rows, py - drag.grab);
+                    self.dirty = true;
+                }
+            }
+            ScrollTarget::Column(ci) => {
+                let top = content_top(self.filters_shown, scale);
+                let panel_h = (height as f32 - top - PATH_H * scale).max(0.0);
+                let rows = ((panel_h / (26.0 * scale)).floor().max(1.0)) as usize;
+                if let Some(c) = self.columns.get_mut(ci) {
+                    let total = c.entries.len();
+                    if let Some((_, thumb_h)) =
+                        scroll_thumb(top, panel_h, total, rows, c.scroll, 24.0 * scale)
+                    {
+                        c.scroll =
+                            scroll_from_thumb(top, panel_h, thumb_h, total, rows, py - drag.grab);
+                    }
+                }
+                self.dirty = true;
+            }
+        }
+    }
+
     fn start_search(&mut self) {
         if self.current.is_empty() {
             return;
@@ -1507,6 +1802,7 @@ impl FinderState {
         self.search_mode = true;
         self.searching = true;
         self.listing_issue = None;
+        self.content_scroll = 0;
         self.entries.clear();
         self.visible.clear();
         self.multi.clear();
@@ -1721,6 +2017,31 @@ fn paint_chip(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn draw_scrollbar(
+    canvas: &Canvas,
+    x: f32,
+    track_y: f32,
+    track_h: f32,
+    total: usize,
+    visible: usize,
+    scroll: usize,
+    scale: f32,
+    color: u32,
+) {
+    if let Some((ty, th)) = scroll_thumb(track_y, track_h, total, visible, scroll, 24.0 * scale) {
+        canvas.fill_rounded_rect(
+            color,
+            RectF {
+                x,
+                y: ty,
+                width: 4.0 * scale,
+                height: th,
+            },
+            2.0 * scale,
+        );
+    }
+}
+
 fn draw_finder(
     canvas: &Canvas,
     state: &mut FinderState,
@@ -2157,13 +2478,17 @@ fn draw_finder(
     if state.view == FinderView::Icons {
         let cell_w = 92.0 * scale;
         let cell_h = 112.0 * scale;
-        let cols = ((content_w - 24.0 * scale) / cell_w).floor().max(1.0) as usize;
-        for (vi, &ei) in state.visible.iter().enumerate() {
+        let cols = icon_columns(content_w, scale);
+        let scroll = state.content_scroll;
+        for (vi, &ei) in state.visible.iter().enumerate().skip(scroll * cols) {
             let e = &state.entries[ei];
             let col = vi % cols;
-            let row = vi / cols;
+            let row = vi / cols - scroll;
             let cx = content_x + 12.0 * scale + col as f32 * cell_w;
             let cy = top + row as f32 * cell_h;
+            if cy >= bottom {
+                break;
+            }
             let is_sel = vi == state.selected || state.multi.get(ei).copied().unwrap_or(false);
             if is_sel {
                 canvas.fill_rounded_rect(
@@ -2271,9 +2596,10 @@ fn draw_finder(
                 false,
             );
         }
-        for (vi, &ei) in state.visible.iter().enumerate() {
+        let scroll = state.content_scroll;
+        for (vi, &ei) in state.visible.iter().enumerate().skip(scroll) {
             let e = &state.entries[ei];
-            let ry = top + 22.0 * scale + vi as f32 * row_h;
+            let ry = top + 22.0 * scale + (vi - scroll) as f32 * row_h;
             if ry > bottom - row_h {
                 break;
             }
@@ -2391,6 +2717,25 @@ fn draw_finder(
     if state.view == FinderView::Gallery {
         draw_gallery(
             canvas, state, width, height, scale, top, bg, side_bg, fg, bitmaps,
+        );
+    }
+    if matches!(state.view, FinderView::Icons | FinderView::List) {
+        let (track_y, track_h, total, rows) =
+            content_scroll_geometry(state, height, scale, content_w);
+        draw_scrollbar(
+            canvas,
+            content_x + content_w - 6.0 * scale,
+            track_y,
+            track_h,
+            total,
+            rows,
+            state.content_scroll,
+            scale,
+            if state.scroll_drag.is_some() {
+                accent
+            } else {
+                sub
+            },
         );
     }
     // Barra de ruta y estado inferior (28·s): línea superior, migas
@@ -2634,7 +2979,7 @@ fn draw_columns(
     let col_step = 221.0 * scale;
     let row_h = 26.0 * scale;
     let panel_h = (height as f32 - top - PATH_H * scale).max(0.0);
-    let (_first, offset) = column_layout(state.columns.len(), content_w, scale);
+    let (_first, offset) = column_layout(state.columns.len(), state.active_col, content_w, scale);
     for (ci, col) in state.columns.iter().enumerate() {
         let x = content_x + ci as f32 * col_step - offset;
         if x + col_w <= content_x || x >= content_x + content_w {
@@ -2654,8 +2999,24 @@ fn draw_columns(
             scale.max(1.0) as i32,
             panel_h as i32,
         );
-        for (vi, e) in col.entries.iter().enumerate() {
-            let ry = top + vi as f32 * row_h;
+        let rows = ((panel_h / row_h).floor().max(1.0)) as usize;
+        draw_scrollbar(
+            canvas,
+            x + col_w - 6.0 * scale,
+            top,
+            panel_h,
+            col.entries.len(),
+            rows,
+            col.scroll,
+            scale,
+            if state.scroll_drag.is_some() {
+                accent
+            } else {
+                _sub
+            },
+        );
+        for (vi, e) in col.entries.iter().enumerate().skip(col.scroll) {
+            let ry = top + (vi - col.scroll) as f32 * row_h;
             if ry + row_h > top + panel_h {
                 break;
             }
@@ -3242,6 +3603,8 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
     let y = wt + (wh - height) / 2;
     let state = Rc::new(RefCell::new(FinderState {
         listing_issue: None,
+        content_scroll: 0,
+        scroll_drag: None,
         current: demo.to_string_lossy().into_owned(),
         entries: Vec::new(),
         visible: Vec::new(),
@@ -3321,6 +3684,7 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
                         }
                         VK_BACK => {
                             st.query.pop();
+                            st.content_scroll = 0;
                             if !st.search_mode {
                                 st.apply_filter();
                             }
@@ -3344,6 +3708,7 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
                     let c = char::from_u32(w as u32).unwrap_or('\0');
                     if !c.is_control() {
                         st.query.push(c);
+                        st.content_scroll = 0;
                         if !st.search_mode {
                             st.apply_filter();
                         }
@@ -3693,6 +4058,8 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
     };
     let state = Rc::new(RefCell::new(FinderState {
         listing_issue: None,
+        content_scroll: 0,
+        scroll_drag: None,
         current: start_dir,
         entries: Vec::new(),
         visible: Vec::new(),
@@ -3881,11 +4248,54 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                             st.search_focus = false;
                             st.column_select(ci, vi);
                         }
+                        Hit::Scrollbar => {
+                            st.search_focus = false;
+                            let content_w = st.content_width(width, scale);
+                            let (track_y, track_h, total, rows) =
+                                content_scroll_geometry(&st, height, scale, content_w);
+                            if let Some((ty, _)) = scroll_thumb(
+                                track_y,
+                                track_h,
+                                total,
+                                rows,
+                                st.content_scroll,
+                                24.0 * scale,
+                            ) {
+                                st.scroll_drag = Some(ScrollDrag {
+                                    target: ScrollTarget::Content,
+                                    grab: py - ty,
+                                });
+                            }
+                        }
+                        Hit::ColumnScrollbar(ci) => {
+                            st.search_focus = false;
+                            let top = content_top(st.filters_shown, scale);
+                            let panel_h = (height as f32 - top - PATH_H * scale).max(0.0);
+                            let rows = ((panel_h / (26.0 * scale)).floor().max(1.0)) as usize;
+                            if let Some(col) = st.columns.get(ci) {
+                                if let Some((ty, _)) = scroll_thumb(
+                                    top,
+                                    panel_h,
+                                    col.entries.len(),
+                                    rows,
+                                    col.scroll,
+                                    24.0 * scale,
+                                ) {
+                                    st.scroll_drag = Some(ScrollDrag {
+                                        target: ScrollTarget::Column(ci),
+                                        grab: py - ty,
+                                    });
+                                }
+                            }
+                        }
                         Hit::None => st.search_focus = false,
                     }
                     Some(0)
                 }
                 WM_MOUSEMOVE => {
+                    if st.scroll_drag.is_some() {
+                        st.apply_scroll_drag(width, height, scale, py);
+                    }
                     if let Some((src, x0, y0)) = st.side_press {
                         let dx = px - x0 as f32;
                         let dy = py - y0 as f32;
@@ -3950,6 +4360,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                     Some(0)
                 }
                 WM_LBUTTONUP => {
+                    st.scroll_drag = None;
                     let drag_fav = st.drag_favorite.take();
                     let press = st.side_press.take();
                     st.drag_src = None;
@@ -4164,6 +4575,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                             VK_BACK => {
                                 if !st.query.is_empty() {
                                     st.query.pop();
+                                    st.content_scroll = 0;
                                     if !st.search_mode {
                                         st.apply_filter();
                                     }
@@ -4280,6 +4692,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                             _ => {}
                         }
                     }
+                    st.ensure_visible(width, height, scale);
                     Some(0)
                 }
                 WM_CHAR => {
@@ -4296,6 +4709,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                         && (c != ' ' || st.search_focus)
                     {
                         st.query.push(c);
+                        st.content_scroll = 0;
                         if !st.search_mode {
                             st.apply_filter();
                         }
@@ -4330,6 +4744,14 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                             st.sidebar_scroll = next;
                             st.dirty = true;
                         }
+                    } else if delta != 0 && mcx >= st.side_width && mcy >= top && mcy < bottom {
+                        let dir = if delta > 0 { -1 } else { 1 };
+                        let col = if st.view == FinderView::Columns {
+                            st.column_at(mcx, width, scale)
+                        } else {
+                            None
+                        };
+                        st.scroll_by(dir, width, height, scale, col);
                     }
                     Some(0)
                 }
@@ -4932,10 +5354,15 @@ mod tests {
         assert_eq!(view_from_default(3), FinderView::Gallery);
         assert_eq!(view_from_default(-1), FinderView::Icons);
         assert_eq!(view_from_default(9), FinderView::Icons);
-        let (first, offset) = column_layout(5, 663.0, 1.0);
-        assert_eq!((first, offset), (2, 442.0));
-        assert_eq!(column_layout(2, 663.0, 1.0), (0, 0.0));
-        assert_eq!(column_layout(3, 50.0, 1.0), (2, 442.0));
+        // La columna activa queda siempre visible: con 5 columnas y 3
+        // huecos, activar la primera muestra las 3 primeras y activar la
+        // última muestra las 3 últimas.
+        assert_eq!(column_layout(5, 4, 663.0, 1.0), (2, 442.0));
+        assert_eq!(column_layout(5, 0, 663.0, 1.0), (0, 0.0));
+        assert_eq!(column_layout(5, 1, 663.0, 1.0), (1, 221.0));
+        assert_eq!(column_layout(2, 1, 663.0, 1.0), (0, 0.0));
+        assert_eq!(column_layout(3, 0, 50.0, 1.0), (0, 0.0));
+        assert_eq!(column_layout(3, 2, 50.0, 1.0), (2, 442.0));
         assert_eq!(gallery_width(1000, 1.0, 200.0), 400.0);
         assert_eq!(gallery_width(700, 1.0, 200.0), 250.0);
         assert_eq!(gallery_width(300, 2.0, 200.0), 260.0);
@@ -4962,6 +5389,33 @@ mod tests {
         let mut short = QuickLookText::new(vec!["a".into()], 4);
         assert!(!short.scroll_by(2));
         assert_eq!(short.scroll, 0);
+    }
+
+    #[test]
+    fn finder_scroll_thumb_and_drag_share_one_model() {
+        use super::{
+            content_visible_rows, icon_columns, scroll_from_thumb, scroll_thumb, FinderView,
+        };
+        // 100 filas, 10 visibles: el pulgar ocupa la décima parte de la pista.
+        assert_eq!(
+            scroll_thumb(0.0, 200.0, 100, 10, 0, 24.0),
+            Some((0.0, 24.0))
+        );
+        let (ty, th) = scroll_thumb(0.0, 200.0, 100, 10, 90, 24.0).unwrap();
+        assert!((ty - 176.0).abs() < 1e-4);
+        assert_eq!(th, 24.0);
+        // Arrastrar al principio/final/medio coincide con la posición dibujada.
+        assert_eq!(scroll_from_thumb(0.0, 200.0, 24.0, 100, 10, 0.0), 0);
+        assert_eq!(scroll_from_thumb(0.0, 200.0, 24.0, 100, 10, 300.0), 90);
+        assert_eq!(scroll_from_thumb(0.0, 200.0, 24.0, 100, 10, 100.0), 51);
+        // Si todo cabe no hay pulgar.
+        assert_eq!(scroll_thumb(0.0, 200.0, 8, 10, 0, 24.0), None);
+        // Geometría del contenido: Lista e Iconos difieren a propósito.
+        assert_eq!(icon_columns(1000.0, 1.0), 10);
+        assert_eq!(content_visible_rows(FinderView::List, 660, 1.0, false), 21);
+        assert_eq!(content_visible_rows(FinderView::Icons, 660, 1.0, false), 5);
+        // El mismo modelo en DPI 150 %.
+        assert_eq!(icon_columns(1500.0, 1.5), 10);
     }
 
     #[test]
