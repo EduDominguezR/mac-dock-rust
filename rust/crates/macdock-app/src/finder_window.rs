@@ -5414,7 +5414,10 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
     window.activate();
     macdock_native::window::accept_dropped_files(window.hwnd(), true);
     let mut bitmaps: HashMap<String, BitmapImage> = HashMap::new();
-    let mut stats = macdock_render::FrameStats::default();
+    let mut stats = cfg
+        .diagnostico
+        .then(Box::<macdock_render::FrameStats>::default);
+    let started = stats.as_ref().map(|_| std::time::Instant::now());
     let _ = state.borrow_mut().update_gallery(width, scale);
     draw_finder(
         &canvas,
@@ -5426,6 +5429,9 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
     );
     state.borrow_mut().dirty = false;
     window.present(x, y, 255);
+    if let (Some(stats), Some(started)) = (&mut stats, started) {
+        stats.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
     loop {
         state.borrow_mut().poll_search();
         state.borrow_mut().poll_load();
@@ -5795,7 +5801,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
             }
             if st.dirty {
                 drop(st);
-                let started = std::time::Instant::now();
+                let started = stats.as_ref().map(|_| std::time::Instant::now());
                 draw_finder(
                     &canvas,
                     &mut state.borrow_mut(),
@@ -5804,8 +5810,10 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                     scale,
                     &mut bitmaps,
                 );
-                stats.push(started.elapsed().as_secs_f64() * 1000.0);
                 window.present(x, y, 255);
+                if let (Some(stats), Some(started)) = (&mut stats, started) {
+                    stats.push(started.elapsed().as_secs_f64() * 1000.0);
+                }
                 state.borrow_mut().dirty = false;
                 continue;
             }
@@ -5821,6 +5829,13 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
         if !crate::modal_loop::pump(timeout) {
             break;
         }
+    }
+    if let Some(stats) = stats {
+        let summary = stats.summary_line(
+            f64::from(scale),
+            macdock_native::dpi_for_window(window.hwnd()),
+        );
+        crate::log_error(data_dir, &format!("Finder fotogramas {summary}"));
     }
     window.destroy();
     0

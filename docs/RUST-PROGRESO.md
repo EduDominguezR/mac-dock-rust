@@ -593,3 +593,11 @@ la sesión anterior. Cambiar las opciones adelanta el siguiente dibujo.
 
 Dos pruebas del reproductor superadas tras el escaneo con Defender.
 Reapertura, Win+D y cambios de monitor en escritorio: no verificados.
+
+### Ítem 14 — Diagnóstico: fotogramas de Finder
+
+Con Diagnostico activo, Finder registra al cerrar el resumen del anillo
+de 512 fotogramas: p50, p95, máximo, conteos sobre 16 y 24 ms, escala y
+DPI. La medición incluye el dibujo y la presentación. Con Diagnostico
+apagado no se reserva el anillo ni se consulta el reloj por fotograma.
+Clippy superado; escritura del resumen en escritorio sin verificar.
