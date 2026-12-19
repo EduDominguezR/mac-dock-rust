@@ -842,7 +842,7 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
             self.check_tray_flow(Instant::now(), hide_taskbar, diag, full_app);
         }
         if hide_taskbar {
-            self.update_policy(hide_taskbar, diag, full_app);
+            self.apply_policy(hide_taskbar, diag, full_app);
         }
     }
 
@@ -931,14 +931,23 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
         ) {
             return;
         }
-        if ev == EVENT_OBJECT_HIDE {
-            self.log_tray_visible(hwnd, false, None, diag);
+        if !matches!(ev, EVENT_OBJECT_SHOW | EVENT_OBJECT_HIDE) {
             return;
         }
-        if ev != EVENT_OBJECT_SHOW {
+        let visible = self.backend.is_visible(hwnd);
+        self.log_tray_visible(
+            hwnd,
+            visible,
+            Some(if ev == EVENT_OBJECT_SHOW {
+                "SHOW"
+            } else {
+                "HIDE"
+            }),
+            diag,
+        );
+        if !visible {
             return;
         }
-        self.log_tray_visible(hwnd, true, Some("SHOW"), diag);
         self.ensure_trays();
         if !self.tray_all.contains(&hwnd) {
             self.refresh_tray_cache();
@@ -1804,6 +1813,18 @@ mod tests {
         rt.setup(true, false);
         fake.set_visible(tray, true);
         rt.visibility_event(EVENT_OBJECT_SHOW, tray, true, false, false);
+        assert!(!fake.visible(tray));
+    }
+
+    #[test]
+    fn fake_delayed_hide_event_reconciles_visible_tray() {
+        let fake = Fake::new();
+        let tray = fake.add("Shell_TrayWnd", true, Some("\\\\.\\DISPLAY1"));
+        let _app = fake_app(&fake);
+        let mut rt = TaskbarRuntime::with_backend(fake.clone(), "mem", true);
+        rt.setup(true, false);
+        fake.set_visible(tray, true);
+        rt.visibility_event(EVENT_OBJECT_HIDE, tray, true, false, false);
         assert!(!fake.visible(tray));
     }
 
