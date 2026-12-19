@@ -739,6 +739,16 @@ fn icon_columns(content_w: f32, scale: f32) -> usize {
         .max(1.0) as usize
 }
 
+fn icon_item_at(x: f32, y: f32, cols: usize, scroll: usize, scale: f32) -> Option<usize> {
+    let x = x - 12.0 * scale;
+    if x < 0.0 || y < 0.0 {
+        return None;
+    }
+    let col = (x / (92.0 * scale)) as usize;
+    let row = (y / (112.0 * scale)) as usize + scroll;
+    (col < cols).then_some(row * cols + col)
+}
+
 /// Pista y totales del desplazamiento del contenido (Iconos y Lista).
 fn content_scroll_geometry(
     st: &FinderState,
@@ -946,6 +956,9 @@ fn finder_hit(px: f32, py: f32, width: i32, height: i32, scale: f32, st: &Finder
         0.0
     };
     let content_w = (width as f32 - content_x - gallery_w).max(0.0);
+    if px < content_x || px >= content_x + content_w {
+        return Hit::None;
+    }
     let top = content_top(st.filters_shown, scale);
     let visible_len = st.visible.len();
     if st.view != FinderView::Columns {
@@ -1009,25 +1022,18 @@ fn finder_hit(px: f32, py: f32, width: i32, height: i32, scale: f32, st: &Finder
         return Hit::None;
     }
     if st.view == FinderView::Icons {
-        let cell_w = 92.0 * scale;
-        let cell_h = 112.0 * scale;
-        if px < content_x + 12.0 * scale || py < top {
-            return Hit::None;
-        }
-        let col = ((px - content_x - 12.0 * scale) / cell_w).floor() as i64;
-        let row = ((py - top) / cell_h).floor() as i64 + st.content_scroll as i64;
-        if col < 0 || row < 0 {
-            return Hit::None;
-        }
-        let cols = icon_columns(content_w, scale) as i64;
-        let vi = (row * cols + col) as usize;
-        if vi < visible_len {
-            return Hit::Item(vi);
-        }
-        return Hit::None;
+        return icon_item_at(
+            px - content_x,
+            py - top,
+            icon_columns(content_w, scale),
+            st.content_scroll,
+            scale,
+        )
+        .filter(|&vi| vi < visible_len)
+        .map_or(Hit::None, Hit::Item);
     }
     // Lista: cabecera ordenable por columna (340/160/140/90/132·s).
-    if py >= top && py < top + 18.0 * scale {
+    if py >= top && py < top + 22.0 * scale {
         let rel = px - content_x;
         let mut acc = 0.0f32;
         for (col, w) in LIST_COL_W.iter().enumerate().take(4) {
@@ -5809,6 +5815,18 @@ mod tests {
         PATH_H, SIDE_W, TOP_H,
     };
     use macdock_finder::model::{SideItem, FAVORITE_LIMIT};
+
+    #[test]
+    fn finder_icon_hit_does_not_wrap_the_right_gutter() {
+        for s in [1.0, 1.25, 1.5] {
+            let at = |x, y| super::icon_item_at(x * s, y * s, 4, 2, s);
+            assert_eq!(at(11.0, 0.0), None);
+            assert_eq!(at(13.0, 1.0), Some(8));
+            assert_eq!(at(379.0, 111.0), Some(11));
+            assert_eq!(at(381.0, 1.0), None);
+            assert_eq!(at(13.0, 113.0), Some(12));
+        }
+    }
 
     #[test]
     fn finder_toolbar_keeps_four_distinct_view_targets() {
