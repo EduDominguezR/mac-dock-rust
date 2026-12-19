@@ -2473,13 +2473,7 @@ fn draw_mixer_drawer(canvas: &Canvas, st: &CentroState) {
             );
             canvas.stroke_rounded_rect(focus, (s * 1.2).max(1.0), row_r.rectf(), 6.0 * s);
         }
-        let glyph = if row.muted {
-            "\u{E74F}"
-        } else if row.active {
-            "\u{E767}"
-        } else {
-            "\u{E768}"
-        };
+        let glyph = if row.muted { "\u{E74F}" } else { "\u{E768}" };
         canvas.draw_text_named_styled(
             glyph,
             ICON,
@@ -2529,16 +2523,17 @@ fn draw_mixer_drawer(canvas: &Canvas, st: &CentroState) {
             },
             2.5 * s,
         );
-        if row.volume > 0.0 && !row.muted {
-            canvas.fill_rounded_rect(
-                fill,
-                RectF {
+        if !row.muted {
+            draw_slider_fill(
+                canvas,
+                R {
                     x: tx,
                     y: ty - 2.5 * s,
-                    width: tw * row.volume,
-                    height: 5.0 * s,
+                    w: tw,
+                    h: 5.0 * s,
                 },
-                2.5 * s,
+                tw * row.volume,
+                fill,
             );
         }
         let kx = tx + tw * row.volume - 5.0 * s;

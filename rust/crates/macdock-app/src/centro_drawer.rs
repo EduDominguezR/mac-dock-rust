@@ -2,6 +2,7 @@ use macdock_battery::PeripheralEntry;
 use macdock_native::{gdiplus::RectF, sys};
 use macdock_render::canvas::Canvas;
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -158,7 +159,7 @@ type Reply = (Result<Vec<Row>, &'static str>, bool);
 pub(crate) struct Drawer {
     kind: Kind,
     rows: Vec<Row>,
-    pending: Option<mpsc::Receiver<Reply>>,
+    pending: Option<(Instant, mpsc::Receiver<Reply>)>,
     status: Option<&'static str>,
     scroll: usize,
     cursor: usize,
@@ -190,10 +191,11 @@ impl Drawer {
                 .collect();
         } else {
             let kind = self.kind;
-            self.pending = Some(crate::ui_worker::submit(move || {
+            let rx = crate::ui_worker::submit(move || {
                 let applied = command.is_none_or(Select::execute);
                 (load(kind), applied)
-            }));
+            });
+            self.pending = Some((Instant::now() + Duration::from_secs(3), rx));
         }
     }
 
@@ -202,7 +204,7 @@ impl Drawer {
     }
 
     pub(crate) fn poll(&mut self) -> bool {
-        let Some(rx) = &self.pending else {
+        let Some((deadline, rx)) = &self.pending else {
             return false;
         };
         match rx.try_recv() {
@@ -216,7 +218,8 @@ impl Drawer {
                 self.rows.clear();
                 self.status = Some(error);
             }
-            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(mpsc::TryRecvError::Empty) if Instant::now() < *deadline => return false,
+            Err(mpsc::TryRecvError::Empty) => self.status = Some("No disponible"),
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.status = Some("No se pudo completar la consulta")
             }
@@ -388,6 +391,7 @@ impl Drawer {
         let label = |hit| match hit {
             Hit::Back => "‹ Atrás",
             Hit::Tab(i) => Kind::ALL[i].label(),
+            Hit::Reload if self.status.is_some() => "Reintentar",
             Hit::Reload => "Actualizar",
             Hit::Settings => "Configuración",
             Hit::Apps => "Aplicaciones",
@@ -496,6 +500,18 @@ impl Drawer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_query_expires_and_discards_late_reply() {
+        let mut drawer = Drawer::new(Kind::Peripherals, &[]);
+        let (tx, rx) = mpsc::channel();
+        drawer.pending = Some((Instant::now(), rx));
+        assert!(drawer.poll());
+        assert!(!drawer.pending());
+        assert_eq!(drawer.status, Some("No disponible"));
+        assert!(tx.send((Ok(Vec::new()), true)).is_err());
+        assert!(drawer.controls(420.0, false).contains(&Hit::Reload));
+    }
 
     #[test]
     fn peripherals_drawer_keeps_no_reading_and_scrolls_without_actions() {
