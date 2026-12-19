@@ -859,6 +859,15 @@ pub fn drive_type(root: &str) -> u32 {
     let root = crate::wide(root);
     unsafe { GetDriveTypeW(root.as_ptr()) }
 }
+
+pub fn file_attributes(path: &str) -> Option<u32> {
+    extern "system" {
+        fn GetFileAttributesW(name: *const u16) -> u32;
+    }
+    let path = crate::wide(path);
+    let attrs = unsafe { GetFileAttributesW(path.as_ptr()) };
+    (attrs != u32::MAX).then_some(attrs)
+}
 pub fn register_hot_key(hwnd: Hwnd, id: i32, modifiers: u32, vk: u32) -> bool {
     unsafe { RegisterHotKey(hwnd, id, modifiers, vk) != 0 }
 }

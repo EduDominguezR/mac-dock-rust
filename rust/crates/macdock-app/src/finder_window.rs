@@ -22,8 +22,8 @@ use std::sync::Arc;
 
 mod images;
 use images::{
-    cache_put_icon, finder_icon_image, finder_thumbnail, media_thumbnail_eligible, GalleryImage,
-    GalleryMsg, IconMsg, PixelImage,
+    cache_put_icon, finder_icon_image, finder_thumbnail, media_thumbnail_eligible, preview_blocked,
+    GalleryImage, GalleryMsg, IconMsg, PixelImage,
 };
 
 const WM_CLOSE: u32 = 0x0010;
@@ -1195,15 +1195,17 @@ fn read_entry(
         }
     };
     use std::os::windows::fs::{FileTypeExt, MetadataExt};
-    let is_dir = entry.file_type().map_or_else(
-        |_| meta.as_ref().is_some_and(std::fs::Metadata::is_dir),
-        |ty| ty.is_dir() || ty.is_symlink_dir(),
-    );
-    let attrs = meta.as_ref().map_or(0, MetadataExt::file_attributes);
-    if !folder_entry_visible(&name, is_dir, attrs, show_hidden) {
-        return None;
-    }
-    if !is_dir && name.eq_ignore_ascii_case("desktop.ini") {
+    let attrs = meta
+        .as_ref()
+        .map(MetadataExt::file_attributes)
+        .or_else(|| macdock_native::win32::file_attributes(&path.to_string_lossy()));
+    let kind = entry
+        .file_type()
+        .map(|ty| ty.is_dir() || ty.is_symlink_dir())
+        .ok()
+        .or_else(|| attrs.map(|attr| attr & 0x10 != 0));
+    let is_dir = kind == Some(true);
+    if !folder_entry_visible(&name, is_dir, attrs.unwrap_or(0), show_hidden) {
         return None;
     }
     let modified = meta
@@ -1212,7 +1214,9 @@ fn read_entry(
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_millis() as i64);
     Some(EntryInfo {
-        type_name: if is_dir {
+        type_name: if kind.is_none() {
+            "Tipo desconocido".into()
+        } else if is_dir {
             "Carpeta".into()
         } else {
             let ext = extension_of(&name).to_uppercase();
@@ -1731,7 +1735,9 @@ impl FinderState {
                 if cancel.load(Ordering::Relaxed) {
                     return;
                 }
-                let image = if media_thumbnail_eligible(&p) {
+                let image = if let Some(reason) = preview_blocked(&p) {
+                    GalleryImage::Blocked(reason)
+                } else if media_thumbnail_eligible(&p) {
                     match finder_thumbnail(&p, size) {
                         Some(t) => GalleryImage::Thumb(t),
                         None => match finder_icon_image(&p, size.min(128)) {
@@ -3668,6 +3674,9 @@ fn draw_gallery(
                     height: dh,
                 },
             );
+        } else if let Some(GalleryImage::Blocked(reason)) = thumb {
+            text.push('\n');
+            text.push_str(reason);
         } else if matches!(thumb, Some(GalleryImage::Unavailable)) {
             text.push_str("\nVista previa no disponible");
         } else if loading {
@@ -3942,12 +3951,13 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
     );
     // Botón «Abrir con …»: app amigable asociada (o el Explorador
     // para carpetas), como `AppName` del juez.
-    let open_label = if Path::new(path).is_dir() {
-        "el Explorador".to_string()
-    } else {
-        macdock_native::shell_com::assoc_friendly_app_name(path)
-            .unwrap_or_else(|| "la app predeterminada".to_string())
-    };
+    let open_label =
+        if macdock_native::win32::file_attributes(path).is_some_and(|attr| attr & 0x10 != 0) {
+            "el Explorador".to_string()
+        } else {
+            macdock_native::shell_com::assoc_friendly_app_name(path)
+                .unwrap_or_else(|| "la app predeterminada".to_string())
+        };
     canvas.fill_rounded_rect(
         argb(255, 10, 122, 255),
         RectF {
@@ -3978,7 +3988,11 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
         width: width as f32 - 40.0 * scale,
         height: height as f32 - 72.0 * scale,
     };
-    let mut drew = false;
+    let blocked = preview_blocked(path);
+    let mut drew = blocked.is_some();
+    if let Some(reason) = blocked {
+        canvas.draw_text(reason, FontKind::Regular, 15.0 * scale, box_r, fg, true);
+    }
     let is_text_ext = [
         "txt", "md", "json", "js", "ts", "tsx", "jsx", "py", "ps1", "cs", "css", "scss", "html",
         "htm", "xml", "ini", "log", "csv",
@@ -3998,7 +4012,10 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
         }
         false
     };
-    if ["png", "jpg", "jpeg", "gif", "bmp", "webp", "ico"].contains(&ext.trim_start_matches('.')) {
+    if !drew
+        && ["png", "jpg", "jpeg", "gif", "bmp", "webp", "ico"]
+            .contains(&ext.trim_start_matches('.'))
+    {
         if let Ok(bytes) = std::fs::read(path) {
             if let Some(img) = BitmapImage::from_image_bytes(&bytes) {
                 let fit = (box_r.width / img.width.max(1) as f32)
