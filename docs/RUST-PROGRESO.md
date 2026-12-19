@@ -1,5 +1,30 @@
 # RUST-PROGRESO — Estado de las olas (persistencia entre contextos)
 
+## Continuación del cierre
+
+Inicio: `874ba8ec20faf9556f87d066c14756ff8cb8f9d2`, sin cambios
+rastreados; solo `prueba/` y `referencias/` sin seguimiento. C: tenía
+5 106 974 720 bytes libres. El objetivo de 25–35 MB de `CLAUDE.md` es
+de C#; la referencia de Rust es aproximadamente 10 MiB Private en BASE.
+
+### 1. Live Glass — PENDIENTE
+
+La revisión de `glass_engine.rs`, `widgets/appearance.rs`,
+`centro_window.rs` y `launcher_window.rs` encontró plazos periódicos que
+solicitan captura aunque no cambie el fondo. El trabajador agrupa
+rectángulos cercanos, pero el motor compara la imagen en `Layer` después
+de la captura y del desenfoque. Es una causa comprobable de trabajo
+redundante, no una atribución de CPU por superficie.
+
+El backend GDI usado actualmente no proporciona notificación de daño
+del fondo compuesto por región. Las notificaciones de movimiento o
+visibilidad no detectan un vídeo u otro dibujo en una ventana inmóvil.
+Quitar el sondeo sin sustituirlo congelaría Live; conservarlo incumple
+el requisito de cero capturas en reposo. No se degradaron modos ni se
+cambió el motor. Falta una fuente de daño compatible y una medición por
+superficie. Es una limitación del backend dentro del alcance autorizado;
+el perfil histórico no constituye validación posterior al cambio.
+
 ## Auditoría de cierre: punto de partida `473ff04`
 
 El objetivo de 25–35 MB en `CLAUDE.md` corresponde a C#. Para Rust se
