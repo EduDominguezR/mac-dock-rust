@@ -1,5 +1,29 @@
 # RUST-MEMORIA — Presupuesto y desglose de memoria (MacDock Rust)
 
+## Cierre: BASE y perfil parcial con Live
+
+Release `F22DF88479897558F84061F05C36529E7139D0B7C66207DA0305606F4D30380B`
+(`fc0b536`). Un proceso, datos aislados, escaneo previo de Defender y
+36 muestras cada 5 segundos con `tools/medir.ps1`. La cifra de Private
+es la mediana de las tres ventanas de 60 segundos.
+
+| Perfil | Private por ventana → mediana (MiB) | WS mediano (MiB) | CPU media por ventana (%) |
+|---|---|---:|---|
+| BASE | 11,56 / 11,46 / 11,38 → **11,46** | 49,14 | 0,000 / 0,007 / 0,000 |
+| Parcial Live | 14,81 / 14,84 / 15,03 → **14,84** | 62,48 | 2,490 / 2,428 / 2,519 |
+| Parcial Live, repetición | 14,89 / 14,88 / 15,63 → **14,89** | 61,48 | 0,716 / 0,702 / 0,796 |
+
+BASE queda por encima de la referencia de 10 MiB. En las dos corridas
+del perfil parcial, Live más widgets y funciones de música y periféricos
+superan al BASE en Private por más de 3 MiB y el CPU supera el umbral
+de 0,1 %. Es una comparación de perfiles, no una atribución individual
+ni una prueba de fuga. La medición no reprodujo un tono ni controló audio:
+la muestra COMPLETO, con sesión SMTC de prueba propia, tono, PCM activo
+y superficies bajo demanda, queda sin verificar.
+
+Datos brutos en `%TEMP%\opencode`, subcarpetas `CIERRE-base-204523`,
+`CIERRE-parcial-204840` y `CIERRE-parcial-r2-205208`.
+
 ## Ronda final: BASE y perfil parcial con Live
 
 Release `1E9B26E1E8C6ED9B80081D001590B954F998F5E26B0C0B42AAA5D4C1504CED7D`;

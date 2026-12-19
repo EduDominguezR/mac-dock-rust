@@ -614,3 +614,10 @@ El inventario residual de `git grep` se concentra en
 `widgets/clock.rs` (fecha, hora y formatos regionales), y `crash_stack.rs`
 (manejador de excepciones del arnés). Clippy de aplicación y nativo con
 todas las características superado. El soltado real queda sin verificar.
+
+### Ítem 16 — Memoria y CPU
+
+Mediciones nuevas con `tools/medir.ps1`: BASE 11,46 MiB Private, frente a
+14,84 y 14,89 MiB en las dos corridas del perfil parcial con Live. El CPU
+del parcial supera repetidamente 0,1 %. El perfil COMPLETO sigue sin
+verificar. Evidencia, hash y ventanas en `docs/RUST-MEMORIA.md`.
