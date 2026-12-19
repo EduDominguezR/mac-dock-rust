@@ -256,13 +256,22 @@ enum CtxTarget {
     Column(usize, usize),
 }
 
-#[derive(Clone)]
 struct ColumnView {
     listing_issue: Option<String>,
     scroll: usize,
     path: String,
     entries: Vec<EntryInfo>,
     selected: Option<usize>,
+    pending: Option<ColumnLoad>,
+}
+
+type ColumnReply = (u64, Vec<EntryInfo>, Option<String>);
+
+struct ColumnLoad {
+    generation: u64,
+    selected_path: Option<String>,
+    _lease: Arc<()>,
+    reply: std::sync::mpsc::Receiver<ColumnReply>,
 }
 
 /// Columnas visibles y desplazamiento horizontal (la última queda
@@ -1245,13 +1254,27 @@ fn read_entry(
 }
 
 fn load_entries(folder: &str, show_hidden: bool) -> (Vec<EntryInfo>, Option<String>) {
+    load_entries_until(folder, show_hidden, || false)
+}
+
+fn load_entries_until(
+    folder: &str,
+    show_hidden: bool,
+    cancelled: impl Fn() -> bool,
+) -> (Vec<EntryInfo>, Option<String>) {
     let mut out = Vec::new();
+    if cancelled() {
+        return (out, None);
+    }
     let rd = match std::fs::read_dir(folder) {
         Ok(rd) => rd,
         Err(error) => return (out, Some(listing_error(&error))),
     };
     let mut first_error = None;
     for entry in rd {
+        if cancelled() {
+            return (Vec::new(), None);
+        }
         if let Some(e) = read_entry(entry, show_hidden, &mut first_error) {
             out.push(e);
         }
@@ -1587,40 +1610,100 @@ impl FinderState {
             self.selected = self.visible.len().saturating_sub(1);
         }
     }
-    fn column_new(path: &str, show_hidden: bool, sort: SortState) -> ColumnView {
-        let (entries, listing_issue) = load_entries(path, show_hidden);
+    fn column_new(path: &str) -> ColumnView {
         ColumnView {
-            listing_issue,
+            listing_issue: None,
             scroll: 0,
             path: path.to_string(),
-            entries: ordered(&entries, sort),
+            entries: Vec::new(),
             selected: None,
+            pending: None,
+        }
+    }
+    fn request_column(&mut self, index: usize) {
+        self.load_gen += 1;
+        let generation = self.load_gen;
+        let column = &mut self.columns[index];
+        let selected_path = column
+            .selected
+            .take()
+            .and_then(|i| column.entries.get(i).map(|e| e.path.clone()))
+            .or_else(|| {
+                column
+                    .pending
+                    .as_mut()
+                    .and_then(|old| old.selected_path.take())
+            });
+        column.entries.clear();
+        column.listing_issue = None;
+        let path = column.path.clone();
+        let show_hidden = self.show_hidden;
+        let sort = self.sort;
+        let lease = Arc::new(());
+        let cancel = Arc::downgrade(&lease);
+        let reply = crate::ui_worker::submit(move || {
+            let (entries, issue) =
+                load_entries_until(&path, show_hidden, || cancel.strong_count() == 0);
+            (generation, ordered(&entries, sort), issue)
+        });
+        column.pending = Some(ColumnLoad {
+            generation,
+            selected_path,
+            _lease: lease,
+            reply,
+        });
+        self.dirty = true;
+    }
+
+    fn poll_columns(&mut self) {
+        for column in &mut self.columns {
+            let Some(load) = &column.pending else {
+                continue;
+            };
+            match load.reply.try_recv() {
+                Ok((generation, entries, issue)) if generation == load.generation => {
+                    column.selected = load.selected_path.as_ref().and_then(|path| {
+                        entries
+                            .iter()
+                            .position(|entry| entry.path.eq_ignore_ascii_case(path))
+                    });
+                    column.entries = entries;
+                    column.listing_issue = issue;
+                    column.scroll = column.scroll.min(column.entries.len().saturating_sub(1));
+                }
+                Ok(_) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    column.listing_issue = Some("No se pudo completar el listado".into());
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => continue,
+            }
+            column.pending = None;
+            self.dirty = true;
         }
     }
     fn reload_columns(&mut self) {
         self.dir_stamp = std::fs::metadata(&self.current)
             .and_then(|m| m.modified())
             .ok();
-        for c in &mut self.columns {
-            let (entries, issue) = load_entries(&c.path, self.show_hidden);
-            c.entries = ordered(&entries, self.sort);
-            c.listing_issue = issue;
-            c.selected = c.selected.and_then(|i| {
-                if c.entries.is_empty() {
-                    None
-                } else {
-                    Some(i.min(c.entries.len() - 1))
-                }
-            });
+        for i in 0..self.columns.len() {
+            self.request_column(i);
         }
         if let Some(last) = self.columns.last() {
             self.current = last.path.clone();
         }
     }
     fn start_columns(&mut self) {
+        if let Some(cancel) = self.load_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.load_rx = None;
+        self.load_selected = None;
+        self.loading = false;
+        if self.searching {
+            self.cancel_search();
+        }
         self.columns.clear();
-        self.columns
-            .push(Self::column_new(&self.current, self.show_hidden, self.sort));
+        self.columns.push(Self::column_new(&self.current));
+        self.request_column(0);
         self.active_col = 0;
         self.dir_stamp = std::fs::metadata(&self.current)
             .and_then(|m| m.modified())
@@ -1681,8 +1764,8 @@ impl FinderState {
             self.current = target;
         }
         if entry.is_dir {
-            self.columns
-                .push(Self::column_new(&entry.path, self.show_hidden, self.sort));
+            self.columns.push(Self::column_new(&entry.path));
+            self.request_column(ci + 1);
         }
         self.dir_stamp = std::fs::metadata(&self.current)
             .and_then(|m| m.modified())
@@ -3279,6 +3362,7 @@ fn draw_finder(
                 "{} · F5 para reintentar",
                 c.listing_issue.as_deref().unwrap_or_default()
             ),
+            Some(c) if c.pending.is_some() => "Cargando…".to_string(),
             Some(c) if c.entries.is_empty() => "Carpeta vacía".to_string(),
             Some(c) => format!("{} elementos", c.entries.len()),
             None => String::new(),
@@ -5393,6 +5477,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
     loop {
         state.borrow_mut().poll_search();
         state.borrow_mut().poll_load();
+        state.borrow_mut().poll_columns();
         if state.borrow_mut().poll_images() {
             let st = state.borrow();
             bitmaps.retain(|k, _| k == "gallery" || st.icons.contains_key(k));
@@ -5780,6 +5865,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
             let st = state.borrow();
             st.searching
                 || st.loading
+                || st.columns.iter().any(|column| column.pending.is_some())
                 || !st.icon_pending.is_empty()
                 || st.gallery_thumb.is_none() && st.gallery_loaded.is_some()
         };
@@ -5815,6 +5901,30 @@ mod tests {
         PATH_H, SIDE_W, TOP_H,
     };
     use macdock_finder::model::{SideItem, FAVORITE_LIMIT};
+
+    #[test]
+    fn finder_column_worker_lists_large_folder_and_honors_cancellation() {
+        let root = std::env::temp_dir().join(format!("macdock-column-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        for i in 0..2048 {
+            std::fs::write(root.join(format!("{i}.txt")), b"").unwrap();
+        }
+        let path = root.to_string_lossy().into_owned();
+        let reply =
+            crate::ui_worker::submit(move || super::load_entries_until(&path, false, || false));
+        let (entries, issue) = reply
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        let checks = std::cell::Cell::new(0);
+        let (cancelled, _) = super::load_entries_until(&root.to_string_lossy(), false, || {
+            checks.set(checks.get() + 1);
+            checks.get() > 16
+        });
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(entries.len(), 2048);
+        assert_eq!(issue, None);
+        assert!(cancelled.is_empty());
+    }
 
     #[test]
     fn finder_icon_hit_does_not_wrap_the_right_gutter() {
