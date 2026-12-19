@@ -12,6 +12,28 @@ El cierre prepara un único ejecutable para prueba manual bajo
 históricos y no se actualizan durante esta ronda. Los resultados actuales
 de pruebas y memoria están en `RUST-PROGRESO.md` y `RUST-MEMORIA.md`.
 
+**Candidato:** `%TEMP%\opencode\MacDock-prueba-manual-20261218-210906\MacDock.exe`.
+PE x64, subsistema GUI, manifiesto `asInvoker`/`PerMonitorV2`, 1 876 992
+bytes, sin firma digital. SHA-256:
+`FEEF0745A3A8CF76B1AD2A53AC0781D100CEBEDC9929D79E62E20A56441ADDBB`.
+El archivo exacto pasó el escaneo estático de Defender y no contiene
+`MACDOCK_TEST_` ni `PERF_TEST` en ASCII o UTF-16LE. El candidato con
+recursos no se ejecutó; el release de medición de `RUST-MEMORIA.md` es
+otro archivo.
+
+Para probarlo con datos separados y sin otra instancia de MacDock:
+
+```powershell
+$carpeta = Join-Path $env:TEMP 'opencode\MacDock-prueba-manual-20261218-210906'
+& (Join-Path $carpeta 'MacDock.exe') --datos (Join-Path $carpeta 'datos')
+```
+
+Comprobar en Finder una carpeta grande, el desplazamiento, la búsqueda y
+una copia entre carpetas de prueba. Revisar el texto y la carga del
+Lanzador y comparar los widgets sobre el fondo real. Las pruebas de
+reproducción quedan pendientes de una sesión SMTC propia y un tono de
+prueba. No hay instalador en esta entrega.
+
 ## Último paquete (Ola K2: motor de cristal ligero, en `dist-rust\`/`Releases-rust\`)
 
 - `MacDock.exe` (1.541.120 B) SHA-256 `B20AE4BBE3D36369EF23B6B5CCB53736B1C2F228DEEBF71B1E027A8EEB802E12`

@@ -643,3 +643,14 @@ La guía de validación describe los casos divisibles y distingue BASE,
 PARCIAL y COMPLETO. Los documentos de widgets, paridad, decisiones,
 memoria y distribución enlazan la evidencia de esta ronda y conservan
 los datos históricos.
+
+### Ítem 19 — Ejecutable para prueba manual
+
+Candidato aislado en
+`%TEMP%\opencode\MacDock-prueba-manual-20261218-210906\MacDock.exe`.
+El SHA-256 coincide con la salida del compilador, el archivo exacto pasó
+Defender y las cadenas de arnés están ausentes en ambas codificaciones.
+Binario con recursos sin ejecutar. Instrucciones y hash completo en
+`docs/RUST-RELEASE.md`. SHA-256 de los 39 `src/*.cs` idénticos a `473ff04`.
+Se retiró `%TEMP%\opencode\CIERRE-target`: 573 526 016 bytes recuperados;
+5 077 524 480 bytes libres en C: tras la limpieza.
