@@ -512,3 +512,15 @@ la vista al principio de la carpeta.
 Clippy sin avisos y 15 pruebas del filtro `finder_` superadas tras
 escanear el binario exacto con Defender. El recorrido de teclado en
 escritorio queda sin verificar.
+
+### Ítem 7 — Finder: operaciones de archivo
+
+Finder usa `plan_drop` para descartar elementos que ya están en el destino
+y evitar soltar una carpeta dentro de sí misma. Sin modificadores, la
+comparación usa el prefijo de Windows: dos recursos compartidos distintos
+se tratan como destinos distintos. Ctrl y Mayús conservan la prioridad
+para copiar y mover.
+
+`drop_plans` superada tras escanear el binario de pruebas con Defender.
+La prueba ejercita la planificación; el arrastre y las operaciones del
+Shell en escritorio quedan sin verificar.

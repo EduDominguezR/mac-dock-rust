@@ -35,16 +35,16 @@ fn parent_dir(p: &str) -> &str {
 }
 
 fn path_root(p: &str) -> &str {
-    let b = p.as_bytes();
-    if b.len() >= 2 && b[1] == b':' {
-        &p[..2.min(p.len())]
-    } else {
-        "\\"
+    use std::path::{Component, Path};
+    match Path::new(p).components().next() {
+        Some(Component::Prefix(prefix)) => prefix.as_os_str().to_str().unwrap_or_default(),
+        _ => "",
     }
 }
 
 pub fn same_drive(a: &str, b: &str) -> bool {
-    path_root(a).eq_ignore_ascii_case(path_root(b))
+    let root = path_root(a);
+    !root.is_empty() && root.eq_ignore_ascii_case(path_root(b))
 }
 
 /// Plan de soltado: `(copiar, lista filtrada)`. Ctrl fuerza copiar,
@@ -57,11 +57,14 @@ pub fn plan_drop(
     shift: bool,
 ) -> Option<(bool, Vec<String>)> {
     let dest_trim = trim_end_backslash(dest_folder);
+    let dest_folded = dest_trim.to_lowercase();
     let list: Vec<String> = paths
         .iter()
         .filter(|p| {
-            !parent_dir(p).eq_ignore_ascii_case(dest_trim)
-                && !trim_end_backslash(p).eq_ignore_ascii_case(dest_trim)
+            !p.is_empty()
+                && !parent_dir(p).eq_ignore_ascii_case(dest_trim)
+                && !std::path::Path::new(&dest_folded)
+                    .starts_with(trim_end_backslash(p).to_lowercase())
         })
         .cloned()
         .collect();
@@ -233,6 +236,10 @@ mod tests {
             false
         )
         .is_none());
+        assert!(plan_drop(&[r"C:\Datos".into()], r"c:\datos\sub", false, true).is_none());
+        assert!(plan_drop(&[r"C:\Datos".into()], r"C:\Datos2", false, true).is_some());
+        assert!(same_drive(r"\\host\share\a", r"\\HOST\SHARE\b"));
+        assert!(!same_drive(r"\\host\share\a", r"\\host\other\b"));
     }
 
     #[test]

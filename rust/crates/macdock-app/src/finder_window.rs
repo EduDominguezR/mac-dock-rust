@@ -5806,28 +5806,15 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                     run_quicklook(&p, light);
                 }
                 FinderAction::Drop(files, target, ctrl, shift) => {
-                    // DropEffect del juez: Ctrl=copiar, Shift=mover,
-                    // por defecto mover si misma unidad.
-                    let same_root = {
-                        let root = |p: &str| -> String {
-                            p.chars().take(3).collect::<String>().to_uppercase()
-                        };
-                        files
-                            .first()
-                            .map(|f| root(f) == root(&target))
-                            .unwrap_or(false)
-                    };
-                    let mov = if ctrl {
-                        false
-                    } else if shift {
-                        true
-                    } else {
-                        same_root
+                    let Some((copy, files)) =
+                        macdock_finder::ops::plan_drop(&files, &target, ctrl, shift)
+                    else {
+                        continue;
                     };
                     let at_current = state.borrow().current.eq_ignore_ascii_case(&target);
                     macdock_native::fileops::run_file_operation(
                         window.hwnd(),
-                        if mov { FO_MOVE } else { FO_COPY },
+                        if copy { FO_COPY } else { FO_MOVE },
                         &files,
                         Some(&target),
                         FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR,
