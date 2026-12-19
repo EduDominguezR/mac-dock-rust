@@ -601,3 +601,16 @@ de 512 fotogramas: p50, p95, máximo, conteos sobre 16 y 24 ms, escala y
 DPI. La medición incluye el dibujo y la presentación. Con Diagnostico
 apagado no se reserva el anillo ni se consulta el reloj por fotograma.
 Clippy superado; escritura del resumen en escritorio sin verificar.
+
+### Ítem 15 — Revisión de FFI fuera de `macdock-native`
+
+Finder, Dock y Spotlight usan las funciones de `macdock-native` para
+leer y liberar `HDROP`, consultar el estado de teclas del mensaje y
+clasificar unidades. El propietario de `HDROP` llama a `DragFinish`
+también si la extracción termina prematuramente.
+
+El inventario residual de `git grep` se concentra en
+`widgets.rs` (temporizadores y menú Win32), `widgets/calendar.rs` y
+`widgets/clock.rs` (fecha, hora y formatos regionales), y `crash_stack.rs`
+(manejador de excepciones del arnés). Clippy de aplicación y nativo con
+todas las características superado. El soltado real queda sin verificar.

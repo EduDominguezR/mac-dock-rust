@@ -6556,7 +6556,7 @@ fn setup_dock(
         Box::new(move |hwnd, msg, w, l| {
             if msg == WM_DROPFILES {
                 let point = macdock_native::window::drop_client_point(w);
-                let paths = crate::finder_window::drag_files(w);
+                let paths = macdock_native::window::take_drop_files(w);
                 if let (Some(point), Ok(mut st)) = (point, handler_state.try_borrow_mut()) {
                     if let Some(request) =
                         plan_dock_drop(&st, point.x as f32, paths, win32::key_down(0x11))

@@ -854,6 +854,11 @@ pub fn get_async_key_state(vk: i32) -> i16 {
 pub fn key_down(vk: i32) -> bool {
     get_async_key_state(vk) & 0x8000u16 as i16 != 0
 }
+
+pub fn drive_type(root: &str) -> u32 {
+    let root = crate::wide(root);
+    unsafe { GetDriveTypeW(root.as_ptr()) }
+}
 pub fn register_hot_key(hwnd: Hwnd, id: i32, modifiers: u32, vk: u32) -> bool {
     unsafe { RegisterHotKey(hwnd, id, modifiers, vk) != 0 }
 }

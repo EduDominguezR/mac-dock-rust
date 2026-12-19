@@ -1203,13 +1203,7 @@ fn spot_local_path(path: &str, kind: i32) -> bool {
     if b.len() < 3 || b[1] != b':' || b[2] != b'\\' {
         return false;
     }
-    let ty = unsafe {
-        extern "system" {
-            fn GetDriveTypeW(root: *const u16) -> u32;
-        }
-        let w: Vec<u16> = path[..3].encode_utf16().chain(std::iter::once(0)).collect();
-        GetDriveTypeW(w.as_ptr())
-    };
+    let ty = macdock_native::win32::drive_type(&path[..3]);
     if !matches!(ty, 2..=5) {
         return false;
     }
@@ -1663,12 +1657,7 @@ pub fn run_spotlight_window(data_dir: &str) -> i32 {
     const WM_LBUTTONDOWN: u32 = 0x0201;
     const WM_MOUSEWHEEL: u32 = 0x020A;
     const WM_KILLFOCUS: u32 = 0x0008;
-    extern "system" {
-        fn GetKeyState(vk: i32) -> i16;
-    }
-    fn key_down(vk: i32) -> bool {
-        unsafe { GetKeyState(vk) as u16 & 0x8000 != 0 }
-    }
+    use macdock_native::window::message_key_down as key_down;
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let _ = std::fs::create_dir_all(data_dir);
     let (wl, wt, ww, wh, scale) = primary_work();

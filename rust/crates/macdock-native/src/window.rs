@@ -183,6 +183,47 @@ pub fn drop_client_point(drop: usize) -> Option<crate::Point> {
     (unsafe { DragQueryPoint(drop as isize, &mut point) } != 0).then_some(point)
 }
 
+/// Lee y libera el HDROP entregado por WM_DROPFILES.
+pub fn take_drop_files(drop: usize) -> Vec<String> {
+    extern "system" {
+        fn DragQueryFileW(drop: isize, index: u32, buffer: *mut u16, chars: u32) -> u32;
+        fn DragFinish(drop: isize);
+    }
+    struct DropHandle(isize);
+    impl Drop for DropHandle {
+        fn drop(&mut self) {
+            unsafe { DragFinish(self.0) };
+        }
+    }
+    let handle = DropHandle(drop as isize);
+    let count = unsafe { DragQueryFileW(handle.0, u32::MAX, std::ptr::null_mut(), 0) };
+    let mut paths = Vec::new();
+    for index in 0..count {
+        let Some(capacity) =
+            (unsafe { DragQueryFileW(handle.0, index, std::ptr::null_mut(), 0) }).checked_add(1)
+        else {
+            continue;
+        };
+        if capacity <= 1 {
+            continue;
+        }
+        let mut buffer = vec![0u16; capacity as usize];
+        let written = unsafe { DragQueryFileW(handle.0, index, buffer.as_mut_ptr(), capacity) };
+        if written > 0 && written < capacity {
+            paths.push(String::from_utf16_lossy(&buffer[..written as usize]));
+        }
+    }
+    paths
+}
+
+/// Estado de la tecla según el mensaje que está procesando el hilo.
+pub fn message_key_down(vk: i32) -> bool {
+    extern "system" {
+        fn GetKeyState(vk: i32) -> i16;
+    }
+    unsafe { GetKeyState(vk) < 0 }
+}
+
 /// Solicita `WM_MOUSELEAVE` para la ventana del hilo llamante.
 pub fn track_mouse_leave(hwnd: Hwnd) -> bool {
     #[repr(C)]

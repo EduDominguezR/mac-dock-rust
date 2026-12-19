@@ -8,7 +8,10 @@ use macdock_finder::model::*;
 use macdock_native::gdiplus::{BitmapImage, RectF};
 #[cfg(feature = "test-harness")]
 use macdock_native::window::pump_for;
-use macdock_native::window::{activate_window, track_mouse_leave, LayeredWindow, WM_DROPFILES};
+use macdock_native::window::{
+    activate_window, message_key_down as key_down, take_drop_files, track_mouse_leave,
+    LayeredWindow, WM_DROPFILES,
+};
 use macdock_render::canvas::{Canvas, FontKind};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -199,16 +202,6 @@ fn crumb_label(path: &str) -> String {
         .to_string()
 }
 
-extern "system" {
-    fn GetKeyState(vk: i32) -> i16;
-    fn DragQueryFileW(drop: isize, index: u32, buffer: *mut u16, chars: u32) -> u32;
-    fn DragFinish(drop: isize);
-}
-
-fn key_down(vk: i32) -> bool {
-    unsafe { GetKeyState(vk) as u16 & 0x8000 != 0 }
-}
-
 /// Acciones externas que el bucle ejecuta fuera del handler (con la
 /// guarda del estado suelta: OLE/SHFileOperation bombean mensajes
 /// reentrantes y no deben ejecutarse con el RefCell prestado).
@@ -286,8 +279,6 @@ fn column_layout(count: usize, active: usize, content_w: f32, scale: f32) -> (us
 fn gallery_width(width: i32, scale: f32, side_width: f32) -> f32 {
     (130.0 * scale).max((width as f32 - side_width) / 2.0)
 }
-
-const ICON_BATCH: usize = 8;
 
 type Rect4 = (f32, f32, f32, f32);
 
@@ -3767,27 +3758,6 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-/// Rutas soltadas (WM_DROPFILES): copia y `DragFinish` siempre.
-pub(crate) fn drag_files(w: usize) -> Vec<String> {
-    let drop = w as isize;
-    let count = unsafe { DragQueryFileW(drop, 0xFFFF_FFFF, std::ptr::null_mut(), 0) };
-    let mut out = Vec::new();
-    for i in 0..count {
-        let len = unsafe { DragQueryFileW(drop, i, std::ptr::null_mut(), 0) };
-        if len == 0 {
-            continue;
-        }
-        let mut buf = vec![0u16; len as usize + 1];
-        let got = unsafe { DragQueryFileW(drop, i, buf.as_mut_ptr(), (len + 1) as u32) };
-        if got > 0 {
-            buf.truncate(got as usize);
-            out.push(String::from_utf16_lossy(&buf));
-        }
-    }
-    unsafe { DragFinish(drop) };
-    out
-}
-
 /// Texto desplazable de Quick Look (el juez usa RichTextBox con
 /// barra propia). `visible` es el número de líneas que caben en la
 /// caja.
@@ -5039,7 +5009,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                     Some(0)
                 }
                 WM_DROPFILES => {
-                    let files = drag_files(w);
+                    let files = take_drop_files(w);
                     let target = match hit(&st) {
                         Hit::Side(i) => st
                             .sidebar
