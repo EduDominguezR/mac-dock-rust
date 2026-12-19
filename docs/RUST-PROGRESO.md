@@ -498,3 +498,17 @@ encabezado sin hover, fila visible, desplazamiento, barra lateral fuera y
 barra de filtros).
 PENDIENTE: gestos de primer plano y verificación visual real; arrastrar la
 ventana, minimizar y maximizar siguen fuera de esta ventana en capa.
+
+### Ítem 6 — Finder: lista, búsqueda y navegación
+
+Al iniciar la búsqueda recursiva se cancela la enumeración pendiente de
+la carpeta para que sus lotes no se mezclen con los resultados. El filtro
+rápido convierte la consulta a minúsculas una vez por actualización.
+Intro abre la selección si el foco está en la lista; con el foco en la
+búsqueda, ejecuta la consulta. Flecha abajo desde la búsqueda transfiere
+el foco sin saltar la selección y Escape al limpiar la búsqueda devuelve
+la vista al principio de la carpeta.
+
+Clippy sin avisos y 15 pruebas del filtro `finder_` superadas tras
+escanear el binario exacto con Defender. El recorrido de teclado en
+escritorio queda sin verificar.

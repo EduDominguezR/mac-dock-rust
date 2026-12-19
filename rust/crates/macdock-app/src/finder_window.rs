@@ -2059,12 +2059,12 @@ impl FinderState {
         if self.search_mode {
             self.visible = (0..self.entries.len()).collect();
         } else {
-            let q = self.query.trim().to_string();
+            let q = self.query.trim().to_lowercase();
             self.visible = self
                 .entries
                 .iter()
                 .enumerate()
-                .filter(|(_, e)| q.is_empty() || e.name.to_lowercase().contains(&q.to_lowercase()))
+                .filter(|(_, e)| q.is_empty() || e.name.to_lowercase().contains(&q))
                 .map(|(i, _)| i)
                 .collect();
         }
@@ -2230,6 +2230,12 @@ impl FinderState {
         if q.is_empty() && self.type_index == 0 && self.date_index == 0 {
             return;
         }
+        if let Some(cancel) = self.load_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.load_rx = None;
+        self.load_selected = None;
+        self.loading = false;
         if self.view == FinderView::Columns {
             self.columns.clear();
             self.view = FinderView::List;
@@ -5251,8 +5257,9 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                                 } else if st.search_mode || !st.query.is_empty() {
                                     st.query.clear();
                                     st.search_mode = false;
+                                    st.search_focus = false;
                                     st.tag_filter = None;
-                                    st.reload_async(true);
+                                    st.reload_async(false);
                                 } else if st.search_focus {
                                     st.search_focus = false;
                                 } else {
@@ -5277,7 +5284,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                                 }
                             }
                             VK_RETURN => {
-                                if st.search_focus || (!st.query.is_empty() && !st.search_mode) {
+                                if st.search_focus {
                                     st.start_search();
                                     st.search_focus = false;
                                 } else if let Some(p) = st.selected_entry().map(|e| e.path.clone())
@@ -5333,6 +5340,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                                     }
                                 }
                             }
+                            VK_DOWN if st.search_focus => st.search_focus = false,
                             VK_DOWN => {
                                 let step = if st.view == FinderView::Icons {
                                     cols
