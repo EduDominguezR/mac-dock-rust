@@ -938,6 +938,17 @@ fn draw_mini_card(
     );
 }
 
+fn draw_slider_fill(canvas: &Canvas, track: R, width: f32, color: u32) {
+    if width > 0.0 {
+        let width = width.min(track.w);
+        canvas.fill_rounded_rect(
+            color,
+            R { w: width, ..track }.rectf(),
+            width.min(track.h) / 2.0,
+        );
+    }
+}
+
 fn draw_pill_slider(canvas: &Canvas, track: R, val: f32, glyph: &str, light: bool, s: f32) {
     let rad = track.h / 2.0;
     canvas.fill_rounded_rect(
@@ -949,27 +960,16 @@ fn draw_pill_slider(canvas: &Canvas, track: R, val: f32, glyph: &str, light: boo
         track.rectf(),
         rad,
     );
-    let fw = (track.w * val.clamp(0.0, 1.0)).max(track.h);
-    let saved = canvas.save();
-    canvas.graphics().set_clip_rect(
-        track.x as i32,
-        track.y as i32,
-        track.w as i32,
-        track.h as i32,
-        true,
-    );
-    canvas.fill_rect_f(
+    draw_slider_fill(
+        canvas,
+        track,
+        track.w * val.clamp(0.0, 1.0),
         if light {
             argb(255, 255, 255, 255)
         } else {
             argb(255, 240, 240, 245)
         },
-        track.x,
-        track.y,
-        fw,
-        track.h,
     );
-    canvas.restore(saved);
     canvas.stroke_rounded_rect(
         if light {
             argb(35, 0, 0, 0)
@@ -991,7 +991,11 @@ fn draw_pill_slider(canvas: &Canvas, track: R, val: f32, glyph: &str, light: boo
             width: 24.0 * s,
             height: track.h,
         },
-        argb(255, 95, 95, 105),
+        if !light && val * track.w < 28.0 * s {
+            argb(255, 240, 240, 245)
+        } else {
+            argb(255, 95, 95, 105)
+        },
         true,
         true,
     );
@@ -1835,56 +1839,43 @@ fn draw_capsule_slider(
         true,
     );
     // Pista fina redondeada + relleno hasta el nivel + pulgar.
+    let rail = R {
+        x: x0 - 4.0 * s,
+        y: y - 4.0 * s,
+        w: end - x0 + 8.0 * s,
+        h: 8.0 * s,
+    };
     canvas.fill_rounded_rect(
         if light {
             argb(52, 0, 0, 0)
         } else {
             argb(56, 255, 255, 255)
         },
-        R {
-            x: x0 - 4.0 * s,
-            y: y - 4.0 * s,
-            w: (end - x0 + 4.0 * s).max(0.0),
-            h: 8.0 * s,
-        }
-        .rectf(),
+        rail.rectf(),
         4.0 * s,
     );
     if value > 0.0 {
-        canvas.fill_rect_f(
+        draw_slider_fill(
+            canvas,
+            rail,
+            level - x0 + 8.0 * s,
             if light {
                 argb(255, 38, 38, 42)
             } else {
                 argb(255, 236, 236, 240)
             },
-            x0 - 4.0 * s,
-            y - 4.0 * s,
-            level - x0 + 4.0 * s,
-            8.0 * s,
         );
     }
-    // Pulgar: elipse vertical 10x14 (sliderThumb del original).
-    canvas.fill_ellipse_f(
-        if light {
-            argb(70, 0, 0, 0)
-        } else {
-            argb(70, 255, 255, 255)
-        },
-        level - 5.0 * s,
-        y - 7.0 * s + s,
-        10.0 * s,
-        14.0 * s,
-    );
     canvas.fill_ellipse_f(
         if light {
             argb(255, 255, 255, 255)
         } else {
             argb(255, 24, 24, 28)
         },
-        level - 5.0 * s,
-        y - 7.0 * s,
-        10.0 * s,
-        14.0 * s,
+        level - 4.0 * s,
+        rail.y,
+        rail.h,
+        rail.h,
     );
 }
 
@@ -3785,6 +3776,40 @@ fn apply_click(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slider_fill_has_two_rounded_ends_at_all_scales() {
+        for scale in [1.0, 1.25, 1.5] {
+            for fill in [0.0, 12.0, 100.0] {
+                let track = R {
+                    x: 8.0 * scale,
+                    y: 8.0 * scale,
+                    w: 100.0 * scale,
+                    h: 20.0 * scale,
+                };
+                let surface = macdock_native::LayeredSurface::create(0, 180, 54).unwrap();
+                {
+                    let canvas = Canvas::from_hdc(surface.dc()).unwrap();
+                    canvas.clear(0xff000000, 180, 54);
+                    draw_slider_fill(&canvas, track, fill * scale, 0xffffffff);
+                }
+                let (_, _, pixels) =
+                    macdock_native::capture::bitmap_to_argb(surface.dib_handle()).unwrap();
+                let pixel = |x: f32, y: f32| pixels[y as usize * 180 + x as usize] & 0xffffff;
+                let right = track.x + fill * scale;
+                assert_eq!(pixel(track.x, track.y), 0);
+                if fill > 0.0 {
+                    assert_eq!(pixel(right - 1.0, track.y), 0);
+                    assert_eq!(
+                        pixel((track.x + right) / 2.0, track.y + track.h / 2.0),
+                        0xffffff
+                    );
+                } else {
+                    assert_eq!(pixel(track.x + 1.0, track.y + track.h / 2.0), 0);
+                }
+            }
+        }
+    }
 
     #[test]
     fn centro_media_refresh_only_repaints_visible_changes() {
