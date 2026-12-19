@@ -3007,14 +3007,36 @@ mod tests {
     }
 
     #[test]
-    fn peak_meter_start_stop_zeroes_peak() {
+    fn peak_meter_stop_clears_synthetic_sample() {
         let meter = PeakMeter::new();
-        meter.start();
-        std::thread::sleep(std::time::Duration::from_millis(120));
-        let p = meter.peak();
-        assert!((0.0..=1.0).contains(&p), "pico fuera de rango: {p}");
+        lock_peak(&meter.state).active = true;
+        meter
+            .peak
+            .store(0.625f32.to_bits(), std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(meter.peak(), 0.625);
         meter.stop();
         assert_eq!(meter.peak(), 0.0);
+        assert!(!lock_peak(&meter.state).active);
+    }
+
+    #[test]
+    fn lyric_tracks_boundaries_and_backward_seek() {
+        let lines = [
+            macdock_media::lyrics::Line {
+                at: 2.0,
+                text: "Primera".into(),
+                words: None,
+            },
+            macdock_media::lyrics::Line {
+                at: 5.0,
+                text: "Segunda".into(),
+                words: None,
+            },
+        ];
+        assert_eq!(lyric_at(&lines, 1.99), None);
+        assert_eq!(lyric_at(&lines, 2.0), Some("Primera"));
+        assert_eq!(lyric_at(&lines, 5.0), Some("Segunda"));
+        assert_eq!(lyric_at(&lines, 4.5), Some("Primera"));
     }
 
     #[test]

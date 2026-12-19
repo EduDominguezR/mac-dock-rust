@@ -2034,8 +2034,12 @@ impl OutputPeakMeter {
     /// Pico actual del endpoint si está en 0..=1 (como el juez).
     pub fn sample(&self) -> Option<f32> {
         let v = unsafe { self.meter.GetPeakValue() }.ok()?;
-        (0.0..=1.0).contains(&v).then_some(v)
+        valid_output_peak(v)
     }
+}
+
+fn valid_output_peak(value: f32) -> Option<f32> {
+    (0.0..=1.0).contains(&value).then_some(value)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3867,13 +3871,12 @@ mod tests {
     }
 
     #[test]
-    fn output_peak_meter_samples_in_range() {
-        // Solo lectura del pico (sin tocar el volumen maestro): con
-        // endpoint devuelve 0..=1; sin endpoint, None. Nunca panics.
-        if let Some(meter) = OutputPeakMeter::new() {
-            if let Some(v) = meter.sample() {
-                assert!((0.0..=1.0).contains(&v));
-            }
+    fn output_peak_rejects_invalid_synthetic_samples() {
+        assert_eq!(valid_output_peak(0.0), Some(0.0));
+        assert_eq!(valid_output_peak(0.625), Some(0.625));
+        assert_eq!(valid_output_peak(1.0), Some(1.0));
+        for value in [-0.001, 1.001, f32::NAN, f32::INFINITY] {
+            assert_eq!(valid_output_peak(value), None);
         }
     }
 }
