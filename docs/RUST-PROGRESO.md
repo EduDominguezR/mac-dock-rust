@@ -426,3 +426,29 @@ ida y vuelta, sin pulgar si cabe, geometría Lista/Iconos a 100 y 150 %) y
 `finder_view_mapping_layout_and_gallery_width` (columna activa visible).
 PENDIENTE: prueba automatizada del bucle de mensajes real (rueda, teclado
 y arrastre sobre la ventana creada); el lote de escritorio la valida.
+
+### Ítem 3 — Finder: carga asíncrona
+
+La ventana se crea y se pinta al instante con «Cargando…» (estado vacío y
+texto en la barra inferior). `run_finder_window_at` ya no enumera ni
+precarga iconos antes de crear la ventana.
+
+- `reload_async(keep_selection)` incrementa la generación, cancela la
+  carga anterior (`AtomicBool`), vacía el listado y envía
+  `enumerate_batches` al `ui_worker` compartido (un solo hilo, sin hilo
+  por archivo).
+- El trabajador lee `read_dir` y envía lotes de 128 entradas
+  (`ListMsg::Batch`), luego `Done` con el aviso de error parcial.
+- `poll_load` drena los lotes sin bloquear: descarta mensajes de
+  generación vieja, ordena y filtra el conjunto acumulado una vez por lote
+  (no por archivo), restaura la selección por ruta y solo marca `dirty`
+  una vez por lote; el bucle usa 40 ms de plazo mientras carga.
+- Navegar, atrás/adelante resetean selección y desplazamiento; F5,
+  ordenar, renombrar, nueva carpeta, pegar, reciclar, soltar y el vigilante
+  conservan la selección por ruta. Renombrar y nueva carpeta dejan el
+  elemento creado seleccionado al llegar su lote.
+- Columnas sigue enumerando de forma síncrona (PENDIENTE pasar sus
+  columnas al mismo trabajador).
+
+Prueba `finder_async_enumeration_batches_and_cancel` (dos lotes exactos,
+cancelación previa, carpeta inexistente con aviso).

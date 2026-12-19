@@ -315,6 +315,11 @@ struct FinderState {
     listing_issue: Option<String>,
     content_scroll: usize,
     scroll_drag: Option<ScrollDrag>,
+    load_gen: u64,
+    load_rx: Option<std::sync::mpsc::Receiver<ListMsg>>,
+    load_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    loading: bool,
+    load_selected: Option<String>,
     current: String,
     entries: Vec<EntryInfo>,
     visible: Vec<usize>,
@@ -1060,6 +1065,75 @@ fn listing_error(error: &std::io::Error) -> String {
     )
 }
 
+/// Resultado de la enumeración por lotes del trabajador compartido.
+enum ListMsg {
+    Batch { gen: u64, entries: Vec<EntryInfo> },
+    Done { gen: u64, issue: Option<String> },
+}
+
+const LOAD_BATCH: usize = 128;
+
+fn read_entry(
+    entry: std::io::Result<std::fs::DirEntry>,
+    show_hidden: bool,
+    first_error: &mut Option<std::io::Error>,
+) -> Option<EntryInfo> {
+    let entry = match entry {
+        Ok(entry) => entry,
+        Err(error) => {
+            first_error.get_or_insert(error);
+            return None;
+        }
+    };
+    let path = entry.path();
+    let name = entry.file_name().to_string_lossy().into_owned();
+    let meta = match entry.metadata() {
+        Ok(m) => Some(m),
+        Err(error) => {
+            first_error.get_or_insert(error);
+            None
+        }
+    };
+    use std::os::windows::fs::{FileTypeExt, MetadataExt};
+    let is_dir = entry.file_type().map_or_else(
+        |_| meta.as_ref().is_some_and(std::fs::Metadata::is_dir),
+        |ty| ty.is_dir() || ty.is_symlink_dir(),
+    );
+    let attrs = meta.as_ref().map_or(0, MetadataExt::file_attributes);
+    if !folder_entry_visible(&name, is_dir, attrs, show_hidden) {
+        return None;
+    }
+    if !is_dir && name.eq_ignore_ascii_case("desktop.ini") {
+        return None;
+    }
+    let modified = meta
+        .as_ref()
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as i64);
+    Some(EntryInfo {
+        type_name: if is_dir {
+            "Carpeta".into()
+        } else {
+            let ext = extension_of(&name).to_uppercase();
+            if ext.is_empty() {
+                "Archivo".into()
+            } else {
+                ext.trim_start_matches('.').to_string()
+            }
+        },
+        name,
+        path: path.to_string_lossy().into_owned(),
+        is_dir,
+        modified_ms: modified,
+        size: if is_dir {
+            -1
+        } else {
+            meta.map_or(0, |m| m.len() as i64)
+        },
+    })
+}
+
 fn load_entries(folder: &str, show_hidden: bool) -> (Vec<EntryInfo>, Option<String>) {
     let mut out = Vec::new();
     let rd = match std::fs::read_dir(folder) {
@@ -1068,65 +1142,67 @@ fn load_entries(folder: &str, show_hidden: bool) -> (Vec<EntryInfo>, Option<Stri
     };
     let mut first_error = None;
     for entry in rd {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(error) => {
-                first_error.get_or_insert(error);
-                continue;
-            }
-        };
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let meta = match entry.metadata() {
-            Ok(m) => Some(m),
-            Err(error) => {
-                first_error.get_or_insert(error);
-                None
-            }
-        };
-        use std::os::windows::fs::{FileTypeExt, MetadataExt};
-        let is_dir = entry.file_type().map_or_else(
-            |_| meta.as_ref().is_some_and(std::fs::Metadata::is_dir),
-            |ty| ty.is_dir() || ty.is_symlink_dir(),
-        );
-        let attrs = meta.as_ref().map_or(0, MetadataExt::file_attributes);
-        if !folder_entry_visible(&name, is_dir, attrs, show_hidden) {
-            continue;
+        if let Some(e) = read_entry(entry, show_hidden, &mut first_error) {
+            out.push(e);
         }
-        if !is_dir && name.eq_ignore_ascii_case("desktop.ini") {
-            continue;
-        }
-        let modified = meta
-            .as_ref()
-            .and_then(|meta| meta.modified().ok())
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_millis() as i64);
-        out.push(EntryInfo {
-            type_name: if is_dir {
-                "Carpeta".into()
-            } else {
-                let ext = extension_of(&name).to_uppercase();
-                if ext.is_empty() {
-                    "Archivo".into()
-                } else {
-                    ext.trim_start_matches('.').to_string()
-                }
-            },
-            name,
-            path: path.to_string_lossy().into_owned(),
-            is_dir,
-            modified_ms: modified,
-            size: if is_dir {
-                -1
-            } else {
-                meta.map_or(0, |m| m.len() as i64)
-            },
-        });
     }
     (
         out,
         first_error.map(|e| format!("Listado parcial: {}", listing_error(&e))),
     )
+}
+
+/// Enumeración en lotes para el trabajador compartido: la UI nunca espera;
+/// entre lotes comprueba la cancelación.
+fn enumerate_batches(
+    gen: u64,
+    folder: String,
+    show_hidden: bool,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    tx: std::sync::mpsc::Sender<ListMsg>,
+) {
+    use std::sync::atomic::Ordering;
+    let mut out = Vec::new();
+    let rd = match std::fs::read_dir(&folder) {
+        Ok(rd) => rd,
+        Err(error) => {
+            let _ = tx.send(ListMsg::Done {
+                gen,
+                issue: Some(listing_error(&error)),
+            });
+            return;
+        }
+    };
+    let mut first_error = None;
+    for entry in rd {
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Some(e) = read_entry(entry, show_hidden, &mut first_error) {
+            out.push(e);
+        }
+        if out.len() >= LOAD_BATCH {
+            if tx
+                .send(ListMsg::Batch {
+                    gen,
+                    entries: std::mem::take(&mut out),
+                })
+                .is_err()
+            {
+                return;
+            }
+        }
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return;
+    }
+    if !out.is_empty() && tx.send(ListMsg::Batch { gen, entries: out }).is_err() {
+        return;
+    }
+    let _ = tx.send(ListMsg::Done {
+        gen,
+        issue: first_error.map(|e| format!("Listado parcial: {}", listing_error(&e))),
+    });
 }
 
 fn system_now_ms() -> i64 {
@@ -1256,7 +1332,7 @@ fn walk_search(
 }
 
 impl FinderState {
-    fn reload(&mut self) {
+    fn reload_blocking(&mut self) {
         if self.searching {
             self.cancel_search();
         }
@@ -1273,6 +1349,121 @@ impl FinderState {
         self.multi = vec![false; self.entries.len()];
         self.rename_buf = None;
         self.apply_filter();
+    }
+    /// Carga asíncrona: la ventana aparece al instante con «Cargando…» y
+    /// el trabajador compartido enumera por lotes. Una generación nueva
+    /// cancela la anterior y descarta sus resultados.
+    fn reload_async(&mut self, keep_selection: bool) {
+        if self.searching {
+            self.cancel_search();
+        }
+        if self.view == FinderView::Columns {
+            self.reload_columns();
+            return;
+        }
+        self.load_gen += 1;
+        let gen = self.load_gen;
+        if let Some(c) = self.load_cancel.take() {
+            c.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.load_rx = None;
+        self.loading = true;
+        self.listing_issue = None;
+        if keep_selection {
+            if self.load_selected.is_none() {
+                self.load_selected = self
+                    .visible
+                    .get(self.selected)
+                    .and_then(|&ei| self.entries.get(ei))
+                    .map(|e| e.path.clone());
+            }
+        } else {
+            self.load_selected = None;
+            self.selected = 0;
+            self.content_scroll = 0;
+        }
+        self.entries.clear();
+        self.visible.clear();
+        self.multi.clear();
+        self.rename_buf = None;
+        self.dir_stamp = std::fs::metadata(&self.current)
+            .and_then(|m| m.modified())
+            .ok();
+        self.dirty = true;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.load_rx = Some(rx);
+        self.load_cancel = Some(cancel.clone());
+        let folder = self.current.clone();
+        let show_hidden = self.show_hidden;
+        crate::ui_worker::submit(move || {
+            enumerate_batches(gen, folder, show_hidden, cancel, tx);
+        });
+    }
+    /// Drena los lotes del trabajador; devuelve si hubo cambios.
+    fn poll_load(&mut self) -> bool {
+        let Some(rx) = self.load_rx.take() else {
+            return false;
+        };
+        let gen = self.load_gen;
+        let mut changed = false;
+        let mut keep = true;
+        loop {
+            match rx.try_recv() {
+                Ok(ListMsg::Batch { gen: g, entries }) if g == gen => {
+                    if entries.is_empty() {
+                        continue;
+                    }
+                    self.entries.extend(entries);
+                    self.entries = ordered(&self.entries, self.sort);
+                    self.multi.resize(self.entries.len(), false);
+                    self.apply_filter();
+                    if let Some(p) = self.load_selected.as_deref() {
+                        if let Some(vi) = self
+                            .visible
+                            .iter()
+                            .position(|&ei| self.entries[ei].path.eq_ignore_ascii_case(p))
+                        {
+                            self.selected = vi;
+                        }
+                    }
+                    changed = true;
+                }
+                Ok(ListMsg::Done { gen: g, issue }) if g == gen => {
+                    self.loading = false;
+                    self.loading_done();
+                    self.listing_issue = issue;
+                    keep = false;
+                    changed = true;
+                    break;
+                }
+                Ok(_) => {
+                    // Generación vieja: se descarta.
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.loading = false;
+                    self.loading_done();
+                    keep = false;
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        if keep {
+            self.load_rx = Some(rx);
+        }
+        if changed {
+            self.dirty = true;
+        }
+        changed
+    }
+    fn loading_done(&mut self) {
+        self.load_selected = None;
+        self.load_cancel = None;
+        if self.selected >= self.visible.len() {
+            self.selected = self.visible.len().saturating_sub(1);
+        }
     }
     fn column_new(path: &str, show_hidden: bool, sort: SortState) -> ColumnView {
         let (entries, listing_issue) = load_entries(path, show_hidden);
@@ -1335,7 +1526,7 @@ impl FinderState {
             self.start_columns();
         } else if was_columns {
             self.columns.clear();
-            self.reload();
+            self.reload_async(true);
         }
         if view == FinderView::Gallery && self.visible.is_empty() {
             self.selected = 0;
@@ -1460,7 +1651,7 @@ impl FinderState {
         if self.view == FinderView::Columns {
             self.start_columns();
         } else {
-            self.reload();
+            self.reload_async(false);
         }
     }
     fn go_back(&mut self) {
@@ -1477,7 +1668,7 @@ impl FinderState {
             if self.view == FinderView::Columns {
                 self.start_columns();
             } else {
-                self.reload();
+                self.reload_async(false);
             }
         }
     }
@@ -1495,7 +1686,7 @@ impl FinderState {
             if self.view == FinderView::Columns {
                 self.start_columns();
             } else {
-                self.reload();
+                self.reload_async(false);
             }
         }
     }
@@ -1530,14 +1721,8 @@ impl FinderState {
         }
         if std::fs::rename(&old, &dest).is_ok() {
             let dest_s = dest.to_string_lossy().into_owned();
-            self.reload();
-            if let Some(vi) = self
-                .visible
-                .iter()
-                .position(|&ei| self.entries[ei].path == dest_s)
-            {
-                self.selected = vi;
-            }
+            self.load_selected = Some(dest_s);
+            self.reload_async(true);
         }
     }
     /// `ToggleTag` del juez: quita el bit a todas las rutas si la
@@ -1601,14 +1786,8 @@ impl FinderState {
             let path = Path::new(&self.current).join(&name);
             if std::fs::create_dir(&path).is_ok() {
                 let ps = path.to_string_lossy().into_owned();
-                self.reload();
-                if let Some(vi) = self
-                    .visible
-                    .iter()
-                    .position(|&ei| self.entries[ei].path == ps)
-                {
-                    self.selected = vi;
-                }
+                self.load_selected = Some(ps);
+                self.reload_async(true);
                 self.rename_buf = Some(name);
                 self.dirty = true;
                 return;
@@ -2475,6 +2654,21 @@ fn draw_finder(
             sy += rh;
         }
     }
+    if state.loading && state.entries.is_empty() && state.view != FinderView::Columns {
+        canvas.draw_text(
+            "Cargando…",
+            FontKind::Regular,
+            13.0 * scale,
+            RectF {
+                x: content_x + 16.0 * scale,
+                y: top + 14.0 * scale,
+                width: (content_w - 32.0 * scale).max(1.0),
+                height: 20.0 * scale,
+            },
+            sub,
+            false,
+        );
+    }
     if state.view == FinderView::Icons {
         let cell_w = 92.0 * scale;
         let cell_h = 112.0 * scale;
@@ -2752,6 +2946,12 @@ fn draw_finder(
             Some(c) if c.entries.is_empty() => "Carpeta vacía".to_string(),
             Some(c) => format!("{} elementos", c.entries.len()),
             None => String::new(),
+        }
+    } else if state.loading {
+        if state.entries.is_empty() {
+            "Cargando…".to_string()
+        } else {
+            format!("Cargando… {} elementos", state.entries.len())
         }
     } else if let Some(i) = state.tag_filter {
         format!(
@@ -3605,6 +3805,11 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         listing_issue: None,
         content_scroll: 0,
         scroll_drag: None,
+        load_gen: 0,
+        load_rx: None,
+        load_cancel: None,
+        loading: false,
+        load_selected: None,
         current: demo.to_string_lossy().into_owned(),
         entries: Vec::new(),
         visible: Vec::new(),
@@ -3653,7 +3858,7 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         closed: false,
         dirty: true,
     }));
-    state.borrow_mut().reload();
+    state.borrow_mut().reload_blocking();
     state.borrow_mut().sidebar = build_sidebar(data_dir);
     let state_handler = state.clone();
     let Some(mut window) = LayeredWindow::create(
@@ -3677,7 +3882,7 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
                             if st.search_mode {
                                 st.query.clear();
                                 st.search_mode = false;
-                                st.reload();
+                                st.reload_blocking();
                             } else {
                                 st.closed = true;
                             }
@@ -4060,6 +4265,11 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
         listing_issue: None,
         content_scroll: 0,
         scroll_drag: None,
+        load_gen: 0,
+        load_rx: None,
+        load_cancel: None,
+        loading: false,
+        load_selected: None,
         current: start_dir,
         entries: Vec::new(),
         visible: Vec::new(),
@@ -4113,16 +4323,9 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
         if st.view == FinderView::Columns {
             st.start_columns();
         } else {
-            st.reload();
+            st.reload_async(false);
         }
         st.sidebar = build_sidebar(data_dir);
-    }
-    {
-        let mut st = state.borrow_mut();
-        let paths: Vec<String> = st.entries.iter().map(|e| e.path.clone()).collect();
-        for pth in &paths {
-            let _ = st.icon_pixels(pth);
-        }
     }
     let data_dir_owned = data_dir.to_string();
     let state_handler = state.clone();
@@ -4228,7 +4431,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                         }
                         Hit::SortCol(c) => {
                             st.sort.click_column(c);
-                            st.reload();
+                            st.reload_async(true);
                         }
                         Hit::Item(vi) => {
                             st.search_focus = false;
@@ -4534,7 +4737,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                                     st.rename_buf = Some(e.name.clone());
                                 }
                             }
-                            VK_F5 => st.reload(),
+                            VK_F5 => st.reload_async(true),
                             _ => {}
                         }
                     } else {
@@ -4559,7 +4762,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                                     st.query.clear();
                                     st.search_mode = false;
                                     st.tag_filter = None;
-                                    st.reload();
+                                    st.reload_async(true);
                                 } else if st.search_focus {
                                     st.search_focus = false;
                                 } else {
@@ -4606,7 +4809,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                                     }
                                 }
                             }
-                            VK_F5 => st.reload(),
+                            VK_F5 => st.reload_async(true),
                             VK_HOME => {
                                 st.selected = 0;
                                 st.search_focus = false;
@@ -4787,6 +4990,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
     window.present(x, y, 255);
     loop {
         state.borrow_mut().poll_search();
+        state.borrow_mut().poll_load();
         // Menú de orden (SortMenu): se construye y ejecuta con la
         // guarda suelta, igual que el menú contextual.
         let pending_sort = state.borrow_mut().pending_sort.take();
@@ -4802,12 +5006,12 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                     match act {
                         SortAct::Col(col, desc) => {
                             st.sort.set(*col, *desc);
-                            st.reload();
+                            st.reload_async(true);
                         }
                         SortAct::Dir(desc) => {
                             let col = st.sort.col;
                             st.sort.set(col, *desc);
-                            st.reload();
+                            st.reload_async(true);
                         }
                         SortAct::ToggleColumns => {
                             let v = if st.view == FinderView::Columns {
@@ -4990,13 +5194,13 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                         CtxAct::SortCol(col, desc) => {
                             let mut st = state.borrow_mut();
                             st.sort.set(*col, *desc);
-                            st.reload();
+                            st.reload_async(true);
                         }
                         CtxAct::SortDir(desc) => {
                             let mut st = state.borrow_mut();
                             let c = st.sort.col;
                             st.sort.set(c, *desc);
-                            st.reload();
+                            st.reload_async(true);
                         }
                         CtxAct::ToggleTag(paths, i) => {
                             state.borrow_mut().toggle_tag(data_dir, paths, *i);
@@ -5008,12 +5212,12 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                                 None => {
                                     st.tag_filter = None;
                                     st.search_mode = false;
-                                    st.reload();
+                                    st.reload_async(true);
                                 }
                             }
                         }
                         CtxAct::SetView(v) => state.borrow_mut().set_view(*v),
-                        CtxAct::Reload => state.borrow_mut().reload(),
+                        CtxAct::Reload => state.borrow_mut().reload_async(true),
                         CtxAct::OpenExplorerDir(p) => {
                             macdock_native::shell_execute_open_args(
                                 Path::new("explorer.exe"),
@@ -5066,7 +5270,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                         None,
                         FOF_ALLOWUNDO | FOF_NOCONFIRMATION,
                     );
-                    state.borrow_mut().reload();
+                    state.borrow_mut().reload_async(true);
                 }
                 FinderAction::Paste => {
                     if let Some((files, cut)) = macdock_native::ole::clipboard_get_files() {
@@ -5092,7 +5296,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                         if ok && cut {
                             macdock_native::ole::clipboard_set_files(&[], true);
                         }
-                        state.borrow_mut().reload();
+                        state.borrow_mut().reload_async(true);
                     }
                 }
                 FinderAction::QuickLook(p) => {
@@ -5127,7 +5331,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                         FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR,
                     );
                     if at_current {
-                        state.borrow_mut().reload();
+                        state.borrow_mut().reload_async(true);
                     }
                 }
             }
@@ -5143,7 +5347,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                 !st.search_mode && stamp.is_some() && stamp != st.dir_stamp
             };
             if stale {
-                state.borrow_mut().reload();
+                state.borrow_mut().reload_async(true);
             }
         }
         {
@@ -5177,7 +5381,11 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                 continue;
             }
         }
-        let timeout = if state.borrow().searching { 40 } else { 250 };
+        let busy = {
+            let st = state.borrow();
+            st.searching || st.loading
+        };
+        let timeout = if busy { 40 } else { 250 };
         if !crate::modal_loop::pump(timeout) {
             break;
         }
@@ -5416,6 +5624,70 @@ mod tests {
         assert_eq!(content_visible_rows(FinderView::Icons, 660, 1.0, false), 5);
         // El mismo modelo en DPI 150 %.
         assert_eq!(icon_columns(1500.0, 1.5), 10);
+    }
+
+    #[test]
+    fn finder_async_enumeration_batches_and_cancel() {
+        use super::{enumerate_batches, ListMsg, LOAD_BATCH};
+        use std::sync::atomic::AtomicBool;
+        use std::sync::Arc;
+        let root = std::env::temp_dir().join(format!("macdock-async-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let total = LOAD_BATCH + 37;
+        for i in 0..total {
+            std::fs::write(root.join(format!("f-{i:04}.txt")), b"x").unwrap();
+        }
+        let run = |folder: String, cancel: Arc<AtomicBool>| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            enumerate_batches(7, folder, false, cancel, tx);
+            let mut entries = Vec::new();
+            let mut batches = Vec::new();
+            let mut issue = None;
+            while let Ok(msg) = rx.recv_timeout(std::time::Duration::from_secs(5)) {
+                match msg {
+                    ListMsg::Batch {
+                        gen,
+                        entries: batch,
+                    } => {
+                        assert_eq!(gen, 7);
+                        batches.push(batch.len());
+                        entries.extend(batch);
+                    }
+                    ListMsg::Done { gen, issue: i } => {
+                        assert_eq!(gen, 7);
+                        issue = i;
+                        break;
+                    }
+                }
+            }
+            (entries, batches, issue)
+        };
+
+        let (entries, batches, issue) = run(
+            root.to_string_lossy().into_owned(),
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert_eq!(entries.len(), total);
+        assert_eq!(batches, vec![LOAD_BATCH, 37]);
+        assert_eq!(issue, None);
+
+        // Cancelado antes de empezar: ni lotes ni Done (el receptor nuevo manda).
+        let (entries, batches, _) = run(
+            root.to_string_lossy().into_owned(),
+            Arc::new(AtomicBool::new(true)),
+        );
+        assert!(entries.is_empty());
+        assert!(batches.is_empty());
+
+        // Carpeta inexistente: Done con aviso, no vacío silencioso.
+        let (entries, _, issue) = run(
+            root.join("no-existe").to_string_lossy().into_owned(),
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert!(entries.is_empty());
+        assert!(issue.unwrap_or_default().contains("Ruta no encontrada"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
