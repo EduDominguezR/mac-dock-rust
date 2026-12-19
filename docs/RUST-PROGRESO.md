@@ -25,6 +25,23 @@ cambió el motor. Falta una fuente de daño compatible y una medición por
 superficie. Es una limitación del backend dentro del alcance autorizado;
 el perfil histórico no constituye validación posterior al cambio.
 
+### 2. Memoria BASE — PENDIENTE
+
+Las configuraciones guardadas de la muestra histórica de 9,49 MiB y
+la de 11,46 MiB tienen SHA-256 idéntico. Ambas usan 36 muestras cada
+cinco segundos, pero la segunda no acredita el primer plano con la
+misma comprobación. No se encontraron en `%TEMP%\opencode` los dos
+binarios exactos identificados por los hashes de `RUST-MEMORIA.md`.
+
+La revisión de `launcher_window.rs`, `finder_window.rs`,
+`player_window.rs` y `glass_engine.rs` no encontró carga nueva de esos
+recursos en el camino BASE: el catálogo y caché se crean al abrir sus
+ventanas, el reproductor está deshabilitado y Static no encola captura.
+El cambio entre revisiones en `dock_window.rs` afecta al soltado, no al
+arranque. No se eliminó ninguna función ni se atribuyó la diferencia a
+un commit. Queda por reconstruir el par con la misma configuración,
+perfil, espera y control de primer plano; depende de una nueva medición.
+
 ## Auditoría de cierre: punto de partida `473ff04`
 
 El objetivo de 25–35 MB en `CLAUDE.md` corresponde a C#. Para Rust se
