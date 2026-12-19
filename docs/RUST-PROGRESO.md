@@ -621,3 +621,18 @@ Mediciones nuevas con `tools/medir.ps1`: BASE 11,46 MiB Private, frente a
 14,84 y 14,89 MiB en las dos corridas del perfil parcial con Live. El CPU
 del parcial supera repetidamente 0,1 %. El perfil COMPLETO sigue sin
 verificar. Evidencia, hash y ventanas en `docs/RUST-MEMORIA.md`.
+
+### Ítem 17 — Puerta de calidad y compatibilidad
+
+`tools/validar-rust.ps1 -CasoArnes` permite ejecutar cada caso aislado.
+La puerta completa comprueba que el release carece de marcas de prueba
+en ASCII y UTF-16LE.
+
+| Entorno o caso | Resultado del cierre |
+|---|---|
+| Workspace Rust, pruebas unitarias | 302 superadas. Dos pruebas de lectura del pico real se excluyeron por falta de sesión de audio propia. |
+| Escritorio de prueba Windows, estabilidad | 60 ciclos por superficie, cero fallos y cero cierres `0xE0464645`. Evidencia: `%TEMP%\opencode\validar-rust-20261218-210100-107\MACDOCK_TEST_STABILITY_CYCLES\intento-1\stability.txt`. La causa histórica sigue abierta. |
+| Cesión, ticks, WinTap, Ajustes, Descargas | Los cinco casos individuales salieron con código 0. |
+| Temas claro y oscuro, escalas 100/125/150 % | Renders de widgets y reproductor fuera de pantalla. |
+| Windows 10, varios monitores, 144 Hz, Bluetooth real | No verificados. |
+| Paridad de escritorio con el original | No verificada; no se ejecutó un binario C# de referencia. |

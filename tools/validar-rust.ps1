@@ -5,7 +5,9 @@ param(
     [string]$OriginalExe,
     [string]$OriginalSha256,
     [string]$ConfigCompleto,
-    [string[]]$ConfigIncrementos = @()
+    [string[]]$ConfigIncrementos = @(),
+    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas')]
+    [string]$CasoArnes
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,7 +25,8 @@ function Invoke-Arnes($Binary, [string]$Flag, [string]$Value, [int]$TimeoutMs) {
     if ((Get-FileHash -LiteralPath $Binary.Path -Algorithm SHA256).Hash -ne $Binary.Hash) { throw 'Cambió el arnés escaneado.' }
     $data = Join-Path $run $Flag
     New-Item -ItemType Directory -Path $data | Out-Null
-    @('HideTaskbar=0', 'AppNap=0', 'DesktopMenu=0', 'MenuBar=0', 'Isla=0') |
+    @('HideTaskbar=0', 'AppNap=0', 'DesktopMenu=0', 'MenuBar=0', 'Isla=0',
+        'MusicaVisualizador=0', 'MusicaLetrasEnLinea=0') |
         Set-Content -Encoding ASCII -LiteralPath (Join-Path $data 'config.ini')
     $saved = [Environment]::GetEnvironmentVariable($Flag, 'Process')
     try {
@@ -183,8 +186,11 @@ if ($OriginalExe -or $OriginalSha256) {
     if (!$OriginalExe -or $OriginalSha256 -notmatch '^[a-f0-9]{64}$') { throw 'Indica tanto el juez original autorizado como su SHA-256.' }
 }
 
-if (!$RustExe -or !$ReleaseExe) {
-    $env:CARGO_TARGET_DIR = Join-Path $temp 'validar-rust-target'
+if (!$RustExe -or (!$CasoArnes -and !$ReleaseExe)) {
+    if ((Get-PSDrive -Name ([IO.Path]::GetPathRoot($temp).Substring(0, 1))).Free -lt 1.5GB) {
+        throw 'La compilación requiere al menos 1,5 GiB libres.'
+    }
+    $env:CARGO_TARGET_DIR = Join-Path $temp 'CIERRE-target'
     $env:CARGO_PROFILE_DEV_DEBUG = '0'
     $env:CARGO_INCREMENTAL = '0'
     $tc = if (Get-Command link.exe -ErrorAction SilentlyContinue) { @() } else { @('+stable-x86_64-pc-windows-gnu') }
@@ -196,7 +202,7 @@ if (!$RustExe -or !$ReleaseExe) {
             if ($LASTEXITCODE -ne 0) { throw 'FALLIDA: compilación del arnés.' }
             $RustExe = Join-Path $env:CARGO_TARGET_DIR 'debug\MacDock.exe'
         }
-        if (!$ReleaseExe) {
+        if (!$CasoArnes -and !$ReleaseExe) {
             $windres = Get-Command x86_64-w64-mingw32-windres,windres -ErrorAction SilentlyContinue | Select-Object -First 1
             if (!$windres) { throw 'Se necesita windres para el manifiesto del release de medición.' }
             $assets = (Join-Path $root 'src').Replace('\', '/')
@@ -215,15 +221,37 @@ if (!$RustExe -or !$ReleaseExe) {
 
 Assert-ValidationSession
 $harness = Test-ValidationBinary $RustExe $started
-$release = Test-ValidationBinary $ReleaseExe $started
-Invoke-Arnes $harness 'MACDOCK_TEST_STABILITY_CYCLES' '60' 300000
-Invoke-Arnes $harness 'MACDOCK_TEST_STABILITY_SWITCH' '1' 90000
-Invoke-Arnes $harness 'MACDOCK_TEST_Q2_TICKS' '1' 30000
-$downloads = Join-Path $run 'descargas-arnes'
-New-Item -ItemType Directory -Force -Path $downloads | Out-Null
-Invoke-ArnesEnv $harness @{ 'MACDOCK_TEST_DOCK_WINDOW' = '1'; 'MACDOCK_TEST_WIN_TAP' = '1' } @('LanzadorTeclaWin=1') 30000
-Invoke-ArnesEnv $harness @{ 'MACDOCK_TEST_SETTINGS_TEXT' = '1' } @('BatteryHubDevice=mouse-1|Viejo') 30000
-Invoke-ArnesEnv $harness @{ 'MACDOCK_TEST_DOCK_WINDOW' = '1'; 'MACDOCK_TEST_DOWNLOADS' = $downloads } @() 30000
+if (!$CasoArnes) {
+    $release = Test-ValidationBinary $ReleaseExe $started
+    $byteView = [Text.Encoding]::GetEncoding(28591)
+    $contents = $byteView.GetString([IO.File]::ReadAllBytes($release.Path))
+    foreach ($marker in @('MACDOCK_TEST_', 'PERF_TEST')) {
+        foreach ($encoding in @([Text.Encoding]::ASCII, [Text.Encoding]::Unicode)) {
+            $needle = $byteView.GetString($encoding.GetBytes($marker))
+            if ($contents.IndexOf($needle, [StringComparison]::Ordinal) -ge 0) {
+                throw "FALLIDA: el release contiene la marca de pruebas $marker."
+            }
+        }
+    }
+}
+if (!$CasoArnes -or $CasoArnes -eq 'Ciclos') { Invoke-Arnes $harness 'MACDOCK_TEST_STABILITY_CYCLES' '60' 300000 }
+if (!$CasoArnes -or $CasoArnes -eq 'Cesion') { Invoke-Arnes $harness 'MACDOCK_TEST_STABILITY_SWITCH' '1' 90000 }
+if (!$CasoArnes -or $CasoArnes -eq 'Ticks') { Invoke-Arnes $harness 'MACDOCK_TEST_Q2_TICKS' '1' 30000 }
+if (!$CasoArnes -or $CasoArnes -eq 'WinTap') {
+    Invoke-ArnesEnv $harness @{ 'MACDOCK_TEST_DOCK_WINDOW' = '1'; 'MACDOCK_TEST_WIN_TAP' = '1' } @('LanzadorTeclaWin=1') 30000
+}
+if (!$CasoArnes -or $CasoArnes -eq 'Ajustes') {
+    Invoke-ArnesEnv $harness @{ 'MACDOCK_TEST_SETTINGS_TEXT' = '1' } @('BatteryHubDevice=mouse-1|Viejo') 30000
+}
+if (!$CasoArnes -or $CasoArnes -eq 'Descargas') {
+    $downloads = Join-Path $run 'descargas-arnes'
+    New-Item -ItemType Directory -Force -Path $downloads | Out-Null
+    Invoke-ArnesEnv $harness @{ 'MACDOCK_TEST_DOCK_WINDOW' = '1'; 'MACDOCK_TEST_DOWNLOADS' = $downloads } @() 30000
+}
+if ($CasoArnes) {
+    Write-Host "SUPERADA en arnés: $CasoArnes."
+    return
+}
 Write-Host 'SUPERADA en arnés si las salidas son 0: 60 ciclos por modal y por superficie de escritorio (widgets y reproductor), cesión/cierre, ticks, WIN_TAP, SETTINGS_TEXT y DOWNLOADS.'
 
 if ($OriginalExe) {
