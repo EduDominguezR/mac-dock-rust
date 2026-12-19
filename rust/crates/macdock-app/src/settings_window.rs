@@ -291,7 +291,6 @@ fn cfg_f32(cfg: &Config, field: &str) -> f32 {
     }
     match field {
         "icon_size" => cfg.icon_size as f32,
-        "perifericos_color" => cfg.perifericos_color as f32,
         "magnification" => cfg.magnification * 100.0,
         "light_from_h" => cfg.light_from.0 as f32,
         "dark_from_h" => cfg.dark_from.0 as f32,
@@ -327,7 +326,6 @@ fn set_cfg_f32(cfg: &mut Config, field: &str, v: f32) {
     }
     match field {
         "icon_size" => cfg.icon_size = v.round() as i32,
-        "perifericos_color" => cfg.perifericos_color = v.round().clamp(0.0, 8.0) as i32,
         "magnification" => cfg.magnification = v / 100.0,
         "light_from_h" => cfg.light_from.0 = v.round() as i32,
         "dark_from_h" => cfg.dark_from.0 = v.round() as i32,
@@ -537,16 +535,6 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                     "desktop_menu",
                 ),
                 Toggle("Pantalla a 60 Hz con batería", "auto_refresh"),
-                Toggle("Periféricos en el Dock", "perifericos_dock"),
-                Toggle("Periféricos en la Isla", "perifericos_isla"),
-                Toggle("Porcentaje de periféricos", "perifericos_porcentaje"),
-                Choice(
-                    "Lado del Dock",
-                    "perifericos_lado",
-                    &["Izquierda", "Derecha"],
-                ),
-                Choice("Forma del anillo", "perifericos_forma", &["270°", "360°"]),
-                Slider("Color de la batería", "perifericos_color", 0.0, 8.0),
             ],
         ),
         (
@@ -971,9 +959,34 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
             rows.push(Row::Toggle(label, field));
         }
     }
-    let mut peripheral_rows = vec![Info(
-        "Nombres guardados de periféricos. Escribe un nombre para editar el alias.".into(),
-    )];
+    let mut peripheral_rows = vec![
+        Button("Restablecer", Act::ResetSection(sections.len())),
+        Toggle("Periféricos en el Dock", "perifericos_dock"),
+        Toggle("Periféricos en la Isla", "perifericos_isla"),
+        Toggle("Porcentaje de periféricos", "perifericos_porcentaje"),
+        Choice(
+            "Lado del Dock",
+            "perifericos_lado",
+            &["Izquierda", "Derecha"],
+        ),
+        Choice("Forma del anillo", "perifericos_forma", &["270°", "360°"]),
+        Choice(
+            "Color de la batería",
+            "perifericos_color",
+            &[
+                "Automático",
+                "Verde",
+                "Turquesa",
+                "Azul",
+                "Índigo",
+                "Violeta",
+                "Rosa",
+                "Naranja",
+                "Ocre",
+            ],
+        ),
+        Info("Nombres guardados de periféricos. Escribe un nombre para editar el alias.".into()),
+    ];
     for (id, name) in &cfg.battery_names {
         peripheral_rows.push(Row::Text(
             format!("Nombre de {id}"),
@@ -1227,8 +1240,16 @@ impl SettingsState {
                 .iter()
                 .enumerate()
                 .filter_map(|(index, (section, row))| {
-                    (self.sections[*section].0 == "Widgets" && !matches!(row, Row::Info(_)))
-                        .then_some(index)
+                    let name = self.sections[*section].0.as_str();
+                    ((name == "Widgets" && !matches!(row, Row::Info(_)))
+                        || (name == "Periféricos"
+                            && matches!(
+                                row,
+                                Row::Toggle(..)
+                                    | Row::Choice(..)
+                                    | Row::Button(_, Act::ResetSection(_))
+                            )))
+                    .then_some(index)
                 })
                 .collect();
             if rows.is_empty() {
@@ -1269,6 +1290,10 @@ impl SettingsState {
             }
             Row::Button(_, Act::ResetWidgets) if matches!(key, 13 | 32) => {
                 self.reset_widgets();
+                return true;
+            }
+            Row::Button(_, Act::ResetSection(section)) if matches!(key, 13 | 32) => {
+                self.reset_section(*section);
                 return true;
             }
             _ => return false,
@@ -1335,6 +1360,8 @@ fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
 const SIDE_W: f32 = 210.0;
 const ROW_H: f32 = 38.0;
 const TOP: f32 = 56.0;
+const BATTERY_SWATCH_STEP: f32 = 22.0;
+const BATTERY_SWATCH_WIDTH: f32 = BATTERY_SWATCH_STEP * 9.0;
 
 const RADIO_ITEM_H: f32 = 26.0;
 
@@ -2098,7 +2125,49 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
             }
             Row::Choice(_, field, options) => {
                 let n = options.len();
-                if (2..=4).contains(&n) {
+                if field == "perifericos_color" {
+                    let selected = cfg_int(&st.cfg, field) as usize;
+                    let x = ctrl_x - BATTERY_SWATCH_WIDTH * s;
+                    let y = ry + (rh - 18.0 * s) / 2.0;
+                    let size = 18.0 * s;
+                    for (i, label) in options.iter().enumerate() {
+                        let swatch = RectF {
+                            x: x + (i as f32 * BATTERY_SWATCH_STEP + 2.0) * s,
+                            y,
+                            width: size,
+                            height: size,
+                        };
+                        if let Some(&macdock_battery::Rgb(a, r, g, b)) = i
+                            .checked_sub(1)
+                            .and_then(|j| macdock_battery::PALETTE.get(j))
+                        {
+                            canvas.fill_rounded_rect(argb(a, r, g, b), swatch, 4.0 * s);
+                        } else {
+                            canvas.draw_text("A", FontKind::SemiBold, 12.0 * s, swatch, fg, true);
+                        }
+                        canvas.stroke_rounded_rect(
+                            if i == selected { fg } else { border },
+                            if i == selected { 2.0 * s } else { s },
+                            swatch,
+                            4.0 * s,
+                        );
+                        if i == selected {
+                            canvas.draw_text(
+                                label,
+                                FontKind::Regular,
+                                10.0 * s,
+                                RectF {
+                                    x,
+                                    y: y + size,
+                                    width: BATTERY_SWATCH_WIDTH * s,
+                                    height: 14.0 * s,
+                                },
+                                fg,
+                                true,
+                            );
+                        }
+                    }
+                } else if (2..=4).contains(&n) {
                     let idx = cfg_int(&st.cfg, field).clamp(0, n as i32 - 1) as usize;
                     let d = 14.0 * s;
                     let item_h = RADIO_ITEM_H * s;
@@ -2235,7 +2304,7 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
                 let bw = 190.0 * s;
                 let bh = 28.0 * s;
                 let bx = ctrl_x - bw;
-                let by = ry + (ROW_H * s - bh) / 2.0;
+                let by = ry + (rh - bh) / 2.0;
                 canvas.fill_rounded_rect(
                     box_bg,
                     RectF {
@@ -2679,7 +2748,16 @@ pub fn run_settings_window(
                             let n = options.len();
                             let cx = sw;
                             let cw = width as f32 - sw;
-                            if field == "isla_tema" {
+                            if field == "perifericos_color" {
+                                let right = width as f32 - 24.0 * scale;
+                                let left = right - BATTERY_SWATCH_WIDTH * scale;
+                                if (left..right).contains(&px) {
+                                    let index =
+                                        ((px - left) / (BATTERY_SWATCH_STEP * scale)) as i32;
+                                    set_cfg_int(&mut st.cfg, field, index);
+                                    st.save();
+                                }
+                            } else if field == "isla_tema" {
                                 if let Some(idx) = theme_tile_at(px, cx, cw, scale) {
                                     set_cfg_int(&mut st.cfg, field, theme_tile_value(idx));
                                     st.save();
@@ -3446,6 +3524,44 @@ mod tests {
                 assert!(st.scroll_key(0x24, height, scale));
                 assert_eq!(st.scroll, 0.0);
             }
+        }
+    }
+
+    #[test]
+    fn battery_palette_is_searchable_and_resets_in_peripherals() {
+        let mut st = test_state();
+        let section = st
+            .sections
+            .iter()
+            .position(|(name, _)| name == "Periféricos")
+            .unwrap();
+        assert!(!st.sections[0]
+            .1
+            .iter()
+            .any(|row| row_label_of(row) == "Color de la batería"));
+        st.query = "Color de la batería".into();
+        let results = st.display_rows();
+        assert!(results.iter().any(|(index, row)| {
+            *index == section
+                && matches!(row, Row::Choice(_, "perifericos_color", options)
+                    if options.len() == 1 + macdock_battery::PALETTE.len())
+        }));
+        st.cfg.perifericos_color = 8;
+        st.reset_section(section);
+        assert_eq!(
+            st.cfg.perifericos_color,
+            Config::default().perifericos_color
+        );
+        st.section = 0;
+        st.query.clear();
+        for scale in [1.0, 1.25, 1.5] {
+            let rows = layout_rows(&st.display_rows(), 0.0, (600.0 * scale) as i32, scale);
+            let (_, row, y, h) = &rows[0];
+            assert!(matches!(
+                row,
+                Row::Button("Restablecer", Act::ResetSection(0))
+            ));
+            assert!(y + (h - 28.0 * scale) / 2.0 >= TOP * scale);
         }
     }
 
