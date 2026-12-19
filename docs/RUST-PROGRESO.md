@@ -583,3 +583,13 @@ Estático y Congelado.
 
 Cinco pruebas del motor superadas tras escanear el binario con Defender.
 Exclusión de ventanas y aspecto sobre el escritorio real: sin verificar.
+
+### Ítem 13 — Superficies: reapertura del reproductor
+
+Al ocultar la superficie se descartan la pista, la carátula y los comandos
+pendientes. Al mostrarla se presenta un fotograma inicial y se pide una
+muestra nueva; así el visualizador y los controles no se reactivan usando
+la sesión anterior. Cambiar las opciones adelanta el siguiente dibujo.
+
+Dos pruebas del reproductor superadas tras el escaneo con Defender.
+Reapertura, Win+D y cambios de monitor en escritorio: no verificados.

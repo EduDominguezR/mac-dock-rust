@@ -191,6 +191,11 @@ impl Player {
     }
 
     fn stop(&mut self) {
+        self.command.set(None);
+        self.sample = None;
+        self.art = None;
+        self.accent = 0;
+        self.rotation = 0.0;
         self.waveform_rx = None;
         self.metering = false;
         self.waveform = None;
@@ -520,6 +525,9 @@ pub(crate) fn apply(options: Surfaces, dir: &str, hidden: bool) {
         if player.options.above != options.above && !player.hidden {
             player.window.place_desktop(options.above, false);
         }
+        if player.options != options {
+            player.draw_at = Instant::now();
+        }
         player.options = options;
         crate::glass_engine::Layer::apply_style(
             &mut player.glass,
@@ -535,8 +543,11 @@ pub(crate) fn apply(options: Surfaces, dir: &str, hidden: bool) {
                 }
                 macdock_native::win32::show_window(player.window.hwnd(), 0);
             } else {
+                let now = Instant::now();
+                player.draw(now);
                 player.window.place_desktop(options.above, true);
-                player.next_read = Instant::now();
+                player.next_read = now;
+                player.draw_at = now;
             }
         }
     });
