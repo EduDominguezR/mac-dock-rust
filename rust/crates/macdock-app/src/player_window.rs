@@ -1,7 +1,8 @@
-use crate::island_window::{cover_glow_color, lyric_at, PeakMeter};
+use crate::island_window::{cover_glow_color, lyric_at};
 use macdock_core::Config;
 use macdock_media::lyrics::{Line, LyricsCache, WinHttpLyricsFetcher};
 use macdock_native::gdiplus::{BitmapImage, RectF};
+use macdock_native::loopback::{self, Waveform};
 use macdock_native::sys::NowPlaying;
 use macdock_native::window::LayeredWindow;
 use macdock_render::canvas::{Canvas, FontKind};
@@ -83,9 +84,9 @@ struct Player {
     lyrics: Lyrics,
     permission: Arc<()>,
     data_dir: PathBuf,
-    meter: PeakMeter,
+    waveform_rx: Option<mpsc::Receiver<Waveform>>,
     metering: bool,
-    peaks: [f32; 24],
+    waveform: Option<Waveform>,
     rotation: f32,
     options: Surfaces,
     hidden: bool,
@@ -179,9 +180,9 @@ impl Player {
             lyrics: Lyrics::Waiting,
             permission: Arc::new(()),
             data_dir: data_dir.into(),
-            meter: PeakMeter::new(),
+            waveform_rx: None,
             metering: false,
-            peaks: [0.0; 24],
+            waveform: None,
             rotation: 0.0,
             options,
             hidden: true,
@@ -190,9 +191,9 @@ impl Player {
     }
 
     fn stop(&mut self) {
-        self.meter.stop();
+        self.waveform_rx = None;
         self.metering = false;
-        self.peaks.fill(0.0);
+        self.waveform = None;
         self.rx = None;
         self.permission = Arc::new(());
         self.lyrics = Lyrics::Waiting;
@@ -246,7 +247,7 @@ impl Player {
             }
         }
         if self.rx.is_none() && now >= self.next_read {
-            self.rx = Some(crate::ui_worker::submit(macdock_native::sys::now_playing));
+            self.rx = macdock_native::sys::request_now_playing();
             self.next_read = now + Duration::from_secs(2);
         }
         if let Lyrics::Loading(rx) = &self.lyrics {
@@ -283,10 +284,10 @@ impl Player {
         let metering = playing && self.options.visualizer;
         if metering != self.metering {
             if metering {
-                self.meter.start()
+                self.waveform_rx = loopback::start();
             } else {
-                self.meter.stop();
-                self.peaks.fill(0.0);
+                self.waveform_rx = None;
+                self.waveform = None;
             }
             self.metering = metering;
         }
@@ -301,9 +302,15 @@ impl Player {
             if playing {
                 self.rotation = (self.rotation + 0.12) % std::f32::consts::TAU;
             }
-            if metering {
-                self.peaks.rotate_left(1);
-                self.peaks[23] = self.meter.peak().clamp(0.0, 1.0);
+            if let Some(rx) = &self.waveform_rx {
+                match rx.try_recv() {
+                    Ok(waveform) => self.waveform = Some(waveform),
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        self.waveform_rx = None;
+                        self.waveform = None;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {}
+                }
             }
             self.draw(now);
             self.draw_at = now + Duration::from_millis(delay);
@@ -334,7 +341,7 @@ impl Player {
             art: self.art.as_ref(),
             accent: self.accent,
             rotation: self.rotation,
-            peaks: self.metering.then_some(&self.peaks),
+            waveform: self.waveform.as_ref(),
             lyric: self.lyrics.text(position, self.options.online),
             glass: self.glass.as_deref(),
         }
@@ -349,7 +356,7 @@ struct PlayerFrame<'a> {
     art: Option<&'a BitmapImage>,
     accent: u32,
     rotation: f32,
-    peaks: Option<&'a [f32; 24]>,
+    waveform: Option<&'a Waveform>,
     lyric: &'a str,
     glass: Option<&'a crate::glass_engine::Layer>,
 }
@@ -461,7 +468,7 @@ impl PlayerFrame<'_> {
                 true,
             );
         }
-        if let Some(peaks) = self.peaks {
+        if let Some(waveform) = self.waveform {
             c.draw_text(
                 "Mezcla del sistema",
                 FontKind::Regular,
@@ -470,28 +477,18 @@ impl PlayerFrame<'_> {
                 muted,
                 true,
             );
-            for (i, pair) in peaks.windows(2).enumerate() {
+            for (i, pair) in waveform.windows(2).enumerate() {
                 let x = 158.0 + i as f32 * 3.5;
-                let a = pair[0].sqrt() * 30.0;
-                let b = pair[1].sqrt() * 30.0;
-                for sign in [-1.0, 1.0] {
-                    c.draw_line(
-                        ink,
-                        s,
-                        (x * s) as i32,
-                        ((82.0 + a * sign) * s) as i32,
-                        ((x + 3.5) * s) as i32,
-                        ((82.0 + b * sign) * s) as i32,
-                    );
-                }
+                c.draw_line(
+                    ink,
+                    s,
+                    (x * s) as i32,
+                    ((82.0 - pair[0] * 30.0) * s) as i32,
+                    ((x + 3.5) * s) as i32,
+                    ((82.0 - pair[1] * 30.0) * s) as i32,
+                );
             }
         }
-    }
-}
-
-impl Drop for Player {
-    fn drop(&mut self) {
-        self.meter.stop();
     }
 }
 
@@ -604,7 +601,7 @@ mod tests {
                     };
                     let frame = PlayerFrame {
                         sample: playing.map(|_| &track),
-                        peaks: track.playing.then_some(&[0.0; 24]),
+                        waveform: track.playing.then_some(&[0.0; loopback::WAVE_POINTS]),
                         ..Default::default()
                     };
                     {

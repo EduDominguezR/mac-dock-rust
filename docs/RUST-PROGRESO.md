@@ -557,3 +557,18 @@ reloj, que carece de referencia.
 Tras el escaneo de Defender: 12 pruebas de widgets y 2 del reproductor
 superadas, con renders fuera de pantalla. Fondo real y fidelidad visual
 en escritorio: no verificados.
+
+### Ítem 11 — Música: propietario GSMTC y onda WASAPI
+
+El reproductor pide muestras directamente al propietario GSMTC compartido,
+sin ocupar el trabajador de interfaz mientras WinRT responde. La gráfica
+del reproductor lee muestras PCM con WASAPI loopback del dispositivo de
+salida predeterminado; se representa el primer canal en 24 puntos y no se
+persisten muestras. Se abre solo durante la reproducción con el visualizador
+habilitado y se libera al pausarlo, ocultarlo o cerrarlo. Se conserva la
+selección de letras sincronizadas por posición de la sesión.
+
+Superadas la prueba de conversión PCM y las dos del reproductor tras el
+escaneo de Defender; Clippy sin avisos. La captura real con tono y sesión
+SMTC propios, el cambio de dispositivo y la sincronía de letras en
+escritorio siguen sin verificar.

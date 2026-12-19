@@ -3073,6 +3073,13 @@ type MediaManager = windows::Media::Control::GlobalSystemMediaTransportControlsS
 /// Lectura para trabajadores. El gestor WinRT y la última muestra viven
 /// en un solo MTA, independientemente de cuántas ventanas los consulten.
 pub fn now_playing() -> Option<NowPlaying> {
+    request_now_playing()?
+        .recv_timeout(std::time::Duration::from_secs(18))
+        .ok()
+        .flatten()
+}
+
+pub fn request_now_playing() -> Option<std::sync::mpsc::Receiver<Option<NowPlaying>>> {
     use std::sync::{mpsc, OnceLock};
     static OWNER: OnceLock<Option<mpsc::SyncSender<MediaReply>>> = OnceLock::new();
     let sender = OWNER
@@ -3087,10 +3094,7 @@ pub fn now_playing() -> Option<NowPlaying> {
         .as_ref()?;
     let (reply, result) = mpsc::channel();
     sender.try_send(reply).ok()?;
-    result
-        .recv_timeout(std::time::Duration::from_secs(18))
-        .ok()
-        .flatten()
+    Some(result)
 }
 
 fn media_owner(requests: std::sync::mpsc::Receiver<MediaReply>) {
