@@ -351,21 +351,30 @@ impl Layer {
             self.rx = None;
             self.due = Instant::now();
         }
-        let Some(rect) = rect else { return false };
+        let Some(rect) = rect else {
+            return changed_rect;
+        };
         let mut changed = changed_rect;
         if let Some(rx) = &self.rx {
             match rx.try_recv() {
-                Ok(frame) => {
-                    if let Some(frame) = frame {
-                        if self.pixels != frame.px {
-                            self.frame = BitmapImage::from_argb_pixels(frame.w, frame.h, &frame.px);
+                Ok(Some(frame)) => {
+                    if self.pixels != frame.px {
+                        if let Some(bitmap) =
+                            BitmapImage::from_argb_pixels(frame.w, frame.h, &frame.px)
+                        {
+                            self.frame = Some(bitmap);
                             self.pixels = frame.px;
                             changed = true;
+                        } else {
+                            self.due = Instant::now() + Duration::from_secs(5);
                         }
                     }
                     self.rx = None;
                 }
-                Err(mpsc::TryRecvError::Disconnected) => self.rx = None,
+                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => {
+                    self.rx = None;
+                    self.due = Instant::now() + Duration::from_secs(5);
+                }
                 Err(mpsc::TryRecvError::Empty) => return changed,
             }
         }
@@ -425,6 +434,33 @@ impl Layer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_capture_backs_off_after_a_failed_frame() {
+        let rect = Rect {
+            left: 0,
+            top: 0,
+            right: 50,
+            bottom: 40,
+        };
+        let (tx, rx) = mpsc::channel();
+        tx.send(None).unwrap();
+        let mut layer = Layer {
+            optics: Optics {
+                mode: Some(GlassMode::Live),
+                ..Default::default()
+            },
+            source: Some(rect),
+            frame: None,
+            pixels: Vec::new(),
+            rx: Some(rx),
+            due: Instant::now(),
+        };
+        assert!(!layer.tick(Some(rect)));
+        assert!(layer.wake().is_some_and(|delay| delay > 1000));
+        assert!(layer.tick(None));
+        assert_eq!(layer.wake(), None);
+    }
 
     #[test]
     fn saturation_identity_and_gray() {

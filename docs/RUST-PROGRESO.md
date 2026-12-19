@@ -572,3 +572,14 @@ Superadas la prueba de conversión PCM y las dos del reproductor tras el
 escaneo de Defender; Clippy sin avisos. La captura real con tono y sesión
 SMTC propios, el cambio de dispositivo y la sincronía de letras en
 escritorio siguen sin verificar.
+
+### Ítem 12 — Liquid Glass: tolerancia a fallos de captura
+
+Las superficies que usan `Layer` conservan la última imagen válida si
+falla una captura o la creación del bitmap. En modo Vivo, el siguiente
+intento espera cinco segundos tras un fallo; al desaparecer el rectángulo
+se invalida la imagen y se cancela el plazo. Se conservan los perfiles
+Estático y Congelado.
+
+Cinco pruebas del motor superadas tras escanear el binario con Defender.
+Exclusión de ventanas y aspecto sobre el escritorio real: sin verificar.
