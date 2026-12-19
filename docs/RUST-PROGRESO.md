@@ -636,3 +636,10 @@ en ASCII y UTF-16LE.
 | Temas claro y oscuro, escalas 100/125/150 % | Renders de widgets y reproductor fuera de pantalla. |
 | Windows 10, varios monitores, 144 Hz, Bluetooth real | No verificados. |
 | Paridad de escritorio con el original | No verificada; no se ejecutó un binario C# de referencia. |
+
+### Ítem 18 — Documentación
+
+La guía de validación describe los casos divisibles y distingue BASE,
+PARCIAL y COMPLETO. Los documentos de widgets, paridad, decisiones,
+memoria y distribución enlazan la evidencia de esta ronda y conservan
+los datos históricos.

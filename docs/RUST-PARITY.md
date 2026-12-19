@@ -4,6 +4,12 @@ Base: commit `f4c4760`. Juez: `src/*.cs` (39 ficheros, SHA-256 idénticos a
 `mac-os-main\src`, verificado 14/12/2026). Estados: **MIGRADO** (integrado y
 probado), **PARCIAL** (parte sin integrar o sin validar), **PENDIENTE**,
 **VALIDADO** = MIGRADO + prueba de paridad/visual en verde.
+
+**Cierre del 18/12/2026:** Finder pasa los ciclos de apertura y cierre; la
+enumeración de Columnas sigue siendo síncrona. La comparación visual con
+C# sigue pendiente. El reproductor tiene onda PCM, pero su ejecución con
+una sesión de prueba propia queda sin verificar. Consultar la matriz
+actual en `RUST-PROGRESO.md`.
 Un modelo puro o una ventana de prueba NO cuentan como integrados.
 
 | Archivo C# | Comportamiento | Crate / módulo Rust | Estado | Prueba de paridad | Limitaciones |

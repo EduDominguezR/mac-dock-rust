@@ -3,6 +3,12 @@
 Fecha: 18/12/2026. Base: `e5f2af5` + cambios de esta tanda. Ámbito:
 reloj, calendario y batería de periféricos del host de widgets.
 
+Actualización de cierre: calendario y baterías conservan sus cuadrículas;
+el contraste del día actual y del arco se documenta en `RUST-PROGRESO.md`.
+El reproductor de escritorio dibuja una onda PCM del primer canal de la
+mezcla WASAPI y mantiene el aspecto del disco. Los renders cubren los dos
+temas; la captura PCM con tono propio y el fondo real siguen pendientes.
+
 ## 1. Regla de referencia
 
 ### Referencias recibidas para la ronda final

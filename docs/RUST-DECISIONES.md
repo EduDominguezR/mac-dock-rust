@@ -2,6 +2,16 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Cierre del 18/12/2026
+
+- Live conserva el último fotograma válido tras un fallo de captura y
+  difiere el siguiente intento. Las mediciones del perfil parcial no
+  justifican habilitar Live de forma generalizada.
+- WASAPI se limita al reproductor de escritorio visible, en reproducción
+  y con el visualizador habilitado. GSMTC conserva un solo propietario.
+- El cierre usa un candidato manual aislado; los paquetes históricos no se
+  actualizan.
+
 ## Ronda final: auditoría de FFI fuera de `macdock-native`
 
 | Archivo | Frontera | Decisión |
