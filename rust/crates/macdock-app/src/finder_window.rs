@@ -11,9 +11,11 @@ use macdock_native::window::pump_for;
 use macdock_native::window::{activate_window, LayeredWindow, WM_DROPFILES};
 use macdock_render::canvas::{Canvas, FontKind};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 const WM_CLOSE: u32 = 0x0010;
 const WM_LBUTTONDOWN: u32 = 0x0201;
@@ -279,19 +281,70 @@ fn gallery_width(width: i32, scale: f32, side_width: f32) -> f32 {
 
 type PixelImage = (i32, i32, Vec<u32>);
 
-/// `FinderImage` del juez: miniatura para medios y PDF, icono si no.
-fn finder_image(path: &str, size: i32) -> Option<PixelImage> {
+/// Extensiones que piden miniatura real; el resto muestra icono.
+fn media_thumbnail_eligible(path: &str) -> bool {
     let ext = extension_of(path).to_lowercase();
     const THUMBS: [&str; 12] = [
         ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".mp4", ".mov", ".mkv", ".avi", ".pdf",
         ".heic",
     ];
-    if THUMBS.contains(&ext.as_str()) {
-        if let Some(t) = macdock_native::shell_com::shell_icon(path, size, 8) {
-            return Some(t);
+    THUMBS.contains(&ext.as_str())
+}
+
+/// Miniatura real (`SIIGBF_THUMBNAILONLY`); `None` si el proveedor no la da.
+fn finder_thumbnail(path: &str, size: i32) -> Option<PixelImage> {
+    macdock_native::shell_com::shell_icon(path, size, 8)
+}
+
+/// Icono del shell (`SIIGBF_ICONONLY`), distinto de una miniatura.
+fn finder_icon_image(path: &str, size: i32) -> Option<PixelImage> {
+    macdock_native::shell_com::shell_icon(path, size.min(128), 4)
+}
+
+const ICON_CACHE_MAX: usize = 256;
+const ICON_BATCH: usize = 8;
+
+enum IconMsg {
+    Done {
+        gen: u64,
+        path: String,
+        image: Option<PixelImage>,
+    },
+}
+
+enum GalleryImage {
+    Thumb(PixelImage),
+    Icon(PixelImage),
+    Unavailable,
+}
+
+struct GalleryMsg {
+    gen: u64,
+    path: String,
+    image: GalleryImage,
+}
+
+/// Inserta en la caché de iconos con cota FIFO; devuelve si expulsó algo.
+fn cache_put_icon(
+    map: &mut HashMap<String, Option<PixelImage>>,
+    order: &mut std::collections::VecDeque<String>,
+    path: String,
+    image: Option<PixelImage>,
+) -> bool {
+    if !map.contains_key(&path) {
+        order.push_back(path.clone());
+    }
+    map.insert(path, image);
+    let mut evicted = false;
+    while map.len() > ICON_CACHE_MAX {
+        let Some(old) = order.pop_front() else {
+            break;
+        };
+        if map.remove(&old).is_some() {
+            evicted = true;
         }
     }
-    macdock_native::shell_com::shell_icon(path, size.min(128), 4)
+    evicted
 }
 
 type Rect4 = (f32, f32, f32, f32);
@@ -350,7 +403,11 @@ struct FinderState {
     columns: Vec<ColumnView>,
     active_col: usize,
     gallery_loaded: Option<String>,
-    gallery_thumb: Option<(String, Option<PixelImage>)>,
+    gallery_thumb: Option<(String, GalleryImage)>,
+    gallery_tx: std::sync::mpsc::Sender<GalleryMsg>,
+    gallery_rx: std::sync::mpsc::Receiver<GalleryMsg>,
+    gallery_gen: u64,
+    gallery_cancel: Arc<AtomicBool>,
     pending_ctx: Option<(Option<CtxTarget>, i32, i32)>,
     pending_sort: Option<(i32, i32)>,
     crumb_hits: Vec<(f32, f32, String)>,
@@ -363,7 +420,13 @@ struct FinderState {
     sort: SortState,
     show_hidden: bool,
     light: bool,
-    icons: HashMap<String, (i32, i32, Vec<u32>)>,
+    icons: HashMap<String, Option<PixelImage>>,
+    icon_order: VecDeque<String>,
+    icon_pending: HashSet<String>,
+    icon_tx: std::sync::mpsc::Sender<IconMsg>,
+    icon_rx: std::sync::mpsc::Receiver<IconMsg>,
+    icon_gen: u64,
+    icon_cancel: Arc<AtomicBool>,
     side_width: f32,
     closed: bool,
     dirty: bool,
@@ -1332,6 +1395,17 @@ fn walk_search(
 }
 
 impl FinderState {
+    fn cancel_pending_images(&mut self) {
+        self.icon_gen += 1;
+        self.icon_cancel.store(true, Ordering::Relaxed);
+        self.icon_cancel = Arc::new(AtomicBool::new(false));
+        self.icon_pending.clear();
+        self.gallery_gen += 1;
+        self.gallery_cancel.store(true, Ordering::Relaxed);
+        self.gallery_cancel = Arc::new(AtomicBool::new(false));
+        self.gallery_loaded = None;
+        self.gallery_thumb = None;
+    }
     fn reload_blocking(&mut self) {
         if self.searching {
             self.cancel_search();
@@ -1349,6 +1423,7 @@ impl FinderState {
         self.multi = vec![false; self.entries.len()];
         self.rename_buf = None;
         self.apply_filter();
+        self.cancel_pending_images();
     }
     /// Carga asíncrona: la ventana aparece al instante con «Cargando…» y
     /// el trabajador compartido enumera por lotes. Una generación nueva
@@ -1386,6 +1461,7 @@ impl FinderState {
         self.visible.clear();
         self.multi.clear();
         self.rename_buf = None;
+        self.cancel_pending_images();
         self.dir_stamp = std::fs::metadata(&self.current)
             .and_then(|m| m.modified())
             .ok();
@@ -1605,13 +1681,94 @@ impl FinderState {
             return false;
         }
         self.gallery_loaded = path.clone();
-        self.gallery_thumb = path.map(|p| {
+        self.gallery_thumb = None;
+        self.gallery_gen += 1;
+        let gen = self.gallery_gen;
+        self.gallery_cancel.store(true, Ordering::Relaxed);
+        self.gallery_cancel = Arc::new(AtomicBool::new(false));
+        if let Some(p) = path {
+            let cancel = self.gallery_cancel.clone();
+            let tx = self.gallery_tx.clone();
             let gw = gallery_width(width, scale, self.side_width);
             let size = ((gw - 24.0 * scale).round() as i32).clamp(128, 384);
-            (p.clone(), finder_image(&p, size))
-        });
+            crate::ui_worker::submit(move || {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                let image = if media_thumbnail_eligible(&p) {
+                    match finder_thumbnail(&p, size) {
+                        Some(t) => GalleryImage::Thumb(t),
+                        None => match finder_icon_image(&p, size.min(128)) {
+                            Some(i) => GalleryImage::Icon(i),
+                            None => GalleryImage::Unavailable,
+                        },
+                    }
+                } else {
+                    match finder_icon_image(&p, size.min(128)) {
+                        Some(i) => GalleryImage::Icon(i),
+                        None => GalleryImage::Unavailable,
+                    }
+                };
+                let _ = tx.send(GalleryMsg {
+                    gen,
+                    path: p,
+                    image,
+                });
+            });
+        }
         self.dirty = true;
         true
+    }
+    /// Pide por el trabajador compartido solo los iconos de las rutas que
+    /// se están pintando; los ya pedidos o en caché no se repiten.
+    fn ensure_icons(&mut self, paths: &[String]) {
+        let gen = self.icon_gen;
+        let mut submit = Vec::new();
+        for p in paths {
+            if self.icons.contains_key(p) || self.icon_pending.contains(p) {
+                continue;
+            }
+            self.icon_pending.insert(p.clone());
+            submit.push(p.clone());
+        }
+        for p in submit {
+            let cancel = self.icon_cancel.clone();
+            let tx = self.icon_tx.clone();
+            crate::ui_worker::submit(move || {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                let image = finder_icon_image(&p, 64);
+                let _ = tx.send(IconMsg::Done {
+                    gen,
+                    path: p,
+                    image,
+                });
+            });
+        }
+    }
+    /// Drena resultados de iconos y vista previa sin bloquear.
+    fn poll_images(&mut self) -> bool {
+        let mut changed = false;
+        while let Ok(IconMsg::Done { gen, path, image }) = self.icon_rx.try_recv() {
+            if gen != self.icon_gen {
+                continue;
+            }
+            self.icon_pending.remove(&path);
+            cache_put_icon(&mut self.icons, &mut self.icon_order, path, image);
+            changed = true;
+        }
+        while let Ok(GalleryMsg { gen, path, image }) = self.gallery_rx.try_recv() {
+            if gen != self.gallery_gen {
+                continue;
+            }
+            self.gallery_thumb = Some((path, image));
+            changed = true;
+        }
+        if changed {
+            self.dirty = true;
+        }
+        changed
     }
     /// Rutas de la selección (múltiple si hay, si no la entrada actual).
     fn selection_paths(&self) -> Vec<String> {
@@ -2106,14 +2263,17 @@ impl FinderState {
         }
         self.dirty = true;
     }
-    fn icon_pixels(&mut self, path: &str) -> Option<(i32, i32, Vec<u32>)> {
+    fn icon_pixels(&mut self, path: &str) -> Option<PixelImage> {
         if let Some(hit) = self.icons.get(path) {
-            return Some(hit.clone());
+            return hit.clone();
         }
-        let got = macdock_native::shell_com::shell_icon(path, 64, 4);
-        if let Some(v) = &got {
-            self.icons.insert(path.to_string(), v.clone());
-        }
+        let got = finder_icon_image(path, 64);
+        cache_put_icon(
+            &mut self.icons,
+            &mut self.icon_order,
+            path.to_string(),
+            got.clone(),
+        );
         got
     }
 }
@@ -2674,6 +2834,16 @@ fn draw_finder(
         let cell_h = 112.0 * scale;
         let cols = icon_columns(content_w, scale);
         let scroll = state.content_scroll;
+        let mut visible_paths = Vec::new();
+        for (vi, &ei) in state.visible.iter().enumerate().skip(scroll * cols) {
+            let row = vi / cols - scroll;
+            let cy = top + row as f32 * cell_h;
+            if cy >= bottom {
+                break;
+            }
+            visible_paths.push(state.entries[ei].path.clone());
+        }
+        state.ensure_icons(&visible_paths);
         for (vi, &ei) in state.visible.iter().enumerate().skip(scroll * cols) {
             let e = &state.entries[ei];
             let col = vi % cols;
@@ -2704,7 +2874,7 @@ fn draw_finder(
                 height: icon_size as f32,
             };
             let mut drew_icon = false;
-            if let Some((iw, ih, pixels)) = state.icons.get(&e.path).cloned() {
+            if let Some(Some((iw, ih, pixels))) = state.icons.get(&e.path).cloned() {
                 let bmp = bitmaps.entry(e.path.clone()).or_insert_with(|| {
                     BitmapImage::from_argb_pixels(iw, ih, &pixels).unwrap_or_else(|| {
                         BitmapImage::from_argb_pixels(1, 1, &[0xFF808080]).unwrap()
@@ -3311,15 +3481,23 @@ fn draw_gallery(
             .gallery_thumb
             .as_ref()
             .filter(|(tp, _)| tp.eq_ignore_ascii_case(&e.path))
-            .and_then(|(_, t)| t.as_ref());
+            .map(|(_, img)| img);
+        let loading = state
+            .gallery_loaded
+            .as_deref()
+            .is_some_and(|p| p.eq_ignore_ascii_case(&e.path));
         let mut text = format!(
-            "{}\n{} — {}\n{}",
+            "{}\n{} - {}\n{}",
             e.name,
             e.type_name,
             sz,
             format_date(e.modified_ms)
         );
-        if let Some((iw, ih, pixels)) = thumb {
+        let pixels = match thumb {
+            Some(GalleryImage::Thumb(p)) | Some(GalleryImage::Icon(p)) => Some(p),
+            _ => None,
+        };
+        if let Some((iw, ih, pixels)) = pixels {
             let bmp = bitmaps.entry("gallery".to_string()).or_insert_with(|| {
                 BitmapImage::from_argb_pixels(*iw, *ih, pixels)
                     .unwrap_or_else(|| BitmapImage::from_argb_pixels(1, 1, &[0xFF808080]).unwrap())
@@ -3336,8 +3514,10 @@ fn draw_gallery(
                     height: dh,
                 },
             );
-        } else {
+        } else if matches!(thumb, Some(GalleryImage::Unavailable)) {
             text.push_str("\nVista previa no disponible");
+        } else if loading {
+            text.push_str("\nCargando vista previa.");
         }
         text
     } else {
@@ -3801,6 +3981,8 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
     let (width, height) = finder_window_metrics(ww, wh, scale);
     let x = wl + (ww - width) / 2;
     let y = wt + (wh - height) / 2;
+    let (icon_tx, icon_rx) = std::sync::mpsc::channel::<IconMsg>();
+    let (gallery_tx, gallery_rx) = std::sync::mpsc::channel::<GalleryMsg>();
     let state = Rc::new(RefCell::new(FinderState {
         listing_issue: None,
         content_scroll: 0,
@@ -3841,6 +4023,10 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         active_col: 0,
         gallery_loaded: None,
         gallery_thumb: None,
+        gallery_tx,
+        gallery_rx,
+        gallery_gen: 0,
+        gallery_cancel: Arc::new(AtomicBool::new(false)),
         pending_ctx: None,
         pending_sort: None,
         crumb_hits: Vec::new(),
@@ -3854,6 +4040,12 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         show_hidden: cfg.finder_hidden,
         light: false,
         icons: HashMap::new(),
+        icon_order: VecDeque::new(),
+        icon_pending: HashSet::new(),
+        icon_tx,
+        icon_rx,
+        icon_gen: 0,
+        icon_cancel: Arc::new(AtomicBool::new(false)),
         side_width: SIDE_W * scale,
         closed: false,
         dirty: true,
@@ -4261,6 +4453,8 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
             .filter(|s| Path::new(s).is_dir())
             .unwrap_or_else(|| data_dir.to_string())
     };
+    let (icon_tx, icon_rx) = std::sync::mpsc::channel::<IconMsg>();
+    let (gallery_tx, gallery_rx) = std::sync::mpsc::channel::<GalleryMsg>();
     let state = Rc::new(RefCell::new(FinderState {
         listing_issue: None,
         content_scroll: 0,
@@ -4301,6 +4495,10 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
         active_col: 0,
         gallery_loaded: None,
         gallery_thumb: None,
+        gallery_tx,
+        gallery_rx,
+        gallery_gen: 0,
+        gallery_cancel: Arc::new(AtomicBool::new(false)),
         pending_ctx: None,
         pending_sort: None,
         crumb_hits: Vec::new(),
@@ -4314,6 +4512,12 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
         show_hidden: cfg.finder_hidden,
         light: macdock_native::registry::system_uses_light_theme(),
         icons: HashMap::new(),
+        icon_order: VecDeque::new(),
+        icon_pending: HashSet::new(),
+        icon_tx,
+        icon_rx,
+        icon_gen: 0,
+        icon_cancel: Arc::new(AtomicBool::new(false)),
         side_width: SIDE_W * scale,
         closed: false,
         dirty: true,
@@ -4991,6 +5195,10 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
     loop {
         state.borrow_mut().poll_search();
         state.borrow_mut().poll_load();
+        if state.borrow_mut().poll_images() {
+            let st = state.borrow();
+            bitmaps.retain(|k, _| k == "gallery" || st.icons.contains_key(k));
+        }
         // Menú de orden (SortMenu): se construye y ejecuta con la
         // guarda suelta, igual que el menú contextual.
         let pending_sort = state.borrow_mut().pending_sort.take();
@@ -5383,7 +5591,10 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
         }
         let busy = {
             let st = state.borrow();
-            st.searching || st.loading
+            st.searching
+                || st.loading
+                || !st.icon_pending.is_empty()
+                || st.gallery_thumb.is_none() && st.gallery_loaded.is_some()
         };
         let timeout = if busy { 40 } else { 250 };
         if !crate::modal_loop::pump(timeout) {
@@ -5624,6 +5835,52 @@ mod tests {
         assert_eq!(content_visible_rows(FinderView::Icons, 660, 1.0, false), 5);
         // El mismo modelo en DPI 150 %.
         assert_eq!(icon_columns(1500.0, 1.5), 10);
+    }
+
+    #[test]
+    fn finder_icon_cache_evicts_oldest_without_duplicates() {
+        use super::{cache_put_icon, ICON_CACHE_MAX};
+        use std::collections::{HashMap, VecDeque};
+        let mut map: HashMap<String, Option<(i32, i32, Vec<u32>)>> = HashMap::new();
+        let mut order = VecDeque::new();
+        for i in 0..ICON_CACHE_MAX {
+            assert!(!cache_put_icon(
+                &mut map,
+                &mut order,
+                format!("p{i}"),
+                Some((1, 1, vec![0xFF000000]))
+            ));
+        }
+        assert_eq!(map.len(), ICON_CACHE_MAX);
+        // Repetir una existente la actualiza sin duplicar su plaza.
+        assert!(!cache_put_icon(
+            &mut map,
+            &mut order,
+            "p0".to_string(),
+            None
+        ));
+        assert_eq!(order.len(), ICON_CACHE_MAX);
+        assert!(map.get("p0").unwrap().is_none());
+        // Una nueva desaloja la más antigua (p0, primera del FIFO).
+        assert!(cache_put_icon(
+            &mut map,
+            &mut order,
+            "nueva".to_string(),
+            Some((2, 2, vec![0xFFFFFFFF]))
+        ));
+        assert_eq!(map.len(), ICON_CACHE_MAX);
+        assert!(!map.contains_key("p0"));
+        assert!(map["nueva"].is_some());
+    }
+
+    #[test]
+    fn finder_gallery_only_requests_thumbnails_for_media() {
+        use super::media_thumbnail_eligible;
+        assert!(media_thumbnail_eligible(r"C:\x\foto.JPG"));
+        assert!(media_thumbnail_eligible(r"C:\x\video.mp4"));
+        assert!(media_thumbnail_eligible(r"C:\x\doc.pdf"));
+        assert!(!media_thumbnail_eligible(r"C:\x\notas.txt"));
+        assert!(!media_thumbnail_eligible(r"C:\x\app.exe"));
     }
 
     #[test]

@@ -452,3 +452,26 @@ precarga iconos antes de crear la ventana.
 
 Prueba `finder_async_enumeration_batches_and_cancel` (dos lotes exactos,
 cancelación previa, carpeta inexistente con aviso).
+
+### Ítem 4 — Finder: iconos y miniaturas bajo demanda
+
+- La vista Iconos ya no precarga los iconos de toda la carpeta al crear la
+  ventana. Antes de pintar se piden al `ui_worker` compartido solo las rutas
+  visibles (según `content_scroll` y el tamaño de la rejilla); una tarea por
+  icono, cancelable con `icon_cancel` al cambiar de carpeta, con generación
+  (`icon_gen`) para descartar resultados viejos.
+- Por defecto se dibuja el marcador de carpeta/archivo; el icono aparece al
+  llegar del trabajador y se guarda en caché FIFO de 256 entradas
+  (`ICON_CACHE_MAX`), incluidos los fallos (`None`) para no repetir consultas.
+  Al desalojar una entrada se quita también su `BitmapImage` de la UI.
+- La vista Galería pide la vista previa en segundo plano: miniatura real
+  (`SIIGBF_THUMBNAILONLY`) solo para extensiones de medios/PDF, si no icono
+  (`SIIGBF_ICONONLY`), con estado «Cargando vista previa.» y «Vista previa no
+  disponible». Antes de este ítem la galería bloqueaba la UI en cada selección.
+- `finder_capture` (arnés) conserva su precarga síncrona con `icon_pixels`.
+
+Pruebas: `finder_icon_cache_evicts_oldest_without_duplicates` (tope, repetir
+no duplica, FIFO desaloja la más antigua) y
+`finder_gallery_only_requests_thumbnails_for_media`.
+PENDIENTE: verificación visual con archivos reales y proveedores lentos en
+el lote de escritorio.
