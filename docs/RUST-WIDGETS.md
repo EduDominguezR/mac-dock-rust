@@ -36,8 +36,22 @@ Medidas aproximadas sobre las capturas, en píxeles de imagen:
 | Reproductor | x=229–491, y=101–406 (263 × 306) | Disco de unos 116 px, onda a su derecha, título y artista, barra de progreso y tres controles. |
 | Escritorio | 527 × 299 | Mosaicos agrupados arriba a la izquierda y Dock centrado abajo; no determina los márgenes reales a otras escalas. |
 
-Las capturas muestran un único tema y estado cada una; no establecen
-colores de tema claro, interacción ni comportamiento en otros DPI.
+Las cifras de la tabla son píxeles de los archivos recibidos. La
+resolución del escritorio de origen, el DPI y cualquier reescalado de
+las capturas son desconocidos. El tamaño de 264 × 306 de MacDock es una
+decisión de diseño en unidades lógicas, no una deducción del DPI original.
+
+| Elemento | Relación o ancla visible | Adaptación y diferencia pendiente |
+|---|---|---|
+| Calendario | Cabecera arriba a la izquierda, navegación alineada arriba a la derecha, cuadrícula de siete columnas debajo. | MacDock localiza el primer día de la semana y añade «Hoy». Falta comparar separación, contraste de fechas adyacentes y fondo en escritorio. |
+| Baterías | Diámetro del anillo de unos 60 px frente a un ancho de tarjeta de unos 263 px, cerca de un cuarto. | MacDock usa una trayectoria de diámetro 54 más un trazo de 5, en una tarjeta lógica de ancho 264. Añade texto de estado y paginación cuando hay más dispositivos. Falta comparar peso visual y lectura sobre el fondo real. |
+| Reproductor | Diámetro del disco de unos 116 px frente a 263 px de ancho; onda a la derecha y controles debajo de los metadatos. | La ventana independiente conserva esa relación y añade espacio para letras y la etiqueta de mezcla. Falta comparar el fondo y el movimiento con audio propio. |
+| Escritorio | Grupo de widgets a la izquierda y Dock centrado abajo. | MacDock coloca las superficies dentro del área de trabajo disponible. Márgenes y visibilidad frente a Win+D/Peek siguen pendientes de escritorio. |
+| Reloj | Sin referencia. | Diseño propio; no se evalúa fidelidad exacta. |
+
+Las capturas muestran un solo tema y estado por imagen. Los renders
+fuera de pantalla comprueban la adaptación de MacDock, no la fidelidad
+del escritorio ni el comportamiento del original a otros DPI.
 
 Muestras RGB puntuales, tomadas de las imágenes originales y no de renders:
 
