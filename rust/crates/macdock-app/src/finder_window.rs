@@ -805,8 +805,7 @@ enum Hit {
     Back,
     Fwd,
     SortBtn,
-    ViewIcons,
-    ViewList,
+    View(FinderView),
     SearchBox,
     Crumb(usize),
     Filter(u8),
@@ -816,6 +815,23 @@ enum Hit {
     ColumnItem(usize, usize),
     Scrollbar,
     ColumnScrollbar(usize),
+}
+
+const FINDER_VIEWS: [(FinderView, &str); 4] = [
+    (FinderView::Icons, "\u{E80A}"),
+    (FinderView::List, "\u{E8FD}"),
+    (FinderView::Columns, "\u{F0E2}"),
+    (FinderView::Gallery, "\u{EB9F}"),
+];
+
+fn top_controls(width: i32, side: f32, s: f32) -> (Rect4, [Rect4; 4], Rect4) {
+    let right = width as f32 - 14.0 * s;
+    let search_width = (right - side - 236.0 * s).clamp(68.0 * s, 236.0 * s);
+    let search = (right - search_width, 9.0 * s, search_width, 32.0 * s);
+    let vx = search.0 - 124.0 * s;
+    let views = std::array::from_fn(|i| (vx + i as f32 * 29.0 * s, 12.0 * s, 28.0 * s, 26.0 * s));
+    let sort = (vx - 40.0 * s, 12.0 * s, 34.0 * s, 26.0 * s);
+    (sort, views, search)
 }
 
 /// Arrastre de la barra de posición: `grab` es la distancia entre el
@@ -864,32 +880,17 @@ fn finder_hit(px: f32, py: f32, width: i32, height: i32, scale: f32, st: &Finder
         ) {
             return Hit::Fwd;
         }
-        let search_left = width as f32 - 200.0 * scale - 22.0 * scale;
-        let vx = search_left - 84.0 * scale;
-        if in_rect(
-            px,
-            py,
-            vx - 44.0 * scale,
-            cy - 13.0 * scale,
-            34.0 * scale,
-            26.0 * scale,
-        ) {
+        let (sort, views, search) = top_controls(width, side_width, scale);
+        let contains = |(x, y, w, h)| in_rect(px, py, x, y, w, h);
+        if contains(sort) {
             return Hit::SortBtn;
         }
-        if in_rect(px, py, vx, cy - 13.0 * scale, 34.0 * scale, 26.0 * scale) {
-            return Hit::ViewIcons;
+        for ((view, _), rect) in FINDER_VIEWS.into_iter().zip(views) {
+            if contains(rect) {
+                return Hit::View(view);
+            }
         }
-        if in_rect(
-            px,
-            py,
-            vx + 36.0 * scale,
-            cy - 13.0 * scale,
-            34.0 * scale,
-            26.0 * scale,
-        ) {
-            return Hit::ViewList;
-        }
-        if px > search_left - 30.0 * scale && px < width as f32 - 14.0 * scale {
+        if contains(search) {
             return Hit::SearchBox;
         }
         return Hit::None;
@@ -1137,7 +1138,7 @@ fn hover_at(px: f32, py: f32, width: i32, height: i32, scale: f32, st: &FinderSt
         out.hit = match finder_hit(px, py, width, height, scale, st) {
             Hit::Back if !st.back.is_empty() => Hit::Back,
             Hit::Fwd if !st.fwd.is_empty() => Hit::Fwd,
-            h @ (Hit::SortBtn | Hit::ViewIcons | Hit::ViewList | Hit::SearchBox) => h,
+            h @ (Hit::SortBtn | Hit::View(_) | Hit::SearchBox) => h,
             _ => Hit::None,
         };
         return out;
@@ -2651,21 +2652,8 @@ fn draw_finder(
         disabled,
         scale,
     );
-    let search_left = width as f32 - 200.0 * scale - 22.0 * scale;
-    let vx = search_left - 84.0 * scale;
-    let r_icons = (vx, cy - 13.0 * scale, 34.0 * scale, 26.0 * scale);
-    let r_list = (
-        vx + 36.0 * scale,
-        cy - 13.0 * scale,
-        34.0 * scale,
-        26.0 * scale,
-    );
-    let r_sort = (
-        vx - 44.0 * scale,
-        cy - 13.0 * scale,
-        34.0 * scale,
-        26.0 * scale,
-    );
+    let (r_sort, views, sr) = top_controls(width, sw, scale);
+    let search_left = sr.0 + 28.0 * scale;
     let title_x = x0 + 70.0 * scale;
     let title_w = r_sort.0 - title_x - 8.0 * scale;
     if title_w > 0.0 {
@@ -2724,65 +2712,44 @@ fn draw_finder(
     canvas.fill_rounded_rect(
         btn_bg,
         RectF {
-            x: vx - 2.0 * scale,
+            x: views[0].0 - 2.0 * scale,
             y: cy - 15.0 * scale,
-            width: 74.0 * scale,
+            width: 119.0 * scale,
             height: 30.0 * scale,
         },
         7.0 * scale,
     );
-    if matches!(state.view, FinderView::Icons | FinderView::List) {
-        let on = if state.view == FinderView::Icons {
-            r_icons
-        } else {
-            r_list
+    for ((view, glyph), on) in FINDER_VIEWS.into_iter().zip(views) {
+        let rect = RectF {
+            x: on.0,
+            y: on.1,
+            width: on.2,
+            height: on.3,
         };
-        canvas.fill_rounded_rect(
-            if light {
-                argb(255, 255, 255, 255)
-            } else {
-                argb(255, 84, 84, 92)
-            },
-            RectF {
-                x: on.0,
-                y: on.1,
-                width: on.2,
-                height: on.3,
-            },
-            6.0 * scale,
-        );
-    }
-    if state.hover_hit == Hit::ViewIcons && state.view != FinderView::Icons {
-        hover_rect(r_icons);
-    }
-    if state.hover_hit == Hit::ViewList && state.view != FinderView::List {
-        hover_rect(r_list);
-    }
-    let q = 4.2 * scale;
-    let gap = 1.6 * scale;
-    let ox = r_icons.0 + r_icons.2 / 2.0 - q - gap / 2.0;
-    let oy = cy - q - gap / 2.0;
-    canvas.fill_rect_f(fg, ox, oy, q, q);
-    canvas.fill_rect_f(fg, ox + q + gap, oy, q, q);
-    canvas.fill_rect_f(fg, ox, oy + q + gap, q, q);
-    canvas.fill_rect_f(fg, ox + q + gap, oy + q + gap, q, q);
-    let blx = r_list.0 + r_list.2 / 2.0 - 7.0 * scale;
-    for i in -1..=1 {
-        canvas.fill_rect_f(
+        if state.view == view {
+            canvas.fill_rounded_rect(
+                if light {
+                    argb(255, 255, 255, 255)
+                } else {
+                    argb(255, 84, 84, 92)
+                },
+                rect,
+                6.0 * scale,
+            );
+        } else if state.hover_hit == Hit::View(view) {
+            hover_rect(on);
+        }
+        canvas.draw_text_named_styled(
+            glyph,
+            "Segoe MDL2 Assets",
+            12.0 * scale,
+            0,
+            rect,
             fg,
-            blx,
-            cy + i as f32 * 4.5 * scale - 0.8 * scale,
-            14.0 * scale,
-            1.7 * scale,
+            true,
+            true,
         );
     }
-    let search_h = 20.0 * scale;
-    let sr = (
-        search_left - 28.0 * scale,
-        (top_h - search_h) / 2.0 - 6.0 * scale,
-        236.0 * scale,
-        search_h + 12.0 * scale,
-    );
     let search_focused = state.window_active && state.search_focus;
     canvas.fill_rounded_rect(
         if light {
@@ -2832,7 +2799,7 @@ fn draw_finder(
         RectF {
             x: search_left,
             y: (top_h - 17.0 * scale) / 2.0,
-            width: 200.0 * scale,
+            width: sr.2 - 36.0 * scale,
             height: 18.0 * scale,
         },
         if state.query.is_empty() { sub } else { fg },
@@ -4771,14 +4738,12 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                         Hit::SortBtn => {
                             let top_h = TOP_H * scale;
                             let cy = top_h / 2.0;
-                            let search_left = width as f32 - 200.0 * scale - 22.0 * scale;
-                            let vx = search_left - 84.0 * scale;
-                            let sort_left = vx - 44.0 * scale;
+                            let (sort, _, _) = top_controls(width, st.side_width, scale);
+                            let sort_left = sort.0;
                             st.pending_sort =
                                 Some((x + sort_left as i32, y + (cy + 17.0 * scale) as i32));
                         }
-                        Hit::ViewIcons => st.set_view(FinderView::Icons),
-                        Hit::ViewList => st.set_view(FinderView::List),
+                        Hit::View(view) => st.set_view(view),
                         Hit::Crumb(i) => {
                             st.search_focus = false;
                             if let Some(p) = st.crumb_hits.get(i).map(|c| c.2.clone()) {
@@ -5827,6 +5792,23 @@ mod tests {
         PATH_H, SIDE_W, TOP_H,
     };
     use macdock_finder::model::{SideItem, FAVORITE_LIMIT};
+
+    #[test]
+    fn finder_toolbar_keeps_four_distinct_view_targets() {
+        for scale in [1.0, 1.25, 1.5] {
+            for width in [620.0, 1060.0] {
+                let side = SIDE_W * scale;
+                let (sort, views, search) =
+                    super::top_controls((width * scale) as i32, side, scale);
+                assert!(sort.0 >= side + 72.0 * scale);
+                assert!(sort.0 + sort.2 <= views[0].0);
+                for pair in views.windows(2) {
+                    assert!(pair[0].0 + pair[0].2 <= pair[1].0);
+                }
+                assert!(views[3].0 + views[3].2 <= search.0);
+            }
+        }
+    }
 
     #[test]
     fn finder_window_metrics_and_crumbs() {
