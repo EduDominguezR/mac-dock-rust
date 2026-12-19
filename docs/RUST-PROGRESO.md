@@ -524,3 +524,16 @@ para copiar y mover.
 `drop_plans` superada tras escanear el binario de pruebas con Defender.
 La prueba ejercita la planificación; el arrastre y las operaciones del
 Shell en escritorio quedan sin verificar.
+
+### Ítem 8 — Lanzador: texto de búsqueda y catálogo
+
+El buscador usa la fuente Inter embebida, igual que las etiquetas del
+Lanzador. La ruta anterior buscaba Inter entre las fuentes instaladas y
+omitía el dibujo si no la encontraba. Los recientes se resuelven junto
+con el catálogo en el trabajador. Una carga lenta conserva su receptor:
+antes, superar tres segundos descartaba el resultado y encolaba otra
+enumeración detrás de la primera. Un fallo del trabajador mantiene el
+reintento manual.
+
+Clippy y 15 pruebas del Lanzador superadas tras el escaneo de Defender.
+Primera apertura, escritura real y tiempos de escritorio: no verificados.

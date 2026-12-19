@@ -911,11 +911,10 @@ fn draw_launcher(
     } else {
         &st.query
     };
-    canvas.draw_text_named_styled(
+    canvas.draw_text(
         qtext,
-        "Inter",
+        FontKind::Regular,
         14.0 * s,
-        0,
         RectF {
             x: bx + 32.0 * s,
             y: by + 6.0 * s,
@@ -924,7 +923,6 @@ fn draw_launcher(
         },
         if st.query.is_empty() { sub } else { fg },
         false,
-        true,
     );
     let (obx, oby, obw, obh) = options_button_rect(width, s);
     canvas.fill_rounded_rect(
@@ -1586,12 +1584,11 @@ fn draw_launcher(
     }
 }
 
-/// Catálogo ya resuelto por el trabajador (Ola S): entradas
-/// fusionadas y píxeles del cristal (se construye el bitmap en la UI).
-pub(crate) struct CatalogData {
+struct CatalogData {
     entries: Vec<(String, String, String)>,
     hidden_tools: HashSet<String>,
     groups: Vec<String>,
+    recent: Vec<(String, String)>,
 }
 
 fn launcher_icon(path: &str) -> Option<(i32, i32, Vec<u32>)> {
@@ -1661,10 +1658,12 @@ fn load_catalog(data_dir: &str, show_system_tools: bool) -> CatalogData {
         .cloned()
         .collect();
     let groups = launcher_groups(&grouped);
+    let recent = resolve_recent_paths(&entries, data_dir);
     CatalogData {
         entries,
         hidden_tools,
         groups,
+        recent,
     }
 }
 
@@ -1747,7 +1746,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
     // mostrar la ventana; recientes/favoritos se resuelven al llegar.
     let entries: Vec<(String, String, String)> = Vec::new();
     let groups: Vec<String> = Vec::new();
-    let recent: Vec<(String, String)> = resolve_recent_paths(&entries, data_dir);
+    let recent = Vec::new();
     let hidden_recent = Path::new(data_dir)
         .join("lanzador-ocultar-recientes.txt")
         .exists();
@@ -2164,15 +2163,11 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         );
     }
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let mut gen_catalog = 1u64;
-    let mut catalog_at = std::time::Instant::now();
-    let mut retried_catalog = false;
-    let mut catalog_rx: Option<std::sync::mpsc::Receiver<(u64, CatalogData)>> = {
+    let request_catalog = || {
         let dd = data_dir.to_string();
-        Some(crate::ui_worker::submit(move || {
-            (1u64, load_catalog(&dd, show_system_tools))
-        }))
+        crate::ui_worker::submit(move || load_catalog(&dd, show_system_tools))
     };
+    let mut catalog_rx = Some(request_catalog());
     let optics = crate::glass_engine::optics(&cfg, macdock_core::glass::Surface::Launcher);
     let glass_profile = GlassProfile {
         mode,
@@ -2205,80 +2200,55 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         if other_open() {
             break;
         }
-        // Plazo de 3 s sin catálogo (P2): aviso, un reintento
-        // automático y luego reintento manual desde el aviso.
         if state.borrow().pending_catalog_retry {
             state.borrow_mut().pending_catalog_retry = false;
             state.borrow_mut().catalog_failed = false;
-            retried_catalog = false;
-            gen_catalog += 1;
-            let g = gen_catalog;
-            let dd = data_dir.to_string();
-            catalog_rx = Some(crate::ui_worker::submit(move || {
-                (g, load_catalog(&dd, show_system_tools))
-            }));
-            catalog_at = std::time::Instant::now();
-        }
-        if catalog_rx.is_some()
-            && crate::ui_worker::expired(catalog_at, std::time::Duration::from_secs(3))
-        {
-            if !retried_catalog {
-                retried_catalog = true;
-                gen_catalog += 1;
-                let g = gen_catalog;
-                let dd = data_dir.to_string();
-                catalog_rx = Some(crate::ui_worker::submit(move || {
-                    (g, load_catalog(&dd, show_system_tools))
-                }));
-                catalog_at = std::time::Instant::now();
-            } else {
-                catalog_rx = None;
-            }
-            let mut st = state.borrow_mut();
-            st.catalog_failed = true;
-            st.dirty = true;
+            catalog_rx = Some(request_catalog());
         }
         // Catálogo del trabajador (Ola S): aplicar y repintar.
         if let Some(rx) = &catalog_rx {
             match rx.try_recv() {
-                Ok((g, data)) => {
-                    if g == gen_catalog {
-                        #[cfg(feature = "test-harness")]
-                        launcher_probe::mark(|| "aplicar catálogo".into());
-                        let seeded_pins = {
-                            let mut st = state.borrow_mut();
-                            st.catalog_failed = false;
-                            st.entries = data.entries;
-                            st.groups = data.groups;
-                            st.hidden_tools = data.hidden_tools;
-                            st.recent = resolve_recent_paths(&st.entries.clone(), data_dir);
-                            let mut seeded = None;
-                            if pending_seed {
-                                pending_seed = false;
-                                let sp = seed_pins(&st.entries.clone());
-                                st.pins = sp.clone();
-                                seeded = Some(sp);
-                            }
-                            st.refilter();
-                            st.dirty = true;
-                            seeded
-                        };
-                        if let Some(sp) = seeded_pins {
-                            write_path_list(data_dir, "lanzador-anclados.txt", &sp);
+                Ok(data) => {
+                    #[cfg(feature = "test-harness")]
+                    launcher_probe::mark(|| "aplicar catálogo".into());
+                    let seeded_pins = {
+                        let mut st = state.borrow_mut();
+                        st.catalog_failed = false;
+                        st.entries = data.entries;
+                        st.groups = data.groups;
+                        st.hidden_tools = data.hidden_tools;
+                        st.recent = data.recent;
+                        let mut seeded = None;
+                        if pending_seed {
+                            pending_seed = false;
+                            let sp = seed_pins(&st.entries);
+                            st.pins = sp.clone();
+                            seeded = Some(sp);
                         }
-                        if cfg.diagnostico {
-                            crate::log_error(
-                                data_dir,
-                                &format!(
-                                    "lanzador paso catalogo {} ms",
-                                    opened_at.elapsed().as_millis()
-                                ),
-                            );
-                        }
+                        st.refilter();
+                        st.dirty = true;
+                        seeded
+                    };
+                    if let Some(sp) = seeded_pins {
+                        write_path_list(data_dir, "lanzador-anclados.txt", &sp);
+                    }
+                    if cfg.diagnostico {
+                        crate::log_error(
+                            data_dir,
+                            &format!(
+                                "lanzador paso catalogo {} ms",
+                                opened_at.elapsed().as_millis()
+                            ),
+                        );
                     }
                     catalog_rx = None;
                 }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => catalog_rx = None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    catalog_rx = None;
+                    let mut st = state.borrow_mut();
+                    st.catalog_failed = true;
+                    st.dirty = true;
+                }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
