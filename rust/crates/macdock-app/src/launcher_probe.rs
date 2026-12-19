@@ -31,6 +31,7 @@ struct Frame {
     query: String,
     row: usize,
     cell: Option<isize>,
+    scale: f32,
 }
 
 enum Reply {
@@ -58,6 +59,7 @@ impl Probe {
             query: state.query.clone(),
             row: state.scroll_row,
             cell,
+            scale,
         }));
     }
 
@@ -69,6 +71,18 @@ impl Probe {
         let _ = self.tx.send(Reply::Closed);
         self.driver.join().unwrap_or(1)
     }
+}
+
+fn query_pixels(hwnd: macdock_native::Hwnd, s: f32) -> Option<Vec<u32>> {
+    use macdock_native::{capture::capture_rect, win32::get_window_rect, Rect};
+    let rect = get_window_rect(hwnd)?;
+    let region = Rect {
+        left: rect.left + (56.0 * s) as i32,
+        top: rect.top + (22.0 * s) as i32,
+        right: rect.right - (84.0 * s) as i32,
+        bottom: rect.top + (44.0 * s) as i32,
+    };
+    capture_rect(region).map(|(_, _, pixels)| pixels)
 }
 
 pub(super) fn start(
@@ -116,8 +130,26 @@ pub(super) fn start(
             return 1;
         }
         let began = Instant::now();
-        macdock_native::post_message(hwnd, WM_CHAR, 'a' as usize, 0);
-        let typed = frame("escribir", began);
+        let empty_pixels = query_pixels(hwnd, current.scale);
+        macdock_native::post_message(hwnd, WM_KEYDOWN, 0x41, 1 | (0x1e << 16));
+        let mut typed = frame("escribir", began);
+        while typed.query.is_empty() && began.elapsed() < Duration::from_millis(350) {
+            typed = frame("esperar texto traducido", began);
+        }
+        let changed_pixels = empty_pixels
+            .zip(query_pixels(hwnd, typed.scale))
+            .map(|(a, b)| {
+                a.iter()
+                    .zip(&b)
+                    .filter(|(left, right)| left != right)
+                    .count()
+            })
+            .unwrap_or(0);
+        if typed.query.is_empty() || changed_pixels == 0 {
+            writeln!(file, "píxeles de búsqueda distintos: {changed_pixels}").unwrap();
+            macdock_native::post_message(hwnd, WM_CLOSE, 0, 0);
+            return 1;
+        }
         let began = Instant::now();
         macdock_native::post_message(hwnd, WM_MOUSEWHEEL, (-120i16 as u16 as usize) << 16, 0);
         let mut scrolled = frame("desplazar", began);
@@ -135,6 +167,7 @@ pub(super) fn start(
         macdock_native::post_message(hwnd, 0x0202, 0, cell);
         let clicked = matches!(wait("clic", began), Reply::Clicked(true));
         let closed = matches!(wait("cerrar", began), Reply::Closed);
+        writeln!(file, "píxeles de búsqueda distintos: {changed_pixels}").unwrap();
         writeln!(
             file,
             "entradas={} iconos={} consulta={:?} fila={} clic={} cerrado={}",
