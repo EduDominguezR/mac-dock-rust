@@ -17,6 +17,12 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+mod images;
+use images::{
+    cache_put_icon, finder_icon_image, finder_thumbnail, media_thumbnail_eligible, GalleryImage,
+    GalleryMsg, IconMsg, PixelImage,
+};
+
 const WM_CLOSE: u32 = 0x0010;
 const WM_ACTIVATE: u32 = 0x0006;
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -281,73 +287,7 @@ fn gallery_width(width: i32, scale: f32, side_width: f32) -> f32 {
     (130.0 * scale).max((width as f32 - side_width) / 2.0)
 }
 
-type PixelImage = (i32, i32, Vec<u32>);
-
-/// Extensiones que piden miniatura real; el resto muestra icono.
-fn media_thumbnail_eligible(path: &str) -> bool {
-    let ext = extension_of(path).to_lowercase();
-    const THUMBS: [&str; 12] = [
-        ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".mp4", ".mov", ".mkv", ".avi", ".pdf",
-        ".heic",
-    ];
-    THUMBS.contains(&ext.as_str())
-}
-
-/// Miniatura real (`SIIGBF_THUMBNAILONLY`); `None` si el proveedor no la da.
-fn finder_thumbnail(path: &str, size: i32) -> Option<PixelImage> {
-    macdock_native::shell_com::shell_icon(path, size, 8)
-}
-
-/// Icono del shell (`SIIGBF_ICONONLY`), distinto de una miniatura.
-fn finder_icon_image(path: &str, size: i32) -> Option<PixelImage> {
-    macdock_native::shell_com::shell_icon(path, size.min(128), 4)
-}
-
-const ICON_CACHE_MAX: usize = 256;
 const ICON_BATCH: usize = 8;
-
-enum IconMsg {
-    Done {
-        gen: u64,
-        path: String,
-        image: Option<PixelImage>,
-    },
-}
-
-enum GalleryImage {
-    Thumb(PixelImage),
-    Icon(PixelImage),
-    Unavailable,
-}
-
-struct GalleryMsg {
-    gen: u64,
-    path: String,
-    image: GalleryImage,
-}
-
-/// Inserta en la caché de iconos con cota FIFO; devuelve si expulsó algo.
-fn cache_put_icon(
-    map: &mut HashMap<String, Option<PixelImage>>,
-    order: &mut std::collections::VecDeque<String>,
-    path: String,
-    image: Option<PixelImage>,
-) -> bool {
-    if !map.contains_key(&path) {
-        order.push_back(path.clone());
-    }
-    map.insert(path, image);
-    let mut evicted = false;
-    while map.len() > ICON_CACHE_MAX {
-        let Some(old) = order.pop_front() else {
-            break;
-        };
-        if map.remove(&old).is_some() {
-            evicted = true;
-        }
-    }
-    evicted
-}
 
 type Rect4 = (f32, f32, f32, f32);
 
@@ -6163,7 +6103,7 @@ mod tests {
 
     #[test]
     fn finder_icon_cache_evicts_oldest_without_duplicates() {
-        use super::{cache_put_icon, ICON_CACHE_MAX};
+        use super::images::{cache_put_icon, ICON_CACHE_MAX};
         use std::collections::{HashMap, VecDeque};
         let mut map: HashMap<String, Option<(i32, i32, Vec<u32>)>> = HashMap::new();
         let mut order = VecDeque::new();
@@ -6199,7 +6139,7 @@ mod tests {
 
     #[test]
     fn finder_gallery_only_requests_thumbnails_for_media() {
-        use super::media_thumbnail_eligible;
+        use super::images::media_thumbnail_eligible;
         assert!(media_thumbnail_eligible(r"C:\x\foto.JPG"));
         assert!(media_thumbnail_eligible(r"C:\x\video.mp4"));
         assert!(media_thumbnail_eligible(r"C:\x\doc.pdf"));

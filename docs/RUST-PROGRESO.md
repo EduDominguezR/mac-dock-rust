@@ -537,3 +537,10 @@ reintento manual.
 
 Clippy y 15 pruebas del Lanzador superadas tras el escaneo de Defender.
 Primera apertura, escritura real y tiempos de escritorio: no verificados.
+
+### Ítem 9 — Finder: separación del código de imágenes
+
+`finder_window/images.rs` reúne el acceso a iconos y miniaturas del Shell,
+los resultados del trabajador y la política de expulsión de la caché.
+La ventana conserva la selección, la programación del trabajo y el dibujo.
+Las 15 pruebas `finder_` pasan tras el escaneo de Defender.
