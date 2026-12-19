@@ -368,3 +368,36 @@ MenuBar 2,45 % (residuo AA). Centro clásico 3,082 % / Cápsulas 70,7 % (ver PUE
 Memoria BASE (Dock+MenuBar+Isla compacta, 3×60 s): **10,23 MiB** con
 K0 (techo anti-regresión vigente: 11,15 MiB; ver RUST-MEMORIA.md).
 GPU en reposo: 0 (sin dispositivo D3D creado). BASE vigente (16/12/2026, exe B01BF360…9ACA): **7,67 MiB** (3×60 s, Dock+MenuBar+Isla compacta) — objetivo ≤10 MiB cumplido; techo anti-regresión vigente 7,77 MiB (ver RUST-MEMORIA.md).
+
+## Cierre final (18/12/2026)
+
+Base de partida: `473ff04`. Auditoría en el apartado «Auditoría de cierre»
+de este documento.
+
+### Ítem 1 — Finder: carpetas y archivos que no aparecen
+
+Causa raíz, reproducida sobre el perfil real (`USERPROFILE`: 57 entradas,
+10 puntos de unión, 17 con atributo de sistema) y sobre casos creados en
+`%TEMP%\opencode`:
+
+1. `load_entries` descartaba en silencio toda entrada cuyo `metadata()`
+   fallaba (`continue`). Un archivo o carpeta de OneDrive sin materializar,
+   un punto de unión roto o un elemento con error de metadatos desaparecía
+   del listado, y la carpeta se mostraba como vacía.
+2. `entry.metadata()` no sigue los enlaces: un enlace simbólico a una
+   carpeta se clasificaba como archivo (`is_dir = false`).
+3. Cualquier error de `read_dir` devolvía una lista vacía indistinguible de
+   «Carpeta vacía»; el usuario no veía nunca el error de Windows.
+
+Corrección: `load_entries` devuelve `(entradas, aviso)`; el aviso mapea el
+código Win32 a «Acceso denegado», «Unidad no disponible», «Ubicación de red
+no disponible», «Ruta no encontrada», «Error al enumerar la carpeta» o
+«Listado parcial: …»; el tipo se decide con `DirEntry::file_type`
+(`is_symlink_dir`), y las entradas con metadatos ilegibles se listan igual
+con tamaño 0. El estado se dibuja en la barra inferior con «· F5 para
+reintentar» (sin diálogos modales), y se distingue vacía de error.
+
+Prueba `finder_listing_sees_real_folders_and_reports_errors` (casos reales:
+carpeta, archivo, oculto, enlace a carpeta, ruta de más de MAX_PATH, ruta
+inexistente, archivo usado como carpeta, carpeta vacía). Falla con el código
+anterior en los casos 1–3 y pasa con el actual.

@@ -255,6 +255,7 @@ enum CtxTarget {
 
 #[derive(Clone)]
 struct ColumnView {
+    listing_issue: Option<String>,
     path: String,
     entries: Vec<EntryInfo>,
     selected: Option<usize>,
@@ -308,6 +309,7 @@ enum SearchMsg {
 }
 
 struct FinderState {
+    listing_issue: Option<String>,
     current: String,
     entries: Vec<EntryInfo>,
     visible: Vec<usize>,
@@ -906,35 +908,63 @@ fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
     ((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | b as u32
 }
 
-fn load_entries(folder: &str, show_hidden: bool) -> Vec<EntryInfo> {
-    let mut out = Vec::new();
-    let Ok(rd) = std::fs::read_dir(folder) else {
-        return out;
+fn listing_error(error: &std::io::Error) -> String {
+    let label = match error.raw_os_error() {
+        Some(5) => "Acceso denegado",
+        Some(15 | 21 | 1167) => "Unidad no disponible",
+        Some(51 | 53 | 64 | 67 | 1201 | 1231 | 2250) => "Ubicación de red no disponible",
+        Some(2 | 3) => "Ruta no encontrada",
+        _ => "Error al enumerar la carpeta",
     };
-    for entry in rd.flatten() {
+    error.raw_os_error().map_or_else(
+        || format!("{label} ({error})"),
+        |code| format!("{label} (Windows {code})"),
+    )
+}
+
+fn load_entries(folder: &str, show_hidden: bool) -> (Vec<EntryInfo>, Option<String>) {
+    let mut out = Vec::new();
+    let rd = match std::fs::read_dir(folder) {
+        Ok(rd) => rd,
+        Err(error) => return (out, Some(listing_error(&error))),
+    };
+    let mut first_error = None;
+    for entry in rd {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                first_error.get_or_insert(error);
+                continue;
+            }
+        };
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         let meta = match entry.metadata() {
-            Ok(m) => m,
-            Err(_) => continue,
+            Ok(m) => Some(m),
+            Err(error) => {
+                first_error.get_or_insert(error);
+                None
+            }
         };
-        let attrs = {
-            use std::os::windows::fs::MetadataExt;
-            meta.file_attributes()
-        };
-        if !folder_entry_visible(&name, meta.is_dir(), attrs, show_hidden) {
+        use std::os::windows::fs::{FileTypeExt, MetadataExt};
+        let is_dir = entry.file_type().map_or_else(
+            |_| meta.as_ref().is_some_and(std::fs::Metadata::is_dir),
+            |ty| ty.is_dir() || ty.is_symlink_dir(),
+        );
+        let attrs = meta.as_ref().map_or(0, MetadataExt::file_attributes);
+        if !folder_entry_visible(&name, is_dir, attrs, show_hidden) {
             continue;
         }
-        if !meta.is_dir() && name.eq_ignore_ascii_case("desktop.ini") {
+        if !is_dir && name.eq_ignore_ascii_case("desktop.ini") {
             continue;
         }
         let modified = meta
-            .modified()
-            .ok()
+            .as_ref()
+            .and_then(|meta| meta.modified().ok())
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_millis() as i64);
         out.push(EntryInfo {
-            type_name: if meta.is_dir() {
+            type_name: if is_dir {
                 "Carpeta".into()
             } else {
                 let ext = extension_of(&name).to_uppercase();
@@ -946,12 +976,19 @@ fn load_entries(folder: &str, show_hidden: bool) -> Vec<EntryInfo> {
             },
             name,
             path: path.to_string_lossy().into_owned(),
-            is_dir: meta.is_dir(),
+            is_dir,
             modified_ms: modified,
-            size: if meta.is_dir() { -1 } else { meta.len() as i64 },
+            size: if is_dir {
+                -1
+            } else {
+                meta.map_or(0, |m| m.len() as i64)
+            },
         });
     }
-    out
+    (
+        out,
+        first_error.map(|e| format!("Listado parcial: {}", listing_error(&e))),
+    )
 }
 
 fn system_now_ms() -> i64 {
@@ -1092,15 +1129,19 @@ impl FinderState {
         self.dir_stamp = std::fs::metadata(&self.current)
             .and_then(|m| m.modified())
             .ok();
-        self.entries = ordered(&load_entries(&self.current, self.show_hidden), self.sort);
+        let (entries, issue) = load_entries(&self.current, self.show_hidden);
+        self.entries = ordered(&entries, self.sort);
+        self.listing_issue = issue;
         self.multi = vec![false; self.entries.len()];
         self.rename_buf = None;
         self.apply_filter();
     }
     fn column_new(path: &str, show_hidden: bool, sort: SortState) -> ColumnView {
+        let (entries, listing_issue) = load_entries(path, show_hidden);
         ColumnView {
+            listing_issue,
             path: path.to_string(),
-            entries: ordered(&load_entries(path, show_hidden), sort),
+            entries: ordered(&entries, sort),
             selected: None,
         }
     }
@@ -1109,7 +1150,9 @@ impl FinderState {
             .and_then(|m| m.modified())
             .ok();
         for c in &mut self.columns {
-            c.entries = ordered(&load_entries(&c.path, self.show_hidden), self.sort);
+            let (entries, issue) = load_entries(&c.path, self.show_hidden);
+            c.entries = ordered(&entries, self.sort);
+            c.listing_issue = issue;
             c.selected = c.selected.and_then(|i| {
                 if c.entries.is_empty() {
                     None
@@ -1463,6 +1506,7 @@ impl FinderState {
         self.tag_filter = None;
         self.search_mode = true;
         self.searching = true;
+        self.listing_issue = None;
         self.entries.clear();
         self.visible.clear();
         self.multi.clear();
@@ -2356,6 +2400,10 @@ fn draw_finder(
     let small_px = 11.67 * scale;
     let status = if state.view == FinderView::Columns {
         match state.columns.last() {
+            Some(c) if c.listing_issue.is_some() => format!(
+                "{} · F5 para reintentar",
+                c.listing_issue.as_deref().unwrap_or_default()
+            ),
             Some(c) if c.entries.is_empty() => "Carpeta vacía".to_string(),
             Some(c) => format!("{} elementos", c.entries.len()),
             None => String::new(),
@@ -2368,6 +2416,10 @@ fn draw_finder(
         )
     } else if state.search_mode {
         state.status_cache.clone()
+    } else if let Some(issue) = &state.listing_issue {
+        format!("{issue} · F5 para reintentar")
+    } else if state.entries.is_empty() {
+        "Carpeta vacía".into()
     } else {
         let n = state.visible.len();
         let marked = state.multi.iter().filter(|&&m| m).count();
@@ -3189,6 +3241,7 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
     let x = wl + (ww - width) / 2;
     let y = wt + (wh - height) / 2;
     let state = Rc::new(RefCell::new(FinderState {
+        listing_issue: None,
         current: demo.to_string_lossy().into_owned(),
         entries: Vec::new(),
         visible: Vec::new(),
@@ -3630,7 +3683,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
     let (width, height) = finder_window_metrics(ww, wh, scale);
     let x = wl + (ww - width) / 2;
     let y = wt + (wh - height) / 2;
-    let start_dir = if Path::new(start).is_dir() {
+    let start_dir = if !start.is_empty() {
         start.to_string()
     } else {
         std::env::var("USERPROFILE")
@@ -3639,6 +3692,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
             .unwrap_or_else(|| data_dir.to_string())
     };
     let state = Rc::new(RefCell::new(FinderState {
+        listing_issue: None,
         current: start_dir,
         entries: Vec::new(),
         visible: Vec::new(),
@@ -4720,8 +4774,8 @@ fn save_named(window: &LayeredWindow, dir: &Path, name: &str) -> String {
 mod tests {
     use super::{
         add_favorite_list, can_add_favorite_in, civil_days, column_layout, content_top,
-        crumb_label, date_from_now, finder_window_metrics, gallery_width, local_epoch_ms,
-        move_favorite_list, path_parts, remove_favorite_list, sidebar_top_clamped,
+        crumb_label, date_from_now, finder_window_metrics, gallery_width, load_entries,
+        local_epoch_ms, move_favorite_list, path_parts, remove_favorite_list, sidebar_top_clamped,
         sidebar_visible_rows, view_from_default, FinderView, QuickLookText, FILTER_H, LIST_COL_W,
         PATH_H, SIDE_W, TOP_H,
     };
@@ -4908,5 +4962,61 @@ mod tests {
         let mut short = QuickLookText::new(vec!["a".into()], 4);
         assert!(!short.scroll_by(2));
         assert_eq!(short.scroll, 0);
+    }
+
+    #[test]
+    fn finder_listing_sees_real_folders_and_reports_errors() {
+        let root = std::env::temp_dir().join(format!("macdock-listing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Carpeta")).unwrap();
+        std::fs::write(root.join("archivo.txt"), b"x").unwrap();
+        std::fs::write(root.join(".oculto"), b"x").unwrap();
+        let mut deep = root.clone();
+        for i in 0..12 {
+            deep = deep.join(format!("carpeta-larga-{i:02}"));
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("dentro.txt"), b"x").unwrap();
+        // Los puntos de unión (reparse) deben verse como carpeta, no como
+        // archivo: `DirEntry::metadata` no sigue el enlace.
+        let link = root.join("enlace");
+        let linked = std::os::windows::fs::symlink_dir(root.join("Carpeta"), &link).is_ok();
+
+        let (entries, issue) = load_entries(&root.to_string_lossy(), false);
+        assert_eq!(issue, None);
+        let find = |name: &str| entries.iter().find(|e| e.name == name);
+        assert!(find("Carpeta").is_some_and(|e| e.is_dir));
+        assert!(find("archivo.txt").is_some_and(|e| !e.is_dir));
+        assert!(find(".oculto").is_none());
+        if linked {
+            assert!(
+                find("enlace").is_some_and(|e| e.is_dir),
+                "un punto de unión debe listarse como carpeta"
+            );
+        }
+
+        let (entries, _) = load_entries(&root.to_string_lossy(), true);
+        assert!(entries.iter().any(|e| e.name == ".oculto"));
+
+        let (entries, issue) = load_entries(&deep.parent().unwrap().to_string_lossy(), false);
+        assert_eq!(issue, None, "ruta de más de MAX_PATH");
+        assert!(entries
+            .iter()
+            .any(|e| e.name == deep.file_name().unwrap().to_string_lossy()));
+
+        let (entries, issue) = load_entries(&root.join("inexistente").to_string_lossy(), false);
+        assert!(entries.is_empty());
+        assert!(issue.unwrap_or_default().contains("Ruta no encontrada"));
+
+        let (entries, issue) = load_entries(&root.join("archivo.txt").to_string_lossy(), false);
+        assert!(entries.is_empty());
+        assert!(issue.is_some(), "un archivo no es una carpeta enumerable");
+
+        std::fs::create_dir_all(root.join("Vacia")).unwrap();
+        let (entries, issue) = load_entries(&root.join("Vacia").to_string_lossy(), false);
+        assert!(entries.is_empty());
+        assert_eq!(issue, None, "vacía y error son estados distintos");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
