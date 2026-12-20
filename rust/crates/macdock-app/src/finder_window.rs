@@ -17,7 +17,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 mod images;
@@ -1191,6 +1191,30 @@ enum ListMsg {
     Done { gen: u64, issue: Option<String> },
 }
 
+const DIRECTORY_WORK_LIMIT: usize = 8;
+const PENDING_LIST_BATCHES: usize = 8;
+const DIRECTORY_BUSY: &str = "Finder está ocupado; vuelve a intentarlo";
+static DIRECTORY_WORK: AtomicUsize = AtomicUsize::new(0);
+
+struct DirectoryPermit;
+
+impl DirectoryPermit {
+    fn acquire() -> Option<Self> {
+        DIRECTORY_WORK
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                (count < DIRECTORY_WORK_LIMIT).then_some(count + 1)
+            })
+            .ok()
+            .map(|_| Self)
+    }
+}
+
+impl Drop for DirectoryPermit {
+    fn drop(&mut self) {
+        DIRECTORY_WORK.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 const LOAD_BATCH: usize = 128;
 
 fn read_entry(
@@ -1297,7 +1321,7 @@ fn enumerate_batches(
     folder: String,
     show_hidden: bool,
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    tx: std::sync::mpsc::Sender<ListMsg>,
+    tx: std::sync::mpsc::SyncSender<ListMsg>,
 ) {
     use std::sync::atomic::Ordering;
     let mut out = Vec::new();
@@ -1391,7 +1415,7 @@ fn walk_search(
     scoped: bool,
     show_hidden: bool,
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    tx: std::sync::mpsc::Sender<SearchMsg>,
+    tx: std::sync::mpsc::SyncSender<SearchMsg>,
 ) {
     use std::sync::atomic::Ordering;
     let mut pending: Vec<EntryInfo> = Vec::new();
@@ -1541,13 +1565,20 @@ impl FinderState {
             .and_then(|m| m.modified())
             .ok();
         self.dirty = true;
-        let (tx, rx) = std::sync::mpsc::channel();
+        let Some(permit) = DirectoryPermit::acquire() else {
+            self.loading = false;
+            self.load_selected = None;
+            self.listing_issue = Some(DIRECTORY_BUSY.into());
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::sync_channel(PENDING_LIST_BATCHES);
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.load_rx = Some(rx);
         self.load_cancel = Some(cancel.clone());
         let folder = self.current.clone();
         let show_hidden = self.show_hidden;
         crate::ui_worker::submit(move || {
+            let _permit = permit;
             enumerate_batches(gen, folder, show_hidden, cancel, tx);
         });
     }
@@ -1642,12 +1673,19 @@ impl FinderState {
             });
         column.entries.clear();
         column.listing_issue = None;
+        column.pending = None;
+        let Some(permit) = DirectoryPermit::acquire() else {
+            column.listing_issue = Some(DIRECTORY_BUSY.into());
+            self.dirty = true;
+            return;
+        };
         let path = column.path.clone();
         let show_hidden = self.show_hidden;
         let sort = self.sort;
         let lease = Arc::new(());
         let cancel = Arc::downgrade(&lease);
         let reply = crate::ui_worker::submit(move || {
+            let _permit = permit;
             let (entries, issue) =
                 load_entries_until(&path, show_hidden, || cancel.strong_count() == 0);
             (generation, ordered(&entries, sort), issue)
@@ -2302,7 +2340,13 @@ impl FinderState {
         self.gallery_loaded = None;
         self.gallery_thumb = None;
         self.status_cache = "Buscando.".to_string();
-        let (tx, rx) = std::sync::mpsc::channel();
+        self.dirty = true;
+        let Some(permit) = DirectoryPermit::acquire() else {
+            self.status_cache = DIRECTORY_BUSY.into();
+            self.searching = false;
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::sync_channel(PENDING_LIST_BATCHES);
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let c2 = cancel.clone();
         let root = self.current.clone();
@@ -2310,10 +2354,12 @@ impl FinderState {
         let scoped = self.scope_index == 1;
         let show_hidden = self.show_hidden;
         let ty = self.type_index;
-        std::thread::spawn(move || walk_search(root, q, ty, from_ms, scoped, show_hidden, c2, tx));
+        std::thread::spawn(move || {
+            let _permit = permit;
+            walk_search(root, q, ty, from_ms, scoped, show_hidden, c2, tx);
+        });
         self.search_rx = Some(rx);
         self.search_cancel = Some(cancel);
-        self.dirty = true;
     }
     /// Drena los mensajes del hilo de búsqueda (equivalente a
     /// PostRows/PostProgress/PostDone del juez).
@@ -6221,7 +6267,7 @@ mod tests {
         std::fs::write(root.join("b.png"), "b").unwrap();
         std::fs::write(sub.join("c.txt"), "c").unwrap();
         let run = |ty: i32, scoped: bool| -> Vec<String> {
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (tx, rx) = std::sync::mpsc::sync_channel(super::PENDING_LIST_BATCHES);
             let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             walk_search(
                 root.to_string_lossy().into_owned(),
@@ -6426,7 +6472,7 @@ mod tests {
             std::fs::write(root.join(format!("f-{i:04}.txt")), b"x").unwrap();
         }
         let run = |folder: String, cancel: Arc<AtomicBool>| {
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (tx, rx) = std::sync::mpsc::sync_channel(super::PENDING_LIST_BATCHES);
             enumerate_batches(7, folder, false, cancel, tx);
             let mut entries = Vec::new();
             let mut batches = Vec::new();
@@ -6475,6 +6521,16 @@ mod tests {
         assert!(entries.is_empty());
         assert!(issue.unwrap_or_default().contains("Ruta no encontrada"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn directory_queue_limits_work_across_views() {
+        let mut active: Vec<_> = (0..super::DIRECTORY_WORK_LIMIT)
+            .map(|_| super::DirectoryPermit::acquire().unwrap())
+            .collect();
+        assert!(super::DirectoryPermit::acquire().is_none());
+        active.pop();
+        assert!(super::DirectoryPermit::acquire().is_some());
     }
 
     #[test]

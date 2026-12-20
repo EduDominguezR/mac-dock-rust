@@ -174,6 +174,19 @@ mod tests {
     }
 
     #[test]
+    fn shell_returns_type_icons_without_a_source_file() {
+        let surface = macdock_native::LayeredSurface::create(0, 16, 16).unwrap();
+        let _canvas = macdock_render::canvas::Canvas::from_hdc(surface.dc()).unwrap();
+        for (extension, directory) in [(".txt", false), ("", true)] {
+            let (width, height, pixels) =
+                macdock_native::shell_com::shell_type_icon(extension, directory).unwrap();
+            assert!(width > 0 && height > 0);
+            assert_eq!(pixels.len(), (width * height) as usize);
+            assert!(pixels.iter().any(|pixel| pixel >> 24 != 0));
+        }
+    }
+
+    #[test]
     fn image_queue_has_a_process_wide_limit() {
         let mut permits: Vec<_> = (0..IMAGE_WORK_MAX)
             .map(|_| ImagePermit::acquire().unwrap())
