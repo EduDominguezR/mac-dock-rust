@@ -2179,8 +2179,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         saturation: 1.0,
         optics,
     };
-    let mut glass_rx: Option<std::sync::mpsc::Receiver<Option<crate::glass_engine::GlassFrame>>> =
-        None;
+    let mut glass_rx = None;
     let mut glass_seen: Option<(i32, i32, Vec<u32>)> = None;
     let mut glass_at: Option<std::time::Instant> = None;
     if glass_wda {

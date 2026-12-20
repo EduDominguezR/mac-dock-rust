@@ -21,7 +21,7 @@ use macdock_native::{
 };
 use macdock_render::canvas::Canvas;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, OnceLock};
+use std::sync::{mpsc, Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 /// Parámetros de captura de una superficie con vidrio.
@@ -52,6 +52,18 @@ struct CaptureRequest {
     rect: Rect,
     profile: GlassProfile,
     reply: mpsc::Sender<Option<GlassFrame>>,
+    active: Weak<()>,
+}
+
+pub struct PendingCapture {
+    rx: mpsc::Receiver<Option<GlassFrame>>,
+    _active: Arc<()>,
+}
+
+impl PendingCapture {
+    pub fn try_recv(&self) -> Result<Option<GlassFrame>, mpsc::TryRecvError> {
+        self.rx.try_recv()
+    }
 }
 
 static REQUESTS: AtomicU64 = AtomicU64::new(0);
@@ -83,18 +95,22 @@ pub fn log_stats(data_dir: &str) {
     );
 }
 
-pub fn request_glass(rect: Rect, profile: GlassProfile) -> mpsc::Receiver<Option<GlassFrame>> {
+pub fn request_glass(rect: Rect, profile: GlassProfile) -> PendingCapture {
     static CAPTURE: OnceLock<Option<mpsc::SyncSender<CaptureRequest>>> = OnceLock::new();
     let (reply, rx) = mpsc::channel();
+    let pending = PendingCapture {
+        rx,
+        _active: Arc::new(()),
+    };
     if profile.mode == GlassMode::Static || area(rect) == 0 {
         let _ = reply.send(None);
-        return rx;
+        return pending;
     }
     if let Some(sender) = CAPTURE.get_or_init(|| {
         let (tx, pending) = mpsc::sync_channel(16);
         std::thread::Builder::new()
             .name("macdock-glass".into())
-            .spawn(move || capture_worker(pending))
+            .spawn(move || capture_worker(pending, macdock_native::capture::capture_rect))
             .ok()?;
         Some(tx)
     }) {
@@ -102,9 +118,10 @@ pub fn request_glass(rect: Rect, profile: GlassProfile) -> mpsc::Receiver<Option
             rect,
             profile,
             reply,
+            active: Arc::downgrade(&pending._active),
         });
     }
-    rx
+    pending
 }
 
 fn area(rect: Rect) -> u64 {
@@ -125,7 +142,10 @@ fn batch_union(a: Rect, b: Rect) -> Option<Rect> {
         .then_some(merged)
 }
 
-fn capture_worker(pending: mpsc::Receiver<CaptureRequest>) {
+fn capture_worker(
+    pending: mpsc::Receiver<CaptureRequest>,
+    capture: impl Fn(Rect) -> Option<(i32, i32, Vec<u32>)>,
+) {
     while let Ok(first) = pending.recv() {
         let mut requests = vec![first];
         let until = Instant::now() + Duration::from_millis(8);
@@ -136,6 +156,7 @@ fn capture_worker(pending: mpsc::Receiver<CaptureRequest>) {
             };
             requests.push(next);
         }
+        requests.retain(|request| request.active.strong_count() != 0);
         while let Some(first) = requests.pop() {
             let mut rect = first.rect;
             let mut group = vec![first];
@@ -148,13 +169,22 @@ fn capture_worker(pending: mpsc::Receiver<CaptureRequest>) {
                     i += 1;
                 }
             }
-            let captured = macdock_native::capture::capture_rect(rect);
+            if group
+                .iter()
+                .all(|request| request.active.strong_count() == 0)
+            {
+                continue;
+            }
+            let captured = capture(rect);
             REQUESTS.fetch_add(group.len() as u64, Ordering::Relaxed);
             CAPTURES.fetch_add(1, Ordering::Relaxed);
             if captured.is_none() {
                 FAILED.fetch_add(1, Ordering::Relaxed);
             }
             for request in group {
+                if request.active.strong_count() == 0 {
+                    continue;
+                }
                 let frame = captured.as_ref().and_then(|(stride, _, texels)| {
                     let px = crop(rect, *stride as usize, texels, request.rect)?;
                     process_glass(
@@ -303,7 +333,7 @@ pub struct Layer {
     source: Option<Rect>,
     frame: Option<BitmapImage>,
     pixels: Vec<u32>,
-    rx: Option<mpsc::Receiver<Option<GlassFrame>>>,
+    rx: Option<PendingCapture>,
     due: Instant,
 }
 
@@ -453,7 +483,10 @@ mod tests {
             source: Some(rect),
             frame: None,
             pixels: Vec::new(),
-            rx: Some(rx),
+            rx: Some(PendingCapture {
+                rx,
+                _active: Arc::new(()),
+            }),
             due: Instant::now(),
         };
         assert!(!layer.tick(Some(rect)));
@@ -493,7 +526,40 @@ mod tests {
             right: 0,
             bottom: 0,
         };
-        assert!(request_glass(rect, profile).recv().unwrap().is_none());
+        assert!(request_glass(rect, profile).try_recv().unwrap().is_none());
+    }
+
+    #[test]
+    fn dropped_request_does_not_capture() {
+        let (tx, queue) = mpsc::channel();
+        let (reply, rx) = mpsc::channel();
+        let pending = PendingCapture {
+            rx,
+            _active: Arc::new(()),
+        };
+        tx.send(CaptureRequest {
+            rect: Rect {
+                left: 0,
+                top: 0,
+                right: 32,
+                bottom: 32,
+            },
+            profile: GlassProfile {
+                mode: GlassMode::Live,
+                divisor: 4.0,
+                blur_radius: 2,
+                blur_passes: 2,
+                upscale: false,
+                saturation: 1.0,
+                optics: Optics::default(),
+            },
+            reply,
+            active: Arc::downgrade(&pending._active),
+        })
+        .unwrap();
+        drop(pending);
+        drop(tx);
+        capture_worker(queue, |_| panic!("se intentó una captura cancelada"));
     }
 
     #[test]

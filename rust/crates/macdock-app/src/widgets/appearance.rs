@@ -1,4 +1,4 @@
-use crate::glass_engine::{self, GlassFrame, GlassMode, GlassProfile};
+use crate::glass_engine::{self, GlassMode, GlassProfile, PendingCapture};
 use macdock_core::widgets::WidgetOptions;
 use macdock_native::gdiplus::{BitmapImage, RectF};
 use macdock_native::{win32, Hwnd, Rect};
@@ -6,10 +6,8 @@ use macdock_render::canvas::Canvas;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-type Capture = mpsc::Receiver<Option<GlassFrame>>;
-
 struct Pending {
-    rx: Capture,
+    rx: PendingCapture,
     started: Instant,
 }
 
