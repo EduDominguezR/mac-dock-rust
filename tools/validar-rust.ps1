@@ -196,7 +196,13 @@ if ($PaqueteUnitario) {
     $tc = @()
     if (!(Get-Command link.exe -ErrorAction SilentlyContinue)) { $tc += '+stable-x86_64-pc-windows-gnu' }
     $features = @()
-    if ($UnitariasConArnes) { $features += @('--features', 'macdock-app/test-harness') }
+    if ($UnitariasConArnes) {
+        if ('macdock-app' -like $PaqueteUnitario) {
+            $features += @('--features', 'macdock-app/test-harness')
+        } elseif ('macdock-native' -like $PaqueteUnitario) {
+            $features += @('--features', 'macdock-native/test-harness')
+        }
+    }
     Push-Location (Join-Path $root 'rust')
     try {
         $json = @(& cargo @tc test --locked -p $PaqueteUnitario @features --no-run --message-format=json)
@@ -218,8 +224,24 @@ if ($PaqueteUnitario) {
         $savedTemp, $savedTmp = $env:TEMP, $env:TMP
         try {
             $env:TEMP = $env:TMP = $run
-            & $binary.Path --skip load_centro_data_completes_off_ui_thread
-            $result = $LASTEXITCODE
+            # Un ejecutable de subsistema Windows no siempre bloquea al operador &.
+            $info = New-Object Diagnostics.ProcessStartInfo($binary.Path, '--skip load_centro_data_completes_off_ui_thread')
+            $info.UseShellExecute = $false
+            $info.RedirectStandardOutput = $true
+            $info.RedirectStandardError = $true
+            $test = [Diagnostics.Process]::Start($info)
+            try {
+                $stdout = $test.StandardOutput.ReadToEndAsync()
+                $stderr = $test.StandardError.ReadToEndAsync()
+                if (!$test.WaitForExit(60000)) {
+                    throw "FALLIDA: las pruebas no terminaron; PID $($test.Id)."
+                }
+                $stdout.GetAwaiter().GetResult()
+                $stderr.GetAwaiter().GetResult()
+                $result = $test.ExitCode
+            } finally {
+                $test.Dispose()
+            }
         } finally {
             $env:TEMP, $env:TMP = $savedTemp, $savedTmp
             Assert-ValidationDefender $started @($binary.Path)

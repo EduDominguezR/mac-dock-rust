@@ -816,3 +816,16 @@ La edición previa de este documento sigue sin incluirse en los commits.
 6. A6, revisión visual de Finder: no hecho.
 7. B3, iconos de nube y límites globales: no hecho.
 8. B6, matriz del Lanzador: no hecho.
+
+### B11 · Puerta de calidad
+
+333 pruebas por variante, con y sin arnés, en los 15 paquetes; cero
+fallos y una consulta de hardware excluida. Formato y Clippy del
+workspace sin avisos. La puerta espera el código de salida de cada
+PID: el ejecutable de pruebas de subsistema Windows podía devolver el
+control al script antes de terminar. El lote de escritorio queda
+pendiente. Comando desde la raíz:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\validar-rust.ps1 -SoloArnes
+```

@@ -36,8 +36,9 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\validar-rust.p
 | Lote de escritorio | PENDIENTE | No ejecutado en esta continuación. |
 | Finder con carpeta grande y Centro con Aplicaciones en Cápsulas | PENDIENTE | Tarjeta en acordeón dentro del Centro, iconos reales y pruebas unitarias fuera de pantalla; el arnés prepara 2048 archivos aislados y selecciona Cápsulas. Sin ejecución de escritorio. |
 | Aplicaciones en Clásico | PENDIENTE | Popup con la tarjeta compartida y 60 ciclos añadidos a `MACDOCK_TEST_STABILITY_CYCLES`; sin ejecución de escritorio. |
-| Puerta unitaria aislada | APROBADO para `macdock-app` con arnés | 167 pruebas; se excluyó la consulta de hardware del Centro. Se usó únicamente el artefacto de prueba de Cargo, escaneado por ruta exacta. |
-| B1: cristal Vivo | PARCIAL | El trabajador descarta solicitudes abandonadas antes de capturar y omite su procesamiento si se cancelan durante la captura. Quedan pendientes la detección de cambios del fondo compuesto y las mediciones por superficie. |
+| Puerta unitaria aislada (B11) | APROBADO con y sin arnés en todo el workspace | 333 pruebas por variante en 15 paquetes, incluida la aplicación con 175. Se excluyó la consulta de hardware del Centro. La puerta espera al PID de cada artefacto de Cargo, escaneado por ruta exacta. |
+| B1: cristal Vivo | PARCIAL | Las siete categorías tienen medición antes y después. Capturas compartidas a ≤4 Hz y reutilización del procesamiento para imágenes reducidas iguales. Pendiente sustituir el sondeo GDI; cinco categorías superaron 0,1 % después del cambio. Datos en `RUST-MEMORIA.md`. |
+| B9: perfil COMPLETO en reposo | MEDIDO | Centro Clásico y Cápsulas con y sin Aplicaciones, Lanzador y superficies persistentes, sin reproducción. GPU por PID sin muestras. Configuración, incrementos medidos y presupuesto provisional en `RUST-MEMORIA.md`. |
 | B3: iconos y trabajo pendiente de Finder | APROBADO en código y pruebas | Marcadores y puntos de reanálisis usan iconos de asociación por extensión o carpeta, sin entregar al Shell la ruta. Hasta 32 trabajos de imagen y ocho de enumeración o búsqueda en todo el proceso; canales de filas de ocho lotes. Verificados el icono real de asociación sin archivo y ambas cotas. La lectura de atributos de OneDrive encontró 50 entradas, sin marcadores ni reanálisis; un marcador real permanece NO VERIFICADO. |
 | A6: Finder en ventana estrecha | APROBADO fuera de pantalla | 72 renders en 650 × 500 unidades lógicas: cuatro vistas, dos temas, 100/125/150 %, carpeta con 2053 entradas, perfil real y raíz de OneDrive. Las dos raíces reales se enumeraron en solo lectura. |
 | Windows 10, varios monitores, 144 Hz y Bluetooth | PENDIENTE | Sin comprobación en esos equipos. |
@@ -81,9 +82,8 @@ fecha y recursos. No modifica Defender.
 | Cada `-ConfigIncrementos` | +3 min 40 s | Un archivo por incremento (por ejemplo, mezclador o vidrio). |
 | BASE y PARCIAL | ~6 min 20 s de medición | Más compilación, escaneo y casos del arnés. |
 
-**NO VERIFICADO**: matriz visual del escritorio, hardware real y perfil
-COMPLETO con sesión SMTC propia. El arnés no cierra el historial del
-fallo de CoreMessaging.
+**NO VERIFICADO**: hardware real y perfil con reproducción activa.
+El arnés no cierra el historial del fallo de CoreMessaging.
 
 ### B6 · Escritura y recuperación del foco
 
