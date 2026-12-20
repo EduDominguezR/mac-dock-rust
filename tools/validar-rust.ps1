@@ -6,7 +6,7 @@ param(
     [string]$OriginalSha256,
     [string]$ConfigCompleto,
     [string[]]$ConfigIncrementos = @(),
-    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas')]
+    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador')]
     [string]$CasoArnes,
     [switch]$SoloArnes,
     [string]$PaqueteUnitario,
@@ -61,12 +61,13 @@ function Invoke-Arnes($Binary, [string]$Flag, [string]$Value, [int]$TimeoutMs) {
     }
 }
 
-function Invoke-ArnesEnv($Binary, [hashtable]$Vars, [string[]]$ExtraConfig, [int]$TimeoutMs) {
+function Invoke-ArnesEnv($Binary, [hashtable]$Vars, [string[]]$ExtraConfig, [int]$TimeoutMs, [string]$Etiqueta = '') {
     Assert-ValidationSession
     Assert-ValidationNoMacDock
     Assert-ValidationDefender $started @($Binary.Path)
     if ((Get-FileHash -LiteralPath $Binary.Path -Algorithm SHA256).Hash -ne $Binary.Hash) { throw 'Cambió el arnés escaneado.' }
     $name = ($Vars.Keys | Sort-Object) -join '-'
+    if ($Etiqueta) { $name = "$name-$Etiqueta" }
     $data = Join-Path $run ($name -replace '[^A-Za-z0-9_.-]', '_')
     New-Item -ItemType Directory -Path $data | Out-Null
     @('HideTaskbar=0', 'AppNap=0', 'DesktopMenu=0', 'MenuBar=0', 'Isla=0') + $ExtraConfig |
@@ -294,6 +295,16 @@ if (!$CasoArnes -or $CasoArnes -eq 'Descargas') {
     $downloads = Join-Path $run 'descargas-arnes'
     New-Item -ItemType Directory -Force -Path $downloads | Out-Null
     Invoke-ArnesEnv $harness @{ 'MACDOCK_TEST_DOCK_WINDOW' = '1'; 'MACDOCK_TEST_DOWNLOADS' = $downloads } @() 30000
+}
+if ($CasoArnes -eq 'Lanzador') {
+    foreach ($dpi in 100, 125, 150) {
+        foreach ($tema in 'claro', 'oscuro') {
+            Invoke-ArnesEnv $harness @{
+                MACDOCK_TEST_LAUNCHER_STEPS = '1'
+                MACDOCK_TEST_LAUNCHER_MATRIX = "$dpi,$tema"
+            } @('AutoRefresh=0', 'VolumeHud=0', 'LanzadorVidrio=0') 20000 "$dpi-$tema"
+        }
+    }
 }
 if ($CasoArnes) {
     Write-Host "SUPERADA en arnés: $CasoArnes."

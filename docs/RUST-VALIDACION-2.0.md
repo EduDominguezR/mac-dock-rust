@@ -32,7 +32,7 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\validar-rust.p
 |---|---|---|
 | Análisis sintáctico del guion | APROBADO | El analizador de PowerShell no encontró errores. |
 | Formato y Clippy de todo el workspace | APROBADO | `fmt --check` y `clippy --all-targets --all-features -- -D warnings`, GNU x64. |
-| Lanzador: escritura y píxeles en pantalla | APROBADO | Una configuración del escritorio: la tecla produjo `a` y cambiaron 953 píxeles de la caja. DPI, temas y recuperación de foco: PENDIENTE. |
+| B6: Lanzador, escritura y foco | APROBADO | Seis casos en escritorio, con escalas de dibujo 100/125/150 % y ambos temas. Cesión al Dock y regreso al buscador verificados por HWND; `WM_KEYDOWN` produjo `a`. |
 | Lote de escritorio | PENDIENTE | No ejecutado en esta continuación. |
 | Finder con carpeta grande y Centro con Aplicaciones en Cápsulas | PENDIENTE | Tarjeta en acordeón dentro del Centro, iconos reales y pruebas unitarias fuera de pantalla; el arnés prepara 2048 archivos aislados y selecciona Cápsulas. Sin ejecución de escritorio. |
 | Aplicaciones en Clásico | PENDIENTE | Popup con la tarjeta compartida y 60 ciclos añadidos a `MACDOCK_TEST_STABILITY_CYCLES`; sin ejecución de escritorio. |
@@ -83,3 +83,26 @@ fecha y recursos. No modifica Defender.
 **NO VERIFICADO**: matriz visual del escritorio, hardware real y perfil
 COMPLETO con sesión SMTC propia. El arnés no cierra el historial del
 fallo de CoreMessaging.
+
+### B6 · Escritura y recuperación del foco
+
+Al volver del Dock con un clic en el buscador, la primera prueba terminó
+con `0xC0000409`: se activaba el Lanzador dentro del préstamo mutable del
+estado, aunque la activación puede volver al manejador de mensajes.
+El clic ahora activa antes de tomar ese préstamo.
+
+`-CasoArnes Lanzador` aprobó los seis casos con el artefacto escaneado
+`47F3F3E37485B0581F6F493D65BF8436AB2E95F49BA797846F6AA5A82B338079`.
+Tiempos acumulados desde la entrada, en ms; no se cambió el DPI del monitor.
+
+| Escala y tema | Ventana | Esqueleto | Catálogo | Resultados | Iconos | Píxeles de búsqueda distintos |
+|---|---:|---:|---:|---:|---:|---:|
+| 100 % claro | 1 | 18 | 326 | 337 | 758 | 719 |
+| 100 % oscuro | 1 | 19 | 291 | 299 | 581 | 719 |
+| 125 % claro | 1 | 20 | 301 | 310 | 593 | 953 |
+| 125 % oscuro | 0 | 18 | 291 | 299 | 584 | 953 |
+| 150 % claro | 1 | 20 | 309 | 319 | 604 | 1395 |
+| 150 % oscuro | 1 | 20 | 300 | 309 | 594 | 1395 |
+
+Trazas en `%TEMP%\opencode\validar-rust-20261219-222252-570`.
+El arnés interceptó el clic final y no abrió la aplicación seleccionada.

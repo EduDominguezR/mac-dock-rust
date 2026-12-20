@@ -7,6 +7,23 @@ pub(super) const PING: u32 = 0x8001;
 const LIMIT: Duration = Duration::from_millis(500);
 static STEP: Mutex<Option<String>> = Mutex::new(None);
 
+pub(super) fn matrix_case() -> Option<(f32, bool)> {
+    std::env::var_os("MACDOCK_TEST_LAUNCHER_STEPS")?;
+    let value = std::env::var("MACDOCK_TEST_LAUNCHER_MATRIX").ok()?;
+    let (scale, theme) = value.split_once(',')?;
+    let scale = match scale {
+        "100" => 1.0,
+        "125" => 1.25,
+        "150" => 1.5,
+        _ => return None,
+    };
+    match theme {
+        "claro" => Some((scale, true)),
+        "oscuro" => Some((scale, false)),
+        _ => None,
+    }
+}
+
 pub(super) fn mark(label: impl FnOnce() -> String) {
     let mut step = STEP.lock().unwrap();
     if step.is_some() {
@@ -43,9 +60,35 @@ enum Reply {
 pub(super) struct Probe {
     tx: mpsc::Sender<Reply>,
     driver: std::thread::JoinHandle<i32>,
+    started: Instant,
+    timings_path: std::path::PathBuf,
+    skeleton: std::cell::Cell<Option<Duration>>,
+    catalog: std::cell::Cell<Option<Duration>>,
+    results: std::cell::Cell<Option<Duration>>,
+    icons: std::cell::Cell<Option<Duration>>,
+    opened: Duration,
 }
 
 impl Probe {
+    pub(super) fn presented(&self, state: &LauncherState) {
+        let elapsed = self.started.elapsed();
+        if self.skeleton.get().is_none() {
+            self.skeleton.set(Some(elapsed));
+        }
+        if self.results.get().is_none() && !state.filtered.is_empty() {
+            self.results.set(Some(elapsed));
+        }
+        if self.icons.get().is_none() && state.icons.values().any(Option::is_some) {
+            self.icons.set(Some(elapsed));
+        }
+    }
+
+    pub(super) fn catalog_ready(&self) {
+        if self.catalog.get().is_none() {
+            self.catalog.set(Some(self.started.elapsed()));
+        }
+    }
+
     pub(super) fn reply(&self, state: &LauncherState, width: i32, height: i32, scale: f32) {
         let cols = grid_cols(width, scale);
         let x = (30.0 * scale) as i32;
@@ -69,7 +112,25 @@ impl Probe {
 
     pub(super) fn finish(self) -> i32 {
         let _ = self.tx.send(Reply::Closed);
-        self.driver.join().unwrap_or(1)
+        let result = self.driver.join().unwrap_or(1);
+        let report: String = [
+            ("ventana creada", Some(self.opened)),
+            ("esqueleto presentado", self.skeleton.get()),
+            ("catálogo recibido", self.catalog.get()),
+            ("primeros resultados presentados", self.results.get()),
+            ("primeros iconos presentados", self.icons.get()),
+        ]
+        .into_iter()
+        .map(|(label, elapsed)| match elapsed {
+            Some(elapsed) => format!("{label}: {} ms\n", elapsed.as_millis()),
+            None => format!("{label}: sin muestra\n"),
+        })
+        .collect();
+        if std::fs::write(self.timings_path, report).is_err() {
+            1
+        } else {
+            result
+        }
     }
 }
 
@@ -91,6 +152,7 @@ pub(super) fn start(
     opened_at: Instant,
 ) -> Option<Probe> {
     std::env::var_os("MACDOCK_TEST_LAUNCHER_STEPS")?;
+    let opened = opened_at.elapsed();
     *STEP.lock().unwrap() = Some("crear/dibujar ventana".into());
     let (tx, rx) = mpsc::channel();
     let trace = Path::new(data_dir).join("launcher-steps.txt");
@@ -111,30 +173,50 @@ pub(super) fn start(
             }
             reply.unwrap()
         };
-        let mut frame = |label, began| {
-            macdock_native::post_message(hwnd, PING, 0, 0);
+        let mut frame = |label, began, focus: isize| {
+            macdock_native::post_message(hwnd, PING, usize::from(focus != 0), focus);
             match wait(label, began) {
                 Reply::Frame(frame) => frame,
                 _ => std::process::exit(1),
             }
         };
-        let mut current = frame("abrir", opened_at);
+        let mut current = frame("abrir", opened_at, 0);
         let catalog_deadline = Instant::now() + Duration::from_secs(8);
         while current.catalog == 0 && Instant::now() < catalog_deadline {
             std::thread::sleep(Duration::from_millis(60));
-            current = frame("catálogo/iconos", Instant::now());
+            current = frame("catálogo/iconos", Instant::now(), 0);
         }
         if current.catalog == 0 {
             writeln!(file, "sin entradas del catálogo real").unwrap();
             macdock_native::post_message(hwnd, WM_CLOSE, 0, 0);
             return 1;
         }
+        if let Some((scale, _)) = matrix_case() {
+            let dock = macdock_native::find_window(None, Some("MacDockWindow")).filter(|dock| {
+                macdock_native::win32::window_process_id(*dock) == std::process::id()
+            });
+            let focus_ok = dock.is_some_and(|dock| {
+                frame("ceder foco al Dock", Instant::now(), dock);
+                if macdock_native::win32::foreground_window() != dock {
+                    return false;
+                }
+                let search = ((28.0 * scale) as isize) << 16 | (100.0 * scale) as isize;
+                macdock_native::post_message(hwnd, WM_LBUTTONDOWN, 1, search);
+                frame("recuperar foco en búsqueda", Instant::now(), 0);
+                macdock_native::win32::foreground_window() == hwnd
+            });
+            if !focus_ok || (current.scale - scale).abs() > f32::EPSILON {
+                writeln!(file, "no se acreditó el foco o la escala pedida").unwrap();
+                macdock_native::post_message(hwnd, WM_CLOSE, 0, 0);
+                return 1;
+            }
+        }
         let began = Instant::now();
         let empty_pixels = query_pixels(hwnd, current.scale);
         macdock_native::post_message(hwnd, WM_KEYDOWN, 0x41, 1 | (0x1e << 16));
-        let mut typed = frame("escribir", began);
+        let mut typed = frame("escribir", began, 0);
         while typed.query.is_empty() && began.elapsed() < Duration::from_millis(350) {
-            typed = frame("esperar texto traducido", began);
+            typed = frame("esperar texto traducido", began, 0);
         }
         let changed_pixels = empty_pixels
             .zip(query_pixels(hwnd, typed.scale))
@@ -152,10 +234,10 @@ pub(super) fn start(
         }
         let began = Instant::now();
         macdock_native::post_message(hwnd, WM_MOUSEWHEEL, (-120i16 as u16 as usize) << 16, 0);
-        let mut scrolled = frame("desplazar", began);
+        let mut scrolled = frame("desplazar", began, 0);
         while scrolled.icons == 0 && Instant::now() < catalog_deadline {
             std::thread::sleep(Duration::from_millis(60));
-            scrolled = frame("esperar iconos sin bloquear", Instant::now());
+            scrolled = frame("esperar iconos sin bloquear", Instant::now(), 0);
         }
         let Some(cell) = scrolled.cell else {
             writeln!(file, "sin celda de aplicación visible").unwrap();
@@ -182,5 +264,15 @@ pub(super) fn start(
                 || !closed,
         )
     });
-    Some(Probe { tx, driver })
+    Some(Probe {
+        tx,
+        driver,
+        started: opened_at,
+        timings_path: Path::new(data_dir).join("launcher-tiempos.txt"),
+        skeleton: Default::default(),
+        catalog: Default::default(),
+        results: Default::default(),
+        icons: Default::default(),
+        opened,
+    })
 }

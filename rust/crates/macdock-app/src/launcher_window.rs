@@ -1720,6 +1720,18 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         })
         .collect();
     let (wl, wt, ww, wh, scale0) = crate::primary_work();
+    #[cfg(feature = "test-harness")]
+    let matrix_case = launcher_probe::matrix_case();
+    #[cfg(feature = "test-harness")]
+    let (monitors, scale0) = if let Some((scale, _)) = matrix_case {
+        let mut monitors = monitors;
+        for monitor in &mut monitors {
+            monitor.scale = scale;
+        }
+        (monitors, scale)
+    } else {
+        (monitors, scale0)
+    };
     let center_pt = (wl + ww / 2, wt + wh / 2);
     let (rect, scale) =
         macdock_launcher::layout_bounds(&monitors, center_pt.0, center_pt.1, scale0);
@@ -1761,6 +1773,9 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
     };
     let show_categories = cfg.lanzador_categorias;
     let show_system_tools = cfg.lanzador_herramientas;
+    let light = macdock_native::registry::system_uses_light_theme();
+    #[cfg(feature = "test-harness")]
+    let light = matrix_case.map_or(light, |(_, light)| light);
     let mut state = LauncherState {
         entries,
         filtered: Vec::new(),
@@ -1771,7 +1786,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         icon_requests: Vec::new(),
         catalog_failed: false,
         pending_catalog_retry: false,
-        light: macdock_native::registry::system_uses_light_theme(),
+        light,
         closed: false,
         dirty: true,
         pending_open: None,
@@ -1813,8 +1828,18 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         Box::new(move |hwnd, msg, w, l| {
             #[cfg(feature = "test-harness")]
             if msg == launcher_probe::PING {
+                if w == 1
+                    && l != 0
+                    && macdock_native::win32::window_process_id(l) == std::process::id()
+                {
+                    activate_window(l);
+                }
                 probe_handler.set(true);
                 return Some(0);
+            }
+            if msg == WM_LBUTTONDOWN {
+                // Activar puede entregar mensajes síncronos al mismo manejador.
+                activate_window(hwnd);
             }
             let mut st = state_handler.borrow_mut();
             let px = (l & 0xFFFF) as i16 as i32 as f32;
@@ -1850,7 +1875,6 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                 }
                 WM_LBUTTONDOWN => {
                     st.dirty = true;
-                    activate_window(hwnd);
                     // Aviso «no disponible» (P2): clic reintenta.
                     if st.catalog_failed {
                         let cx0 = width as f32 / 2.0 - 180.0 * scale;
@@ -2153,6 +2177,10 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
     );
     state.borrow_mut().dirty = false;
     window.present(x, y, 255);
+    #[cfg(feature = "test-harness")]
+    if let Some(probe) = &probe {
+        probe.presented(&state.borrow());
+    }
     if cfg.diagnostico {
         crate::log_error(
             data_dir,
@@ -2210,6 +2238,10 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                 Ok(data) => {
                     #[cfg(feature = "test-harness")]
                     launcher_probe::mark(|| "aplicar catálogo".into());
+                    #[cfg(feature = "test-harness")]
+                    if let Some(probe) = &probe {
+                        probe.catalog_ready();
+                    }
                     let seeded_pins = {
                         let mut st = state.borrow_mut();
                         st.catalog_failed = false;
@@ -2496,6 +2528,10 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                     glass_alpha,
                 );
                 window.present(x, y, 255);
+                #[cfg(feature = "test-harness")]
+                if let Some(probe) = &probe {
+                    probe.presented(&state.borrow());
+                }
                 state.borrow_mut().dirty = false;
                 continue;
             }
@@ -2880,9 +2916,8 @@ mod tests {
         assert_eq!(labels(&local, false), vec!["Abrir", "Abrir con…"]);
     }
 
-    #[test]
-    fn reverse_order_and_recent_files() {
-        let mut st = LauncherState {
+    fn launcher_with_three_entries() -> LauncherState {
+        LauncherState {
             entries: vec![
                 ("Alfa".into(), "C:\\a.lnk".into(), String::new()),
                 ("Beta".into(), "C:\\b.lnk".into(), String::new()),
@@ -2919,7 +2954,48 @@ mod tests {
             pending_power_menu: None,
             pending_options_menu: None,
             pending_item_menu: None,
-        };
+        }
+    }
+
+    #[test]
+    fn search_text_paints_in_both_themes_and_three_scales() {
+        for scale in [1.0, 1.25, 1.5] {
+            let width = (820.0 * scale) as i32;
+            let height = (640.0 * scale) as i32;
+            let surface = macdock_native::LayeredSurface::create(0, width, height).unwrap();
+            for light in [true, false] {
+                let mut st = launcher_with_three_entries();
+                st.light = light;
+                let mut render = |query: &str| {
+                    st.query = query.into();
+                    st.refilter();
+                    let canvas = Canvas::from_hdc(surface.dc()).unwrap();
+                    draw_launcher(&canvas, &mut st, width, height, scale, None, 0);
+                    drop(canvas);
+                    let (_, _, pixels) =
+                        macdock_native::capture::bitmap_to_argb(surface.dib_handle()).unwrap();
+                    let left = (56.0 * scale) as usize;
+                    let right = (180.0 * scale) as usize;
+                    let top = (22.0 * scale) as usize;
+                    let bottom = (44.0 * scale) as usize;
+                    pixels
+                        .chunks_exact(width as usize)
+                        .skip(top)
+                        .take(bottom - top)
+                        .flat_map(|row| row[left..right].iter().copied())
+                        .collect::<Vec<_>>()
+                };
+                let empty = render("");
+                let typed = render("Alfa");
+                assert_ne!(empty, typed, "escala={scale} claro={light}");
+                assert_eq!(typed, render("Alfa"));
+            }
+        }
+    }
+
+    #[test]
+    fn reverse_order_and_recent_files() {
+        let mut st = launcher_with_three_entries();
         st.refilter();
         assert_eq!(st.filtered, vec![0, 1, 2]);
         st.reverse_order = true;
