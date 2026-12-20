@@ -58,6 +58,27 @@ SMTC. Falta una fuente de audio aislada para medirlo, además de los
 incrementos individuales de Live y ventanas bajo demanda. No se fija un
 tope para COMPLETO con la muestra de widgets estáticos.
 
+## B1 · CPU por superficie con cristal Vivo
+
+Mismo release GNU x64 y protocolo de B2, con una sola superficie en Vivo
+por corrida. Los porcentajes son promedios del proceso completo,
+normalizados al equipo; el incremento usa el BASE de 0,01295 %.
+
+| Superficie | Duración | CPU equipo | Incremento sobre BASE |
+|---|---:|---:|---:|
+| Dock | 180,96 s | 1,39660 % | +1,38365 pp |
+| Barra de menús | 180,93 s | 1,39580 % | +1,38286 pp |
+| Isla compacta | 180,94 s | 1,73250 % | +1,71956 pp |
+| Tres widgets | 180,90 s | 1,19627 % | +1,18332 pp |
+
+Muestras en `%TEMP%\opencode\v2-perfil-20261219-221027`,
+`v2-perfil-20261219-221428`, `v2-perfil-20261219-222408` y
+`v2-perfil-20261219-223135`, respectivamente. Las cuatro cifras
+rebasan 0,1 %. El trabajador ahora aplica una separación mínima de
+250 ms también cuando los rectángulos no se pueden agrupar; la prueba
+con dos grupos lejanos cubre el límite. Sigue pendiente medir el
+resultado y reemplazar el sondeo periódico del fondo compuesto en GDI.
+
 ## Cierre: BASE y perfil parcial con Live
 
 Release `F22DF88479897558F84061F05C36529E7139D0B7C66207DA0305606F4D30380B`

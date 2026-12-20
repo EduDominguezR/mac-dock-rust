@@ -146,9 +146,11 @@ fn capture_worker(
     pending: mpsc::Receiver<CaptureRequest>,
     capture: impl Fn(Rect) -> Option<(i32, i32, Vec<u32>)>,
 ) {
+    const CAPTURE_INTERVAL: Duration = Duration::from_millis(250);
+    let mut next_capture = Instant::now();
     while let Ok(first) = pending.recv() {
         let mut requests = vec![first];
-        let until = Instant::now() + Duration::from_millis(8);
+        let until = (Instant::now() + Duration::from_millis(8)).max(next_capture);
         while requests.len() < 16 {
             let Ok(next) = pending.recv_timeout(until.saturating_duration_since(Instant::now()))
             else {
@@ -169,6 +171,10 @@ fn capture_worker(
                     i += 1;
                 }
             }
+            let delay = next_capture.saturating_duration_since(Instant::now());
+            if !delay.is_zero() {
+                std::thread::sleep(delay);
+            }
             if group
                 .iter()
                 .all(|request| request.active.strong_count() == 0)
@@ -176,6 +182,7 @@ fn capture_worker(
                 continue;
             }
             let captured = capture(rect);
+            next_capture = Instant::now() + CAPTURE_INTERVAL;
             REQUESTS.fetch_add(group.len() as u64, Ordering::Relaxed);
             CAPTURES.fetch_add(1, Ordering::Relaxed);
             if captured.is_none() {
@@ -560,6 +567,53 @@ mod tests {
         drop(pending);
         drop(tx);
         capture_worker(queue, |_| panic!("se intentó una captura cancelada"));
+    }
+
+    #[test]
+    fn shared_worker_spaces_separate_capture_regions() {
+        let (tx, queue) = mpsc::channel();
+        let mut pending = Vec::new();
+        let profile = GlassProfile {
+            mode: GlassMode::Live,
+            divisor: 4.0,
+            blur_radius: 2,
+            blur_passes: 2,
+            upscale: false,
+            saturation: 1.0,
+            optics: Optics::default(),
+        };
+        for left in [0, 10_000] {
+            let (reply, rx) = mpsc::channel();
+            let active = Arc::new(());
+            tx.send(CaptureRequest {
+                rect: Rect {
+                    left,
+                    top: 0,
+                    right: left + 32,
+                    bottom: 32,
+                },
+                profile,
+                reply,
+                active: Arc::downgrade(&active),
+            })
+            .unwrap();
+            pending.push(PendingCapture {
+                rx,
+                _active: active,
+            });
+        }
+        drop(tx);
+        let times = std::cell::RefCell::new(Vec::new());
+        capture_worker(queue, |_| {
+            times.borrow_mut().push(Instant::now());
+            None
+        });
+        let times = times.into_inner();
+        assert_eq!(times.len(), 2);
+        assert!(times[1] - times[0] >= Duration::from_millis(250));
+        assert!(pending
+            .iter()
+            .all(|request| request.try_recv().unwrap().is_none()));
     }
 
     #[test]
