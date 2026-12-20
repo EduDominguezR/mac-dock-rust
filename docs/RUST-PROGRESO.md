@@ -805,3 +805,14 @@ La edición previa de este documento sigue sin incluirse en los commits.
 - Auditoría de las 18 secciones: los deslizadores solo cubren campos numéricos (tamaño, magnificación, tiempos, desplazamientos, opacidad y óptica); colores, modos e índices son elecciones. Los controles de Dock y periféricos están en sus secciones; «Color de la batería» usa la paleta de nueve muestras en Periféricos.
 - La lista lateral ajusta el paso a la altura disponible para que las 18 secciones quepan a 100/125/150 % DPI y la última sea visible y clicable. Pruebas nuevas: todos los controles escriben y leen Config; render fuera de pantalla de las 18 secciones en dos temas y tres DPI con desplazamiento al final y comprobación de que la primera fila no queda recortada.
 - Puerta unitaria: 166 pruebas con arnés en macdock-app; formato y Clippy sin avisos. La ventana real en escritorio sigue sin ejecutarse.
+
+### Estado de la continuación
+
+1. A5, cajón de Aplicaciones e iconos reales: hecho (`6488c7b`).
+2. A3, auditoría de controles: hecho (`19bddab`, `b96f057`).
+3. B1, CPU de Live por superficie: no hecho.
+4. B2, medición BASE: hecho (`52308bb`).
+5. B9, medición COMPLETO: no hecho.
+6. A6, revisión visual de Finder: no hecho.
+7. B3, iconos de nube y límites globales: no hecho.
+8. B6, matriz del Lanzador: no hecho.

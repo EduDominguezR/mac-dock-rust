@@ -22,9 +22,12 @@ frente a 9,52 MiB cae dentro del ruido y los protocolos difieren: la
 muestra histórica usó tres arranques de 60 muestras cada 1 s y 5 s de
 espera. Su `config.ini` no fija los valores de medios y atajos; el
 ejecutable original ya no está en la ruta que usaba `medir-estado.ps1`.
-Tampoco se reprodujeron los 11,46 MiB del otro cierre.
-No hay evidencia para atribuir una regresión a un commit ni para validar
-un ahorro. Queda pendiente medir las dos revisiones con el mismo perfil.
+**La regresión a 11,46 MiB no se reprodujo.** Quedan 0,34 MiB sobre la
+meta de ~10 MiB. Los candidatos para carga diferida son el primer
+barrido PnP cuando ninguna superficie muestra periféricos y la
+reserva para estadísticas de fotogramas cuando el diagnóstico está
+apagado. Son candidatos de la revisión del arranque; no hay un ahorro
+medido ni evidencia que atribuya la diferencia a un commit.
 
 ## B9 · Incremento de widgets estáticos
 
