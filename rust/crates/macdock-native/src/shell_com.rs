@@ -279,6 +279,47 @@ pub fn assoc_friendly_app_name(path: &str) -> Option<String> {
     assoc_friendly_app_name_for(&format!(".{ext}"), 0x40)
 }
 
+/// Icono de asociación sin pasar al Shell la ruta del archivo.
+pub fn shell_type_icon(extension: &str, directory: bool) -> Option<(i32, i32, Vec<u32>)> {
+    use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
+    use windows::Win32::UI::Shell::{
+        SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_USEFILEATTRIBUTES,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
+
+    if !ensure_com() {
+        return None;
+    }
+    let extension = if extension.contains(['\\', '/', ':', '\0']) {
+        ""
+    } else {
+        extension
+    };
+    let name = HSTRING::from(format!("Elemento{extension}"));
+    let attrs = if directory {
+        FILE_ATTRIBUTE_DIRECTORY
+    } else {
+        FILE_ATTRIBUTE_NORMAL
+    };
+    let mut info = SHFILEINFOW::default();
+    unsafe {
+        let found = SHGetFileInfoW(
+            PCWSTR(name.as_ptr()),
+            attrs,
+            Some(&mut info),
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_ICON | SHGFI_USEFILEATTRIBUTES,
+        );
+        if found == 0 || info.hIcon.is_invalid() {
+            return None;
+        }
+        let bitmap = crate::gdiplus::BitmapImage::from_hicon(info.hIcon.0 as isize);
+        let _ = DestroyIcon(info.hIcon);
+        let bitmap = bitmap?;
+        Some((bitmap.width, bitmap.height, bitmap.read_argb_pixels()?))
+    }
+}
+
 /// `Shell.GetIcon`: píxeles ARGB del icono del elemento (32bpp).
 pub fn shell_icon(path: &str, px: i32, flags: u32) -> Option<(i32, i32, Vec<u32>)> {
     if !ensure_com() {

@@ -54,6 +54,7 @@ extern "system" {
     fn GdiplusShutdown(token: usize);
     fn GdipCreateFromHDC(hdc: isize, graphics: *mut usize) -> i32;
     fn GdipCreateBitmapFromStream(stream: *const std::ffi::c_void, image: *mut usize) -> i32;
+    fn GdipCreateBitmapFromHICON(icon: isize, image: *mut usize) -> i32;
     fn GdipGetImageWidth(image: usize, width: *mut u32) -> i32;
     fn GdipGetImageHeight(image: usize, height: *mut u32) -> i32;
     fn GdipCreateBitmapFromScan0(
@@ -506,6 +507,28 @@ pub struct BitmapImage {
 }
 
 impl BitmapImage {
+    pub(crate) fn from_hicon(icon: isize) -> Option<Self> {
+        unsafe {
+            let mut handle = 0;
+            if !ok(GdipCreateBitmapFromHICON(icon, &mut handle)) || handle == 0 {
+                return None;
+            }
+            let (mut width, mut height) = (0, 0);
+            let _ = GdipGetImageWidth(handle, &mut width);
+            let _ = GdipGetImageHeight(handle, &mut height);
+            if width == 0 || height == 0 {
+                let _ = GdipDisposeImage(handle);
+                return None;
+            }
+            Some(Self {
+                handle,
+                width: width as i32,
+                height: height as i32,
+                pixels: Vec::new(),
+            })
+        }
+    }
+
     /// Bitmap GDI+ desde bytes de imagen (PNG/JPEG de la carátula
     /// GSMTC), vía `GdipCreateBitmapFromStream` sobre un IStream en
     /// memoria — el mismo camino que el `Bitmap(Stream)` del juez.

@@ -370,6 +370,7 @@ struct FinderState {
     icons: HashMap<String, Option<PixelImage>>,
     icon_order: VecDeque<String>,
     icon_pending: HashSet<String>,
+    icons_deferred: bool,
     icon_tx: std::sync::mpsc::Sender<IconMsg>,
     icon_rx: std::sync::mpsc::Receiver<IconMsg>,
     icon_gen: u64,
@@ -1455,6 +1456,7 @@ impl FinderState {
         self.icon_cancel.store(true, Ordering::Relaxed);
         self.icon_cancel = Arc::new(AtomicBool::new(false));
         self.icon_pending.clear();
+        self.icons_deferred = false;
         self.gallery_gen += 1;
         self.gallery_cancel.store(true, Ordering::Relaxed);
         self.gallery_cancel = Arc::new(AtomicBool::new(false));
@@ -1795,18 +1797,27 @@ impl FinderState {
         if same {
             return false;
         }
+        let permit = if path.is_some() {
+            let Some(permit) = images::ImagePermit::acquire() else {
+                return false;
+            };
+            Some(permit)
+        } else {
+            None
+        };
         self.gallery_loaded = path.clone();
         self.gallery_thumb = None;
         self.gallery_gen += 1;
         let gen = self.gallery_gen;
         self.gallery_cancel.store(true, Ordering::Relaxed);
         self.gallery_cancel = Arc::new(AtomicBool::new(false));
-        if let Some(p) = path {
+        if let (Some(p), Some(permit)) = (path, permit) {
             let cancel = self.gallery_cancel.clone();
             let tx = self.gallery_tx.clone();
             let gw = gallery_width(width, scale, self.side_width);
             let size = ((gw - 24.0 * scale).round() as i32).clamp(128, 384);
             crate::ui_worker::submit(move || {
+                let _permit = permit;
                 if cancel.load(Ordering::Relaxed) {
                     return;
                 }
@@ -1840,18 +1851,21 @@ impl FinderState {
     /// se están pintando; los ya pedidos o en caché no se repiten.
     fn ensure_icons(&mut self, paths: &[String]) {
         let gen = self.icon_gen;
-        let mut submit = Vec::new();
+        self.icons_deferred = false;
         for p in paths {
             if self.icons.contains_key(p) || self.icon_pending.contains(p) {
                 continue;
             }
+            let Some(permit) = images::ImagePermit::acquire() else {
+                self.icons_deferred = true;
+                break;
+            };
             self.icon_pending.insert(p.clone());
-            submit.push(p.clone());
-        }
-        for p in submit {
+            let p = p.clone();
             let cancel = self.icon_cancel.clone();
             let tx = self.icon_tx.clone();
             crate::ui_worker::submit(move || {
+                let _permit = permit;
                 if cancel.load(Ordering::Relaxed) {
                     return;
                 }
@@ -4272,6 +4286,7 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         icons: HashMap::new(),
         icon_order: VecDeque::new(),
         icon_pending: HashSet::new(),
+        icons_deferred: false,
         icon_tx,
         icon_rx,
         icon_gen: 0,
@@ -4748,6 +4763,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
         icons: HashMap::new(),
         icon_order: VecDeque::new(),
         icon_pending: HashSet::new(),
+        icons_deferred: false,
         icon_tx,
         icon_rx,
         icon_gen: 0,
@@ -5822,6 +5838,10 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                 }
                 if st.update_gallery(width, scale) {
                     bitmaps.remove("gallery");
+                }
+                if st.icons_deferred && images::ImagePermit::available() {
+                    st.icons_deferred = false;
+                    st.dirty = true;
                 }
             }
             let st = state.borrow();

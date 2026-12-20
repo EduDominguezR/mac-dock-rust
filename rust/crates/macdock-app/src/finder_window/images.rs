@@ -1,5 +1,6 @@
 use macdock_finder::model::extension_of;
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub(super) type PixelImage = (i32, i32, Vec<u32>);
 
@@ -41,13 +42,55 @@ pub(super) fn finder_thumbnail(path: &str, size: i32) -> Option<PixelImage> {
 }
 
 pub(super) fn finder_icon_image(path: &str, size: i32) -> Option<PixelImage> {
-    preview_if_local(macdock_native::win32::file_attributes(path), || {
-        macdock_native::shell_com::shell_icon(path, size.min(128), 4)
-    })
-    .flatten()
+    let attrs = macdock_native::win32::file_attributes(path)?;
+    icon_for_attributes(
+        path,
+        attrs,
+        || macdock_native::shell_com::shell_icon(path, size.min(128), 4),
+        macdock_native::shell_com::shell_type_icon,
+    )
+}
+
+fn icon_for_attributes<T>(
+    path: &str,
+    attrs: u32,
+    local: impl FnOnce() -> Option<T>,
+    by_type: impl FnOnce(&str, bool) -> Option<T>,
+) -> Option<T> {
+    if attrs & (OFFLINE_OR_RECALL | REPARSE_POINT) == 0 {
+        return local();
+    }
+    let directory = attrs & 0x10 != 0;
+    let extension = if directory { "" } else { extension_of(path) };
+    by_type(extension, directory)
 }
 
 pub(super) const ICON_CACHE_MAX: usize = 256;
+const IMAGE_WORK_MAX: usize = 32;
+static IMAGE_WORK: AtomicUsize = AtomicUsize::new(0);
+
+pub(super) struct ImagePermit;
+
+impl ImagePermit {
+    pub(super) fn available() -> bool {
+        IMAGE_WORK.load(Ordering::Relaxed) < IMAGE_WORK_MAX
+    }
+
+    pub(super) fn acquire() -> Option<Self> {
+        IMAGE_WORK
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                (count < IMAGE_WORK_MAX).then_some(count + 1)
+            })
+            .ok()
+            .map(|_| Self)
+    }
+}
+
+impl Drop for ImagePermit {
+    fn drop(&mut self) {
+        IMAGE_WORK.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 pub(super) enum IconMsg {
     Done {
@@ -110,5 +153,33 @@ mod tests {
             );
         }
         assert_eq!(preview_if_local(Some(0x80), || 7), Some(7));
+    }
+
+    #[test]
+    fn offline_icons_only_pass_type_and_directory_to_shell() {
+        for (attrs, expected) in [(0x401000, (".pdf", false)), (0x410, ("", true))] {
+            assert_eq!(
+                icon_for_attributes(
+                    r"C:\OneDrive\documento.pdf",
+                    attrs,
+                    || panic!("No se debe consultar la ruta del marcador"),
+                    |extension, directory| {
+                        assert_eq!((extension, directory), expected);
+                        Some(1)
+                    }
+                ),
+                Some(1)
+            );
+        }
+    }
+
+    #[test]
+    fn image_queue_has_a_process_wide_limit() {
+        let mut permits: Vec<_> = (0..IMAGE_WORK_MAX)
+            .map(|_| ImagePermit::acquire().unwrap())
+            .collect();
+        assert!(ImagePermit::acquire().is_none());
+        permits.pop();
+        assert!(ImagePermit::acquire().is_some());
     }
 }

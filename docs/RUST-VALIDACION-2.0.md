@@ -38,6 +38,7 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\validar-rust.p
 | Aplicaciones en Clásico | PENDIENTE | Popup con la tarjeta compartida y 60 ciclos añadidos a `MACDOCK_TEST_STABILITY_CYCLES`; sin ejecución de escritorio. |
 | Puerta unitaria aislada | APROBADO para `macdock-app` con arnés | 167 pruebas; se excluyó la consulta de hardware del Centro. Se usó únicamente el artefacto de prueba de Cargo, escaneado por ruta exacta. |
 | B1: cristal Vivo | PARCIAL | El trabajador descarta solicitudes abandonadas antes de capturar y omite su procesamiento si se cancelan durante la captura. Quedan pendientes la detección de cambios del fondo compuesto y las mediciones por superficie. |
+| B3: iconos de Finder | PARCIAL | Los marcadores y puntos de reanálisis usan iconos de asociación por extensión o carpeta, sin pasar al Shell la ruta. Los iconos y la galería comparten hasta 32 tareas en vuelo. Pruebas de selección de proveedor y del límite superadas; OneDrive real y cota de enumeraciones pendientes. |
 | Windows 10, varios monitores, 144 Hz y Bluetooth | PENDIENTE | Sin comprobación en esos equipos. |
 | Instalación real | NO APLICA | Este lote no instala. |
 
