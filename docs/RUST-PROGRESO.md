@@ -774,3 +774,19 @@ con ruta bajo el target, escaneo y verificación de SHA-256. Se rechazaron
 sin iniciar procesos una llamada sin `--datos` y un artefacto normal
 `MacDock.exe` etiquetado como prueba. `medir.ps1` solo observa un PID
 aislado; no inicia la aplicación.
+
+### B12 — Entrega para validación manual
+
+Se actualizó únicamente `prueba/MacDock.exe` en `prueba/`: 1 887 744
+bytes, PE x64, Rust GNU 1.100.0, perfil release sin arnés,
+manifiesto `asInvoker`/`PerMonitorV2`.
+SHA-256 `464E270BB8EC2A61982C0DEE85FA6819321F8C8D771A2CA9596DDDBF6CC788FE`,
+idéntico a la salida del target. Ambas rutas se escanearon con Defender.
+Sin marcas de prueba en ASCII o UTF-16LE; no se ejecutó la copia.
+Los 39 SHA-256 de C# coinciden con la base. Tras retirar el target y
+las pruebas temporales propias, C: tenía 49 805 074 432 bytes libres.
+
+B11 conserva la validación de 155 pruebas de aplicación con y sin
+arnés, 39 nativas sin arnés, formato y Clippy; el lote de escritorio
+ampliado y la suite completa en ambas configuraciones quedan pendientes.
+La edición previa de este documento sigue sin incluirse en los commits.
