@@ -286,6 +286,11 @@ impl Player {
             }
         }
         let playing = self.sample.as_ref().is_some_and(|t| t.playing);
+        #[cfg(feature = "test-harness")]
+        if playing && std::env::var_os("MACDOCK_TEST_REPOSO").is_some() {
+            crate::out("REPOSO_INVALIDO: reproducción activa");
+            std::process::exit(3);
+        }
         let metering = playing && self.options.visualizer;
         if metering != self.metering {
             if metering {

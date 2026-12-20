@@ -2641,6 +2641,14 @@ pub fn run_centro_window(
     if std::env::var_os("MACDOCK_TEST_CENTRO_MIXER").is_some() {
         state.mixer_open = true;
     }
+    #[cfg(feature = "test-harness")]
+    let measure_classic_mixer = !capsules
+        && std::env::var("MACDOCK_TEST_REPOSO").as_deref() == Ok("centro")
+        && std::env::var_os("MACDOCK_TEST_CENTRO_MIXER").is_some();
+    #[cfg(feature = "test-harness")]
+    if measure_classic_mixer {
+        state.open_volume = true;
+    }
     let (sw, sh) = (screen.2, screen.3);
     let (mut width, mut height) = if capsules {
         let l = layout_capsules(
@@ -2685,7 +2693,10 @@ pub fn run_centro_window(
     y = y.clamp(sy, (sy + sh - height).max(sy));
     let shared = Rc::new(RefCell::new(state));
     let ui = Rc::new(RefCell::new(CentroUi {
+        #[cfg(not(feature = "test-harness"))]
         click: None,
+        #[cfg(feature = "test-harness")]
+        click: measure_classic_mixer.then_some(-1),
         drag_slider: 0,
         closed: false,
         snip_at: None,

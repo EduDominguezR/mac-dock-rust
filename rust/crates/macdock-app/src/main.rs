@@ -558,6 +558,16 @@ fn main() {
 
     #[cfg(feature = "test-harness")]
     {
+        if let Ok(surface) = std::env::var("MACDOCK_TEST_REPOSO") {
+            if raw_args.first().map(String::as_str) != Some("--datos")
+                || isolated_diagnostic_dir(&data_dir).is_none()
+                || !matches!(surface.as_str(), "dock" | "centro" | "lanzador")
+            {
+                exit(2);
+            }
+            macdock_native::set_process_dpi_awareness_per_monitor_v2();
+            exit(dock_window::run_dock_window(&data_dir, false));
+        }
         // Captura de un rectángulo de pantalla (puerta visual, tools/visual-diff.ps1).
         if let Ok(spec) = std::env::var("MACDOCK_TEST_CAPTURE_RECT") {
             let fields: Vec<&str> = spec.splitn(5, ',').collect();

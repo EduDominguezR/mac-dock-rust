@@ -50,13 +50,88 @@ Isla y las letras en línea están desactivados. El visualizador está
 habilitado como opción del reproductor, que no se abre de inicio.
 Aplicaciones del Centro se abre bajo demanda.
 
-COMPLETO sigue sin verificar. La prueba unitaria de SMTC y WASAPI
-propios no mantiene ambas sesiones activas para una corrida de 180 s.
-El visualizador de escritorio usa loopback del dispositivo de salida,
-que puede incluir audio ajeno aunque MacDock publique su propia sesión
-SMTC. Falta una fuente de audio aislada para medirlo, además de los
-incrementos individuales de Live y ventanas bajo demanda. No se fija un
-tope para COMPLETO con la muestra de widgets estáticos.
+Esta corrida solo mide el incremento conjunto de los widgets estáticos.
+La prueba con reproducción activa es distinta del protocolo de reposo:
+WASAPI loopback lee la mezcla completa del dispositivo incluso si se
+publica una sesión SMTC propia.
+
+### B9 · COMPLETO en reposo, sin reproducción
+
+Binario de arnés GNU x64, `rustc 1.100.0`, perfil dev sin símbolos ni
+incremental. Fuente de `3a5c410` con arnés de reposo y contador GPU de esta
+ronda, antes del límite de capturas de `74e269d`; SHA-256
+`7A9BDC8D7381CC5D202EE72159659479D62718E9852EB122EA51FBA96BA41A08`.
+Escaneo exacto previo, `--datos` separado por caso, 10 s de estabilización
+y 36 muestras cada 5 s. El arnés no activa el loopback ni el ecualizador
+ante reproducción activa: invalida el perfil. En reposo el visualizador
+está habilitado en ajustes y no se abre una sesión de captura PCM.
+
+Configuración común: Dock, barra, Isla y medios de Isla, medios del Centro,
+reproductor y visualizador, mezclador, tres widgets y periféricos
+habilitados. Los seis perfiles `Vidrio.*` usan `3,50,50,0` y los widgets
+`1,3,1,1,95,0,1`. El lanzador queda disponible, cerrado cuando el Centro
+está abierto. No se cambian volumen, barra de tareas, frecuencia ni tema
+del sistema. Letras en línea y AppNap quedan apagados.
+
+| Estado | s | Private mín/med/máx (MiB) | WS mín/med/máx (MiB) | CPU media equipo | GDI mín/med/máx | USER mín/med/máx | Handles mín/med/máx | Hilos mín/med/máx | GPU comprometida |
+|---|---:|---|---|---:|---|---|---|---|---|
+| Persistente, Centro y Lanzador cerrados | 181,62 | 12,37/12,68/15,58 | 52,07/52,32/54,82 | 0,99797 % | 58/58/62 | 20/20/21 | 424/427/433 | 9/11/15 | Sin muestras del PID |
+| Persistente, sin integración de periféricos | 189,17 | 12,39/12,70/14,41 | 51,64/52,35/53,23 | 0,88175 % | 58/58/61 | 20/20/21 | 424/426/432 | 9/10/16 | Sin muestras del PID |
+| Persistente, sin reproductor | 181,67 | 11,71/11,98/13,07 | 49,59/49,70/50,82 | 0,53755 % | 56/56/59 | 19/19/20 | 418/420/425 | 9/10/15 | Sin muestras del PID |
+| Persistente, sin los tres widgets | 181,62 | 10,89/11,20/12,61 | 45,58/45,82/46,68 | 0,64307 % | 52/52/55 | 12/12/13 | 424/427/433 | 9/11/15 | Sin muestras del PID |
+| Persistente, todos los cristales estáticos | 181,80 | 12,21/12,65/12,76 | 45,50/45,68/45,70 | 0,18049 % | 58/58/58 | 16/16/17 | 422/424/430 | 8/10/15 | Sin muestras del PID |
+| Persistente, sin Isla | 190,05 | 11,98/12,31/15,61 | 49,57/49,99/52,07 | 0,74097 % | 56/56/59 | 19/19/20 | 422/424/429 | 9/10/14 | Sin muestras del PID |
+| Cápsulas, mezclador cerrado | 183,96 | 19,21/19,94/25,01 | 64,20/64,89/69,55 | 1,91323 % | 63/63/66 | 32/32/32 | 491/494/494 | 12/14/17 | Sin muestras del PID |
+| Cápsulas, mezclador abierto | 181,75 | 20,03/20,36/23,53 | 58,36/65,45/68,38 | 1,91063 % | 63/63/63 | 32/32/32 | 490/494/494 | 11/14/17 | Sin muestras del PID |
+| Clásico, mezclador cerrado | 192,41 | 15,55/16,40/20,12 | 57,26/58,34/61,50 | 1,17142 % | 63/63/63 | 28/28/29 | 451/453/459 | 9/11/15 | Sin muestras del PID |
+| Clásico, mezclador abierto | 181,82 | 15,90/16,10/18,29 | 61,97/62,20/64,28 | 1,01403 % | 65/65/68 | 32/32/33 | 484/486/494 | 10/12/16 | Sin muestras del PID |
+| Lanzador abierto, Centro cerrado | 181,76 | 20,11/20,25/34,99 | 80,99/81,06/95,54 | 1,59037 % | 64/64/67 | 32/33/38 | 632/642,5/661 | 9/13/19 | Sin muestras del PID |
+
+| Incremento frente a COMPLETO persistente | Private mediano (MiB) | WS mediano (MiB) | CPU media equipo (pp) |
+|---|---:|---:|---:|
+| Centro Cápsulas cerrado/abierto el mezclador | +7,26 / +7,68 | +12,57 / +13,13 | +0,91527 / +0,91267 |
+| Centro Clásico cerrado/abierto el mezclador | +3,72 / +3,42 | +6,02 / +9,88 | +0,17346 / +0,01607 |
+| Lanzador abierto | +7,57 | +28,74 | +0,59240 |
+| Integración de periféricos activada | −0,02 | −0,03 | +0,11622 |
+| Reproductor visible en Vivo, sin reproducción | +0,70 | +2,62 | +0,46042 |
+| Tres widgets en Vivo | +1,48 | +6,50 | +0,35490 |
+| Vivo frente a Estático en superficies persistentes | +0,03 | +6,64 | +0,81748 |
+| Isla compacta, medios de Isla habilitados | +0,37 | +2,33 | +0,25699 |
+
+La diferencia de memoria de periféricos está dentro del ruido. La medida
+con `BatteryHub=0` conserva habilitado el widget de batería para aislar
+los interruptores de integración; no acredita un cambio con hardware
+conectado o desconectado durante la corrida.
+
+En Cápsulas, abrir el mezclador añadió 0,42 MiB de Private y 0,56 MiB de
+Working Set en las medianas. La diferencia de CPU fue −0,00260 pp; no
+acredita un ahorro.
+
+El Centro Clásico cerrado permaneció visible, con otra ventana estable
+en primer plano; abierto, el popup quedó en primer plano. Cambiaron las
+medianas en −0,30 MiB de Private, +3,86 MiB de Working Set, +2 GDI,
++4 USER, +33 handles, +1 hilo y −0,15739 pp de CPU. La diferencia de
+primer plano impide atribuir estos cambios únicamente al mezclador.
+
+Presupuesto provisional de Private para este perfil: **37 MiB** para
+incluir el máximo observado al abrir el Lanzador (34,99 MiB) y el
+margen de ruido de 1,5 MiB. Conviene decidir por separado si Live queda
+apagado en superficies persistentes, si los tres widgets y el reproductor
+siguen apagados al iniciar y si los medios de Isla y las letras en línea
+siguen apagados. Con Live generalizado, ningún caso de esta tabla cumple
+0,1 % de CPU.
+
+Datos en `%TEMP%\opencode`: `v2-reposo-Completo-Capsulas-Cerrado-20261219-223842`,
+`v2-reposo-Completo-Capsulas-Abierto-20261219-224239`,
+`v2-reposo-Completo-Clasico-Cerrado-20261220-101333`,
+`v2-reposo-Completo-Clasico-Abierto-20261220-101727` y
+`v2-reposo-Completo-Lanzador-20261220-102111`,
+`v2-reposo-Completo-Persistente-20261220-102456`,
+`v2-reposo-Completo-SinPerifericos-20261220-102843`,
+`v2-reposo-Completo-SinReproductor-20261220-103233`,
+`v2-reposo-Completo-SinWidgets-20261220-103614`,
+`v2-reposo-Completo-Estatico-20261220-103957` y
+`v2-reposo-Completo-SinIsla-20261220-104344`.
 
 ## B1 · CPU por superficie con cristal Vivo
 

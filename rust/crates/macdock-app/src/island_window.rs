@@ -1859,6 +1859,11 @@ impl IslandRuntime {
             && in_view
             && self.style.animations != 0;
         if animate {
+            #[cfg(feature = "test-harness")]
+            if std::env::var_os("MACDOCK_TEST_REPOSO").is_some() {
+                crate::out("REPOSO_INVALIDO: ecualizador con reproducción activa");
+                std::process::exit(3);
+            }
             if self.meter.is_none() {
                 self.meter = Some(PeakMeter::new());
             }

@@ -7974,6 +7974,14 @@ pub fn run_dock_window(data_dir: &str, system_integration: bool) -> i32 {
         let mut st = state.borrow_mut();
         crate::widgets::apply(&st.cfg, data_dir, &st.peripherals);
         crate::player_window::apply((&st.cfg).into(), data_dir, false);
+        #[cfg(feature = "test-harness")]
+        if !system_integration {
+            match std::env::var("MACDOCK_TEST_REPOSO").as_deref() {
+                Ok("centro") => st.open_centro = true,
+                Ok("lanzador") => st.open_launcher = true,
+                _ => {}
+            }
+        }
         let DockState {
             cfg, glass, island, ..
         } = &mut *st;

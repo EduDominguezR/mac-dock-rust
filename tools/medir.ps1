@@ -3,7 +3,8 @@ param(
     [int]$Muestras = 3,
     [double]$IntervaloSeg = 5,
     [int]$Cada = 1,
-    [int]$PidAislado = 0
+    [int]$PidAislado = 0,
+    [switch]$GPU
 )
 $ErrorActionPreference = 'Stop'
 Add-Type @'
@@ -84,10 +85,31 @@ for ($i = 1; $i -le $Muestras; $i++) {
         Hilos = $hilos
         CPU = [math]::Round($cpu, 3)
     }
+    if ($GPU) {
+        $gpuMiB = $null
+        try {
+            $usage = @(foreach ($p in $procs) {
+                $prefix = "pid_$($p.Id)_"
+                Get-CimInstance -ClassName Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory `
+                    -Filter "Name LIKE '$prefix%'" -ErrorAction Stop |
+                    Where-Object { $_.Name.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }
+            })
+            if ($usage.Count) {
+                $gpuMiB = [math]::Round((($usage | Measure-Object -Property TotalCommitted -Sum).Sum) / 1MB, 2)
+            }
+        } catch {
+            $gpuMiB = $null
+        }
+        $fila | Add-Member -NotePropertyName GPUMiB -NotePropertyValue $gpuMiB
+    }
     [void]$filas.Add($fila)
     if ($Cada -le 1 -or ($i % $Cada) -eq 0 -or $i -eq $Muestras) {
-        Write-Output ("{0}: procesos={1} Private={2} MiB WS={3} MiB WSpriv={4} MiB handles={5} GDI/USER={6}/{7} hilos={8} CPU={9}%" -f `
-            $fila.N, $fila.Procesos, $fila.PrivateMiB, $fila.WorkingSetMiB, $fila.PrivateWorkingSetMiB, $fila.Handles, $fila.GDI, $fila.USER, $fila.Hilos, $fila.CPU)
+        $sample = "{0}: procesos={1} Private={2} MiB WS={3} MiB WSpriv={4} MiB handles={5} GDI/USER={6}/{7} hilos={8} CPU={9}%" -f `
+            $fila.N, $fila.Procesos, $fila.PrivateMiB, $fila.WorkingSetMiB, $fila.PrivateWorkingSetMiB, $fila.Handles, $fila.GDI, $fila.USER, $fila.Hilos, $fila.CPU
+        if ($GPU) {
+            $sample += if ($null -eq $fila.GPUMiB) { ' GPU=sin muestra' } else { " GPU=$($fila.GPUMiB) MiB" }
+        }
+        Write-Output $sample
     }
 }
 function Rango($nombre, $valores) {
@@ -105,3 +127,8 @@ Rango 'GDI' $filas.GDI
 Rango 'USER' $filas.USER
 Rango 'hilos' $filas.Hilos
 Rango 'CPU %' $filas.CPU
+if ($GPU) {
+    $gpuSamples = @($filas.GPUMiB | Where-Object { $null -ne $_ })
+    "GPU comprometida: muestras disponibles=$($gpuSamples.Count)/$Muestras"
+    if ($gpuSamples.Count) { Rango 'GPU MiB' $gpuSamples }
+}
