@@ -72,6 +72,20 @@ const PATH_H: f32 = 28.0;
 const FILTER_H: f32 = 36.0;
 const LIST_COL_W: [f32; 5] = [340.0, 160.0, 140.0, 90.0, 132.0];
 
+fn list_column_widths(content_width: f32, scale: f32) -> [f32; 5] {
+    let mut widths = LIST_COL_W;
+    let mut name = content_width / scale - widths[1..].iter().sum::<f32>();
+    for width in widths[1..].iter_mut().rev() {
+        if name >= 160.0 {
+            break;
+        }
+        name += *width;
+        *width = 0.0;
+    }
+    widths[0] = name.clamp(0.0, LIST_COL_W[0]);
+    widths.map(|width| width * scale)
+}
+
 /// Origen vertical del contenido y de la barra lateral: bajo la barra
 /// superior y, si está visible, bajo la barra de filtros (36·s).
 fn content_top(filters_shown: bool, scale: f32) -> f32 {
@@ -1032,8 +1046,12 @@ fn finder_hit(px: f32, py: f32, width: i32, height: i32, scale: f32, st: &Finder
     if py >= top && py < top + 22.0 * scale {
         let rel = px - content_x;
         let mut acc = 0.0f32;
-        for (col, w) in LIST_COL_W.iter().enumerate().take(4) {
-            acc += w * scale;
+        for (col, w) in list_column_widths(content_w, scale)
+            .into_iter()
+            .enumerate()
+            .take(4)
+        {
+            acc += w;
             if rel >= 0.0 && rel < acc {
                 return Hit::SortCol(col);
             }
@@ -2883,12 +2901,17 @@ fn draw_finder(
         (my + mr * 1.5) as i32,
     );
     let search_text = if state.query.is_empty() {
-        "Buscar  (Enter: en subcarpetas)".to_string()
+        let hint = "Buscar  (Enter: en subcarpetas)";
+        if canvas.measure_text_named(hint, "Inter", 13.0 * scale).0 <= sr.2 - 36.0 * scale {
+            hint
+        } else {
+            "Buscar"
+        }
     } else {
-        state.query.clone()
+        &state.query
     };
     canvas.draw_text(
-        &search_text,
+        search_text,
         FontKind::Regular,
         13.0 * scale,
         RectF {
@@ -2912,7 +2935,7 @@ fn draw_finder(
             },
             7.0 * scale,
         );
-        let (tw, _) = canvas.measure_text_named(&search_text, "Inter", 13.0 * scale);
+        let (tw, _) = canvas.measure_text_named(search_text, "Inter", 13.0 * scale);
         let caret_x = (search_left + tw + 2.0 * scale).min(sr.0 + sr.2 - 6.0 * scale);
         canvas.fill_rect(
             fg,
@@ -3079,6 +3102,14 @@ fn draw_finder(
         );
     }
     if state.view == FinderView::Icons {
+        let clip = canvas.save();
+        canvas.graphics().set_clip_rect(
+            content_x.ceil() as i32,
+            top.ceil() as i32,
+            content_w.floor() as i32,
+            (bottom.floor() - top.ceil()).max(0.0) as i32,
+            true,
+        );
         let cell_w = 92.0 * scale;
         let cell_h = 112.0 * scale;
         let cols = icon_columns(content_w, scale);
@@ -3168,14 +3199,15 @@ fn draw_finder(
                 true,
             );
         }
+        canvas.restore(clip);
     } else if state.view == FinderView::Columns {
         draw_columns(
             canvas, state, height, scale, content_x, content_w, top, fg, sub, accent, bg, side_bg,
         );
     } else {
-        // Lista: columnas del juez (340/160/140/90/132·s).
         let row_h = 26.0 * scale;
-        let hx = |i: usize| -> f32 { content_x + LIST_COL_W[..i].iter().sum::<f32>() * scale };
+        let columns = list_column_widths(content_w, scale);
+        let hx = |i: usize| -> f32 { content_x + columns[..i].iter().sum::<f32>() };
         let font_px = 13.0 * scale;
         let size_right = hx(4) - 6.0 * scale;
         for (i, label) in [
@@ -3188,6 +3220,9 @@ fn draw_finder(
         .iter()
         .enumerate()
         {
+            if columns[i] <= 0.0 {
+                continue;
+            }
             let (tw, _) = canvas.measure_text_named(label, "Inter", 12.0 * scale);
             let x = if i == 3 {
                 size_right - tw
@@ -3202,7 +3237,7 @@ fn draw_finder(
                 RectF {
                     x,
                     y: top,
-                    width: LIST_COL_W[i] * scale,
+                    width: columns[i],
                     height: 18.0 * scale,
                 },
                 sub,
@@ -3242,58 +3277,63 @@ fn draw_finder(
                 RectF {
                     x: hx(0) + 12.0 * scale,
                     y: ry + 4.0 * scale,
-                    width: LIST_COL_W[0] * scale - 16.0 * scale,
+                    width: (columns[0] - 16.0 * scale).max(1.0),
                     height: 18.0 * scale,
                 },
                 row_fg,
                 false,
             );
-            canvas.draw_text(
-                &format_date(e.modified_ms),
-                FontKind::Regular,
-                font_px,
-                RectF {
-                    x: hx(1),
-                    y: ry + 4.0 * scale,
-                    width: LIST_COL_W[1] * scale,
-                    height: 18.0 * scale,
-                },
-                row_fg,
-                false,
-            );
-            canvas.draw_text(
-                &e.type_name,
-                FontKind::Regular,
-                font_px,
-                RectF {
-                    x: hx(2),
-                    y: ry + 4.0 * scale,
-                    width: LIST_COL_W[2] * scale,
-                    height: 18.0 * scale,
-                },
-                row_fg,
-                false,
-            );
-            let sz = if e.is_dir {
-                "--".into()
-            } else {
-                macdock_finder::ops::human_size(e.size)
-            };
-            let (sw_txt, _) = canvas.measure_text_named(&sz, "Inter", font_px);
-            canvas.draw_text(
-                &sz,
-                FontKind::Regular,
-                font_px,
-                RectF {
-                    x: size_right - sw_txt,
-                    y: ry + 4.0 * scale,
-                    width: sw_txt.max(1.0),
-                    height: 18.0 * scale,
-                },
-                row_fg,
-                false,
-            );
-            if let Some(&mask) = state.tags.get(&e.path.to_lowercase()) {
+            for col in [1, 2] {
+                if columns[col] <= 0.0 {
+                    continue;
+                }
+                let formatted_date;
+                let text = if col == 1 {
+                    formatted_date = format_date(e.modified_ms);
+                    &formatted_date
+                } else {
+                    &e.type_name
+                };
+                canvas.draw_text(
+                    text,
+                    FontKind::Regular,
+                    font_px,
+                    RectF {
+                        x: hx(col),
+                        y: ry + 4.0 * scale,
+                        width: columns[col],
+                        height: 18.0 * scale,
+                    },
+                    row_fg,
+                    false,
+                );
+            }
+            if columns[3] > 0.0 {
+                let sz = if e.is_dir {
+                    "--".into()
+                } else {
+                    macdock_finder::ops::human_size(e.size)
+                };
+                let (sw_txt, _) = canvas.measure_text_named(&sz, "Inter", font_px);
+                canvas.draw_text(
+                    &sz,
+                    FontKind::Regular,
+                    font_px,
+                    RectF {
+                        x: size_right - sw_txt,
+                        y: ry + 4.0 * scale,
+                        width: sw_txt.max(1.0),
+                        height: 18.0 * scale,
+                    },
+                    row_fg,
+                    false,
+                );
+            }
+            if let Some(&mask) = state
+                .tags
+                .get(&e.path.to_lowercase())
+                .filter(|_| columns[4] > 0.0)
+            {
                 let mut first: Option<usize> = None;
                 let mut names: Vec<&str> = Vec::new();
                 for (i, tag_name) in TAG_NAMES.iter().enumerate() {
@@ -3317,7 +3357,7 @@ fn draw_finder(
                         RectF {
                             x: hx(4),
                             y: ry + 4.0 * scale,
-                            width: LIST_COL_W[4] * scale,
+                            width: columns[4],
                             height: 18.0 * scale,
                         },
                         tag_col,
@@ -4198,6 +4238,91 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
 }
 
 #[cfg(feature = "test-harness")]
+fn capture_finder_matrix(state: &mut FinderState, dir: &Path, demo: &Path) -> std::io::Result<()> {
+    use macdock_native::capture::{bitmap_to_argb, encode_bmp_argb};
+    use std::path::PathBuf;
+
+    let output = dir.join("finder-matriz");
+    std::fs::create_dir(&output)?;
+    for i in 0..2048 {
+        std::fs::write(demo.join(format!("Archivo de prueba {i:04}.txt")), b"")?;
+    }
+    let mut summary = String::new();
+    for (name, folder) in [
+        ("grande", demo.to_path_buf()),
+        (
+            "perfil",
+            std::env::var_os("USERPROFILE")
+                .map(PathBuf::from)
+                .unwrap_or_default(),
+        ),
+        (
+            "onedrive",
+            std::env::var_os("OneDrive")
+                .map(PathBuf::from)
+                .unwrap_or_default(),
+        ),
+    ] {
+        let (entries, issue) = load_entries(&folder.to_string_lossy(), false);
+        if issue.is_some() || entries.is_empty() {
+            return Err(std::io::Error::other(format!("No se pudo enumerar {name}")));
+        }
+        state.current = folder.to_string_lossy().into_owned();
+        state.entries = ordered(&entries, state.sort);
+        state.multi = vec![false; state.entries.len()];
+        state.apply_filter();
+        // La matriz solo enumera las carpetas: no invoca proveedores de contenido.
+        state.icons = state
+            .entries
+            .iter()
+            .map(|entry| (entry.path.clone(), None))
+            .collect();
+        for (view, label) in [
+            (FinderView::Icons, "iconos"),
+            (FinderView::List, "lista"),
+            (FinderView::Columns, "columnas"),
+            (FinderView::Gallery, "galeria"),
+        ] {
+            state.view = view;
+            state.columns.clear();
+            if view == FinderView::Columns {
+                let mut column = FinderState::column_new(&state.current);
+                column.entries.clone_from(&state.entries);
+                state.columns.push(column);
+            }
+            for (dpi, scale) in [(100, 1.0), (125, 1.25), (150, 1.5)] {
+                let width = (650.0 * scale) as i32;
+                let height = (500.0 * scale) as i32;
+                let surface = macdock_native::LayeredSurface::create(0, width, height)
+                    .ok_or_else(|| std::io::Error::other("Superficie de Finder"))?;
+                for (theme, light) in [("claro", true), ("oscuro", false)] {
+                    state.light = light;
+                    state.side_width = SIDE_W * scale;
+                    let canvas = Canvas::from_hdc(surface.dc())
+                        .ok_or_else(|| std::io::Error::other("Lienzo de Finder"))?;
+                    draw_finder(&canvas, state, width, height, scale, &mut HashMap::new());
+                    drop(canvas);
+                    let (_, _, pixels) = bitmap_to_argb(surface.dib_handle())
+                        .ok_or_else(|| std::io::Error::other("Píxeles de Finder"))?;
+                    let capture = format!("{name}-{label}-{dpi}-{theme}.bmp");
+                    std::fs::write(
+                        output.join(&capture),
+                        encode_bmp_argb(width, height, &pixels),
+                    )?;
+                    use std::fmt::Write;
+                    let _ = writeln!(
+                        summary,
+                        "{capture} {width}x{height} filas={}",
+                        entries.len()
+                    );
+                }
+            }
+        }
+    }
+    std::fs::write(output.join("matriz.txt"), summary)
+}
+
+#[cfg(feature = "test-harness")]
 pub fn run_finder_test(data_dir: &str) -> i32 {
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let dir = Path::new(data_dir);
@@ -4295,6 +4420,16 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         closed: false,
         dirty: true,
     }));
+    if std::env::var_os("MACDOCK_TEST_FINDER_MATRIZ").is_some() {
+        state.borrow_mut().sidebar = build_sidebar(data_dir);
+        return match capture_finder_matrix(&mut state.borrow_mut(), dir, &demo) {
+            Ok(()) => 0,
+            Err(err) => {
+                crate::out(&format!("FINDER_MATRIZ_FAIL: {err}"));
+                1
+            }
+        };
+    }
     state.borrow_mut().reload_blocking();
     state.borrow_mut().sidebar = build_sidebar(data_dir);
     let state_handler = state.clone();
@@ -5958,6 +6093,19 @@ mod tests {
                 }
                 assert!(views[3].0 + views[3].2 <= search.0);
             }
+        }
+    }
+
+    #[test]
+    fn narrow_list_keeps_name_and_date_inside_the_viewport() {
+        for scale in [1.0, 1.25, 1.5] {
+            let [name, date, kind, size, tags] = super::list_column_widths(450.0 * scale, scale);
+            assert_eq!((name, date), (290.0 * scale, 160.0 * scale));
+            assert_eq!((kind, size, tags), (0.0, 0.0, 0.0));
+            assert_eq!(
+                super::list_column_widths(900.0 * scale, scale),
+                LIST_COL_W.map(|width| width * scale)
+            );
         }
     }
 

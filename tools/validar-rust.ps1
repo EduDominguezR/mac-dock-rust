@@ -6,7 +6,7 @@ param(
     [string]$OriginalSha256,
     [string]$ConfigCompleto,
     [string[]]$ConfigIncrementos = @(),
-    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador')]
+    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual')]
     [string]$CasoArnes,
     [switch]$SoloArnes,
     [string]$PaqueteUnitario,
@@ -305,6 +305,12 @@ if ($CasoArnes -eq 'Lanzador') {
             } @('AutoRefresh=0', 'VolumeHud=0', 'LanzadorVidrio=0') 20000 "$dpi-$tema"
         }
     }
+}
+if ($CasoArnes -eq 'FinderVisual') {
+    Invoke-ArnesEnv $harness @{
+        MACDOCK_TEST_FINDER_WINDOW = '1'
+        MACDOCK_TEST_FINDER_MATRIZ = '1'
+    } @() 30000
 }
 if ($CasoArnes) {
     Write-Host "SUPERADA en arnés: $CasoArnes."

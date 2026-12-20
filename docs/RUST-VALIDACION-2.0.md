@@ -39,6 +39,7 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\validar-rust.p
 | Puerta unitaria aislada | APROBADO para `macdock-app` con arnés | 167 pruebas; se excluyó la consulta de hardware del Centro. Se usó únicamente el artefacto de prueba de Cargo, escaneado por ruta exacta. |
 | B1: cristal Vivo | PARCIAL | El trabajador descarta solicitudes abandonadas antes de capturar y omite su procesamiento si se cancelan durante la captura. Quedan pendientes la detección de cambios del fondo compuesto y las mediciones por superficie. |
 | B3: iconos de Finder | PARCIAL | Los marcadores y puntos de reanálisis usan iconos de asociación por extensión o carpeta, sin pasar al Shell la ruta. Los iconos y la galería comparten hasta 32 tareas en vuelo. Pruebas de selección de proveedor y del límite superadas; OneDrive real y cota de enumeraciones pendientes. |
+| A6: Finder en ventana estrecha | APROBADO fuera de pantalla | 72 renders en 650 × 500 unidades lógicas: cuatro vistas, dos temas, 100/125/150 %, carpeta con 2053 entradas, perfil real y raíz de OneDrive. Las dos raíces reales se enumeraron en solo lectura. |
 | Windows 10, varios monitores, 144 Hz y Bluetooth | PENDIENTE | Sin comprobación en esos equipos. |
 | Instalación real | NO APLICA | Este lote no instala. |
 
@@ -106,3 +107,18 @@ Tiempos acumulados desde la entrada, en ms; no se cambió el DPI del monitor.
 
 Trazas en `%TEMP%\opencode\validar-rust-20261219-222252-570`.
 El arnés interceptó el clic final y no abrió la aplicación seleccionada.
+
+### A6 · Finder estrecho
+
+La vista Iconos dibujaba el nombre de la última fila sobre el pie porque
+solo comprobaba el inicio de la celda. Se recorta la cuadrícula al área de
+contenido. Lista y Galería usaban anchos fijos aunque no cupieran: ahora
+priorizan el nombre y conservan la fecha cuando cabe completa. La cabecera
+ordenable usa esos mismos anchos. El buscador muestra el texto corto
+«Buscar» cuando la ayuda completa se cortaría.
+
+Comparación visual de muestra antes y después en
+`%TEMP%\opencode\validar-rust-20261219-222753-914` y
+`%TEMP%\opencode\validar-rust-20261219-223537-987`. La matriz acredita
+geometría, texto y selección; no solicita miniaturas ni iconos de las
+rutas reales y no modifica archivos del perfil ni de OneDrive.

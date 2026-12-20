@@ -626,6 +626,11 @@ fn main() {
             ));
         }
         if std::env::var_os("MACDOCK_TEST_FINDER_WINDOW").is_some() {
+            if raw_args.first().map(String::as_str) != Some("--datos")
+                || isolated_diagnostic_dir(&data_dir).is_none()
+            {
+                exit(2);
+            }
             exit(finder_window::run_finder_test(&data_dir));
         }
         if std::env::var_os("MACDOCK_TEST_ISLA_WINDOW").is_some() {
