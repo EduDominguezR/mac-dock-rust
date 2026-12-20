@@ -121,3 +121,49 @@ function Assert-ValidationNoMacDock {
         throw 'Hay un proceso MacDock abierto. No se iniciará otro.'
     }
 }
+
+function Assert-ValidationDataArguments([string[]]$Arguments) {
+    if ($Arguments.Count -lt 2 -or $Arguments[0] -cne '--datos' -or
+        ![IO.Path]::IsPathRooted($Arguments[1])) {
+        throw 'Se requiere --datos seguido de una carpeta absoluta aislada.'
+    }
+    $root = [IO.Path]::GetFullPath((Join-Path $env:TEMP 'opencode')).TrimEnd('\') + '\'
+    $data = Get-Item -LiteralPath $Arguments[1] -ErrorAction Stop
+    if (!$data.PSIsContainer -or !$data.FullName.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'La carpeta de --datos debe estar bajo %TEMP%\opencode.'
+    }
+    for ($item = $data; $item; $item = $item.Parent) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "La carpeta de --datos pasa por un enlace: $($item.FullName)"
+        }
+    }
+}
+
+function Start-ValidationMacDock($Binary, [string[]]$Arguments, [datetime]$Since) {
+    Assert-ValidationDataArguments $Arguments
+    Assert-ValidationNoMacDock
+    if (!$Binary.Path -or !$Binary.Hash) { throw 'Se requiere un ejecutable escaneado con SHA-256.' }
+    Assert-ValidationDefender $Since @($Binary.Path)
+    if ((Get-FileHash -LiteralPath $Binary.Path -Algorithm SHA256).Hash -ne $Binary.Hash) {
+        throw 'El ejecutable cambió después del escaneo.'
+    }
+    $argsForProcess = @('--datos', ('"' + $Arguments[1] + '"'))
+    if ($Arguments.Count -gt 2) { $argsForProcess += $Arguments[2..($Arguments.Count-1)] }
+    Start-Process -FilePath $Binary.Path -ArgumentList $argsForProcess -PassThru
+}
+
+function Get-ValidationUnitExecutables([string[]]$CargoJson, [string]$Target) {
+    $root = [IO.Path]::GetFullPath($Target).TrimEnd('\') + '\'
+    foreach ($line in $CargoJson) {
+        $message = ConvertFrom-Json -InputObject $line
+        if ($message.reason -ne 'compiler-artifact' -or !$message.profile.test -or !$message.executable) {
+            continue
+        }
+        $path = [IO.Path]::GetFullPath($message.executable)
+        if (!$path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) -or
+            [IO.Path]::GetFileName($path) -notmatch '^(MacDock|macdock_[a-z_]+)-[a-f0-9]{16}\.exe$') {
+            throw "Ejecutable de pruebas inesperado: $path"
+        }
+        $path
+    }
+}

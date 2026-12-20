@@ -2,7 +2,8 @@ param(
     [string]$Proceso = 'MacDock',
     [int]$Muestras = 3,
     [double]$IntervaloSeg = 5,
-    [int]$Cada = 1
+    [int]$Cada = 1,
+    [int]$PidAislado = 0
 )
 $ErrorActionPreference = 'Stop'
 Add-Type @'
@@ -33,6 +34,17 @@ public static class MedirGui {
 }
 '@
 $procs = @(Get-Process -Name $Proceso -ErrorAction Stop)
+if ($Proceso -like '*MacDock*' -or @($procs | Where-Object ProcessName -Like '*MacDock*').Count) {
+    if (!$PidAislado -or $procs.Count -ne 1 -or $procs[0].Id -ne $PidAislado) {
+        throw 'Para medir MacDock se requiere el PID de una única instancia aislada.'
+    }
+    . (Join-Path $PSScriptRoot 'rust-validation-guards.ps1')
+    $observed = Get-CimInstance Win32_Process -Filter "ProcessId = $PidAislado"
+    if ($observed.CommandLine -notmatch '^\s*(?:"[^"]+"|\S+)\s+--datos\s+"([^"]+)"(?:\s|$)') {
+        throw 'La instancia no se inició con --datos aislado.'
+    }
+    Assert-ValidationDataArguments @('--datos', $Matches[1])
+}
 $cores = [Environment]::ProcessorCount
 $filas = New-Object System.Collections.ArrayList
 $prevCpu = 0.0
@@ -41,6 +53,9 @@ $prevAt = Get-Date
 for ($i = 1; $i -le $Muestras; $i++) {
     Start-Sleep -Milliseconds ([int]($IntervaloSeg * 1000))
     $procs = @(Get-Process -Name $Proceso -ErrorAction Stop)
+    if ($PidAislado -and ($procs.Count -ne 1 -or $procs[0].Id -ne $PidAislado)) {
+        throw 'Cambió la instancia aislada durante la medición.'
+    }
     $now = Get-Date
     $cpuNow = 0.0; $priv = 0L; $ws = 0L; $pws = 0L; $handles = 0; $gdi = 0; $usr = 0; $hilos = 0
     foreach ($p in $procs) {

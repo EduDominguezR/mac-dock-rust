@@ -7,7 +7,10 @@ param(
     [string]$ConfigCompleto,
     [string[]]$ConfigIncrementos = @(),
     [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas')]
-    [string]$CasoArnes
+    [string]$CasoArnes,
+    [switch]$SoloArnes,
+    [string]$PaqueteUnitario,
+    [switch]$UnitariasConArnes
 )
 
 $ErrorActionPreference = 'Stop'
@@ -37,7 +40,7 @@ function Invoke-Arnes($Binary, [string]$Flag, [string]$Value, [int]$TimeoutMs) {
             $attemptData = Join-Path $data "intento-$attempt"
             New-Item -ItemType Directory -Path $attemptData | Out-Null
             Copy-Item -LiteralPath (Join-Path $data 'config.ini') -Destination (Join-Path $attemptData 'config.ini')
-            $proc = Start-Process -FilePath $Binary.Path -ArgumentList @('--datos', ('"' + $attemptData + '"')) -PassThru
+            $proc = Start-ValidationMacDock $Binary @('--datos', $attemptData) $started
             if (!$proc.WaitForExit($TimeoutMs)) {
                 throw "FALLIDA: $Flag no terminó; PID de prueba $($proc.Id)."
             }
@@ -74,7 +77,7 @@ function Invoke-ArnesEnv($Binary, [hashtable]$Vars, [string[]]$ExtraConfig, [int
             $saved[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
             [Environment]::SetEnvironmentVariable($key, [string]$Vars[$key], 'Process')
         }
-        $proc = Start-Process -FilePath $Binary.Path -ArgumentList @('--datos', ('"' + $data + '"')) -PassThru
+        $proc = Start-ValidationMacDock $Binary @('--datos', $data) $started
         if (!$proc.WaitForExit($TimeoutMs)) {
             throw "FALLIDA: $name no terminó; PID de prueba $($proc.Id)."
         }
@@ -126,7 +129,7 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath) {
     $config += @('HideTaskbar=0', 'DesktopMenu=0', 'AppNap=0', 'ReserveSpace=0', 'Diagnostico=0')
     [IO.File]::WriteAllLines((Join-Path $data 'config.ini'), [string[]]$config)
     $foreground = [MacDockValidationInput]::GetForegroundWindow()
-    $proc = Start-Process -FilePath $Binary.Path -ArgumentList @('--datos', ('"' + $data + '"')) -PassThru
+    $proc = Start-ValidationMacDock $Binary @('--datos', $data) $started
     $hwnd = [IntPtr]::Zero
     try {
         Start-Sleep -Seconds 10
@@ -137,7 +140,7 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath) {
         $proc.Refresh()
         $cpu = $proc.TotalProcessorTime.TotalSeconds
         $clock = [Diagnostics.Stopwatch]::StartNew()
-        $measure = @(& (Join-Path $PSScriptRoot 'medir.ps1') -Proceso $proc.ProcessName -Muestras 36 -IntervaloSeg 5)
+        $measure = @(& (Join-Path $PSScriptRoot 'medir.ps1') -Proceso $proc.ProcessName -PidAislado $proc.Id -Muestras 36 -IntervaloSeg 5)
         $seconds = $clock.Elapsed.TotalSeconds
         $proc.Refresh()
         $cpuPct = 100 * ($proc.TotalProcessorTime.TotalSeconds - $cpu) / $seconds
@@ -182,18 +185,62 @@ Assert-ValidationSession
 Assert-ValidationNoMacDock
 New-Item -ItemType Directory -Path $run | Out-Null
 Write-Host "Resultados: $run"
+if ($PaqueteUnitario) {
+    if ((Get-PSDrive -Name ([IO.Path]::GetPathRoot($temp).Substring(0, 1))).Free -lt 1.5GB) {
+        throw 'La compilación requiere al menos 1,5 GiB libres.'
+    }
+    $env:CARGO_TARGET_DIR = Join-Path $temp 'macdock-rust-target'
+    $env:CARGO_PROFILE_DEV_DEBUG = '0'
+    $env:CARGO_INCREMENTAL = '0'
+    $tc = @()
+    if (!(Get-Command link.exe -ErrorAction SilentlyContinue)) { $tc += '+stable-x86_64-pc-windows-gnu' }
+    $features = @()
+    if ($UnitariasConArnes) { $features += @('--features', 'macdock-app/test-harness') }
+    Push-Location (Join-Path $root 'rust')
+    try {
+        $json = @(& cargo @tc test --locked -p $PaqueteUnitario @features --no-run --message-format=json)
+        if ($LASTEXITCODE -ne 0) { throw 'FALLIDA: compilación de pruebas unitarias.' }
+    } finally {
+        Pop-Location
+        Assert-ValidationDefender $started @()
+    }
+    $paths = @(Get-ValidationUnitExecutables $json $env:CARGO_TARGET_DIR | Sort-Object -Unique)
+    if (!$paths.Count) { throw 'Cargo no identificó ejecutables de pruebas.' }
+    foreach ($path in $paths) {
+        Assert-ValidationNoMacDock
+        $binary = Test-ValidationBinary $path $started
+        $binary | Format-List | Out-Host
+        Assert-ValidationNoMacDock
+        if ((Get-FileHash -LiteralPath $binary.Path -Algorithm SHA256).Hash -ne $binary.Hash) {
+            throw 'El ejecutable unitario cambió después del escaneo.'
+        }
+        $savedTemp, $savedTmp = $env:TEMP, $env:TMP
+        try {
+            $env:TEMP = $env:TMP = $run
+            & $binary.Path --skip load_centro_data_completes_off_ui_thread
+            $result = $LASTEXITCODE
+        } finally {
+            $env:TEMP, $env:TMP = $savedTemp, $savedTmp
+            Assert-ValidationDefender $started @($binary.Path)
+        }
+        if ($result -ne 0) { throw "FALLIDA: las pruebas unitarias salieron con $result." }
+    }
+    return
+}
 if ($OriginalExe -or $OriginalSha256) {
     if (!$OriginalExe -or $OriginalSha256 -notmatch '^[a-f0-9]{64}$') { throw 'Indica tanto el juez original autorizado como su SHA-256.' }
 }
 
-if (!$RustExe -or (!$CasoArnes -and !$ReleaseExe)) {
+$soloCasos = $SoloArnes -or $CasoArnes
+if (!$RustExe -or (!$soloCasos -and !$ReleaseExe)) {
     if ((Get-PSDrive -Name ([IO.Path]::GetPathRoot($temp).Substring(0, 1))).Free -lt 1.5GB) {
         throw 'La compilación requiere al menos 1,5 GiB libres.'
     }
-    $env:CARGO_TARGET_DIR = Join-Path $temp 'CIERRE-target'
+    $env:CARGO_TARGET_DIR = Join-Path $temp 'macdock-rust-target'
     $env:CARGO_PROFILE_DEV_DEBUG = '0'
     $env:CARGO_INCREMENTAL = '0'
-    $tc = if (Get-Command link.exe -ErrorAction SilentlyContinue) { @() } else { @('+stable-x86_64-pc-windows-gnu') }
+    $tc = @()
+    if (!(Get-Command link.exe -ErrorAction SilentlyContinue)) { $tc += '+stable-x86_64-pc-windows-gnu' }
     Push-Location (Join-Path $root 'rust')
     try {
         if (!$RustExe) {
@@ -202,7 +249,7 @@ if (!$RustExe -or (!$CasoArnes -and !$ReleaseExe)) {
             if ($LASTEXITCODE -ne 0) { throw 'FALLIDA: compilación del arnés.' }
             $RustExe = Join-Path $env:CARGO_TARGET_DIR 'debug\MacDock.exe'
         }
-        if (!$CasoArnes -and !$ReleaseExe) {
+        if (!$soloCasos -and !$ReleaseExe) {
             $windres = Get-Command x86_64-w64-mingw32-windres,windres -ErrorAction SilentlyContinue | Select-Object -First 1
             if (!$windres) { throw 'Se necesita windres para el manifiesto del release de medición.' }
             $assets = (Join-Path $root 'src').Replace('\', '/')
@@ -221,7 +268,7 @@ if (!$RustExe -or (!$CasoArnes -and !$ReleaseExe)) {
 
 Assert-ValidationSession
 $harness = Test-ValidationBinary $RustExe $started
-if (!$CasoArnes) {
+if (!$soloCasos) {
     $release = Test-ValidationBinary $ReleaseExe $started
     $byteView = [Text.Encoding]::GetEncoding(28591)
     $contents = $byteView.GetString([IO.File]::ReadAllBytes($release.Path))
@@ -253,6 +300,7 @@ if ($CasoArnes) {
     return
 }
 Write-Host 'SUPERADA en arnés si las salidas son 0: 60 ciclos por modal y por superficie de escritorio (widgets y reproductor), cesión/cierre, ticks, WIN_TAP, SETTINGS_TEXT y DOWNLOADS.'
+if ($soloCasos) { return }
 
 if ($OriginalExe) {
     Assert-ValidationSession
