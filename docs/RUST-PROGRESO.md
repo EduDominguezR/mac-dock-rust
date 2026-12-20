@@ -829,3 +829,10 @@ pendiente. Comando desde la raíz:
 ```powershell
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\validar-rust.ps1 -SoloArnes
 ```
+
+### B12 · Ejecutable de prueba manual
+
+Se sustituyó `prueba\MacDock.exe` por el release de `d7694ec`, escaneado
+y verificado sin ejecutar. Archivo, SHA-256, instrucciones y respaldo
+en `RUST-RELEASE.md`. B1 conserva la limitación del sondeo GDI y B11
+deja pendiente el lote de escritorio; CoreMessaging sigue abierto.

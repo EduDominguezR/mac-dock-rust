@@ -1,5 +1,29 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
+## B12 · Prueba manual del 20/12/2026
+
+`prueba\MacDock.exe`, compilado desde `d7694ec` con Rust GNU x64 1.100.0
+en release sin arnés. PE x64 de escritorio, manifiesto `asInvoker` y
+`PerMonitorV2`, 1 899 520 bytes.
+
+SHA-256: `A997D27096DAE683FF419760FBC3AF064C0162C16A279A5FED5843F39E65CCFB`.
+Defender escaneó la salida del compilador y la copia final por sus rutas
+exactas. Sus hashes coinciden y no se encontraron `MACDOCK_TEST_` ni
+`PERF_TEST` en ASCII o UTF-16LE. El ejecutable de entrega no se ejecutó
+y no se actualizó ningún paquete.
+
+Desde la raíz, con MacDock cerrado:
+
+```powershell
+& .\prueba\MacDock.exe --datos "$env:TEMP\opencode\prueba-manual"
+```
+
+Respaldo anterior verificado en
+`%TEMP%\opencode\v2-entrega-20261220-114415\previo.bak`.
+Los 39 SHA-256 de `src/*.cs` siguen siendo idénticos a `874ba8e`.
+Se retiraron el target de Cargo y los tres árboles sintéticos de Finder;
+quedaron 49 253 568 512 bytes libres en C: tras la limpieza.
+
 Base: commit anterior + Ola S (Stability). Salida:
 **`dist-rust\`** y **`Releases-rust\`** (nunca se mezclan con
 `dist\`/`Releases\` C#; `build-rust.ps1` se actualiza en la Ola 0 para
