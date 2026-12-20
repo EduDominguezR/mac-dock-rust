@@ -696,3 +696,81 @@ Binario con recursos sin ejecutar. Instrucciones y hash completo en
 `docs/RUST-RELEASE.md`. SHA-256 de los 39 `src/*.cs` idénticos a `473ff04`.
 Se retiró `%TEMP%\opencode\CIERRE-target`: 573 526 016 bytes recuperados;
 5 077 524 480 bytes libres en C: tras la limpieza.
+
+## Continuación v2 (19/12/2026)
+
+Inicio en `80dfca5`. `git status` ya mostraba una eliminación local de
+42 líneas al principio de este documento y `prueba/` y `referencias/`
+sin seguimiento. Se conservó esa edición ajena. Los 39 `src/*.cs`
+coinciden por SHA-256 con `874ba8e`. El objetivo de 25–35 MB de
+`CLAUDE.md` es de C#; para Rust la referencia BASE es ~10 MiB Private.
+
+- **A1 — PENDIENTE.** La revisión encontró dos vías de repintado
+  redundante: el hover invalidaba en cada movimiento aunque siguiera
+  en el mismo control y toda respuesta de medios invalidaba aunque
+  el contenido fuera idéntico. `centro_window.rs` también dibujaba
+  directamente en el DC visible. Se preparó un búfer fuera de pantalla,
+  una única copia por pintura y una prueba de deduplicación de medios,
+  con cambios en ese archivo y `macdock-native/src/capture.rs`.
+  `fmt --check` pasó. La guarda detuvo `test --no-run` con
+  494 841 856 bytes libres, por debajo de 1,5 GiB. Falta compilar,
+  medir pinturas y verificar el parpadeo en ambos estilos, con los
+  cajones y Live. El cambio queda sin commit hasta la prueba.
+- **A2–A6, B3–B7, B9–B10 — PENDIENTES.** Sin aceptación nueva; se
+  requiere espacio para compilar y validar los cambios. B1 y B2
+  conservan sus hallazgos previos en `127a3fb` y `80dfca5`; no hay
+  mediciones posteriores.
+- **B8 — APROBADO (documentación), `c2f2066`.** Se separaron los
+  píxeles observados, la escala desconocida y las proporciones de
+  la adaptación. La fidelidad en escritorio queda pendiente.
+- **B11 — PENDIENTE.** `tools/validar-rust.ps1 -SoloArnes` tiene
+  sintaxis verificada y no se ejecutó. Falta compilar y ampliar los
+  ciclos de Finder y de Aplicaciones. Véase la matriz en
+  `docs/RUST-VALIDACION-2.0.md`.
+- **B12 — BLOQUEADO POR ESPACIO.** No se construyó ni copió un
+  ejecutable nuevo; `prueba/MacDock.exe` se conservó. No se creó un
+  target nuevo. Hace falta recuperar espacio en C: sin borrar
+  archivos ajenos. CoreMessaging sigue abierto.
+
+### Reanudación con espacio disponible
+
+Inicio en `c2f2066`, con 52 652 281 856 bytes libres. Se retomaron los
+cambios previos sin reemplazar la edición local de este documento.
+
+| Ítem | Commit | Evidencia y estado |
+|---|---|---|
+| A1 | `5d89c3f` | Dibujo fuera de pantalla y deduplicación de hover/medios. Cuatro pruebas del Centro pasaron. Faltan los conteos en escritorio, cajones y Live: NO VERIFICADA. |
+| A2 | `50d9cc7` | La visibilidad del HWND se vuelve a leer al recibir SHOW/HIDE y se reconcilia la política con el cambio de primer plano. 17 pruebas con backend falso, incluida una notificación HIDE retrasada. Barra real: NO VERIFICADA. |
+| A3 | `19bddab` | Automático y ocho muestras de la paleta real del anillo. Controles trasladados a Periféricos; búsqueda, teclado y restablecimiento cubiertos. Diez pruebas de Ajustes pasaron. Recorte y contraste reales en ambos temas: PENDIENTE. |
+| A4 | `d8c86bc` | El relleno rectangular se sustituyó por relleno de extremos curvos. Píxeles comprobados a 100/125/150 % para cero, relleno menor que el alto y lleno. Hover y pulsación reales: NO VERIFICADA. |
+| A5 | `ff34206` | Un trabajador sin respuesta dejaba el cajón consultando indefinidamente. Plazo de 3 s, estado de error y reintento; prueba con respuesta tardía descartada. Falta el acordeón en ambos estilos, iconos reales y validación con sesiones y tono propios: PENDIENTE. |
+| A6 | `b08791d` | El selector antes solo mostraba dos vistas. Los cuatro rectángulos comparten dibujo y selección. Pasaron 16 pruebas `finder_`. Perfiles reales y comparación en escritorio: PENDIENTE. |
+| B1–B2 | `127a3fb`, `80dfca5` | Hallazgos previos vigentes; sin cifras nuevas comparables de CPU Live o Private BASE. |
+| B3 | `dd827ab` | Se recuperan atributos cuando falla `metadata`; tipo desconocido si no se puede probar. La prueba espía impide invocar proveedores para marcadores y reparse. Pendientes el icono de tipo por atributos, la carrera ante cambios de atributos, ACL, OneDrive real y diagnóstico sin nombres. |
+| B4 | `83be922` | El margen derecho de Iconos podía seleccionar la primera celda de la fila siguiente; el panel de Galería aceptaba clics de lista. Los límites se prueban con 18 pruebas `finder_`; validación en escritorio pendiente. |
+| B5 | `c8a5471` | Columnas enumera en el trabajador, cancela mediante vigencia de la petición y distingue carga y error. Pasaron 19 pruebas `finder_` con 2048 archivos. Faltan lotes de columnas, cotas globales de trabajo y retirar las consultas restantes del hilo de interfaz. |
+| B6 | `907b34b` | Arnés de escritorio: `WM_KEYDOWN` produjo la consulta `a`, cambiaron 953 píxeles de la caja; 140 entradas y 18 iconos, 11 ms para escribir. El arnés interceptó el clic antes de lanzar la app. Falta matriz de DPI/temas, pérdida de foco y desglose de tiempos. |
+| B7 | `0c2a7fd` | Dos pruebas de pico sustituidas por datos sintéticos; prueba de avance y salto atrás de letras superada. Win+D/Peek y liberación de WASAPI en escritorio siguen pendientes. |
+| B8 | `c2f2066` | Documentación de proporciones y escala de captura, sin atribuir fidelidad al render aislado. |
+| B9 | — | COMPLETO no medido. Sin sesión SMTC propia, la activación del visualizador puede leer la mezcla real del usuario. No se propone un tope sin mediciones. |
+| B10 | `1559044` | Geometría del selector extraída sin cambio de conducta; 19 pruebas `finder_` superadas. |
+
+CoreMessaging `0xE0464645` sigue abierto. Las pruebas de escritorio
+pendientes requieren la sesión del usuario y, para audio, una sesión
+aislada de MacDock. No se cambiaron resolución, DPI ni monitores.
+
+### Incidente de aislamiento
+
+Un selector por nombre lanzó el binario normal sin `--datos` (PID 11740,
+cerrado por el usuario). La creación de la salida sitúa el inicio
+aproximado el 19/12/2026 a las 15:15:29 local; no hay hora independiente
+corroborada. Solo se consultaron nombres, tamaños y fechas del perfil:
+`arranque.log`, 620 bytes, 19/12/2026 15:15:29; `config.ini`, 2288 bytes,
+18/12/2026 22:40:05 (anterior). No estaba presente `taskbar.marker`.
+No se leyó contenido ni se alteró ningún archivo del perfil en la revisión.
+
+La selección unitaria usa los artefactos de prueba del JSON de Cargo,
+con ruta bajo el target, escaneo y verificación de SHA-256. Se rechazaron
+sin iniciar procesos una llamada sin `--datos` y un artefacto normal
+`MacDock.exe` etiquetado como prueba. `medir.ps1` solo observa un PID
+aislado; no inicia la aplicación.
