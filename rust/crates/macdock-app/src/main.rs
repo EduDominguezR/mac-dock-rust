@@ -649,6 +649,9 @@ fn main() {
             exit(test_idle_window());
         }
         if let Ok(n) = std::env::var("MACDOCK_TEST_STABILITY_CYCLES") {
+            if raw_args.first().map(String::as_str) != Some("--datos") {
+                exit(2);
+            }
             let cycles: usize = n.parse().unwrap_or(0);
             exit(test_stability_cycles(cycles, &data_dir));
         }
@@ -2081,14 +2084,29 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         worst_settings = worst_settings.max(ms);
         emit(&format!("STABILITY ajustes {i} {ms} ms rc={rc}"));
     }
+    let finder_fixture =
+        std::path::Path::new(data_dir).join(format!("finder-ciclos-{}", std::process::id()));
+    if std::fs::create_dir(&finder_fixture).is_err() {
+        return 1;
+    }
+    for i in 0..2048 {
+        if std::fs::write(finder_fixture.join(format!("{i:04}.txt")), b"").is_err() {
+            let _ = std::fs::remove_dir_all(&finder_fixture);
+            return 1;
+        }
+    }
     let mut worst_finder = 0u128;
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
-        let rc = finder_window::run_finder_window(data_dir);
+        let rc = finder_window::run_finder_window_at(data_dir, &finder_fixture.to_string_lossy());
         collect("Finder", i);
         let ms = t0.elapsed().as_millis();
         worst_finder = worst_finder.max(ms);
         emit(&format!("STABILITY finder {i} {ms} ms rc={rc}"));
+    }
+    if std::fs::remove_dir_all(&finder_fixture).is_err() {
+        emit("STABILITY FAIL Finder no pudo retirar su carpeta de prueba");
+        return 1;
     }
     let mut worst_spot = 0u128;
     for i in 0..cycles {
@@ -2125,11 +2143,13 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     let _ = worst_quick;
     let _ = worst_battery;
     let mut worst_mixer = 0u128;
+    let mut mixer_cfg = cfg.clone();
+    mixer_cfg.centro_estilo = 1;
     std::env::set_var("MACDOCK_TEST_CENTRO_MIXER", "1");
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
         let changed = crate::centro_window::run_centro_window(
-            &cfg,
+            &mixer_cfg,
             scale,
             light,
             (screen.0 + screen.2 - 10, screen.1 + 40),

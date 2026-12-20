@@ -64,27 +64,6 @@ pub(super) enum GalleryImage {
     Blocked(&'static str),
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn placeholder_never_reaches_content_provider() {
-        for attrs in [
-            None,
-            Some(0x1000),
-            Some(0x40000),
-            Some(0x400000),
-            Some(0x400),
-        ] {
-            assert!(
-                preview_if_local(attrs, || panic!("El proveedor no debe abrir la ruta")).is_none()
-            );
-        }
-        assert_eq!(preview_if_local(Some(0x80), || 7), Some(7));
-    }
-}
-
 pub(super) struct GalleryMsg {
     pub(super) gen: u64,
     pub(super) path: String,
@@ -111,4 +90,25 @@ pub(super) fn cache_put_icon(
         }
     }
     evicted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placeholder_never_reaches_content_provider() {
+        for attrs in [
+            None,
+            Some(0x1000),
+            Some(0x40000),
+            Some(0x400000),
+            Some(0x400),
+        ] {
+            assert!(
+                preview_if_local(attrs, || panic!("El proveedor no debe abrir la ruta")).is_none()
+            );
+        }
+        assert_eq!(preview_if_local(Some(0x80), || 7), Some(7));
+    }
 }

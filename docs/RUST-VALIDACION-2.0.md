@@ -20,10 +20,30 @@ los ejecutables marcados por Defender**.
 
 ## Ejecución
 
+Lote de escritorio, sin release ni mediciones de memoria:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\validar-rust.ps1 -SoloArnes
+```
+
+### Matriz de la continuación
+
+| Comprobación | Estado | Evidencia o condición |
+|---|---|---|
+| Análisis sintáctico del guion | APROBADO | El analizador de PowerShell no encontró errores. |
+| Formato y Clippy de todo el workspace | APROBADO | `fmt --check` y `clippy --all-targets --all-features -- -D warnings`, GNU x64. |
+| Lanzador: escritura y píxeles en pantalla | APROBADO | Una configuración del escritorio: la tecla produjo `a` y cambiaron 953 píxeles de la caja. DPI, temas y recuperación de foco: PENDIENTE. |
+| Lote de escritorio | PENDIENTE | No ejecutado en esta continuación. |
+| Finder con carpeta grande y Centro con Aplicaciones en Cápsulas | PENDIENTE | El arnés prepara 2048 archivos aislados y selecciona Cápsulas para el ciclo de Aplicaciones. Sin ejecución. |
+| Aplicaciones en Clásico | PENDIENTE | Falta la integración y su caso de arnés. |
+| Puerta unitaria aislada | APROBADO para `macdock-app` | 155 pruebas con y sin arnés; se excluyó la consulta de hardware del Centro. Se usaron únicamente artefactos de prueba de Cargo, escaneados por ruta exacta. |
+| Windows 10, varios monitores, 144 Hz y Bluetooth | PENDIENTE | Sin comprobación en esos equipos. |
+| Instalación real | NO APLICA | Este lote no instala. |
+
 ```powershell
 # Ejecuta un solo caso con el arnés existente.
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File tools\validar-rust.ps1 `
-  -RustExe "$env:TEMP\opencode\CIERRE-target\debug\MacDock.exe" -CasoArnes Ciclos
+  -RustExe "$env:TEMP\opencode\macdock-rust-target\debug\MacDock.exe" -CasoArnes Ciclos
 
 # Puerta completa: el segundo perfil se registra como PARCIAL porque
 # configurar funciones no acredita una sesión SMTC propia ni su uso.
