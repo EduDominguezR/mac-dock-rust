@@ -1358,6 +1358,8 @@ fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
 }
 
 const SIDE_W: f32 = 210.0;
+const SIDE_TOP: f32 = 72.0;
+const SIDE_ROW_H: f32 = 32.0;
 const ROW_H: f32 = 38.0;
 const TOP: f32 = 56.0;
 const BATTERY_SWATCH_STEP: f32 = 22.0;
@@ -1562,6 +1564,11 @@ fn draw_theme_tiles(
             true,
         );
     }
+}
+
+fn sidebar_step(count: usize, height: i32, s: f32) -> f32 {
+    let available = (height as f32 - SIDE_TOP * s - 6.0 * s).max(1.0);
+    (available / count.max(1) as f32).min(SIDE_ROW_H * s)
 }
 
 /// Máximo desplazamiento en píxeles (como `SettingsViewport.Maximum`).
@@ -1886,9 +1893,12 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
             false,
         );
     }
-    // Lista de secciones (filtrada si hay búsqueda).
+    // Lista de secciones (filtrada si hay búsqueda); se ajusta a la altura
+    // para que la última siga siendo clicable.
     let visible_secs = st.visible_sections();
-    let mut sy = 72.0 * s;
+    let step = sidebar_step(visible_secs.len(), height, s);
+    let pill_h = (step - 4.0 * s).max(18.0 * s);
+    let mut sy = SIDE_TOP * s;
     for &i in &visible_secs {
         let name = &st.sections[i].0;
         if i == st.section {
@@ -1896,9 +1906,9 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
                 accent,
                 RectF {
                     x: 10.0 * s,
-                    y: sy + 2.0 * s,
+                    y: sy + (step - pill_h) / 2.0,
                     width: sw - 20.0 * s,
-                    height: 28.0 * s,
+                    height: pill_h,
                 },
                 8.0 * s,
             );
@@ -1909,7 +1919,7 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
             13.0 * s,
             RectF {
                 x: 20.0 * s,
-                y: sy + 6.0 * s,
+                y: sy + (step - 20.0 * s) / 2.0,
                 width: sw - 32.0 * s,
                 height: 20.0 * s,
             },
@@ -1920,7 +1930,7 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
             },
             false,
         );
-        sy += 32.0 * s;
+        sy += step;
     }
     // Título de la sección ("Resultados" si se está filtrando).
     let cx = sw;
@@ -2668,7 +2678,8 @@ pub fn run_settings_window(
                         }
                         st.search_focus = false;
                         let visible = st.visible_sections();
-                        let idx = ((py - 72.0 * scale) / (32.0 * scale)) as i32;
+                        let step = sidebar_step(visible.len(), height, scale);
+                        let idx = ((py - SIDE_TOP * scale) / step) as i32;
                         if idx >= 0 && (idx as usize) < visible.len() {
                             // Como el juez: clicar una sección
                             // con búsqueda activa la limpia.
@@ -3594,5 +3605,183 @@ mod tests {
         set_hidden_app(&mut cfg, "C:\\Vieja.exe", true);
         assert!(cfg_bool(&cfg, field));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn all_controls_are_wired_and_no_numeric_slider_for_choices() {
+        let dir = std::env::temp_dir()
+            .join("opencode")
+            .join(format!("ajustes-auditoria-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let list = sections(&dir.to_string_lossy());
+        let numeric_sliders = [
+            "icon_size",
+            "magnification",
+            "light_from_h",
+            "dark_from_h",
+            "isla_aviso_seg",
+            "isla_separacion",
+            "isla_auto_contraer_seg",
+            "isla_expandir_hover_ms",
+            "isla_dx",
+            "isla_dy",
+            "anim_genie_vel",
+            "volume_hud_duration_ms",
+            "volumen_app_paso",
+            "volumen_app_osd_seg",
+        ];
+        let numeric = |field: &str| -> bool {
+            numeric_sliders.contains(&field)
+                || (field.starts_with("vidrio.")
+                    && (field.ends_with(".intensidad")
+                        || field.ends_with(".contraste")
+                        || field.ends_with(".reflejo")))
+                || (field.starts_with("widget.") && field.ends_with(".opacity"))
+        };
+        let mut cfg = Config::default();
+        for (name, rows) in &list {
+            for row in rows {
+                match row {
+                    Row::Toggle(_, field) if field.starts_with("hidden:") => {}
+                    Row::Toggle(_, field) => {
+                        let before = cfg_bool(&cfg, field);
+                        set_cfg_bool(&mut cfg, field, !before);
+                        assert_eq!(
+                            cfg_bool(&cfg, field),
+                            !before,
+                            "interruptor sin efecto {name}/{field}"
+                        );
+                        set_cfg_bool(&mut cfg, field, before);
+                    }
+                    Row::Slider(label, field, min, max) => {
+                        assert!(
+                            numeric(field),
+                            "deslizador no numérico en {name}: {label} ({field})"
+                        );
+                        let before = cfg_f32(&cfg, field);
+                        let mid = ((*min + *max) / 2.0).round().clamp(*min, *max);
+                        set_cfg_f32(&mut cfg, field, mid);
+                        assert!(
+                            (cfg_f32(&cfg, field) - mid).abs() <= 1.0,
+                            "deslizador sin efecto {name}/{field}"
+                        );
+                        set_cfg_f32(&mut cfg, field, before);
+                    }
+                    Row::Choice(label, field, options) => {
+                        assert!(
+                            !numeric(field),
+                            "elección como deslizador en {name}: {label}"
+                        );
+                        assert!(options.len() >= 2, "elección sin opciones {name}: {label}");
+                        let before = cfg_int(&cfg, field);
+                        let next = (before + 1).rem_euclid(options.len() as i32);
+                        set_cfg_int(&mut cfg, field, next);
+                        assert_eq!(
+                            cfg_int(&cfg, field),
+                            next,
+                            "elección sin efecto {name}/{field}"
+                        );
+                        set_cfg_int(&mut cfg, field, before);
+                    }
+                    Row::Text(_, field) => assert!(!field.is_empty()),
+                    Row::Button(..) | Row::Info(_) => {}
+                }
+            }
+        }
+        let general = &list.iter().find(|(name, _)| name == "General").unwrap().1;
+        assert!(general
+            .iter()
+            .any(|row| matches!(row, Row::Toggle(_, "menu_bar"))));
+        assert!(!general
+            .iter()
+            .any(|row| matches!(row, Row::Toggle(_, "perifericos_dock"))));
+        let dock = &list.iter().find(|(name, _)| name == "Dock").unwrap().1;
+        assert!(dock
+            .iter()
+            .any(|row| matches!(row, Row::Slider("Tamaño de iconos", "icon_size", _, _))));
+        let periph = &list
+            .iter()
+            .find(|(name, _)| name == "Periféricos")
+            .unwrap()
+            .1;
+        assert!(periph
+            .iter()
+            .any(|row| matches!(row, Row::Toggle(_, "perifericos_dock"))));
+        assert!(periph
+            .iter()
+            .any(|row| matches!(row, Row::Choice(_, "perifericos_color", _))));
+        assert!(periph
+            .iter()
+            .any(|row| matches!(row, Row::Button("Restablecer", Act::ResetSection(_)))));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_section_renders_with_scroll_at_all_dpi_and_themes() {
+        let mut st = test_state();
+        for (dpi, scale) in [("100%", 1.0f32), ("125%", 1.25), ("150%", 1.5)] {
+            let width = (880.0 * scale) as i32;
+            let height = (600.0 * scale) as i32;
+            let step = sidebar_step(st.sections.len(), height, scale);
+            let pill_h = (step - 4.0 * scale).max(18.0 * scale);
+            let last_bottom = SIDE_TOP * scale
+                + step * (st.sections.len() - 1) as f32
+                + (step - pill_h) / 2.0
+                + pill_h;
+            assert!(
+                last_bottom <= height as f32 + 0.01,
+                "última sección fuera de la barra lateral dpi={dpi}"
+            );
+            for light in [true, false] {
+                let surface = macdock_native::LayeredSurface::create(0, width, height).unwrap();
+                let canvas = Canvas::from_hdc(surface.dc()).unwrap();
+                for section in 0..st.sections.len() {
+                    st.section = section;
+                    st.light = light;
+                    st.query.clear();
+                    st.scroll = 0.0;
+                    st.widget_focus = None;
+                    draw_settings(&canvas, &st, width, height, scale);
+                    let (_, _, top_px) =
+                        macdock_native::capture::bitmap_to_argb(surface.dib_handle()).unwrap();
+                    let opaque = top_px.iter().filter(|p| **p >> 24 != 0).count();
+                    assert!(
+                        opaque > top_px.len() / 2,
+                        "sección sin pintar {} dpi={dpi} light={light}",
+                        st.sections[section].0
+                    );
+                    let display = st.display_rows();
+                    let rows = layout_rows(&display, 0.0, height, scale);
+                    if let Some((_, _, y, _)) = rows.first() {
+                        assert!(
+                            *y >= TOP * scale - 0.01,
+                            "primera fila recortada {} dpi={dpi}",
+                            st.sections[section].0
+                        );
+                        assert!(*y < height as f32);
+                    }
+                    if section == settings_windows::SECTION_INDEX {
+                        continue;
+                    }
+                    let max = max_scroll_for(&display, height, scale);
+                    if max > 0.0 {
+                        st.scroll = max;
+                        draw_settings(&canvas, &st, width, height, scale);
+                        let (_, _, bottom_px) =
+                            macdock_native::capture::bitmap_to_argb(surface.dib_handle()).unwrap();
+                        assert_ne!(
+                            top_px, bottom_px,
+                            "desplazamiento sin cambio {} dpi={dpi} light={light}",
+                            st.sections[section].0
+                        );
+                        for (_, _, y, h) in layout_rows(&display, max, height, scale) {
+                            assert!(y + h > TOP * scale - 0.01);
+                            assert!(y < height as f32);
+                        }
+                    }
+                }
+            }
+        }
     }
 }

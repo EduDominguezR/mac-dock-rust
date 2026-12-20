@@ -798,3 +798,10 @@ La edición previa de este documento sigue sin incluirse en los commits.
 - Iconos reales desde AUMID empaquetado (identificador de instancia Core Audio, path_aumid o ventana del proceso) y, si falta, ruta del ejecutable; respaldo neutro si el shell no devuelve icono. shell_com::ensure_com acepta COM ya inicializado en MTA.
 - Pruebas: own_wasapi_tone_and_smtc_session_are_detected crea un tono WASAPI y una sesión SMTC propios; render fuera de pantalla en Cápsulas y Clásico, dos temas y 100/125/150 % DPI; 60 ciclos deterministas con caché acotada. Puerta unitaria: 164 pruebas con arnés en macdock-app, formato y Clippy -D warnings sin avisos.
 - Arnés: 60 ciclos de Volumen por aplicación añadidos a MACDOCK_TEST_STABILITY_CYCLES; no ejecutado en escritorio. NO VERIFICADO: aceptación visual real y sesión de escritorio.
+
+
+### Continuación 2.0 — A3 (Ajustes)
+
+- Auditoría de las 18 secciones: los deslizadores solo cubren campos numéricos (tamaño, magnificación, tiempos, desplazamientos, opacidad y óptica); colores, modos e índices son elecciones. Los controles de Dock y periféricos están en sus secciones; «Color de la batería» usa la paleta de nueve muestras en Periféricos.
+- La lista lateral ajusta el paso a la altura disponible para que las 18 secciones quepan a 100/125/150 % DPI y la última sea visible y clicable. Pruebas nuevas: todos los controles escriben y leen Config; render fuera de pantalla de las 18 secciones en dos temas y tres DPI con desplazamiento al final y comprobación de que la primera fila no queda recortada.
+- Puerta unitaria: 166 pruebas con arnés en macdock-app; formato y Clippy sin avisos. La ventana real en escritorio sigue sin ejecutarse.
