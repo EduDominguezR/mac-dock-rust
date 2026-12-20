@@ -26,6 +26,35 @@ Tampoco se reprodujeron los 11,46 MiB del otro cierre.
 No hay evidencia para atribuir una regresión a un commit ni para validar
 un ahorro. Queda pendiente medir las dos revisiones con el mismo perfil.
 
+## B9 · Incremento de widgets estáticos
+
+Mismo ejecutable y protocolo de B2. Se activaron únicamente los tres
+widgets con cristal estático. El resto del perfil coincide con BASE.
+
+| Perfil | Duración | Private (MiB) | WS (MiB) | CPU equipo | GDI/USER | Handles | Hilos |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| BASE | 181,01 s | 10,34 | 32,60 | 0,01295 % | 50/11 | 376 | 7 |
+| Reloj, calendario y batería | 180,93 s | 10,75 | 35,14 | 0,00108 % | 56/16 | 375 | 6 |
+| Diferencia | | +0,41 | +2,54 | −0,01187 pp | +6/+5 | −1 | −1 |
+
+Las tres medianas de Private fueron 10,81 / 10,75 / 10,75 MiB. El
+incremento de Private está dentro del ruido; la diferencia de CPU no
+demuestra un ahorro. Datos en
+`%TEMP%\opencode\v2-B9-medicion-20261219-215934`.
+
+Por defecto, los widgets, la ventana del reproductor, los medios de la
+Isla y las letras en línea están desactivados. El visualizador está
+habilitado como opción del reproductor, que no se abre de inicio.
+Aplicaciones del Centro se abre bajo demanda.
+
+COMPLETO sigue sin verificar. La prueba unitaria de SMTC y WASAPI
+propios no mantiene ambas sesiones activas para una corrida de 180 s.
+El visualizador de escritorio usa loopback del dispositivo de salida,
+que puede incluir audio ajeno aunque MacDock publique su propia sesión
+SMTC. Falta una fuente de audio aislada para medirlo, además de los
+incrementos individuales de Live y ventanas bajo demanda. No se fija un
+tope para COMPLETO con la muestra de widgets estáticos.
+
 ## Cierre: BASE y perfil parcial con Live
 
 Release `F22DF88479897558F84061F05C36529E7139D0B7C66207DA0305606F4D30380B`
