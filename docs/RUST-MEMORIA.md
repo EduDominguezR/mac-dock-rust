@@ -1,5 +1,31 @@
 # RUST-MEMORIA — Presupuesto y desglose de memoria (MacDock Rust)
 
+## B2 · BASE de la continuación v2
+
+Release GNU x64 de `f76b3be`, SHA-256
+`482F64E1E3E629800924B29DB837E1BD3197535A1DB1F938C65679CAFEECD840`.
+Se escaneó la ruta exacta con Defender antes de ejecutar. Un proceso con
+`--datos` aislado, primer plano comprobado antes y después y 36 muestras
+de `tools/medir.ps1` cada 5 s tras 10 s de espera.
+
+| Duración | Private por ventana → mediana (MiB) | WS (MiB) | CPU equipo | GDI/USER | Handles | Hilos |
+|---:|---|---:|---:|---:|---:|---:|
+| 181,01 s | 9,61 / 10,38 / 10,34 → **10,34** | 32,60 | 0,01295 % | 50/11 | 376 | 7 |
+
+Dock, barra e Isla compacta activos; widgets, reproductor, visualizador,
+medios de Isla, atajos globales y cambios de barra de tareas y frecuencia
+desactivados en el perfil de prueba. Configuración y muestras en
+`%TEMP%\opencode\v2-B2-medicion-20261219-215441`.
+
+El BASE queda 0,34 MiB por encima de la meta. La diferencia de 0,82 MiB
+frente a 9,52 MiB cae dentro del ruido y los protocolos difieren: la
+muestra histórica usó tres arranques de 60 muestras cada 1 s y 5 s de
+espera. Su `config.ini` no fija los valores de medios y atajos; el
+ejecutable original ya no está en la ruta que usaba `medir-estado.ps1`.
+Tampoco se reprodujeron los 11,46 MiB del otro cierre.
+No hay evidencia para atribuir una regresión a un commit ni para validar
+un ahorro. Queda pendiente medir las dos revisiones con el mismo perfil.
+
 ## Cierre: BASE y perfil parcial con Live
 
 Release `F22DF88479897558F84061F05C36529E7139D0B7C66207DA0305606F4D30380B`
