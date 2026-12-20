@@ -11,7 +11,7 @@ use macdock_native::gdiplus::RectF;
 use macdock_native::win32;
 use macdock_native::window::LayeredWindow;
 use macdock_render::canvas::Canvas;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -97,6 +97,7 @@ struct CapsuleLayout {
     next_btn: R,
     height: i32,
     width: i32,
+    mixer: Option<R>,
 }
 
 struct CentroState {
@@ -161,6 +162,8 @@ struct CentroState {
     mixer_generation: u64,
     mixer_selected: usize,
     mixer_scroll: usize,
+    mixer_focus: bool,
+    mixer_icons: crate::mixer::Icons,
 }
 
 struct CentroUi {
@@ -172,6 +175,8 @@ struct CentroUi {
     retry_data: bool,
     mixer_rx: Option<std::sync::mpsc::Receiver<Vec<macdock_media::volume::RawSession>>>,
     mixer_lease: Option<macdock_native::audio_service::AudioLease>,
+    mixer_drag: Option<usize>,
+    mixer_down: bool,
 }
 
 /// Datos completos del Centro leídos fuera del hilo de UI (Ola S):
@@ -272,6 +277,8 @@ fn skeleton_state(
         mixer_generation: 0,
         mixer_selected: 0,
         mixer_scroll: 0,
+        mixer_focus: false,
+        mixer_icons: crate::mixer::Icons::new(),
     }
 }
 
@@ -1576,6 +1583,8 @@ fn layout_capsules(
     screen_w: i32,
     capsule_brightness: bool,
     editing: bool,
+    mixer_open: bool,
+    mixer_rows: usize,
 ) -> CapsuleLayout {
     let pad = 10.0 * s;
     let gap = 8.0 * s;
@@ -1638,10 +1647,21 @@ fn layout_capsules(
         }
     }
     let foot_y = pad + rows as f32 * (row + gap);
+    let mixer = if mixer_open {
+        Some(R {
+            x: pad,
+            y: foot_y,
+            w: width - 2.0 * pad,
+            h: crate::mixer::card_height(mixer_rows, s),
+        })
+    } else {
+        None
+    };
+    let footer_y = mixer.map_or(foot_y, |m| m.y + m.h + gap);
     let foot_w = if editing { 90.0 * s } else { 143.0 * s };
     let edit_pill = R {
         x: if editing { pad } else { (width - foot_w) / 2.0 },
-        y: foot_y,
+        y: footer_y,
         w: foot_w,
         h: 25.0 * s,
     };
@@ -1744,6 +1764,7 @@ fn layout_capsules(
         next_btn,
         height,
         width: width as i32,
+        mixer,
     }
 }
 
@@ -2368,185 +2389,6 @@ fn st_off(st: &CentroState) -> u32 {
     soft_color(st.light, (255, 220, 220, 228), (255, 68, 68, 78))
 }
 
-const VISIBLE_APPS: usize = 6;
-const APP_ROW_H: f32 = 36.0;
-
-fn drawer_rect(st: &CentroState) -> R {
-    let s = st.s;
-    let pw = (st.width as f32 - 20.0 * s).min(260.0 * s);
-    let rows = st.mixer_rows.len().clamp(1, VISIBLE_APPS) as f32;
-    let ph = (42.0 + rows * APP_ROW_H + 8.0) * s;
-    R {
-        x: st.width as f32 - pw - 10.0 * s,
-        y: 10.0 * s,
-        w: pw,
-        h: ph.min(st.height as f32 - 20.0 * s),
-    }
-}
-
-fn draw_mixer_drawer(canvas: &Canvas, st: &CentroState) {
-    let s = st.s;
-    let d = drawer_rect(st);
-    let (bg, fg, sub, track, fill, focus) = if st.light {
-        (
-            argb(250, 250, 250, 252),
-            argb(255, 24, 24, 27),
-            argb(255, 112, 112, 120),
-            argb(255, 224, 224, 229),
-            argb(255, 38, 38, 42),
-            argb(255, 38, 38, 42),
-        )
-    } else {
-        (
-            argb(250, 34, 34, 38),
-            argb(255, 238, 238, 242),
-            argb(255, 158, 158, 168),
-            argb(255, 64, 64, 70),
-            argb(255, 236, 236, 240),
-            argb(255, 236, 236, 240),
-        )
-    };
-    canvas.fill_rounded_rect(bg, d.rectf(), 12.0 * s);
-    canvas.stroke_rounded_rect(
-        argb(60, 128, 128, 140),
-        (s * 0.8).max(1.0),
-        d.rectf(),
-        12.0 * s,
-    );
-    canvas.draw_text_named_point(
-        "Aplicaciones",
-        BOLD,
-        13.0 * s,
-        d.x + 12.0 * s,
-        d.y + 9.0 * s,
-        fg,
-    );
-    canvas.draw_text_named_point(
-        "\u{E711}",
-        ICON,
-        11.0 * s,
-        d.x + d.w - 24.0 * s,
-        d.y + 9.0 * s,
-        sub,
-    );
-    if st.mixer_loading && st.mixer_rows.is_empty() {
-        canvas.draw_text_named_point(
-            "Cargando…",
-            REG,
-            11.5 * s,
-            d.x + 12.0 * s,
-            d.y + 44.0 * s,
-            sub,
-        );
-        return;
-    }
-    if st.mixer_rows.is_empty() {
-        canvas.draw_text_named_point(
-            "Ninguna app está reproduciendo sonido",
-            REG,
-            11.0 * s,
-            d.x + 12.0 * s,
-            d.y + 44.0 * s,
-            sub,
-        );
-        return;
-    }
-    let end = (st.mixer_scroll + VISIBLE_APPS).min(st.mixer_rows.len());
-    for (slot, idx) in (st.mixer_scroll..end).enumerate() {
-        let row = &st.mixer_rows[idx];
-        let ry = d.y + (40.0 + slot as f32 * APP_ROW_H) * s;
-        let row_r = R {
-            x: d.x + 6.0 * s,
-            y: ry,
-            w: d.w - 12.0 * s,
-            h: APP_ROW_H * s - 2.0 * s,
-        };
-        if idx == st.mixer_selected {
-            canvas.fill_rounded_rect(
-                if st.light {
-                    argb(255, 232, 232, 237)
-                } else {
-                    argb(255, 58, 58, 64)
-                },
-                row_r.rectf(),
-                6.0 * s,
-            );
-            canvas.stroke_rounded_rect(focus, (s * 1.2).max(1.0), row_r.rectf(), 6.0 * s);
-        }
-        let glyph = if row.muted { "\u{E74F}" } else { "\u{E768}" };
-        canvas.draw_text_named_styled(
-            glyph,
-            ICON,
-            13.0 * s,
-            0,
-            RectF {
-                x: row_r.x + 5.0 * s,
-                y: ry + 9.0 * s,
-                width: 20.0 * s,
-                height: 18.0 * s,
-            },
-            if row.muted { sub } else { fg },
-            true,
-            true,
-        );
-        canvas.draw_text_named_default(
-            &row.name,
-            REG,
-            11.0 * s,
-            RectF {
-                x: row_r.x + 28.0 * s,
-                y: ry + 3.0 * s,
-                width: row_r.w - 96.0 * s,
-                height: 16.0 * s,
-            },
-            fg,
-            false,
-            false,
-            true,
-        );
-        let pct = if row.muted {
-            "Silenciado".to_string()
-        } else {
-            format!("{}%", (row.volume * 100.0).round() as i32)
-        };
-        canvas.draw_text_named_point(&pct, REG, 9.5 * s, row_r.x + 28.0 * s, ry + 18.0 * s, sub);
-        let tw = 58.0 * s;
-        let tx = row_r.x + row_r.w - tw - 8.0 * s;
-        let ty = ry + 17.0 * s;
-        canvas.fill_rounded_rect(
-            track,
-            RectF {
-                x: tx,
-                y: ty - 2.5 * s,
-                width: tw,
-                height: 5.0 * s,
-            },
-            2.5 * s,
-        );
-        if !row.muted {
-            draw_slider_fill(
-                canvas,
-                R {
-                    x: tx,
-                    y: ty - 2.5 * s,
-                    w: tw,
-                    h: 5.0 * s,
-                },
-                tw * row.volume,
-                fill,
-            );
-        }
-        let kx = tx + tw * row.volume - 5.0 * s;
-        canvas.fill_ellipse(
-            argb(255, 255, 255, 255),
-            kx as i32,
-            (ty - 5.0 * s) as i32,
-            (10.0 * s) as i32,
-            (10.0 * s) as i32,
-        );
-    }
-}
-
 fn raw_from_audio_service() -> Vec<macdock_media::volume::RawSession> {
     macdock_native::audio_service::query_sessions()
         .into_iter()
@@ -2554,6 +2396,7 @@ fn raw_from_audio_service() -> Vec<macdock_media::volume::RawSession> {
             pid: s.pid,
             name: s.name,
             exe_path: s.exe_path,
+            aumid: s.aumid,
             volume: s.volume,
             muted: s.muted,
             active: s.active,
@@ -2583,12 +2426,36 @@ fn apply_mixer_row(row: &macdock_media::volume::AudioRow, volume: f32, muted: bo
 }
 
 fn ensure_mixer_visible(st: &mut CentroState) {
-    if st.mixer_selected < st.mixer_scroll {
-        st.mixer_scroll = st.mixer_selected;
-    }
-    if st.mixer_selected >= st.mixer_scroll + VISIBLE_APPS {
-        st.mixer_scroll = st.mixer_selected + 1 - VISIBLE_APPS;
-    }
+    crate::mixer::ensure_visible(st.mixer_selected, &mut st.mixer_scroll, st.mixer_rows.len());
+}
+
+fn mixer_card_rect(st: &CentroState) -> Option<R> {
+    st.capsule_layout.as_ref().and_then(|l| l.mixer)
+}
+
+fn close_mixer_window(st: &mut CentroState, ui: &mut CentroUi) {
+    st.mixer_open = false;
+    st.mixer_loading = false;
+    st.mixer_focus = false;
+    st.mixer_rows.clear();
+    st.mixer_selected = 0;
+    st.mixer_scroll = 0;
+    ui.mixer_rx = None;
+    ui.mixer_lease = None;
+    ui.mixer_drag = None;
+    ui.mixer_down = false;
+}
+
+fn open_mixer_window(st: &mut CentroState, ui: &mut CentroUi) {
+    st.mixer_open = true;
+    st.mixer_loading = true;
+    st.mixer_rows.clear();
+    st.mixer_selected = 0;
+    st.mixer_scroll = 0;
+    st.mixer_focus = false;
+    st.mixer_generation = macdock_native::audio_service::snapshot().0;
+    ui.mixer_lease = Some(macdock_native::audio_service::AudioLease::new());
+    ui.mixer_rx = Some(crate::ui_worker::submit(raw_from_audio_service));
 }
 
 fn draw_centro(canvas: &Canvas, st: &CentroState) {
@@ -2606,7 +2473,20 @@ fn draw_centro(canvas: &Canvas, st: &CentroState) {
     if st.capsules {
         draw_capsules(canvas, st);
         if st.mixer_open {
-            draw_mixer_drawer(canvas, st);
+            if let Some(r) = st.capsule_layout.as_ref().and_then(|l| l.mixer) {
+                crate::mixer::draw_card(
+                    canvas,
+                    r.rectf(),
+                    st.s,
+                    st.light,
+                    &st.mixer_rows,
+                    st.mixer_selected,
+                    st.mixer_scroll,
+                    st.mixer_focus,
+                    st.mixer_loading,
+                    &st.mixer_icons,
+                );
+            }
         }
     } else {
         draw_classic(canvas, st);
@@ -2762,8 +2642,16 @@ pub fn run_centro_window(
         state.mixer_open = true;
     }
     let (sw, sh) = (screen.2, screen.3);
-    let (width, height) = if capsules {
-        let l = layout_capsules(cfg, s, sw, state.capsule_brightness, false);
+    let (mut width, mut height) = if capsules {
+        let l = layout_capsules(
+            cfg,
+            s,
+            sw,
+            state.capsule_brightness,
+            false,
+            state.mixer_open,
+            state.mixer_rows.len(),
+        );
         let (w2, h2) = (l.width, l.height);
         state.capsule_layout = Some(l);
         (w2, h2)
@@ -2788,13 +2676,13 @@ pub fn run_centro_window(
         (sx + sw - width - (10.0 * s) as i32)
             .min((anchor.0 - width / 2).max(sx + (10.0 * s) as i32))
     };
-    let y = if from_top {
+    let mut y = if from_top {
         anchor.1
     } else {
         (anchor.1 - height - (8.0 * s) as i32).max(sy + (10.0 * s) as i32)
     };
     let x = x.clamp(sx, (sx + sw - width).max(sx));
-    let y = y.clamp(sy, (sy + sh - height).max(sy));
+    y = y.clamp(sy, (sy + sh - height).max(sy));
     let shared = Rc::new(RefCell::new(state));
     let ui = Rc::new(RefCell::new(CentroUi {
         click: None,
@@ -2805,10 +2693,19 @@ pub fn run_centro_window(
         retry_data: false,
         mixer_rx: None,
         mixer_lease: None,
+        mixer_drag: None,
+        mixer_down: false,
     }));
     let shared_h = shared.clone();
     let ui_h = ui.clone();
-    let buffer = macdock_native::LayeredSurface::create(0, width.max(1), height.max(1));
+    let paint_size = Rc::new(Cell::new((width.max(1), height.max(1))));
+    let paint_size_h = paint_size.clone();
+    let buffer = Rc::new(RefCell::new(macdock_native::LayeredSurface::create(
+        0,
+        width.max(1),
+        height.max(1),
+    )));
+    let buffer_h = buffer.clone();
     let Some(mut window) = LayeredWindow::create_opaque(
         "MacDockCentro",
         "Centro de Control",
@@ -2820,13 +2717,15 @@ pub fn run_centro_window(
             if msg == macdock_native::window::WM_PAINT {
                 let (dc, ps) = begin_paint(hwnd);
                 if dc != 0 {
-                    let paint_dc = buffer.as_ref().map_or(dc, |surface| surface.dc());
+                    let (cw, ch) = paint_size_h.get();
+                    let b = buffer_h.borrow();
+                    let paint_dc = b.as_ref().map_or(dc, |surface| surface.dc());
                     if let Some(canvas) = Canvas::from_hdc(paint_dc) {
                         let st = shared_h.borrow();
                         draw_centro(&canvas, &st);
                         drop(canvas);
-                        if buffer.is_some() {
-                            macdock_native::capture::blit(dc, paint_dc, width, height);
+                        if b.is_some() {
+                            macdock_native::capture::blit(dc, paint_dc, cw, ch);
                         }
                     }
                     end_paint(hwnd, &ps);
@@ -2887,27 +2786,28 @@ pub fn run_centro_window(
                 0x0100 => {
                     if w == 0x1B && shared_h.borrow().mixer_open {
                         let mut st = shared_h.borrow_mut();
-                        st.mixer_open = false;
-                        st.mixer_rows.clear();
                         let mut u = ui_h.borrow_mut();
-                        u.mixer_rx = None;
-                        u.mixer_lease = None;
+                        close_mixer_window(&mut st, &mut u);
                     } else if w == 0x1B {
                         ui_h.borrow_mut().closed = true;
                     } else if shared_h.borrow().mixer_open {
                         let mut st = shared_h.borrow_mut();
                         if !st.mixer_rows.is_empty() {
+                            st.mixer_focus = true;
                             let last = st.mixer_rows.len() - 1;
                             let mut changed = None;
                             match w {
                                 0x26 => st.mixer_selected = st.mixer_selected.saturating_sub(1),
                                 0x28 => st.mixer_selected = (st.mixer_selected + 1).min(last),
+                                0x24 => st.mixer_selected = 0,
+                                0x23 => st.mixer_selected = last,
                                 0x21 => {
                                     st.mixer_selected =
-                                        st.mixer_selected.saturating_sub(VISIBLE_APPS)
+                                        st.mixer_selected.saturating_sub(crate::mixer::VISIBLE)
                                 }
                                 0x22 => {
-                                    st.mixer_selected = (st.mixer_selected + VISIBLE_APPS).min(last)
+                                    st.mixer_selected =
+                                        (st.mixer_selected + crate::mixer::VISIBLE).min(last)
                                 }
                                 0x4D => {
                                     let idx = st.mixer_selected;
@@ -2949,6 +2849,7 @@ pub fn run_centro_window(
                 0x020A if shared_h.borrow().mixer_open => {
                     let delta = ((w >> 16) as i16) as i32;
                     let mut st = shared_h.borrow_mut();
+                    st.mixer_focus = true;
                     if delta > 0 {
                         st.mixer_selected = st.mixer_selected.saturating_sub(1);
                     } else if delta < 0 && st.mixer_selected + 1 < st.mixer_rows.len() {
@@ -2961,6 +2862,29 @@ pub fn run_centro_window(
                 }
                 0x0200 => {
                     let mut st = shared_h.borrow_mut();
+                    let mix_drag = ui_h.borrow().mixer_drag;
+                    if let Some(idx) = mix_drag {
+                        if let Some(card) = mixer_card_rect(&st) {
+                            if idx >= st.mixer_scroll
+                                && idx < st.mixer_scroll + crate::mixer::VISIBLE
+                                && idx < st.mixer_rows.len()
+                            {
+                                let slot = idx - st.mixer_scroll;
+                                let v = crate::mixer::slider_value(card.rectf(), slot, px, st.s);
+                                st.mixer_selected = idx;
+                                {
+                                    let row = &mut st.mixer_rows[idx];
+                                    row.volume = v;
+                                    row.muted = false;
+                                }
+                                let row = st.mixer_rows[idx].clone();
+                                apply_mixer_row(&row, v, false);
+                                drop(st);
+                                macdock_native::window::invalidate(hwnd);
+                                return Some(0);
+                            }
+                        }
+                    }
                     let part = if st.capsules {
                         capsule_hit(&st, px, py)
                     } else {
@@ -3009,10 +2933,62 @@ pub fn run_centro_window(
                     Some(0)
                 }
                 0x0201 => {
-                    let st = shared_h.borrow();
-                    if st.mixer_open {
-                        return Some(0);
+                    if shared_h.borrow().mixer_open {
+                        let mut st = shared_h.borrow_mut();
+                        if let Some(card) = mixer_card_rect(&st) {
+                            let card_r = card.rectf();
+                            if crate::mixer::inside(card_r, px, py) {
+                                ui_h.borrow_mut().mixer_down = true;
+                                let hit = crate::mixer::hit(
+                                    card_r,
+                                    px,
+                                    py,
+                                    st.s,
+                                    st.mixer_rows.len(),
+                                    st.mixer_scroll,
+                                );
+                                let mut changed = None;
+                                let mut close = false;
+                                match hit {
+                                    Some(crate::mixer::Hit::Close) => close = true,
+                                    Some(crate::mixer::Hit::Mute(idx)) => {
+                                        st.mixer_focus = true;
+                                        st.mixer_selected = idx;
+                                        let row = &mut st.mixer_rows[idx];
+                                        row.muted = !row.muted;
+                                        changed = Some((row.clone(), row.volume, row.muted));
+                                    }
+                                    Some(crate::mixer::Hit::Volume(idx, v)) => {
+                                        st.mixer_focus = true;
+                                        st.mixer_selected = idx;
+                                        ui_h.borrow_mut().mixer_drag = Some(idx);
+                                        let row = &mut st.mixer_rows[idx];
+                                        row.volume = v;
+                                        row.muted = false;
+                                        changed = Some((row.clone(), v, false));
+                                    }
+                                    Some(crate::mixer::Hit::Row(idx)) => {
+                                        st.mixer_focus = true;
+                                        st.mixer_selected = idx;
+                                    }
+                                    None => {}
+                                }
+                                if close {
+                                    let mut u = ui_h.borrow_mut();
+                                    close_mixer_window(&mut st, &mut u);
+                                } else {
+                                    ensure_mixer_visible(&mut st);
+                                }
+                                drop(st);
+                                if let Some((row, v, m)) = changed {
+                                    apply_mixer_row(&row, v, m);
+                                }
+                                macdock_native::window::invalidate(hwnd);
+                                return Some(0);
+                            }
+                        }
                     }
+                    let st = shared_h.borrow();
                     let (track_b, track_s) = slider_tracks(&st);
                     let mut u = ui_h.borrow_mut();
                     if let Some(t) = track_b {
@@ -3028,47 +3004,10 @@ pub fn run_centro_window(
                     Some(0)
                 }
                 0x0202 => {
-                    if shared_h.borrow().mixer_open {
-                        let mut st = shared_h.borrow_mut();
-                        let d = drawer_rect(&st);
-                        if !d.contains(px, py)
-                            || (px > d.x + d.w - 30.0 * st.s && py < d.y + 30.0 * st.s)
-                        {
-                            st.mixer_open = false;
-                            st.mixer_rows.clear();
-                            let mut u = ui_h.borrow_mut();
-                            u.mixer_rx = None;
-                            u.mixer_lease = None;
-                        } else {
-                            let ry0 = d.y + 40.0 * st.s;
-                            let slot = ((py - ry0) / (APP_ROW_H * st.s)).max(0.0) as usize;
-                            let idx = st.mixer_scroll + slot;
-                            if py >= ry0 && slot < VISIBLE_APPS && idx < st.mixer_rows.len() {
-                                st.mixer_selected = idx;
-                                let row_r_x = d.x + 6.0 * st.s;
-                                let row_w = d.w - 12.0 * st.s;
-                                let tx = row_r_x + row_w - 58.0 * st.s - 16.0 * st.s;
-                                let tw = 58.0 * st.s;
-                                let changed = if px < row_r_x + 28.0 * st.s {
-                                    let row = &mut st.mixer_rows[idx];
-                                    row.muted = !row.muted;
-                                    Some((row.clone(), row.volume, row.muted))
-                                } else if px >= tx && px < tx + tw {
-                                    let v = ((px - tx) / tw).clamp(0.0, 1.0);
-                                    let row = &mut st.mixer_rows[idx];
-                                    row.volume = v;
-                                    row.muted = false;
-                                    Some((row.clone(), v, false))
-                                } else {
-                                    None
-                                };
-                                if let Some((row, v, m)) = changed {
-                                    apply_mixer_row(&row, v, m);
-                                }
-                            }
-                        }
-                        drop(st);
-                        macdock_native::window::invalidate(hwnd);
+                    if ui_h.borrow().mixer_down {
+                        let mut u = ui_h.borrow_mut();
+                        u.mixer_down = false;
+                        u.mixer_drag = None;
                         return Some(0);
                     }
                     let mut u = ui_h.borrow_mut();
@@ -3124,7 +3063,7 @@ pub fn run_centro_window(
     let glass_wda = (capsules || optics.mode.is_some())
         && mode != GlassMode::Static
         && win32::set_window_display_affinity(window.hwnd(), 0x11);
-    let glass_rect = macdock_native::Rect {
+    let mut glass_rect = macdock_native::Rect {
         left: x,
         top: y,
         right: x + width,
@@ -3142,8 +3081,9 @@ pub fn run_centro_window(
         saturation: 1.0,
         optics,
     };
-    let request_glass = || crate::glass_engine::request_glass(glass_rect, profile);
-    let mut glass_rx = glass_wda.then(request_glass);
+    let request_glass =
+        |rect: macdock_native::Rect| crate::glass_engine::request_glass(rect, profile);
+    let mut glass_rx = glass_wda.then(|| request_glass(glass_rect));
     window.show_no_activate();
     let _ = win32::set_foreground_window(window.hwnd());
     invalidate(window.hwnd());
@@ -3174,6 +3114,15 @@ pub fn run_centro_window(
     let mut retried_data = false;
     let mut media_rx: Option<std::sync::mpsc::Receiver<(u64, MediaData)>> = None;
     let mut was_down = false;
+    let mut layout_sig = {
+        let st = shared.borrow();
+        (
+            st.mixer_open,
+            st.mixer_rows.len().clamp(1, crate::mixer::VISIBLE),
+            st.capsule_brightness,
+            st.editing_pieces,
+        )
+    };
     loop {
         // Snip diferido (180 ms como el original).
         let snip_due = ui
@@ -3238,8 +3187,15 @@ pub fn run_centro_window(
                         let mut st = shared.borrow_mut();
                         apply_centro_data(&mut st, &d);
                         if st.capsules {
-                            st.capsule_layout =
-                                Some(layout_capsules(cfg, s, sw, st.capsule_brightness, false));
+                            st.capsule_layout = Some(layout_capsules(
+                                cfg,
+                                s,
+                                sw,
+                                st.capsule_brightness,
+                                false,
+                                st.mixer_open,
+                                st.mixer_rows.len(),
+                            ));
                         } else {
                             st.classic = Some(layout_classic(
                                 width,
@@ -3300,7 +3256,7 @@ pub fn run_centro_window(
             && glass_rx.is_none()
             && glass_at.elapsed() >= std::time::Duration::from_secs(1);
         if glass_due {
-            glass_rx = Some(request_glass());
+            glass_rx = Some(request_glass(glass_rect));
             glass_at = Instant::now();
         }
         // Refresco de medios programado (tecla de transporte).
@@ -3416,6 +3372,7 @@ pub fn run_centro_window(
                         pid: s.pid,
                         name: s.name,
                         exe_path: s.exe_path,
+                        aumid: s.aumid,
                         volume: s.volume,
                         muted: s.muted,
                         active: s.active,
@@ -3442,6 +3399,65 @@ pub fn run_centro_window(
         };
         if drawer_changed {
             invalidate(window.hwnd());
+        }
+        if capsules {
+            let sig = {
+                let st = shared.borrow();
+                (
+                    st.mixer_open,
+                    st.mixer_rows.len().clamp(1, crate::mixer::VISIBLE),
+                    st.capsule_brightness,
+                    st.editing_pieces,
+                )
+            };
+            if sig != layout_sig {
+                layout_sig = sig;
+                let (nw, nh) = {
+                    let mut st = shared.borrow_mut();
+                    let l = layout_capsules(
+                        cfg,
+                        s,
+                        sw,
+                        st.capsule_brightness,
+                        st.editing_pieces,
+                        st.mixer_open,
+                        st.mixer_rows.len(),
+                    );
+                    let dims = (l.width, l.height);
+                    st.capsule_layout = Some(l);
+                    st.width = dims.0;
+                    st.height = dims.1;
+                    dims
+                };
+                if nw != width || nh != height {
+                    width = nw;
+                    height = nh;
+                    if !from_top {
+                        y = (anchor.1 - height - (8.0 * s) as i32).max(sy + (10.0 * s) as i32);
+                        y = y.clamp(sy, (sy + sh - height).max(sy));
+                    }
+                    win32::set_window_pos(window.hwnd(), 0, x, y, width, height, 0x0004 | 0x0010);
+                    *buffer.borrow_mut() =
+                        macdock_native::LayeredSurface::create(0, width.max(1), height.max(1));
+                    paint_size.set((width, height));
+                    glass_rect = macdock_native::Rect {
+                        left: x,
+                        top: y,
+                        right: x + width,
+                        bottom: y + height,
+                    };
+                    {
+                        let mut st = shared.borrow_mut();
+                        st.glass_bg = None;
+                        st.glass_small = None;
+                    }
+                    if glass_wda {
+                        glass_rx = Some(request_glass(glass_rect));
+                        glass_at = Instant::now();
+                    }
+                    invalidate(window.hwnd());
+                }
+            }
         }
         let pending = drawer_pending
             || data_rx.is_some()
@@ -3516,6 +3532,10 @@ fn apply_click(
             _ => None,
         };
         if let Some(kind) = kind {
+            if st.mixer_open {
+                let mut u = ui.borrow_mut();
+                close_mixer_window(&mut st, &mut u);
+            }
             st.drawer = Some(Drawer::new(kind, &st.peripherals));
             drop(st);
             macdock_native::window::invalidate(window.hwnd());
@@ -3555,22 +3575,11 @@ fn apply_click(
                 return theme_changed;
             }
             110 if st.capsules && cfg.volumen_app_centro => {
+                let mut u = ui.borrow_mut();
                 if st.mixer_open {
-                    st.mixer_open = false;
-                    st.mixer_rows.clear();
-                    let mut u = ui.borrow_mut();
-                    u.mixer_rx = None;
-                    u.mixer_lease = None;
+                    close_mixer_window(&mut st, &mut u);
                 } else {
-                    st.mixer_open = true;
-                    st.mixer_loading = true;
-                    st.mixer_rows.clear();
-                    st.mixer_selected = 0;
-                    st.mixer_scroll = 0;
-                    st.mixer_generation = macdock_native::audio_service::snapshot().0;
-                    let mut u = ui.borrow_mut();
-                    u.mixer_lease = Some(macdock_native::audio_service::AudioLease::new());
-                    u.mixer_rx = Some(crate::ui_worker::submit(raw_from_audio_service));
+                    open_mixer_window(&mut st, &mut u);
                 }
             }
             1 if !st.capsules => {
@@ -3854,7 +3863,7 @@ mod tests {
     #[test]
     fn capsule_layout_grid_and_music_depth() {
         let cfg = Config::default();
-        let l = layout_capsules(&cfg, 1.25, 1920, true, false);
+        let l = layout_capsules(&cfg, 1.25, 1920, true, false, false, 0);
         assert!(l.pieces[P_WIFI].is_some());
         assert!(l.pieces[P_MUSIC].is_some());
         let music = l.pieces[P_MUSIC].unwrap();
@@ -3862,39 +3871,39 @@ mod tests {
         assert!(l.height > 0);
     }
 
+    fn mixer_rows(n: usize) -> Vec<macdock_media::volume::AudioRow> {
+        (0..n)
+            .map(|i| macdock_media::volume::AudioRow {
+                key: format!("a{i}"),
+                name: format!("App {i}"),
+                exe_path: format!("C:\\NoExiste\\App{i}.exe"),
+                aumid: String::new(),
+                pids: vec![i as u32 + 1],
+                volume: 0.5,
+                muted: i == 2,
+                active: false,
+            })
+            .collect()
+    }
+
     #[test]
-    fn capsule_apps_drawer_uses_six_row_viewport_and_respects_grouping() {
+    fn capsule_apps_layout_is_an_in_window_accordion() {
         use macdock_media::volume::{group_sessions, RawSession};
         let cfg = Config::default();
+        let closed = layout_capsules(&cfg, 1.0, 1920, false, false, false, 0);
+        let open = layout_capsules(&cfg, 1.0, 1920, false, false, true, 9);
+        let card = open.mixer.expect("tarjeta de Aplicaciones");
+        assert!(open.height > closed.height);
+        assert!(open.edit_pill.y >= card.y + card.h);
+        for piece in open.pieces.iter().flatten() {
+            assert!(card.y >= piece.y + piece.h - 0.01);
+        }
+        let three = layout_capsules(&cfg, 1.0, 1920, false, false, true, 3)
+            .mixer
+            .expect("tarjeta de tres filas");
+        assert!(card.h > three.h);
         let mut st = skeleton_state(&cfg, 1.0, false, true, 0);
-        st.width = 290;
-        st.height = 500;
-        st.mixer_rows = (0..9)
-            .map(|i| macdock_media::volume::AudioRow {
-                key: format!("a{i}"),
-                name: format!("App {i}"),
-                exe_path: format!("C:\\App{i}.exe"),
-                pids: vec![i + 1],
-                volume: 0.5,
-                muted: false,
-                active: false,
-            })
-            .collect();
-        let six = drawer_rect(&st);
-        st.mixer_rows.truncate(3);
-        let three = drawer_rect(&st);
-        assert!(six.h > three.h);
-        st.mixer_rows = (0..9)
-            .map(|i| macdock_media::volume::AudioRow {
-                key: format!("a{i}"),
-                name: format!("App {i}"),
-                exe_path: format!("C:\\App{i}.exe"),
-                pids: vec![i + 1],
-                volume: 0.5,
-                muted: false,
-                active: false,
-            })
-            .collect();
+        st.mixer_rows = mixer_rows(9);
         st.mixer_selected = 8;
         ensure_mixer_visible(&mut st);
         assert_eq!(st.mixer_scroll, 3);
@@ -3903,6 +3912,7 @@ mod tests {
                 pid: 1,
                 name: "A".into(),
                 exe_path: "C:\\a.exe".into(),
+                aumid: String::new(),
                 volume: 0.2,
                 muted: false,
                 active: false,
@@ -3911,6 +3921,7 @@ mod tests {
                 pid: 2,
                 name: "A".into(),
                 exe_path: "C:\\a.exe".into(),
+                aumid: String::new(),
                 volume: 0.8,
                 muted: false,
                 active: true,
@@ -3921,5 +3932,58 @@ mod tests {
         assert_eq!(grouped.len(), 1);
         assert_eq!(separate.len(), 2);
         assert_eq!(grouped_rows(&cfg, raw).len(), 1);
+    }
+
+    #[test]
+    fn capsules_mixer_renders_in_both_themes_and_three_scales() {
+        let cfg = Config::default();
+        for light in [true, false] {
+            for (dpi, s) in [("100%", 1.0), ("125%", 1.25), ("150%", 1.5)] {
+                let mut st = skeleton_state(&cfg, s, light, true, 0);
+                st.mixer_open = true;
+                st.mixer_rows = mixer_rows(8);
+                st.mixer_selected = 7;
+                st.mixer_focus = true;
+                ensure_mixer_visible(&mut st);
+                let l = layout_capsules(
+                    &cfg,
+                    s,
+                    1920,
+                    st.capsule_brightness,
+                    false,
+                    st.mixer_open,
+                    st.mixer_rows.len(),
+                );
+                let card = l.mixer.expect("tarjeta visible");
+                st.width = l.width;
+                st.height = l.height;
+                st.capsule_layout = Some(l);
+                assert!(card.y + card.h <= st.height as f32);
+                let surface =
+                    macdock_native::LayeredSurface::create(0, st.width.max(1), st.height.max(1))
+                        .unwrap();
+                {
+                    let canvas = Canvas::from_hdc(surface.dc()).unwrap();
+                    draw_centro(&canvas, &st);
+                }
+                let (_, _, px) =
+                    macdock_native::capture::bitmap_to_argb(surface.dib_handle()).unwrap();
+                let mut colored = 0usize;
+                for y in card.y as i32..(card.y + card.h) as i32 {
+                    for x in card.x as i32..(card.x + card.w) as i32 {
+                        if x >= 0 && y >= 0 && x < st.width && y < st.height {
+                            let p = px[(y * st.width + x) as usize];
+                            if p >> 24 != 0 {
+                                colored += 1;
+                            }
+                        }
+                    }
+                }
+                assert!(
+                    colored > (card.w * card.h * 0.8) as usize,
+                    "tarjeta sin pintar light={light} dpi={dpi}"
+                );
+            }
+        }
     }
 }

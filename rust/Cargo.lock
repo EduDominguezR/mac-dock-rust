@@ -17,6 +17,7 @@ dependencies = [
  "macdock-media",
  "macdock-native",
  "macdock-render",
+ "windows",
 ]
 
 [[package]]

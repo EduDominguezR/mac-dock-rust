@@ -22,6 +22,7 @@ mod glass_engine;
 mod island_window;
 mod launcher_window;
 mod menubar_window;
+mod mixer;
 mod modal_loop;
 mod player_window;
 mod power_ui;
@@ -1970,6 +1971,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
                     "Ajustes",
                     "Quick Look",
                     "Periféricos",
+                    "Volumen por aplicación",
                 ];
                 let found = titles.iter().find_map(|title| {
                     macdock_native::find_window(None, Some(title))
@@ -2168,6 +2170,17 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         ));
     }
     std::env::remove_var("MACDOCK_TEST_CENTRO_MIXER");
+    let mut worst_volume = 0u128;
+    for i in 0..cycles {
+        let t0 = std::time::Instant::now();
+        let rc = crate::volume_popup::run_volume_popup(screen.0 + screen.2 - 8, light, &cfg);
+        collect("Volumen por aplicación", i);
+        let ms = t0.elapsed().as_millis();
+        worst_volume = worst_volume.max(ms);
+        emit(&format!(
+            "STABILITY clasico-aplicaciones {i} {ms} ms rc={rc}"
+        ));
+    }
     let mut worst_widgets = 0u128;
     let mut widget_cfg = cfg.clone();
     widget_cfg.widgets_above = false;
@@ -2231,7 +2244,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         }
     }
     emit(&format!(
-        "STABILITY extras peor-mezclador={worst_mixer} ms peor-widgets={worst_widgets} ms peor-reproductor={worst_player} ms"
+        "STABILITY extras peor-mezclador={worst_mixer} ms peor-clasico-aplicaciones={worst_volume} ms peor-widgets={worst_widgets} ms peor-reproductor={worst_player} ms"
     ));
     done.store(true, Ordering::Relaxed);
     let _ = closer.join();

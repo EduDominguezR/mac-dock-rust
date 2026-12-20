@@ -25,3 +25,14 @@ macdock-finder = { path = "../macdock-finder" }
 macdock-launcher = { path = "../macdock-launcher" }
 macdock-installer = { path = "../macdock-installer" }
 macdock-control-center = { path = "../macdock-control-center" }
+
+[dev-dependencies]
+windows = { version = "0.62", features = [
+    "Foundation",
+    "Media",
+    "Media_Control",
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_System_Com",
+    "Win32_System_WinRT",
+] }

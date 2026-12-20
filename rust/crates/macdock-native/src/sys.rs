@@ -3463,9 +3463,63 @@ pub struct AudioSessionInfo {
     pub pid: u32,
     pub name: String,
     pub exe_path: String,
+    /// AUMID empaquetado (`Paquete!App`) si la sesión lo expone.
+    pub aumid: String,
     pub active: bool,
     pub volume: f32,
     pub muted: bool,
+}
+
+fn packaged_aumid_from_instance(id: &str) -> Option<String> {
+    id.rsplit('|')
+        .map(str::trim)
+        .find(|part| crate::shell_com::packaged_id_valid(part))
+        .map(str::to_string)
+}
+
+/// AUMID de la sesión: identificador de instancia de Core Audio, luego
+/// propiedades de la ruta del ejecutable y por último una ventana del
+/// proceso. Solo se acepta un identificador empaquetado válido.
+pub(crate) fn session_aumid(
+    control: &windows::Win32::Media::Audio::IAudioSessionControl2,
+    pid: u32,
+    exe_path: &str,
+) -> String {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    if let Ok(pw) = unsafe { control.GetSessionInstanceIdentifier() } {
+        if !pw.is_null() {
+            let text = unsafe {
+                let value = pw.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(pw.0.cast()));
+                value
+            };
+            if let Some(id) = packaged_aumid_from_instance(&text) {
+                return id;
+            }
+        }
+    }
+    let path = exe_path.trim();
+    if !path.is_empty() {
+        if let Some(id) = crate::shell_com::path_aumid(std::path::Path::new(path)) {
+            if crate::shell_com::packaged_id_valid(&id) {
+                return id;
+            }
+        }
+    }
+    let found = std::cell::RefCell::new(None);
+    crate::win32::enum_windows(|hwnd| {
+        if crate::win32::window_process_id(hwnd) != pid {
+            return true;
+        }
+        if let Some(id) = crate::shell_com::window_aumid(hwnd) {
+            if crate::shell_com::packaged_id_valid(&id) {
+                *found.borrow_mut() = Some(id);
+                return false;
+            }
+        }
+        true
+    });
+    found.into_inner().unwrap_or_default()
 }
 
 fn audio_session_manager() -> Option<windows::Win32::Media::Audio::IAudioSessionManager2> {
@@ -3541,16 +3595,17 @@ pub fn audio_sessions() -> Vec<AudioSessionInfo> {
                     muted = m.as_bool();
                 }
             }
-            if let Some(prev) = out.iter_mut().find(|x| x.pid == pid) {
+            if out.iter().any(|x| x.pid == pid) {
                 // Múltiples sesiones del mismo proceso: se queda la
                 // primera enumerada (misma app, un control).
-                let _ = prev;
                 continue;
             }
+            let aumid = session_aumid(&s2, pid, &exe_path);
             out.push(AudioSessionInfo {
                 pid,
                 name,
                 exe_path,
+                aumid,
                 active,
                 volume,
                 muted,

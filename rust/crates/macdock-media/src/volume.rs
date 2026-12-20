@@ -6,6 +6,7 @@ pub struct AudioRow {
     pub key: String,
     pub name: String,
     pub exe_path: String,
+    pub aumid: String,
     pub pids: Vec<u32>,
     pub volume: f32,
     pub muted: bool,
@@ -17,6 +18,7 @@ pub struct RawSession {
     pub pid: u32,
     pub name: String,
     pub exe_path: String,
+    pub aumid: String,
     pub volume: f32,
     pub muted: bool,
     pub active: bool,
@@ -66,6 +68,9 @@ pub fn group_sessions(
             row.volume = (row.volume * count + session.volume) / (count + 1.0);
             row.muted &= session.muted;
             row.active |= session.active;
+            if row.aumid.is_empty() && !session.aumid.is_empty() {
+                row.aumid = session.aumid.clone();
+            }
             if !row.pids.contains(&session.pid) {
                 row.pids.push(session.pid);
             }
@@ -74,6 +79,7 @@ pub fn group_sessions(
                 key,
                 name: session.name.clone(),
                 exe_path: session.exe_path.clone(),
+                aumid: session.aumid.clone(),
                 pids: vec![session.pid],
                 volume: session.volume,
                 muted: session.muted,
@@ -138,6 +144,7 @@ mod tests {
             pid,
             name: name.into(),
             exe_path: path.into(),
+            aumid: String::new(),
             volume,
             muted,
             active,

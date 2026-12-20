@@ -370,16 +370,12 @@ impl Drawer {
         mixer: bool,
     ) {
         let (w, h) = (size.0 as f32 / scale, size.1 as f32 / scale);
-        let (background, panel, ink, accent) = if light {
-            (0xFFFAFAFA, 0xFFEDEEF1, 0xFF181819, 0xFF174584)
-        } else {
-            (0xFF242427, 0xFF36363B, 0xFFFAFAFA, 0xFFB2D3FF)
-        };
-        canvas.clear(background, size.0, size.1);
-        let text = |label: &str, r, s, color, centered| {
+        let pal = crate::mixer::palette(light);
+        canvas.clear(pal.bg, size.0, size.1);
+        let text = |label: &str, r, s, color, centered, strong: bool| {
             canvas.draw_text_named_default(
                 label,
-                "Segoe UI",
+                if strong { "Inter SemiBold" } else { "Inter" },
                 s * scale,
                 r,
                 color,
@@ -407,12 +403,20 @@ impl Drawer {
             .filter(|hit| !matches!(hit, Hit::Row(_)))
         {
             let r = self.rect(hit, w, h, scale);
-            canvas.fill_rounded_rect(panel, r, 6.0 * scale);
             let active = matches!(hit, Hit::Tab(index) if Kind::ALL[index] == self.kind);
-            if active || focus == Some(hit) {
-                canvas.stroke_rounded_rect(accent, (1.5 * scale).max(1.0), r, 6.0 * scale);
+            let radius = r.height / 2.0;
+            canvas.fill_rounded_rect(if active { pal.fill } else { pal.hover }, r, radius);
+            if focus == Some(hit) {
+                canvas.stroke_rounded_rect(pal.focus, (1.5 * scale).max(1.0), r, radius);
             }
-            text(label(hit), r, 12.0, if active { accent } else { ink }, true);
+            text(
+                label(hit),
+                r,
+                12.0,
+                if active { pal.bg } else { pal.ink },
+                true,
+                active,
+            );
         }
         if self.rows.len() > Self::visible(h) {
             let progress = format!(
@@ -430,8 +434,9 @@ impl Drawer {
                     height: 28.0 * scale,
                 },
                 11.5,
-                ink,
+                pal.sub,
                 true,
+                false,
             );
         }
         for (index, entry) in self
@@ -443,7 +448,9 @@ impl Drawer {
         {
             let r = self.rect(Hit::Row(index), w, h, scale);
             if focus == Some(Hit::Row(index)) {
-                canvas.stroke_rounded_rect(accent, 1.5 * scale, r, 6.0 * scale);
+                let radius = 10.0 * scale;
+                canvas.fill_rounded_rect(pal.hover, r, radius);
+                canvas.stroke_rounded_rect(pal.focus, (1.5 * scale).max(1.0), r, radius);
             }
             text(
                 &entry.title,
@@ -454,8 +461,9 @@ impl Drawer {
                     width: r.width - 12.0 * scale,
                 },
                 13.5,
-                ink,
+                pal.ink,
                 false,
+                true,
             );
             text(
                 &entry.description,
@@ -466,7 +474,12 @@ impl Drawer {
                     width: r.width - 12.0 * scale,
                 },
                 11.5,
-                ink,
+                if entry.select.is_some() && !self.pending() {
+                    pal.ink
+                } else {
+                    pal.sub
+                },
+                false,
                 false,
             );
         }
@@ -490,7 +503,8 @@ impl Drawer {
                     height: 20.0 * scale,
                 },
                 11.5,
-                ink,
+                pal.sub,
+                false,
                 false,
             );
         }

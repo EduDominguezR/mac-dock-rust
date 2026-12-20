@@ -180,8 +180,12 @@ fn to_hwnd(v: Hwnd) -> HWND {
 /// prácticos: RPC_E_CHANGED_MODE se ignora como haría el original con su
 /// hilo STA). Devuelve true si COM quedó disponible.
 pub fn ensure_com() -> bool {
-    let ok = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok() };
-    if ok {
+    let result = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let fresh = result.is_ok();
+    // RPC_E_CHANGED_MODE: el hilo ya inicializó COM en MTA; el shell puede
+    // usarse igual y los objetos no deben cruzar apartamentos.
+    let ok = fresh || result == windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+    if fresh {
         // Tras el primer CoInitializeEx: seguridad del proceso para
         // WMI (una sola vez; si se llamara antes, falla y se consume).
         crate::sys::init_com_security();

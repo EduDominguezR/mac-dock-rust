@@ -790,3 +790,11 @@ B11 conserva la validación de 155 pruebas de aplicación con y sin
 arnés, 39 nativas sin arnés, formato y Clippy; el lote de escritorio
 ampliado y la suite completa en ambas configuraciones quedan pendientes.
 La edición previa de este documento sigue sin incluirse en los commits.
+
+
+### Continuación 2.0 — A5 (Aplicaciones)
+
+- Tarjeta compartida mixer.rs para Cápsulas (acordeón dentro del Centro, antes del pie, con redimensionado) y popup clásico (volume_popup.rs): paleta neutra CC2, tipografía Inter, píldoras, seis filas con desplazamiento, estado vacío/cargando, foco visible y teclado.
+- Iconos reales desde AUMID empaquetado (identificador de instancia Core Audio, path_aumid o ventana del proceso) y, si falta, ruta del ejecutable; respaldo neutro si el shell no devuelve icono. shell_com::ensure_com acepta COM ya inicializado en MTA.
+- Pruebas: own_wasapi_tone_and_smtc_session_are_detected crea un tono WASAPI y una sesión SMTC propios; render fuera de pantalla en Cápsulas y Clásico, dos temas y 100/125/150 % DPI; 60 ciclos deterministas con caché acotada. Puerta unitaria: 164 pruebas con arnés en macdock-app, formato y Clippy -D warnings sin avisos.
+- Arnés: 60 ciclos de Volumen por aplicación añadidos a MACDOCK_TEST_STABILITY_CYCLES; no ejecutado en escritorio. NO VERIFICADO: aceptación visual real y sesión de escritorio.

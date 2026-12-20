@@ -34,9 +34,9 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\validar-rust.p
 | Formato y Clippy de todo el workspace | APROBADO | `fmt --check` y `clippy --all-targets --all-features -- -D warnings`, GNU x64. |
 | Lanzador: escritura y píxeles en pantalla | APROBADO | Una configuración del escritorio: la tecla produjo `a` y cambiaron 953 píxeles de la caja. DPI, temas y recuperación de foco: PENDIENTE. |
 | Lote de escritorio | PENDIENTE | No ejecutado en esta continuación. |
-| Finder con carpeta grande y Centro con Aplicaciones en Cápsulas | PENDIENTE | El arnés prepara 2048 archivos aislados y selecciona Cápsulas para el ciclo de Aplicaciones. Sin ejecución. |
-| Aplicaciones en Clásico | PENDIENTE | Falta la integración y su caso de arnés. |
-| Puerta unitaria aislada | APROBADO para `macdock-app` | 155 pruebas con y sin arnés; se excluyó la consulta de hardware del Centro. Se usaron únicamente artefactos de prueba de Cargo, escaneados por ruta exacta. |
+| Finder con carpeta grande y Centro con Aplicaciones en Cápsulas | PENDIENTE | Tarjeta en acordeón dentro del Centro, iconos reales y pruebas unitarias fuera de pantalla; el arnés prepara 2048 archivos aislados y selecciona Cápsulas. Sin ejecución de escritorio. |
+| Aplicaciones en Clásico | PENDIENTE | Popup con la tarjeta compartida y 60 ciclos añadidos a `MACDOCK_TEST_STABILITY_CYCLES`; sin ejecución de escritorio. |
+| Puerta unitaria aislada | APROBADO para `macdock-app` | 164 pruebas con y sin arnés; se excluyó la consulta de hardware del Centro. Se usaron únicamente artefactos de prueba de Cargo, escaneados por ruta exacta. |
 | Windows 10, varios monitores, 144 Hz y Bluetooth | PENDIENTE | Sin comprobación en esos equipos. |
 | Instalación real | NO APLICA | Este lote no instala. |
 

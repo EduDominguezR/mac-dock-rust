@@ -382,12 +382,14 @@ mod runtime {
                 }
                 let events: IAudioSessionEvents = Events(shared().clone()).into();
                 let _ = unsafe { control2.RegisterAudioSessionNotification(&events) };
+                let aumid = crate::sys::session_aumid(&control2, pid, &path);
                 self.sessions.push(control2);
                 self.events.push(events);
                 out.push(AudioSessionInfo {
                     pid,
                     name,
                     exe_path: path,
+                    aumid,
                     active,
                     volume,
                     muted,
