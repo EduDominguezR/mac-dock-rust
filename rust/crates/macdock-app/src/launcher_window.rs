@@ -2208,7 +2208,8 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         optics,
     };
     let mut glass_rx = None;
-    let mut glass_seen: Option<(i32, i32, Vec<u32>)> = None;
+    let mut glass_seen: Option<std::sync::Arc<crate::glass_engine::GlassFrame>> = None;
+    let mut glass_capture = crate::glass_engine::CaptureStream::default();
     let mut glass_at: Option<std::time::Instant> = None;
     if glass_wda {
         let rect = macdock_native::Rect {
@@ -2217,7 +2218,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
             right: x + width,
             bottom: y + height,
         };
-        glass_rx = Some(crate::glass_engine::request_glass(rect, glass_profile));
+        glass_rx = Some(glass_capture.request(rect, glass_profile));
         glass_at = Some(std::time::Instant::now());
     }
     type IconBatch = Vec<(String, i32, i32, Vec<u32>)>;
@@ -2288,11 +2289,14 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                 Ok(Some(frame)) => {
                     let changed = glass_seen
                         .as_ref()
-                        .map(|(w, h, old)| *w != frame.w || *h != frame.h || old != &frame.px)
+                        .map(|old| {
+                            !std::sync::Arc::ptr_eq(old, &frame)
+                                && (old.w != frame.w || old.h != frame.h || old.px != frame.px)
+                        })
                         .unwrap_or(true);
                     if changed {
                         glass_img = BitmapImage::from_argb_pixels(frame.w, frame.h, &frame.px);
-                        glass_seen = Some((frame.w, frame.h, frame.px));
+                        glass_seen = Some(frame);
                         state.borrow_mut().dirty = true;
                     }
                     glass_rx = None;
@@ -2304,6 +2308,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         }
         if mode == GlassMode::Live
             && glass_wda
+            && macdock_native::win32::is_window_visible(window.hwnd())
             && glass_rx.is_none()
             && glass_at
                 .map(|t| t.elapsed() >= std::time::Duration::from_secs(1))
@@ -2315,7 +2320,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                 right: x + width,
                 bottom: y + height,
             };
-            glass_rx = Some(crate::glass_engine::request_glass(rect, glass_profile));
+            glass_rx = Some(glass_capture.request(rect, glass_profile));
             glass_at = Some(std::time::Instant::now());
         }
         if let Some(rx) = &icons_rx {

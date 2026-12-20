@@ -1,9 +1,9 @@
-use crate::glass_engine::{self, GlassMode, GlassProfile, PendingCapture};
+use crate::glass_engine::{CaptureStream, GlassFrame, GlassMode, GlassProfile, PendingCapture};
 use macdock_core::widgets::WidgetOptions;
 use macdock_native::gdiplus::{BitmapImage, RectF};
 use macdock_native::{win32, Hwnd, Rect};
 use macdock_render::canvas::Canvas;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 struct Pending {
@@ -16,6 +16,8 @@ pub(super) struct Glass {
     pending: Option<Pending>,
     frame: Option<BitmapImage>,
     pixels: Vec<u32>,
+    stream: CaptureStream,
+    raw: Option<Arc<GlassFrame>>,
     attempted: Option<Instant>,
 }
 
@@ -39,13 +41,21 @@ impl Glass {
                 return (false, Some(50));
             }
             self.pending = None;
-            if let Ok(Some(mut frame)) = result {
-                tint(&mut frame.px, light, options.opacity);
-                if self.pixels != frame.px {
-                    if let Some(image) = BitmapImage::from_argb_pixels(frame.w, frame.h, &frame.px)
-                    {
+            if let Ok(Some(frame)) = result {
+                if self
+                    .raw
+                    .as_ref()
+                    .is_some_and(|old| Arc::ptr_eq(old, &frame))
+                {
+                    return (false, (mode == GlassMode::Live).then_some(1000));
+                }
+                let mut pixels = frame.px.clone();
+                tint(&mut pixels, light, options.opacity);
+                if self.pixels != pixels {
+                    if let Some(image) = BitmapImage::from_argb_pixels(frame.w, frame.h, &pixels) {
                         self.frame = Some(image);
-                        self.pixels = frame.px;
+                        self.pixels = pixels;
+                        self.raw = Some(frame);
                         return (true, (mode == GlassMode::Live).then_some(1000));
                     }
                 }
@@ -64,7 +74,7 @@ impl Glass {
         if !win32::set_window_display_affinity(hwnd, 0x11) {
             return (false, None);
         }
-        let rx = glass_engine::request_glass(
+        let rx = self.stream.request(
             rect,
             GlassProfile {
                 mode,

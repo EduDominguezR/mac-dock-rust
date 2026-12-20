@@ -154,6 +154,65 @@ rebasan 0,1 %. El trabajador ahora aplica una separación mínima de
 con dos grupos lejanos cubre el límite. Sigue pendiente medir el
 resultado y reemplazar el sondeo periódico del fondo compuesto en GDI.
 
+Los siguientes casos usan el arnés de reposo de B9, con una sola superficie
+en Vivo y el resto en Estático. CPU del proceso completo; las dos ventanas
+se probaron por separado. No se resta el BASE de otro ejecutable.
+
+| Superficie | Duración | CPU equipo antes de reutilizar fotogramas |
+|---|---:|---:|
+| Centro Cápsulas, visible sin primer plano | 180,86 s | 0,36825 % |
+| Lanzador en primer plano | 180,78 s | 0,87513 % |
+| Reproductor sin reproducción | 180,82 s | 0,41803 % |
+
+Trazas bajo `%TEMP%\opencode`: `v2-reposo-B1-Centro-Live-20261220-104801`,
+`v2-reposo-B1-Lanzador-Live-20261220-105141` y
+`v2-reposo-B1-Reproductor-Live-20261220-105520`.
+
+El trabajador compara dimensiones, óptica y píxeles de la imagen reducida.
+Si coinciden, devuelve el mismo fotograma y evita repetir desenfoque,
+reescalado y óptica. Una prueba exige reutilizar la instancia para dos
+fondos idénticos y generar otra cuando cambian los píxeles. Pasó la puerta
+de aplicación con arnés (173 pruebas). GDI todavía necesita capturar y
+reducir el fondo para comprobar esa igualdad; el cambio no elimina el
+sondeo de las superficies visibles.
+
+Con el mismo protocolo, el Lanzador conservó el primer plano y el Centro
+siguió visible sin tomarlo. Los tres casos quedan por encima de 0,1 %.
+SHA-256 del arnés posterior:
+`0DEA1D56DC319D9232FA899F9FD0198E18B48ED44EE7BAF47A2DC6814F0A7C3F`.
+
+| Superficie | s | CPU posterior | Cambio CPU (pp) | Cambio Private mediano (MiB) | Cambio WS mediano (MiB) |
+|---|---:|---:|---:|---:|---:|
+| Lanzador | 180,73 | 0,35986 % | −0,51527 | +0,31 | +0,45 |
+| Centro Cápsulas | 180,80 | 0,20093 % | −0,16732 | +0,24 | +0,18 |
+| Reproductor | 180,87 | 0,39306 % | −0,02496 | −0,09 | −0,06 |
+
+Datos posteriores en `%TEMP%\opencode`:
+`v2-reposo-B1-Lanzador-Live-Despues-20261220-105955`,
+`v2-reposo-B1-Centro-Live-Despues-20261220-110339` y
+`v2-reposo-B1-Reproductor-Live-Despues-20261220-110718`.
+
+Las corridas siguientes usaron release GNU x64 con los mismos perfiles
+de superficie que la primera tabla. SHA-256 posterior:
+`A38A4F1257C3D3CC9D3BE98D138D4FFE9D7AC277E5AFD0D62462E8987249C5D7`.
+Las tandas se hicieron en sesiones distintas, con el primer plano estable
+dentro de cada corrida. La diferencia no aísla el coste del desenfoque.
+
+| Superficie | s | CPU posterior | Cambio CPU (pp) | Private posterior (MiB) |
+|---|---:|---:|---:|---:|
+| Dock | 180,78 | 0,08103 % | −1,31557 | 9,42 |
+| Barra de menús | 180,79 | 0,07346 % | −1,32234 | 9,54 |
+| Isla compacta | 180,95 | 0,10146 % | −1,63104 | 9,47 |
+| Tres widgets | 180,78 | 0,20960 % | −0,98667 | 11,12 |
+
+Trazas posteriores en `%TEMP%\opencode`: `v2-perfil-20261220-111142`,
+`v2-perfil-20261220-111522`, `v2-perfil-20261220-111903` y
+`v2-perfil-20261220-112244`. El Dock y la barra quedaron por debajo
+del umbral en esta corrida; Isla, widgets, Centro, Lanzador y reproductor
+no lo cumplieron. B1 queda abierto para eliminar el sondeo de GDI:
+las notificaciones de geometría no detectan cambios de píxeles dentro
+de ventanas inmóviles.
+
 ## Cierre: BASE y perfil parcial con Live
 
 Release `F22DF88479897558F84061F05C36529E7139D0B7C66207DA0305606F4D30380B`

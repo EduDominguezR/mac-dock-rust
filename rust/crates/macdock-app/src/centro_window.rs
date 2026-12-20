@@ -134,7 +134,7 @@ struct CentroState {
     media_accent: u32,
     open_volume: bool,
     glass_bg: Option<macdock_native::gdiplus::BitmapImage>,
-    glass_small: Option<(i32, i32, Vec<u32>)>,
+    glass_small: Option<std::sync::Arc<crate::glass_engine::GlassFrame>>,
     glass_intensity: i32,
     media_art: Option<macdock_native::gdiplus::BitmapImage>,
     // pie
@@ -1928,11 +1928,11 @@ fn draw_glass_icon_btn(
 /// Tono de una pieza según la luminancia lineal del fondo
 /// difuminado en su área (GlassTone del juez, umbrales 1.44/3.78).
 fn glass_tone(st: &CentroState, r: R) -> i32 {
-    let Some((sw, sh, px)) = &st.glass_small else {
+    let Some(frame) = &st.glass_small else {
         return 1;
     };
-    let fx = *sw as f32 / st.width.max(1) as f32;
-    let fy = *sh as f32 / st.height.max(1) as f32;
+    let fx = frame.w as f32 / st.width.max(1) as f32;
+    let fy = frame.h as f32 / st.height.max(1) as f32;
     let (ax, ay, aw, ah) = (r.x * fx, r.y * fy, r.w * fx, r.h * fy);
     if aw <= 0.0 || ah <= 0.0 {
         return 1;
@@ -1953,10 +1953,10 @@ fn glass_tone(st: &CentroState, r: R) -> i32 {
         for xi in 1..=3 {
             let x = (ax + aw * xi as f32 / 4.0) as i32;
             let y = (ay + ah * yi as f32 / 4.0) as i32;
-            if x < 0 || y < 0 || x >= *sw || y >= *sh {
+            if x < 0 || y < 0 || x >= frame.w || y >= frame.h {
                 continue;
             }
-            let c = px[(y * *sw + x) as usize];
+            let c = frame.px[(y * frame.w + x) as usize];
             let chan = |v: u32, shift: u32, wgt: f64| -> f64 {
                 let n = ((v >> shift) & 0xFF) as f64 / 255.0;
                 let l = if n <= 0.04045 {
@@ -3092,8 +3092,8 @@ pub fn run_centro_window(
         saturation: 1.0,
         optics,
     };
-    let request_glass =
-        |rect: macdock_native::Rect| crate::glass_engine::request_glass(rect, profile);
+    let mut capture = crate::glass_engine::CaptureStream::default();
+    let mut request_glass = |rect| capture.request(rect, profile);
     let mut glass_rx = glass_wda.then(|| request_glass(glass_rect));
     window.show_no_activate();
     let _ = win32::set_foreground_window(window.hwnd());
@@ -3236,18 +3236,20 @@ pub fn run_centro_window(
         if let Some(rx) = &glass_rx {
             match rx.try_recv() {
                 Ok(Some(frame)) => {
-                    let rp = frame.px;
                     let mut st = shared.borrow_mut();
                     let changed = st
                         .glass_small
                         .as_ref()
-                        .map(|(_, _, old)| old != &rp)
+                        .map(|old| {
+                            !std::sync::Arc::ptr_eq(old, &frame)
+                                && (old.w != frame.w || old.h != frame.h || old.px != frame.px)
+                        })
                         .unwrap_or(true);
                     if changed {
-                        st.glass_small = Some((width, height, rp.clone()));
                         st.glass_bg = macdock_native::gdiplus::BitmapImage::from_argb_pixels(
-                            width, height, &rp,
+                            frame.w, frame.h, &frame.px,
                         );
+                        st.glass_small = Some(frame);
                     }
                     glass_rx = None;
                     drop(st);
@@ -3264,6 +3266,7 @@ pub fn run_centro_window(
         // ventana; el fondo cambia detrás y las piezas se reentonan.
         let glass_due = mode == GlassMode::Live
             && glass_wda
+            && win32::is_window_visible(window.hwnd())
             && glass_rx.is_none()
             && glass_at.elapsed() >= std::time::Duration::from_secs(1);
         if glass_due {

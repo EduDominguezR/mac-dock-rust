@@ -21,11 +21,11 @@ use macdock_native::{
 };
 use macdock_render::canvas::Canvas;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, OnceLock, Weak};
+use std::sync::{mpsc, Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 /// Parámetros de captura de una superficie con vidrio.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GlassProfile {
     pub mode: GlassMode,
     /// Divisor de la bajada bicúbica (1.0 = sin bajada).
@@ -48,20 +48,33 @@ pub struct GlassFrame {
     pub px: Vec<u32>,
 }
 
+type GlassHistory = Arc<Mutex<Option<ProcessedGlass>>>;
+
 struct CaptureRequest {
     rect: Rect,
     profile: GlassProfile,
-    reply: mpsc::Sender<Option<GlassFrame>>,
+    reply: mpsc::Sender<Option<Arc<GlassFrame>>>,
     active: Weak<()>,
+    previous: Option<GlassHistory>,
+}
+
+#[derive(Default)]
+pub struct CaptureStream(Option<GlassHistory>);
+
+struct ProcessedGlass {
+    size: (i32, i32),
+    profile: GlassProfile,
+    reduced: Vec<u32>,
+    frame: Arc<GlassFrame>,
 }
 
 pub struct PendingCapture {
-    rx: mpsc::Receiver<Option<GlassFrame>>,
+    rx: mpsc::Receiver<Option<Arc<GlassFrame>>>,
     _active: Arc<()>,
 }
 
 impl PendingCapture {
-    pub fn try_recv(&self) -> Result<Option<GlassFrame>, mpsc::TryRecvError> {
+    pub fn try_recv(&self) -> Result<Option<Arc<GlassFrame>>, mpsc::TryRecvError> {
         self.rx.try_recv()
     }
 }
@@ -69,6 +82,7 @@ impl PendingCapture {
 static REQUESTS: AtomicU64 = AtomicU64::new(0);
 static CAPTURES: AtomicU64 = AtomicU64::new(0);
 static FAILED: AtomicU64 = AtomicU64::new(0);
+static REUSED: AtomicU64 = AtomicU64::new(0);
 
 pub fn log_stats(data_dir: &str) {
     static LAST: std::sync::Mutex<Option<(Instant, u64)>> = std::sync::Mutex::new(None);
@@ -88,40 +102,46 @@ pub fn log_stats(data_dir: &str) {
     crate::log_error(
         data_dir,
         &format!(
-            "cristal solicitudes={} capturas={captures} fallos={}",
+            "cristal solicitudes={} capturas={captures} fallos={} fotogramas_reutilizados={}",
             REQUESTS.load(Ordering::Relaxed),
-            FAILED.load(Ordering::Relaxed)
+            FAILED.load(Ordering::Relaxed),
+            REUSED.load(Ordering::Relaxed)
         ),
     );
 }
 
-pub fn request_glass(rect: Rect, profile: GlassProfile) -> PendingCapture {
-    static CAPTURE: OnceLock<Option<mpsc::SyncSender<CaptureRequest>>> = OnceLock::new();
-    let (reply, rx) = mpsc::channel();
-    let pending = PendingCapture {
-        rx,
-        _active: Arc::new(()),
-    };
-    if profile.mode == GlassMode::Static || area(rect) == 0 {
-        let _ = reply.send(None);
-        return pending;
+impl CaptureStream {
+    pub fn request(&mut self, rect: Rect, profile: GlassProfile) -> PendingCapture {
+        static CAPTURE: OnceLock<Option<mpsc::SyncSender<CaptureRequest>>> = OnceLock::new();
+        let (reply, rx) = mpsc::channel();
+        let pending = PendingCapture {
+            rx,
+            _active: Arc::new(()),
+        };
+        if profile.mode == GlassMode::Static || area(rect) == 0 {
+            let _ = reply.send(None);
+            return pending;
+        }
+        if let Some(sender) = CAPTURE.get_or_init(|| {
+            let (tx, pending) = mpsc::sync_channel(16);
+            std::thread::Builder::new()
+                .name("macdock-glass".into())
+                .spawn(move || capture_worker(pending, macdock_native::capture::capture_rect))
+                .ok()?;
+            Some(tx)
+        }) {
+            let previous = (profile.mode == GlassMode::Live)
+                .then(|| Arc::clone(self.0.get_or_insert_with(|| Arc::new(Mutex::new(None)))));
+            let _ = sender.try_send(CaptureRequest {
+                rect,
+                profile,
+                reply,
+                active: Arc::downgrade(&pending._active),
+                previous,
+            });
+        }
+        pending
     }
-    if let Some(sender) = CAPTURE.get_or_init(|| {
-        let (tx, pending) = mpsc::sync_channel(16);
-        std::thread::Builder::new()
-            .name("macdock-glass".into())
-            .spawn(move || capture_worker(pending, macdock_native::capture::capture_rect))
-            .ok()?;
-        Some(tx)
-    }) {
-        let _ = sender.try_send(CaptureRequest {
-            rect,
-            profile,
-            reply,
-            active: Arc::downgrade(&pending._active),
-        });
-    }
-    pending
 }
 
 fn area(rect: Rect) -> u64 {
@@ -199,6 +219,7 @@ fn capture_worker(
                         request.rect.right - request.rect.left,
                         request.rect.bottom - request.rect.top,
                         &request.profile,
+                        request.previous.as_deref(),
                     )
                 });
                 let _ = request.reply.send(frame);
@@ -244,7 +265,8 @@ fn process_glass(
     width: i32,
     height: i32,
     profile: &GlassProfile,
-) -> Option<GlassFrame> {
+    previous: Option<&Mutex<Option<ProcessedGlass>>>,
+) -> Option<Arc<GlassFrame>> {
     for p in px.iter_mut() {
         *p |= 0xFF00_0000;
     }
@@ -259,7 +281,38 @@ fn process_glass(
     g1.set_interpolation_high_quality_bicubic();
     g1.draw_image_full(&sharp, (0, 0, sw, sh));
     drop(g1);
-    let mut small_px = small.read_argb_pixels()?;
+    let small_px = small.read_argb_pixels()?;
+    let mut previous = previous.map(|previous| previous.lock().unwrap());
+    if let Some(cached) = previous.as_deref().and_then(Option::as_ref) {
+        if cached.size == (width, height)
+            && cached.profile == *profile
+            && cached.reduced == small_px
+        {
+            REUSED.fetch_add(1, Ordering::Relaxed);
+            return Some(Arc::clone(&cached.frame));
+        }
+    }
+    let reduced = previous.is_some().then(|| small_px.clone());
+    let frame = Arc::new(finish_glass(small_px, sw, sh, width, height, profile)?);
+    if let (Some(previous), Some(reduced)) = (previous.as_deref_mut(), reduced) {
+        *previous = Some(ProcessedGlass {
+            size: (width, height),
+            profile: *profile,
+            reduced,
+            frame: Arc::clone(&frame),
+        });
+    }
+    Some(frame)
+}
+
+fn finish_glass(
+    mut small_px: Vec<u32>,
+    sw: i32,
+    sh: i32,
+    width: i32,
+    height: i32,
+    profile: &GlassProfile,
+) -> Option<GlassFrame> {
     if profile.blur_passes > 0 && profile.blur_radius > 0 {
         small_px = crate::glass_blur(
             &small_px,
@@ -339,7 +392,8 @@ pub struct Layer {
     optics: Optics,
     source: Option<Rect>,
     frame: Option<BitmapImage>,
-    pixels: Vec<u32>,
+    pixels: Option<Arc<GlassFrame>>,
+    stream: CaptureStream,
     rx: Option<PendingCapture>,
     due: Instant,
 }
@@ -370,7 +424,8 @@ impl Layer {
                 optics,
                 source: None,
                 frame: None,
-                pixels: Vec::new(),
+                pixels: None,
+                stream: CaptureStream::default(),
                 rx: None,
                 due: Instant::now(),
             }));
@@ -384,23 +439,30 @@ impl Layer {
         if changed_rect {
             self.source = rect;
             self.frame = None;
-            self.pixels.clear();
+            self.pixels = None;
             self.rx = None;
             self.due = Instant::now();
         }
         let Some(rect) = rect else {
+            if changed_rect {
+                self.stream = CaptureStream::default();
+            }
             return changed_rect;
         };
         let mut changed = changed_rect;
         if let Some(rx) = &self.rx {
             match rx.try_recv() {
                 Ok(Some(frame)) => {
-                    if self.pixels != frame.px {
+                    if !self
+                        .pixels
+                        .as_ref()
+                        .is_some_and(|old| Arc::ptr_eq(old, &frame) || old.px == frame.px)
+                    {
                         if let Some(bitmap) =
                             BitmapImage::from_argb_pixels(frame.w, frame.h, &frame.px)
                         {
                             self.frame = Some(bitmap);
-                            self.pixels = frame.px;
+                            self.pixels = Some(frame);
                             changed = true;
                         } else {
                             self.due = Instant::now() + Duration::from_secs(5);
@@ -417,7 +479,7 @@ impl Layer {
         }
         let mode = self.optics.mode.unwrap_or(GlassMode::Static);
         if Instant::now() >= self.due && (changed_rect || mode == GlassMode::Live) {
-            self.rx = Some(request_glass(
+            self.rx = Some(self.stream.request(
                 rect,
                 GlassProfile {
                     mode,
@@ -489,7 +551,8 @@ mod tests {
             },
             source: Some(rect),
             frame: None,
-            pixels: Vec::new(),
+            pixels: None,
+            stream: CaptureStream::default(),
             rx: Some(PendingCapture {
                 rx,
                 _active: Arc::new(()),
@@ -533,7 +596,11 @@ mod tests {
             right: 0,
             bottom: 0,
         };
-        assert!(request_glass(rect, profile).try_recv().unwrap().is_none());
+        assert!(CaptureStream::default()
+            .request(rect, profile)
+            .try_recv()
+            .unwrap()
+            .is_none());
     }
 
     #[test]
@@ -562,6 +629,7 @@ mod tests {
             },
             reply,
             active: Arc::downgrade(&pending._active),
+            previous: None,
         })
         .unwrap();
         drop(pending);
@@ -595,6 +663,7 @@ mod tests {
                 profile,
                 reply,
                 active: Arc::downgrade(&active),
+                previous: None,
             })
             .unwrap();
             pending.push(PendingCapture {
@@ -614,6 +683,27 @@ mod tests {
         assert!(pending
             .iter()
             .all(|request| request.try_recv().unwrap().is_none()));
+    }
+
+    #[test]
+    fn unchanged_reduced_background_reuses_the_processed_frame() {
+        let surface = macdock_native::LayeredSurface::create(0, 16, 16).unwrap();
+        let _canvas = Canvas::from_hdc(surface.dc()).unwrap();
+        let previous = Mutex::new(None);
+        let profile = GlassProfile {
+            mode: GlassMode::Live,
+            divisor: 2.0,
+            blur_radius: 1,
+            blur_passes: 2,
+            upscale: false,
+            saturation: 1.0,
+            optics: Optics::default(),
+        };
+        let render =
+            |color| process_glass(vec![color; 256], 16, 16, &profile, Some(&previous)).unwrap();
+        let first = render(0xff00_0000);
+        assert!(Arc::ptr_eq(&first, &render(0xff00_0000)));
+        assert!(!Arc::ptr_eq(&first, &render(0xff00_00ff)));
     }
 
     #[test]
