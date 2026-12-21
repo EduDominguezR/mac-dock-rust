@@ -1975,6 +1975,17 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
             let _ = writeln!(f, "{line}");
         }
     };
+    // Windows 11 CoreMessaging falla (0xE0464645) si el proceso se queda sin
+    // ventanas entre ciclos; el producto conserva el Dock y el arnés no.
+    let _anchor = macdock_native::window::LayeredWindow::create(
+        "MacDockHarnessAnchor",
+        "",
+        -32000,
+        -32000,
+        1,
+        1,
+        Box::new(|_, _, _, _| None),
+    );
     let done = Arc::new(AtomicBool::new(false));
     let (verify_tx, verify_rx) = std::sync::mpsc::channel::<(String, bool, bool, bool)>();
     let closer = {
