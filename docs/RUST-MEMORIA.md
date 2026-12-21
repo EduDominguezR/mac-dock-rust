@@ -12,7 +12,8 @@
 | Reproductor visible | CPU 0,16836 → **0,07441 %** al repintar solo cuando cambia la pista; quedan ~96 consultas GSMTC por 180 s, inherentes a detectarla en 2 s. |
 | Pendientes | B1 sigue con sondeo GDI adaptativo y sin garantía de 250 ms para cambios sin aviso. `CoreMessaging.dll (0xE0464645)` sigue **ABIERTO**: también falló sin el guardia STA (retirado en `bcdeb34`). La ventana oculta de `0bcefd5` solo mitiga el fallo del arnés; no demuestra que la aplicación esté libre del fallo. |
 | Puerta de calidad | Formato, Clippy y 17 corridas de pruebas unitarias aprobados en la revisión v3. Tras `21beeba`, 179 pruebas de la aplicación aprobadas en cada variante. El lote de 60 ciclos aprobado en `0bcefd5` es histórico; el lote de escritorio de v3 queda pendiente. |
-| Binario de prueba | `prueba\MacDock.exe` v3, sin `test-harness`, desde `7726a49` (20/12/2026): 1 903 104 B, SHA-256 `9960671B1765DE762607BE130D5E6C5B5EF66863D690BFCAFDA978F7BDF66F4C`; escaneado y no ejecutado. |
+| Binario de prueba | La entrega v3 es histórica. Tras la alerta sobre `prueba\MacDock.exe`, no se reconstruye ni se usa ese archivo. Véase `RUST-DETECCION-DEFENDER.md`. |
+| COMPLETO v5 | **NO VERIFICADO**: el arnés escaneado no quedó en primer plano; no se inició la medición. Se conserva la medición pos-B1 en la tabla, sin atribuirla a v5. |
 | Validación del usuario | Escritorio habitual con sus monitores y tema, fondo Vivo con cambios reales, hardware, reproducción, marcador real de OneDrive y validación visual antes de publicar. |
 
 Las secciones siguientes conservan el historial de cada ronda; el estado vigente es la tabla anterior.

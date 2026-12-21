@@ -45,7 +45,25 @@ activa `HideTaskbar`; una carpeta vacía no basta para esta revisión.
   recuperan su posición. Para DPI, comprobar tamaño y hitboxes al
   mover el reproductor entre monitores ya configurados.
 
-### Matriz de la continuación
+### Matriz de la continuación v5
+
+| Comprobación | Estado | Evidencia |
+|---|---|---|
+| Finder: rueda, teclado y barra | APROBADO | Caso individual `FinderRueda`, sobre carpeta sintética. La redirección real requiere resolver las ediciones locales. |
+| Medios: selección y render vacío | APROBADO | Estado/fuente GSMTC y matriz de dibujo sintética del reproductor (`b7e7667`). |
+| Centro A1 | APROBADO | Arnés individual: cero pinturas e invalidaciones tras estabilizar los cuatro estados; una transición de hover provocó una pintura. Parpadeo real pendiente. |
+| Mezclador Clásico | APROBADO | Timeout, fallo, vacío y dibujo sintéticos (`52e960e`). Proveedor real pendiente. |
+| Ojos e Isla | PENDIENTE | Máquina de párpados probada con reloj y azar inyectados; falta matriz y coste. |
+| Tipos de atributos reales de OneDrive | APROBADO | Lectura de atributos sin contenido. Sin marcadores observados en el nivel enumerado; marcador real pendiente. |
+| Formato, Clippy y unitarias | APROBADO | 338 pruebas sin arnés, 218 con arnés. Clippy sin diagnósticos; queda el aviso de Cargo por el punto de entrada compartido. |
+| Lote de escritorio v5 | PENDIENTE | No se ejecutó el lote completo. |
+| CPU actual de COMPLETO | PENDIENTE | El arnés no adquirió primer plano; se descartó la corrida antes de medir. |
+| Release y paquetes | NO APLICA | Entrega suspendida después de la alerta analizada en [RUST-DETECCION-DEFENDER.md](RUST-DETECCION-DEFENDER.md). |
+
+El detalle, las dependencias y las tablas de revisión están en
+[RUST-CONTINUACION-V5.md](RUST-CONTINUACION-V5.md).
+
+### Histórico: matriz de la revisión v3
 
 | Comprobación | Estado | Evidencia o condición |
 |---|---|---|
