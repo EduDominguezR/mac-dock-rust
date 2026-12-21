@@ -5,9 +5,20 @@
 | Área | Estado y evidencia |
 |---|---|
 | BASE | 10,34 MiB / 0,01295 % de CPU, release de B2; 11,46 MiB no reproducidos. |
-| COMPLETO, sin reproducción | 12,82 MiB / 0,22418 % de CPU en la repetición después de B1; 1,96054 % en la primera corrida. Techo provisional: 23 MiB. |
-| Incrementos en COMPLETO | Periféricos +0,05 MiB; reproductor +0,60; widgets +1,21; Vivo +0,27; Isla y medios +0,49. |
-| Ventanas abiertas en COMPLETO | Cápsulas 16,04 / 16,52 MiB y Clásico 16,01 / 16,55 MiB (mezclador cerrado / abierto); Lanzador 20,62 MiB. Máximo total medido al abrir y cerrar: 19,34 MiB (Finder con 2053 archivos). |
+| COMPLETO tras B1, sin reproducción (`85683ed`) | Cada fila: duración; Private mediano; WS mediano; CPU del equipo; GDI/USER; handles; hilos. Tres ventanas de 60 s por perfil. Memoria GPU: sin muestras del PID en todos los perfiles. |
+| Persistente | 182,09 s; **12,82 MiB**; 46,70 MiB; **0,22418 %**; 58/17; 426; 10. Primera corrida: 1,96054 % de CPU. |
+| Sin periféricos | 189,55 s; 12,77 MiB; 46,63 MiB; 0,19990 %; 58/17; 426; 11. |
+| Sin reproductor | 181,68 s; 12,22 MiB; 44,99 MiB; 0,09353 %; 56/16; 422; 11. |
+| Sin widgets | 181,80 s; 11,61 MiB; 43,13 MiB; 0,17082 %; 52/12; 426; 10. |
+| Cristales estáticos | 181,83 s; 12,55 MiB; 45,55 MiB; 0,09668 %; 58/16; 422; 10. |
+| Sin Isla | 181,73 s; 12,33 MiB; 45,32 MiB; 0,12467 %; 56/16; 426; 11. |
+| Cápsulas, mezclador cerrado | 181,80 s; 16,04 MiB; 55,14 MiB; 0,27503 %; 63/25; 455; 11. |
+| Cápsulas, mezclador abierto | 181,82 s; 16,52 MiB; 56,96 MiB; 0,31688 %; 63/25; 455; 11. |
+| Clásico, mezclador cerrado | 189,52 s; 16,01 MiB; 55,72 MiB; 0,28959 %; 63/25; 455; 11. |
+| Clásico, mezclador abierto | 181,81 s; 16,55 MiB; 62,29 MiB; 0,49308 %; 65/29; 488; 12. |
+| Lanzador abierto | 182,00 s; 20,62 MiB; 80,27 MiB; 0,29834 %; 64/30; 643,5; 13. |
+| Incrementos frente a persistente (Private / CPU) | Periféricos +0,05 MiB / +0,02428 pp; reproductor +0,60 / +0,13065; tres widgets +1,21 / +0,05336; Vivo frente a Estático +0,27 / +0,12750; Isla y medios +0,49 / +0,09951; Cápsulas cerrado/abierto +3,22/+3,70 / +0,05085/+0,09271; Clásico cerrado/abierto +3,19/+3,73 / +0,06541/+0,26891; Lanzador +7,80 / +0,07416. Diferencias entre perfiles, sin atribución por asignación. |
+| Techo y valores de inicio | **23 MiB Private** provisionales (máximo de 20,72 MiB con Lanzador y margen de 1,5 MiB, redondeado). Por decidir qué queda apagado al inicio: Vivo por superficie persistente, los tres widgets, el reproductor flotante y su visualizador, medios de Isla y letras en línea. Por decidir si el mezclador queda bajo demanda. Sin cambios de configuración. |
 | Retorno al cerrar | Vuelven a la línea base en <1 MiB (Δ60 −0,004 a +0,17 MiB) y ya a los 10 s, en Cápsulas, Clásico, Lanzador, Finder y Ajustes; lo retenido tras la primera apertura es la carga única de DLL del sistema (46 en Lanzador). |
 | Reproductor visible | 0,16836 → 0,07441 % de CPU al repintar solo cuando cambia la pista; quedan ~96 consultas GSMTC por 180 s. |
 | Pendientes | El cristal Vivo aún usa la sonda GDI; no hay garantía de 250 ms sin aviso del sistema. El guardia STA de `f8ee99b` se retiró en `bcdeb34`; los cierres restantes de `CoreMessaging.dll` (`0xE0464645`) en ciclos rápidos ocurrían al quedarse el proceso sin ventanas y el arnés conserva una oculta (`0bcefd5`). |
