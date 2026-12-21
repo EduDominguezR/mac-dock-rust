@@ -267,10 +267,16 @@ if (!$RustExe -or (!$soloCasos -and !$ReleaseExe)) {
     Push-Location (Join-Path $root 'rust')
     try {
         if (!$RustExe) {
-            & cargo @tc build --locked -p macdock-app --features test-harness
+            $json = @(& cargo @tc test --locked -p macdock-app --features test-harness `
+                --test macdock_desktop --no-run --message-format=json)
+            $buildExit = $LASTEXITCODE
             Assert-ValidationDefender $started @()
-            if ($LASTEXITCODE -ne 0) { throw 'FALLIDA: compilación del arnés.' }
-            $RustExe = Join-Path $env:CARGO_TARGET_DIR 'debug\MacDock.exe'
+            if ($buildExit -ne 0) { throw 'FALLIDA: compilación del arnés.' }
+            $desktopArtifacts = @(Get-ValidationUnitExecutables $json $env:CARGO_TARGET_DIR |
+                Where-Object { [IO.Path]::GetFileName($_) -match '^macdock_desktop-[a-f0-9]{16}\.exe$' } |
+                Sort-Object -Unique)
+            if ($desktopArtifacts.Count -ne 1) { throw 'Cargo no identificó el arnés de escritorio.' }
+            $RustExe = $desktopArtifacts[0]
         }
         if (!$soloCasos -and !$ReleaseExe) {
             $windres = Get-Command x86_64-w64-mingw32-windres,windres -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -291,6 +297,7 @@ if (!$RustExe -or (!$soloCasos -and !$ReleaseExe)) {
 
 Assert-ValidationSession
 $harness = Test-ValidationBinary $RustExe $started
+Write-Host "Arnés: $($harness.Path) SHA-256=$($harness.Hash)"
 $byteView = [Text.Encoding]::GetEncoding(28591)
 if (!$byteView.GetString([IO.File]::ReadAllBytes($harness.Path)).Contains('MACDOCK_TEST_STABILITY_CYCLES')) {
     throw 'Se requiere un arnés con test-harness; el lote no admite el release.'
