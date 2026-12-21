@@ -4,7 +4,7 @@
 
 | Área | Estado y evidencia |
 |---|---|
-| BASE | 10,34 MiB / 0,01295 % de CPU, release de B2; 11,46 MiB no reproducidos. |
+| BASE (`f76b3be`) | 181,01 s; Private 9,61 / 10,38 / 10,34 MiB (mediana **10,34**); WS 32,60 MiB; CPU 0,01295 %; GDI/USER 50/11; 376 handles; 7 hilos; GPU sin dato. Meta ≤10 MiB no acreditada; 11,46 MiB no reproducidos. |
 | COMPLETO tras B1, sin reproducción (`85683ed`) | Cada fila: duración; Private mediano; WS mediano; CPU del equipo; GDI/USER; handles; hilos. Tres ventanas de 60 s por perfil. Memoria GPU: sin muestras del PID en todos los perfiles. |
 | Persistente | 182,09 s; **12,82 MiB**; 46,70 MiB; **0,22418 %**; 58/17; 426; 10. Primera corrida: 1,96054 % de CPU. |
 | Sin periféricos | 189,55 s; 12,77 MiB; 46,63 MiB; 0,19990 %; 58/17; 426; 11. |
@@ -19,7 +19,14 @@
 | Lanzador abierto | 182,00 s; 20,62 MiB; 80,27 MiB; 0,29834 %; 64/30; 643,5; 13. |
 | Incrementos frente a persistente (Private / CPU) | Periféricos +0,05 MiB / +0,02428 pp; reproductor +0,60 / +0,13065; tres widgets +1,21 / +0,05336; Vivo frente a Estático +0,27 / +0,12750; Isla y medios +0,49 / +0,09951; Cápsulas cerrado/abierto +3,22/+3,70 / +0,05085/+0,09271; Clásico cerrado/abierto +3,19/+3,73 / +0,06541/+0,26891; Lanzador +7,80 / +0,07416. Diferencias entre perfiles, sin atribución por asignación. |
 | Techo y valores de inicio | **23 MiB Private** provisionales (máximo de 20,72 MiB con Lanzador y margen de 1,5 MiB, redondeado). Por decidir qué queda apagado al inicio: Vivo por superficie persistente, los tres widgets, el reproductor flotante y su visualizador, medios de Isla y letras en línea. Por decidir si el mezclador queda bajo demanda. Sin cambios de configuración. |
-| Retorno al cerrar | Vuelven a la línea base en <1 MiB (Δ60 −0,004 a +0,17 MiB) y ya a los 10 s, en Cápsulas, Clásico, Lanzador, Finder y Ajustes; lo retenido tras la primera apertura es la carga única de DLL del sistema (46 en Lanzador). |
+| Retorno al cerrar (`f8ee99b`) | En MiB de Private: antes / abierta / máximo abierto / 10 s / 60 s; coste mediano y retención tras el primer cierre. Perfil aislado distinto de COMPLETO. Los cinco casos vuelven a menos de 1 MiB de la base a los 10 s y a los 60 s. |
+| Cápsulas | 11,09 / **13,79** / 14,93 / 11,40 / 11,09; coste +2,70; retención +0,54. |
+| Clásico | 11,50 / **12,45** / 12,49 / 11,61 / 11,50; coste +0,95; retención +1,35. |
+| Lanzador | 13,96 / **17,88** / 18,41 / 14,50 / 14,04; coste +3,91; retención +4,91. |
+| Finder (2053 archivos) | 12,37 / **18,88** / 19,34 / 12,23 / 12,37; coste +6,51; retención +2,70. |
+| Ajustes | 9,70 / **12,86** / 12,95 / 9,70 / 9,72; coste +3,17; retención +0,22. |
+| Límite de la optimización de memoria | Cápsulas alcanza 13,79 MiB en el perfil aislado; en COMPLETO parte de 12,82 MiB y añade 3,22–3,70 MiB. El Lanzador queda por encima de 16 MiB en ambos perfiles: 17,88 MiB aislado y 20,62 MiB en COMPLETO. En el primer cierre del Lanzador quedan cargadas 46 DLL del sistema; retirar el trabajador inactivo no produjo una reducción fuera del ruido. Los datos no aíslan el coste de cada DLL o asignación. |
+| Carga diferida en BASE | **NO VERIFICADA**. `dock_window.rs` inicia el barrido PnP aun sin consumidores visibles; la frecuencia posterior ya usa la configuración. `macdock-render` reserva 4096 bytes para las muestras de cada anillo `FrameStats`, muy por debajo de los 0,34 MiB que faltan. Se revisaron ambas rutas; falta una comparación de Private antes/después en el mismo perfil con un arnés medible, sin ejecutar release. No se atribuye ahorro ni se cambia el arranque sin medirlo. |
 | Reproductor visible | 0,16836 → 0,07441 % de CPU al repintar solo cuando cambia la pista; quedan ~96 consultas GSMTC por 180 s. |
 | Pendientes | El cristal Vivo aún usa la sonda GDI; no hay garantía de 250 ms sin aviso del sistema. El guardia STA de `f8ee99b` se retiró en `bcdeb34`; los cierres restantes de `CoreMessaging.dll` (`0xE0464645`) en ciclos rápidos ocurrían al quedarse el proceso sin ventanas y el arnés conserva una oculta (`0bcefd5`). |
 | Puerta de calidad | `0bcefd5`: formato y Clippy sin avisos; 17 corridas unitarias aisladas (15 paquetes sin arnés y `macdock-native`/`macdock-app` con arnés) en 0 (`puerta-calidad-20261220-2008.log`); `-SoloArnes` superado (`validar-rust-20261220-195649-666`): 60 ciclos, `cierres-0xE0464645=0`. |
