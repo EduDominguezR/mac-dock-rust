@@ -258,6 +258,22 @@ pub(crate) fn hit(card: RectF, x: f32, y: f32, s: f32, rows: usize, scroll: usiz
     Some(Hit::Row(idx))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CardStatus {
+    Ready,
+    Loading,
+    Unavailable,
+}
+
+pub(crate) fn retry_rect(card: RectF, s: f32) -> RectF {
+    RectF {
+        x: card.x + card.width - 94.0 * s,
+        y: card.y + (HEADER_H + 4.0) * s,
+        width: 82.0 * s,
+        height: 25.0 * s,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_card(
     canvas: &Canvas,
@@ -268,7 +284,7 @@ pub(crate) fn draw_card(
     selected: usize,
     scroll: usize,
     focus_visible: bool,
-    loading: bool,
+    status: CardStatus,
     icons: &Icons,
 ) {
     let pal = palette(light);
@@ -303,9 +319,18 @@ pub(crate) fn draw_card(
     }
     let close = close_rect(card, s);
     canvas.draw_text_named_styled("\u{E711}", ICON, 11.0 * s, 0, close, pal.sub, true, true);
-    if loading && rows.is_empty() {
+    if status == CardStatus::Unavailable {
+        let retry = retry_rect(card, s);
+        canvas.fill_rounded_rect(pal.hover, retry, 6.0 * s);
+        canvas.draw_text_named_styled("Reintentar", REG, 11.0 * s, 0, retry, pal.ink, true, true);
+    }
+    if status != CardStatus::Ready && rows.is_empty() {
         canvas.draw_text_named_point(
-            "Cargando…",
+            if status == CardStatus::Loading {
+                "Cargando…"
+            } else {
+                "No disponible"
+            },
             REG,
             11.5 * s,
             card.x + 12.0 * s,
@@ -525,7 +550,18 @@ mod tests {
         {
             let canvas = Canvas::from_hdc(surface.dc()).unwrap();
             canvas.clear(0, card.width as i32, card.height as i32);
-            draw_card(&canvas, card, s, true, &[], 0, 0, true, false, &icons);
+            draw_card(
+                &canvas,
+                card,
+                s,
+                true,
+                &[],
+                0,
+                0,
+                true,
+                CardStatus::Ready,
+                &icons,
+            );
         }
         let (_, _, px) = macdock_native::capture::bitmap_to_argb(surface.dib_handle()).unwrap();
         assert!(px.iter().any(|p| (*p & 0xffffff) != 0));
@@ -548,7 +584,18 @@ mod tests {
                     .unwrap();
             {
                 let canvas = Canvas::from_hdc(surface.dc()).unwrap();
-                draw_card(&canvas, card, s, true, &data, 8, 3, true, false, &icons);
+                draw_card(
+                    &canvas,
+                    card,
+                    s,
+                    true,
+                    &data,
+                    8,
+                    3,
+                    true,
+                    CardStatus::Ready,
+                    &icons,
+                );
             }
             let (_, _, px) = macdock_native::capture::bitmap_to_argb(surface.dib_handle()).unwrap();
             assert!(px.iter().any(|p| (*p & 0xffffff) != 0));

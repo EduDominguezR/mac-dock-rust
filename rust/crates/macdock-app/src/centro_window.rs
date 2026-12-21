@@ -157,7 +157,7 @@ struct CentroState {
     // Sin datos tras 3 s (Ola S/P2): se muestra aviso con reintento.
     data_failed: bool,
     mixer_open: bool,
-    mixer_loading: bool,
+    mixer_status: crate::mixer::CardStatus,
     mixer_rows: Vec<macdock_media::volume::AudioRow>,
     mixer_generation: u64,
     mixer_selected: usize,
@@ -174,6 +174,7 @@ struct CentroUi {
     media_at: Option<Instant>,
     retry_data: bool,
     mixer_rx: Option<std::sync::mpsc::Receiver<Vec<macdock_media::volume::RawSession>>>,
+    mixer_started: Instant,
     mixer_lease: Option<macdock_native::audio_service::AudioLease>,
     mixer_drag: Option<usize>,
     mixer_down: bool,
@@ -272,7 +273,7 @@ fn skeleton_state(
         hover_part: -1,
         data_failed: false,
         mixer_open: false,
-        mixer_loading: false,
+        mixer_status: crate::mixer::CardStatus::Ready,
         mixer_rows: Vec::new(),
         mixer_generation: 0,
         mixer_selected: 0,
@@ -2435,7 +2436,7 @@ fn mixer_card_rect(st: &CentroState) -> Option<R> {
 
 fn close_mixer_window(st: &mut CentroState, ui: &mut CentroUi) {
     st.mixer_open = false;
-    st.mixer_loading = false;
+    st.mixer_status = crate::mixer::CardStatus::Ready;
     st.mixer_focus = false;
     st.mixer_rows.clear();
     st.mixer_selected = 0;
@@ -2448,13 +2449,15 @@ fn close_mixer_window(st: &mut CentroState, ui: &mut CentroUi) {
 
 fn open_mixer_window(st: &mut CentroState, ui: &mut CentroUi) {
     st.mixer_open = true;
-    st.mixer_loading = true;
+    st.mixer_status = crate::mixer::CardStatus::Loading;
     st.mixer_rows.clear();
     st.mixer_selected = 0;
     st.mixer_scroll = 0;
     st.mixer_focus = false;
     st.mixer_generation = macdock_native::audio_service::snapshot().0;
-    ui.mixer_lease = Some(macdock_native::audio_service::AudioLease::new());
+    ui.mixer_lease
+        .get_or_insert_with(macdock_native::audio_service::AudioLease::new);
+    ui.mixer_started = Instant::now();
     ui.mixer_rx = Some(crate::ui_worker::submit(raw_from_audio_service));
 }
 
@@ -2483,7 +2486,7 @@ fn draw_centro(canvas: &Canvas, st: &CentroState) {
                     st.mixer_selected,
                     st.mixer_scroll,
                     st.mixer_focus,
-                    st.mixer_loading,
+                    st.mixer_status,
                     &st.mixer_icons,
                 );
             }
@@ -2703,6 +2706,7 @@ pub fn run_centro_window(
         media_at: media_enabled.then(|| Instant::now() + std::time::Duration::from_secs(2)),
         retry_data: false,
         mixer_rx: None,
+        mixer_started: Instant::now(),
         mixer_lease: None,
         mixer_drag: None,
         mixer_down: false,
@@ -2817,7 +2821,9 @@ pub fn run_centro_window(
                         ui_h.borrow_mut().closed = true;
                     } else if shared_h.borrow().mixer_open {
                         let mut st = shared_h.borrow_mut();
-                        if !st.mixer_rows.is_empty() {
+                        if w == 0x0D && st.mixer_status == crate::mixer::CardStatus::Unavailable {
+                            open_mixer_window(&mut st, &mut ui_h.borrow_mut());
+                        } else if !st.mixer_rows.is_empty() {
                             st.mixer_focus = true;
                             let last = st.mixer_rows.len() - 1;
                             let mut changed = None;
@@ -2964,6 +2970,18 @@ pub fn run_centro_window(
                             let card_r = card.rectf();
                             if crate::mixer::inside(card_r, px, py) {
                                 ui_h.borrow_mut().mixer_down = true;
+                                if st.mixer_status == crate::mixer::CardStatus::Unavailable
+                                    && crate::mixer::inside(
+                                        crate::mixer::retry_rect(card_r, st.s),
+                                        px,
+                                        py,
+                                    )
+                                {
+                                    open_mixer_window(&mut st, &mut ui_h.borrow_mut());
+                                    drop(st);
+                                    invalidate_h(hwnd);
+                                    return Some(0);
+                                }
                                 let hit = crate::mixer::hit(
                                     card_r,
                                     px,
@@ -3391,20 +3409,32 @@ pub fn run_centro_window(
             match u.mixer_rx.as_ref().map(|rx| rx.try_recv()) {
                 Some(Ok(raw)) => {
                     u.mixer_rx = None;
-                    Some(raw)
+                    Some(Ok(raw))
                 }
-                Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                Some(Err(std::sync::mpsc::TryRecvError::Empty))
+                    if !crate::ui_worker::expired(
+                        u.mixer_started,
+                        std::time::Duration::from_secs(3),
+                    ) =>
+                {
+                    None
+                }
+                Some(Err(_)) => {
                     u.mixer_rx = None;
-                    Some(Vec::new())
+                    Some(Err(()))
                 }
                 _ => None,
             }
         };
         if let Some(raw) = mixer_rx_result {
             let mut st = shared.borrow_mut();
-            st.mixer_rows = grouped_rows(cfg, raw);
+            st.mixer_status = if let Ok(raw) = raw {
+                st.mixer_rows = grouped_rows(cfg, raw);
+                crate::mixer::CardStatus::Ready
+            } else {
+                crate::mixer::CardStatus::Unavailable
+            };
             st.mixer_generation = macdock_native::audio_service::snapshot().0;
-            st.mixer_loading = false;
             if st.mixer_selected >= st.mixer_rows.len() {
                 st.mixer_selected = st.mixer_rows.len().saturating_sub(1);
             }
@@ -3412,7 +3442,9 @@ pub fn run_centro_window(
             drop(st);
             invalidate(window.hwnd());
         }
-        if shared.borrow().mixer_open {
+        if shared.borrow().mixer_open
+            && shared.borrow().mixer_status == crate::mixer::CardStatus::Ready
+        {
             let (gen, snap) = macdock_native::audio_service::snapshot();
             if gen != shared.borrow().mixer_generation {
                 let raw: Vec<macdock_media::volume::RawSession> = snap

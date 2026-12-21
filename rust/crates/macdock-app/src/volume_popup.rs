@@ -129,7 +129,7 @@ fn draw_popups(canvas: &Canvas, st: &VolState, width: i32, max_height: i32, s: f
         st.selected,
         st.scroll,
         st.focus,
-        false,
+        mixer::CardStatus::Ready,
         &st.icons,
     );
 }
@@ -522,7 +522,8 @@ mod tests {
             cfg: Config::default(),
             _lease: macdock_native::audio_service::AudioLease::new(),
         };
-        let pixels = |state: &VolState, loading: bool| {
+        use mixer::CardStatus::{Loading, Ready, Unavailable};
+        let pixels = |state: &VolState, status| {
             let canvas = Canvas::from_hdc(surface.dc()).unwrap();
             canvas.clear(0, width, max_height);
             let card = card_rect(state.rows.len(), width, s);
@@ -535,29 +536,30 @@ mod tests {
                 state.selected,
                 state.scroll,
                 state.focus,
-                loading,
+                status,
                 &state.icons,
             );
             drop(canvas);
             let (_, _, px) = macdock_native::capture::bitmap_to_argb(surface.dib_handle()).unwrap();
             px
         };
-        let empty = pixels(&st, false);
-        let loading = pixels(&st, true);
+        let empty = pixels(&st, Ready);
+        let loading = pixels(&st, Loading);
         assert!(
             empty.iter().any(|p| *p >> 24 != 0),
             "estado vacío sin pintar"
         );
         assert_ne!(empty, loading, "Cargando… debe distinguirse del vacío");
+        assert_ne!(loading, pixels(&st, Unavailable));
         st.rows = (0..9)
             .map(|i| row(&format!("app{i}"), i as u32 + 1))
             .collect();
         st.selected = 8;
         ensure_visible(&mut st);
         assert_eq!(st.scroll, 3);
-        let focused = pixels(&st, false);
+        let focused = pixels(&st, Ready);
         st.focus = false;
-        let unfocused = pixels(&st, false);
+        let unfocused = pixels(&st, Ready);
         assert_ne!(focused, unfocused, "el foco visible debe notarse");
         assert!(st.rows[7].key == "app7" && st.selected == 8 && st.scroll == 3);
     }
