@@ -36,6 +36,7 @@ enum Row {
     Button(&'static str, Act),
     Info(String),
     PlayerPreview,
+    GlassPreview(macdock_core::glass::Surface),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -534,13 +535,14 @@ fn data_size_text(data_dir: &str) -> String {
 fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
     use Row::*;
     macro_rules! glass_rows {
-        ($($key:literal => $label:literal),+ $(,)?) => { vec![
+        ($($surface:ident => $key:literal => $label:literal),+ $(,)?) => { vec![
             Button("Restablecer cristal", Act::ResetGlass),
             $(
                 Choice(concat!("Perfil de ", $label), concat!("vidrio.", $key, ".modo"), &["Predeterminado", "Static", "Frosted", "Live"]),
                 Slider(concat!("Intensidad de ", $label), concat!("vidrio.", $key, ".intensidad"), 0.0, 100.0),
                 Slider(concat!("Contraste de ", $label), concat!("vidrio.", $key, ".contraste"), 0.0, 100.0),
                 Slider(concat!("Reflejo de ", $label), concat!("vidrio.", $key, ".reflejo"), 0.0, 100.0),
+                GlassPreview(macdock_core::glass::Surface::$surface),
             )+
         ] };
     }
@@ -834,8 +836,9 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
         ),
         (
             "Liquid Glass".into(),
-            glass_rows!("dock" => "Dock", "barra" => "barra", "isla" => "Isla",
-                "centro" => "Centro", "lanzador" => "Lanzador", "reproductor" => "reproductor"),
+            glass_rows!(Dock => "dock" => "Dock", Bar => "barra" => "barra",
+                Island => "isla" => "Isla", Center => "centro" => "Centro",
+                Launcher => "lanzador" => "Lanzador", Player => "reproductor" => "reproductor"),
         ),
         (
             "Reproductor".into(),
@@ -1096,7 +1099,7 @@ fn row_label_of(row: &Row) -> &str {
     match row {
         Row::Toggle(l, _) | Row::Slider(l, _, _, _) | Row::Choice(l, _, _) | Row::Button(l, _) => l,
         Row::Text(l, _) => l,
-        Row::Info(_) | Row::PlayerPreview => "",
+        Row::Info(_) | Row::PlayerPreview | Row::GlassPreview(_) => "",
     }
 }
 
@@ -1439,7 +1442,10 @@ impl SettingsState {
             for row in rows {
                 if matches!(
                     row,
-                    Row::Info(_) | Row::PlayerPreview | Row::Button(_, Act::ToggleDockAdvanced)
+                    Row::Info(_)
+                        | Row::PlayerPreview
+                        | Row::GlassPreview(_)
+                        | Row::Button(_, Act::ToggleDockAdvanced)
                 ) {
                     continue;
                 }
@@ -1472,6 +1478,7 @@ fn row_height(row: &Row, s: f32) -> f32 {
     let base = ROW_H * s;
     match row {
         Row::PlayerPreview => 226.0 * s,
+        Row::GlassPreview(_) => 64.0 * s,
         Row::Choice(_, "isla_tema", _) => base.max(116.0 * s),
         Row::Choice(_, _, options) if (2..=4).contains(&options.len()) => {
             base.max((10.0 + RADIO_ITEM_H * options.len() as f32) * s)
@@ -2110,6 +2117,22 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
                 );
                 continue;
             }
+            Row::GlassPreview(surface) => {
+                crate::glass_engine::draw_preview(
+                    canvas,
+                    RectF {
+                        x: cx + 20.0 * s,
+                        y: ry + 8.0 * s,
+                        width: cw - 40.0 * s,
+                        height: rh - 16.0 * s,
+                    },
+                    12.0 * s,
+                    &st.cfg,
+                    surface,
+                    st.light,
+                );
+                continue;
+            }
             Row::Info(t) => {
                 canvas.draw_text(
                     &t,
@@ -2453,7 +2476,7 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
                     true,
                 );
             }
-            Row::Info(_) | Row::PlayerPreview => unreachable!(),
+            Row::Info(_) | Row::PlayerPreview | Row::GlassPreview(_) => unreachable!(),
         }
         if ri + 1 < display.len() && ry + rh < height as f32 - 16.0 * s {
             canvas.fill_rect(border, cx as i32, (ry + rh) as i32, cw as i32, 1);
@@ -2998,7 +3021,7 @@ pub fn run_settings_window(
                             st.widget_focus = None;
                             st.toggle_dock_advanced(height, scale);
                         }
-                        Row::Info(_) | Row::PlayerPreview => {}
+                        Row::Info(_) | Row::PlayerPreview | Row::GlassPreview(_) => {}
                     }
                     Some(0)
                 }
@@ -3888,7 +3911,7 @@ mod tests {
                         set_cfg_int(&mut cfg, field, before);
                     }
                     Row::Text(_, field) => assert!(!field.is_empty()),
-                    Row::Button(..) | Row::Info(_) | Row::PlayerPreview => {}
+                    Row::Button(..) | Row::Info(_) | Row::PlayerPreview | Row::GlassPreview(_) => {}
                 }
             }
         }

@@ -82,6 +82,26 @@ de carpetas y del indicador de Explorer. SHA-256:
 | General tiene los controles de energía propios de MacDock; Windows y energía tiene la vista del plan. | Se conservan esas ubicaciones: la vista del plan es de solo lectura. |
 | Volumen por aplicación, Periféricos, Lanzador, Widgets, Apariencia, Animaciones, Liquid Glass, Avanzado, Almacenamiento y Sistema. | Conservan sus ediciones y nombres; ninguna clave existente se renombra. |
 
+## Cristal v5 por superficie
+
+| Superficie | Hallazgo y alcance | Perfil propuesto para comparar |
+|---|---|---|
+| Dock | La capa común no se crea en Estático. El fondo de producción coincide píxel a píxel y por hash con la capa ausente, en ambos temas. | Estático |
+| Barra | Usa la capa común. Escarchado reintenta si falla o no se convierte el primer fotograma, y deja de solicitar al obtenerlo. | Estático |
+| Isla | Comparte la misma corrección de primer fotograma y recorte. | Estático |
+| Lanzador | Usa `CaptureStream`; queda por cotejar la primera composición in situ. | Escarchado |
+| Centro | Usa `CaptureStream`; queda por cotejar la primera composición en ambos estilos. | Escarchado |
+| Spotlight | Material propio. Sin defecto del capturador reproducido. | Estático |
+| Finder | Material propio. Sin defecto del capturador reproducido. | Estático |
+| Widgets | Apariencia propia con capturador compartido. Falta una comparación visual en escritorio. | Estático por widget |
+| Reproductor | Capa común y radio de tarjeta compartido con el contenido. | Estático |
+| OSD | Material propio. Sin defecto del capturador reproducido. | Estático |
+
+Liquid Glass muestra las seis vistas previas de perfiles que ofrece
+actualmente; son muestras de material con un fondo sintético. Los
+valores iniciales no cambian. La prueba del Dock cubre su ruta de fondo,
+no una sesión con iconos y ventanas del usuario.
+
 ## Histórico: auditoría de cierre en `473ff04`
 
 El objetivo de 25–35 MB en `CLAUDE.md` corresponde a C#. Para Rust se

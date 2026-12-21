@@ -643,7 +643,7 @@ impl Layer {
         }
         let mode = self.optics.mode.unwrap_or(GlassMode::Static);
         if (Instant::now() >= self.due || mode == GlassMode::Live && self.stream.hinted())
-            && (changed_rect || mode == GlassMode::Live)
+            && self.needs_capture()
         {
             self.rx = Some(self.stream.request(
                 self.hwnd,
@@ -663,12 +663,21 @@ impl Layer {
         changed
     }
 
+    fn needs_capture(&self) -> bool {
+        self.source.is_some()
+            && match self.optics.mode {
+                Some(GlassMode::Live) => true,
+                Some(GlassMode::Frosted) => self.frame.is_none(),
+                _ => false,
+            }
+    }
+
     pub fn wake(&self) -> Option<u64> {
         if self.rx.is_some() {
             Some(50)
-        } else if self.source.is_some() && self.optics.mode == Some(GlassMode::Live) {
+        } else if self.needs_capture() {
             Some(
-                if self.stream.hinted() {
+                if self.optics.mode == Some(GlassMode::Live) && self.stream.hinted() {
                     Instant::now()
                 } else {
                     self.due
@@ -698,6 +707,25 @@ impl Layer {
             );
         }
         canvas.restore(clip);
+    }
+}
+
+pub(crate) fn draw_preview(
+    canvas: &Canvas,
+    rect: RectF,
+    radius: f32,
+    cfg: &Config,
+    surface: Surface,
+    light: bool,
+) {
+    let tint = if light { 0xfff0_f0f0 } else { 0xff28_2828 };
+    canvas.fill_rounded_rect(tint, rect, radius);
+    let profile = Optics {
+        mode: Some(mode(cfg, surface)),
+        ..optics(cfg, surface)
+    };
+    if let Some(layer) = Layer::preview(profile) {
+        layer.draw(canvas, rect, radius, tint);
     }
 }
 
@@ -778,6 +806,9 @@ mod tests {
                     .unwrap();
                     assert!(layer.tick(Some(rect)));
                     let after = render(&layer);
+                    if mode == GlassMode::Frosted {
+                        assert_eq!(layer.wake(), None);
+                    }
                     let center = (height / 2 * width + width / 2) as usize;
                     assert_eq!(before[center], fallback);
                     assert_ne!(after[center], before[center]);
@@ -788,6 +819,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn frosted_capture_retries_a_missing_first_frame_then_sleeps_without_source() {
+        let rect = Rect {
+            left: 0,
+            top: 0,
+            right: 50,
+            bottom: 40,
+        };
+        let (tx, rx) = mpsc::channel();
+        tx.send(None).unwrap();
+        let mut layer = Layer {
+            hwnd: 0,
+            optics: Optics {
+                mode: Some(GlassMode::Frosted),
+                ..Default::default()
+            },
+            source: Some(rect),
+            frame: None,
+            pixels: None,
+            stream: CaptureStream::default(),
+            rx: Some(PendingCapture {
+                rx,
+                _active: Arc::new(()),
+                interval_ms: Arc::new(AtomicU64::new(250)),
+            }),
+            due: Instant::now(),
+        };
+        assert!(!layer.tick(Some(rect)));
+        assert!(layer.wake().is_some_and(|ms| ms > 1_000));
+        assert!(layer.tick(None));
+        assert_eq!(layer.wake(), None);
     }
 
     #[test]

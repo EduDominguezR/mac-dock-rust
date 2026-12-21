@@ -8284,6 +8284,67 @@ fn apply_refresh_rate(enabled: bool, lowered: bool) -> bool {
 
 #[cfg(test)]
 #[test]
+fn static_glass_preserves_the_dock_background_pixel_hash() {
+    use macdock_core::glass::Surface;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    for (mode, light) in [(1, true), (1, false)] {
+        let cfg = macdock_core::Config::parse(&format!("Vidrio.dock={mode},30,80,75\n"));
+        let surface = macdock_native::LayeredSurface::create(0, 320, 100).unwrap();
+        let canvas = Canvas::from_hdc(surface.dc()).unwrap();
+        let render = |glass: Option<&crate::glass_engine::Layer>| {
+            canvas.clear(0, 320, 100);
+            draw_background_layered(
+                &canvas,
+                Some(&surface),
+                &mut None,
+                &mut None,
+                &mut Vec::new(),
+                &mut None,
+                12.0,
+                30.0,
+                308.0,
+                90.0,
+                light,
+                1.0,
+                48.0,
+                320,
+                100,
+            );
+            if let Some(glass) = glass {
+                glass.draw(
+                    &canvas,
+                    RectF {
+                        x: 12.0,
+                        y: 30.0,
+                        width: 296.0,
+                        height: 60.0,
+                    },
+                    18.0,
+                    if light { 0xfff4_f4f6 } else { 0xff23_2326 },
+                );
+            }
+            macdock_native::capture::bitmap_to_argb(surface.dib_handle())
+                .unwrap()
+                .2
+        };
+        let baseline = render(None);
+        assert!(baseline.iter().any(|pixel| *pixel >> 24 != 0));
+        let mut layer = None;
+        crate::glass_engine::Layer::apply(&mut layer, &cfg, Surface::Dock, 0);
+        let static_render = render(layer.as_deref());
+        let hash = |pixels: &[u32]| {
+            let mut hasher = DefaultHasher::new();
+            pixels.hash(&mut hasher);
+            hasher.finish()
+        };
+        assert_eq!(hash(&baseline), hash(&static_render));
+        assert_eq!(baseline, static_render);
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn launcher_shortcut_ids_match_persisted_csharp_options() {
     assert_eq!(launcher_hotkey(0), None);
     assert_eq!(launcher_hotkey(1), Some((0x4006, 0x7B)));
