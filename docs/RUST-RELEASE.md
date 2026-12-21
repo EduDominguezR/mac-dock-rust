@@ -1,6 +1,22 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
-## Prueba manual v3 (20/12/2026)
+## Candidato parcial v5 (21/12/2026)
+
+- Árbol exportado: `bf0042d196d31fa65555d444a26fbc7ffda3b5f3`.
+- Ruta: `%TEMP%\opencode\candidato-20261221-154036-055\MacDock.exe`.
+- SHA-256: `1ACC031099760FB45C6A5D25371FB0C3B5D34C7B7E402C7AA5B089DFE785908B`.
+- 1 916 416 B, GNU x64 (PE32+), compilación release sin `test-harness`.
+- Manifiesto 3.7.0.0, `amd64`, `asInvoker`, `uiAccess=false`,
+  `PerMonitorV2, PerMonitor`, con marca de compatibilidad de Windows 10.
+- Sin `MACDOCK_TEST_` ni `PERF_TEST` en ASCII o UTF-16LE.
+- `Start-MpScan` sobre el archivo exacto: sin detecciones observadas.
+  El candidato no se ejecutó.
+
+**PARCIAL:** el candidato precede a los cambios de animación posteriores
+a ese commit. Quedan pendientes la cobertura del motor de ventanas,
+Cápsulas y Lanzador y su validación de rendimiento. No está publicado.
+
+## Histórico · Prueba manual v3 (20/12/2026)
 
 `prueba\MacDock.exe` se recompiló desde `7726a49` con Rust 1.100.0
 (`x86_64-pc-windows-gnu`) en release, sin `test-harness`. Son 1 903 104 B,
@@ -16,12 +32,7 @@ PE x64 GUI con icono y manifiesto `asInvoker`/`PerMonitorV2`. No contiene
   los datos temporales de las pruebas quedaron 48 611 459 072 B (45,27 GiB)
   libres en C:. No se modificaron `dist-rust\` ni `Releases-rust\`.
 
-Con MacDock cerrado, preparar `config.ini` en la carpeta aislada con
-`HideTaskbar=0` explícito antes de abrir la copia. Desde la raíz:
-
-```powershell
-& .\prueba\MacDock.exe --datos "$env:TEMP\opencode\prueba-manual"
-```
+La ruta histórica está fuera de uso tras la alerta de Defender.
 
 ## P2 · Preparado, pendiente de validación de escritorio
 
