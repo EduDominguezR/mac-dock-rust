@@ -51,6 +51,7 @@ enum Act {
     ShowAllHiddenApps,
     ResetWidgets,
     ResetSection(usize),
+    ToggleDockAdvanced,
 }
 
 fn widget_field(field: &str) -> Option<(usize, &str)> {
@@ -501,7 +502,6 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
     macro_rules! glass_rows {
         ($($key:literal => $label:literal),+ $(,)?) => { vec![
             Button("Restablecer cristal", Act::ResetGlass),
-            Toggle("Diagnóstico", "diagnostico"),
             $(
                 Choice(concat!("Perfil de ", $label), concat!("vidrio.", $key, ".modo"), &["Predeterminado", "Static", "Frosted", "Live"]),
                 Slider(concat!("Intensidad de ", $label), concat!("vidrio.", $key, ".intensidad"), 0.0, 100.0),
@@ -526,14 +526,7 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
         (
             "General".into(),
             vec![
-                Toggle("Barra superior", "menu_bar"),
-                Toggle("Isla dinámica", "isla"),
-                Toggle("Tema automático", "auto_theme"),
                 Toggle("Modo eficiencia con batería (App Nap)", "app_nap"),
-                Toggle(
-                    "Menú de Mac al hacer clic derecho en el escritorio",
-                    "desktop_menu",
-                ),
                 Toggle("Pantalla a 60 Hz con batería", "auto_refresh"),
             ],
         ),
@@ -541,12 +534,23 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
             "Dock".into(),
             vec![
                 Slider("Tamaño de iconos", "icon_size", 32.0, 96.0),
-                Slider("Magnificación (%)", "magnification", 100.0, 250.0),
-                Toggle("Reservar espacio", "reserve_space"),
-                Toggle("Ocultar automáticamente", "auto_hide"),
                 Toggle("Magnificar iconos", "magnify"),
+                Slider("Magnificación (%)", "magnification", 100.0, 250.0),
+                Toggle("Ocultar automáticamente", "auto_hide"),
+                Info("Apariencia del Dock: cambia su perfil en Liquid Glass.".into()),
+                Info("Elementos del Dock".into()),
                 Toggle("Lanzador en el Dock", "lanzador_en_dock"),
                 Toggle("Botón de Inicio en el Dock", "inicio_en_dock"),
+                Toggle("Periféricos en el Dock", "perifericos_dock"),
+                Choice(
+                    "Lado del Dock",
+                    "perifericos_lado",
+                    &["Izquierda", "Derecha"],
+                ),
+                Button("Mostrar avanzado del Dock", Act::ToggleDockAdvanced),
+                Toggle("Reservar espacio", "reserve_space"),
+                Info("Reduce el área de trabajo disponible para las demás ventanas.".into()),
+                Toggle("Diagnóstico (banco de fotogramas)", "diagnostico"),
             ],
         ),
         (
@@ -697,7 +701,10 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
         (
             "Avanzado".into(),
             vec![
-                Toggle("Diagnóstico (banco de fotogramas)", "diagnostico"),
+                Toggle(
+                    "Menú de Mac al hacer clic derecho en el escritorio",
+                    "desktop_menu",
+                ),
                 Toggle("Ocultar la barra de tareas de Windows", "hide_taskbar"),
                 Info(macdock_installer::admin_restart::status_title(admin).to_string()),
                 Info(macdock_installer::admin_restart::status_note(admin).to_string()),
@@ -961,14 +968,8 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
     }
     let mut peripheral_rows = vec![
         Button("Restablecer", Act::ResetSection(sections.len())),
-        Toggle("Periféricos en el Dock", "perifericos_dock"),
         Toggle("Periféricos en la Isla", "perifericos_isla"),
         Toggle("Porcentaje de periféricos", "perifericos_porcentaje"),
-        Choice(
-            "Lado del Dock",
-            "perifericos_lado",
-            &["Izquierda", "Derecha"],
-        ),
         Choice("Forma del anillo", "perifericos_forma", &["270°", "360°"]),
         Choice(
             "Color de la batería",
@@ -1040,6 +1041,7 @@ struct SettingsState {
     cfg: Config,
     sections: Vec<(String, Vec<Row>)>,
     section: usize,
+    dock_advanced: bool,
     scroll: f32,
     drag_start: f32,
     drag_offset: f32,
@@ -1111,6 +1113,12 @@ impl SettingsState {
                 _ => {}
             }
         }
+    }
+
+    fn toggle_dock_advanced(&mut self, height: i32, scale: f32) {
+        self.dock_advanced = !self.dock_advanced;
+        self.scroll = self.scroll.min(self.row_max_scroll(height, scale));
+        self.dirty = true;
     }
 
     fn row_max_scroll(&self, height: i32, s: f32) -> f32 {
@@ -1242,6 +1250,7 @@ impl SettingsState {
                 .filter_map(|(index, (section, row))| {
                     let name = self.sections[*section].0.as_str();
                     ((name == "Widgets" && !matches!(row, Row::Info(_)))
+                        || (name == "Dock" && !matches!(row, Row::Info(_)))
                         || (name == "Periféricos"
                             && matches!(
                                 row,
@@ -1294,6 +1303,9 @@ impl SettingsState {
             }
             Row::Button(_, Act::ResetSection(section)) if matches!(key, 13 | 32) => {
                 self.reset_section(*section);
+            }
+            Row::Button(_, Act::ToggleDockAdvanced) if matches!(key, 13 | 32) => {
+                self.toggle_dock_advanced(height, scale);
                 return true;
             }
             _ => return false,
@@ -1330,18 +1342,35 @@ impl SettingsState {
     /// el índice de su sección para etiquetarla.
     fn display_rows(&self) -> Vec<(usize, Row)> {
         if !self.filtering() {
-            return self.sections[self.section]
-                .1
-                .iter()
-                .cloned()
-                .map(|r| (self.section, r))
-                .collect();
+            let (name, rows) = &self.sections[self.section];
+            let mut display = Vec::with_capacity(rows.len());
+            for row in rows {
+                if name == "Dock"
+                    && matches!(row, Row::Slider(_, "magnification", ..))
+                    && !self.cfg.magnify
+                {
+                    continue;
+                }
+                if matches!(row, Row::Button(_, Act::ToggleDockAdvanced)) {
+                    if !self.dock_advanced {
+                        display.push((self.section, row.clone()));
+                        break;
+                    }
+                    display.push((
+                        self.section,
+                        Row::Button("Ocultar avanzado del Dock", Act::ToggleDockAdvanced),
+                    ));
+                } else {
+                    display.push((self.section, row.clone()));
+                }
+            }
+            return display;
         }
         let q = self.query.trim();
         let mut out = Vec::new();
         for (si, (name, rows)) in self.sections.iter().enumerate() {
             for row in rows {
-                if matches!(row, Row::Info(_)) {
+                if matches!(row, Row::Info(_) | Row::Button(_, Act::ToggleDockAdvanced)) {
                     continue;
                 }
                 if settings_matches(row_label_of(row), q) || settings_matches(name, q) {
@@ -2523,6 +2552,7 @@ pub fn run_settings_window(
         cfg,
         sections: sections(data_dir),
         section: 0,
+        dock_advanced: false,
         scroll: 0.0,
         drag_start: 0.0,
         drag_offset: 0.0,
@@ -2888,6 +2918,10 @@ pub fn run_settings_window(
                             st.reset_section(index);
                             st.save();
                         }
+                        Row::Button(_, Act::ToggleDockAdvanced) => {
+                            st.widget_focus = None;
+                            st.toggle_dock_advanced(height, scale);
+                        }
                         Row::Info(_) => {}
                     }
                     Some(0)
@@ -3241,6 +3275,7 @@ mod tests {
             cfg: Config::default(),
             sections: sections(&std::env::temp_dir().to_string_lossy()),
             section: 0,
+            dock_advanced: false,
             scroll: 0.0,
             drag_start: 0.0,
             drag_offset: 0.0,
@@ -3276,16 +3311,19 @@ mod tests {
         let mut st = test_state();
         st.query = "isla".into();
         let visible = st.visible_sections();
-        // "Isla dinámica" por nombre; "General" porque contiene
-        // la opción "Isla dinámica".
-        assert!(visible.contains(&0));
-        assert!(visible.contains(&3));
+        assert!(visible.iter().any(|&i| st.sections[i].0 == "Isla dinámica"));
+        assert!(!visible.iter().any(|&i| st.sections[i].0 == "General"));
         let rows = st.display_rows();
         assert!(rows
             .iter()
             .all(|(si, row)| settings_matches(&st.sections[*si].0, "isla")
                 || settings_matches(row_label_of(row), "isla")));
-        assert!(rows.iter().any(|(_, r)| row_label_of(r) == "Isla dinámica"));
+        assert_eq!(
+            rows.iter()
+                .filter(|(_, r)| matches!(r, Row::Toggle(_, "isla")))
+                .count(),
+            1
+        );
         assert!(rows
             .iter()
             .any(|(_, r)| row_label_of(r) == "Música en la Isla"));
@@ -3372,6 +3410,45 @@ mod tests {
         assert_eq!(st.cfg.icon_size, Config::default().icon_size);
         assert_eq!(st.cfg.magnify, Config::default().magnify);
         assert!(!st.cfg.isla);
+    }
+
+    #[test]
+    fn dock_advanced_is_collapsed_searchable_and_keyboard_operable() {
+        let mut st = test_state();
+        st.section = st
+            .sections
+            .iter()
+            .position(|(name, _)| name == "Dock")
+            .unwrap();
+        st.cfg.magnify = false;
+        let display = st.display_rows();
+        assert!(!display.iter().any(|(_, row)| matches!(
+            row,
+            Row::Slider(_, "magnification", ..) | Row::Toggle(_, "reserve_space")
+        )));
+        st.query = "reservar espacio".into();
+        assert!(st
+            .display_rows()
+            .iter()
+            .any(|(_, row)| matches!(row, Row::Toggle(_, "reserve_space"))));
+        st.query.clear();
+        assert!(st.widget_key(9, true, 600, 1.0));
+        assert!(matches!(
+            st.display_rows()[st.widget_focus.unwrap()].1,
+            Row::Button(_, Act::ToggleDockAdvanced)
+        ));
+        assert!(st.widget_key(13, false, 600, 1.0));
+        assert!(st.dock_advanced);
+        assert!(st.widget_key(9, false, 600, 1.0));
+        assert!(matches!(
+            st.display_rows()[st.widget_focus.unwrap()].1,
+            Row::Toggle(_, "reserve_space")
+        ));
+        st.cfg.magnify = true;
+        assert!(st
+            .display_rows()
+            .iter()
+            .any(|(_, row)| matches!(row, Row::Slider(_, "magnification", ..))));
     }
 
     #[test]
@@ -3690,7 +3767,7 @@ mod tests {
             }
         }
         let general = &list.iter().find(|(name, _)| name == "General").unwrap().1;
-        assert!(general
+        assert!(!general
             .iter()
             .any(|row| matches!(row, Row::Toggle(_, "menu_bar"))));
         assert!(!general
@@ -3700,12 +3777,15 @@ mod tests {
         assert!(dock
             .iter()
             .any(|row| matches!(row, Row::Slider("Tamaño de iconos", "icon_size", _, _))));
+        assert!(dock
+            .iter()
+            .any(|row| matches!(row, Row::Toggle(_, "perifericos_dock"))));
         let periph = &list
             .iter()
             .find(|(name, _)| name == "Periféricos")
             .unwrap()
             .1;
-        assert!(periph
+        assert!(!periph
             .iter()
             .any(|row| matches!(row, Row::Toggle(_, "perifericos_dock"))));
         assert!(periph
