@@ -2628,7 +2628,7 @@ pub fn run_centro_window(
     data_dir: &str,
     other_open: &dyn Fn() -> bool,
 ) -> bool {
-    use macdock_native::window::{begin_paint, end_paint, invalidate};
+    use macdock_native::window::{begin_paint, end_paint};
     let opened_at = Instant::now();
     let s = scale;
     let capsules = cfg.centro_estilo == 1;
@@ -2709,6 +2709,17 @@ pub fn run_centro_window(
     }));
     let shared_h = shared.clone();
     let ui_h = ui.clone();
+    let paints = cfg.diagnostico.then(|| Rc::new(Cell::new(0u32)));
+    let invalidations = cfg.diagnostico.then(|| Rc::new(Cell::new(0u32)));
+    let paints_h = paints.clone();
+    let invalidations_h = invalidations.clone();
+    let invalidate = move |hwnd| {
+        if let Some(count) = &invalidations_h {
+            count.set(count.get().saturating_add(1));
+        }
+        macdock_native::window::invalidate(hwnd);
+    };
+    let invalidate_h = invalidate.clone();
     let paint_size = Rc::new(Cell::new((width.max(1), height.max(1))));
     let paint_size_h = paint_size.clone();
     let buffer = Rc::new(RefCell::new(macdock_native::LayeredSurface::create(
@@ -2726,6 +2737,9 @@ pub fn run_centro_window(
         height.max(1),
         Box::new(move |hwnd, msg, w, l| {
             if msg == macdock_native::window::WM_PAINT {
+                if let Some(count) = &paints_h {
+                    count.set(count.get().saturating_add(1));
+                }
                 let (dc, ps) = begin_paint(hwnd);
                 if dc != 0 {
                     let (cw, ch) = paint_size_h.get();
@@ -2791,7 +2805,7 @@ pub fn run_centro_window(
                         }
                     }
                     drop(st);
-                    macdock_native::window::invalidate(hwnd);
+                    invalidate_h(hwnd);
                     Some(0)
                 }
                 0x0100 => {
@@ -2853,7 +2867,7 @@ pub fn run_centro_window(
                             }
                         }
                         drop(st);
-                        macdock_native::window::invalidate(hwnd);
+                        invalidate_h(hwnd);
                     }
                     Some(0)
                 }
@@ -2868,7 +2882,7 @@ pub fn run_centro_window(
                     }
                     ensure_mixer_visible(&mut st);
                     drop(st);
-                    macdock_native::window::invalidate(hwnd);
+                    invalidate_h(hwnd);
                     Some(0)
                 }
                 0x0200 => {
@@ -2891,7 +2905,7 @@ pub fn run_centro_window(
                                 let row = st.mixer_rows[idx].clone();
                                 apply_mixer_row(&row, v, false);
                                 drop(st);
-                                macdock_native::window::invalidate(hwnd);
+                                invalidate_h(hwnd);
                                 return Some(0);
                             }
                         }
@@ -2939,7 +2953,7 @@ pub fn run_centro_window(
                         }
                     }
                     if hover_changed || queued.is_some() {
-                        macdock_native::window::invalidate(hwnd);
+                        invalidate_h(hwnd);
                     }
                     Some(0)
                 }
@@ -2994,7 +3008,7 @@ pub fn run_centro_window(
                                 if let Some((row, v, m)) = changed {
                                     apply_mixer_row(&row, v, m);
                                 }
-                                macdock_native::window::invalidate(hwnd);
+                                invalidate_h(hwnd);
                                 return Some(0);
                             }
                         }
@@ -3122,6 +3136,7 @@ pub fn run_centro_window(
     let mut glass_at = Instant::now() + std::time::Duration::from_secs(1);
     let mut data_at = Instant::now();
     let mut retried_data = false;
+    let mut paint_sample_at = cfg.diagnostico.then(Instant::now);
     let mut media_rx: Option<std::sync::mpsc::Receiver<(u64, MediaData)>> = None;
     let mut was_down = false;
     let mut layout_sig = {
@@ -3134,6 +3149,28 @@ pub fn run_centro_window(
         )
     };
     loop {
+        if let (Some(at), Some(paints), Some(invalidations)) =
+            (&mut paint_sample_at, &paints, &invalidations)
+        {
+            let elapsed = at.elapsed();
+            if elapsed.as_secs() >= 1 {
+                let st = shared.borrow();
+                crate::log_error(
+                    data_dir,
+                    &format!(
+                        "centro pintura: desde_apertura_ms={} ms={} pinturas={} invalidaciones={} capsulas={} aplicaciones={} vivo={}",
+                        opened_at.elapsed().as_millis(),
+                        elapsed.as_millis(),
+                        paints.replace(0),
+                        invalidations.replace(0),
+                        capsules,
+                        st.mixer_open,
+                        mode == GlassMode::Live,
+                    ),
+                );
+                *at = Instant::now();
+            }
+        }
         // Snip diferido (180 ms como el original).
         let snip_due = ui
             .borrow()
