@@ -21,11 +21,13 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 mod images;
+mod scroll;
 mod toolbar;
 use images::{
     cache_put_icon, finder_icon_image, finder_thumbnail, media_thumbnail_eligible, preview_blocked,
     GalleryImage, GalleryMsg, IconMsg, PixelImage,
 };
+use scroll::{scroll_from_thumb, scroll_thumb};
 
 const WM_CLOSE: u32 = 0x0010;
 const WM_ACTIVATE: u32 = 0x0006;
@@ -796,41 +798,6 @@ fn content_scroll_geometry(
         st.visible.len()
     };
     (track_y, track_h, total, rows)
-}
-
-/// Caja del pulgar dentro de una pista vertical; `None` si todo cabe.
-fn scroll_thumb(
-    track_y: f32,
-    track_h: f32,
-    total: usize,
-    visible: usize,
-    scroll: usize,
-    min_thumb: f32,
-) -> Option<(f32, f32)> {
-    if total <= visible || track_h <= 0.0 {
-        return None;
-    }
-    let th = (track_h * visible as f32 / total as f32).clamp(min_thumb.min(track_h), track_h);
-    let max = (total - visible) as f32;
-    let ty = track_y + (track_h - th) * (scroll.min(total - visible) as f32 / max);
-    Some((ty, th))
-}
-
-/// Índice de desplazamiento al arrastrar el pulgar hasta `py`.
-fn scroll_from_thumb(
-    track_y: f32,
-    track_h: f32,
-    thumb_h: f32,
-    total: usize,
-    visible: usize,
-    py: f32,
-) -> usize {
-    let max = total.saturating_sub(visible);
-    if max == 0 || track_h <= thumb_h {
-        return 0;
-    }
-    let rel = ((py - track_y) / (track_h - thumb_h)).clamp(0.0, 1.0);
-    (rel * max as f32).round() as usize
 }
 
 /// Zona pulsada en la ventana (espejo del layout de `draw_finder`).
