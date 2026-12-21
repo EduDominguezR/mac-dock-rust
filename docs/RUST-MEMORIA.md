@@ -1,6 +1,67 @@
 # RUST-MEMORIA — Presupuesto y desglose de memoria (MacDock Rust)
 
-## B1 · Muestreo adaptativo antes de capturar el fondo (20/12/2026)
+## B9 · COMPLETO después de B1
+
+Arnés GNU x64 de `49f2840`, Rust 1.100.0, dev sin símbolos ni
+incremental. SHA-256
+`111B549412266CE0CC9393EA710A3996568D8FAAE2EE239149C2D3A15946E95A`.
+Se reutilizó el `config.ini` de cada perfil histórico: Vivo en las
+superficies configuradas, visualizador habilitado sin reproducción,
+tres widgets y periféricos, con las excepciones de la tabla. Defender
+escaneó el ejecutable exacto antes de cada apertura. Un PID y datos
+aislados, 10 s de estabilización, 36 muestras cada 5 s en tres ventanas;
+la CPU acumulada abarca al menos 180 s. No hubo muestras del contador
+GPU de ese PID.
+
+| Perfil | s | Private por 60 s → mediana (MiB) | Private mín–máx | WS mediano (MiB) | CPU antes → ahora |
+|---|---:|---|---|---:|---:|
+| Persistente | 182,09 | 12,67 / 12,82 / 12,89 → **12,82** | 12,41–12,89 | 46,70 | 0,99797 → **0,22418 %** |
+| Sin integración de periféricos | 189,55 | 12,48 / 12,77 / 12,80 → 12,77 | 12,26–12,84 | 46,63 | 0,88175 → 0,19990 % |
+| Sin reproductor | 181,68 | 12,18 / 12,22 / 12,23 → 12,22 | 11,48–12,28 | 44,99 | 0,53755 → 0,09353 % |
+| Sin widgets | 181,80 | 11,62 / 11,55 / 11,61 → 11,61 | 10,88–11,95 | 43,13 | 0,64307 → 0,17082 % |
+| Cristales estáticos | 181,83 | 12,55 / 12,52 / 12,55 → 12,55 | 12,12–12,66 | 45,55 | 0,18049 → 0,09668 % |
+| Sin Isla | 181,73 | 12,05 / 12,35 / 12,33 → 12,33 | 11,60–12,46 | 45,32 | 0,74097 → 0,12467 % |
+| Cápsulas, mezclador cerrado | 181,80 | 16,00 / 16,07 / 16,04 → 16,04 | 15,85–16,23 | 55,14 | 1,91323 → 0,27503 % |
+| Cápsulas, mezclador abierto | 181,82 | 16,57 / 16,52 / 16,50 → 16,52 | 16,25–16,61 | 56,96 | 1,91063 → 0,31688 % |
+| Clásico, mezclador cerrado | 189,52 | 15,93 / 16,04 / 16,01 → 16,01 | 15,91–16,04 | 55,72 | 1,17142 → 0,28959 % |
+| Clásico, mezclador abierto | 181,81 | 16,58 / 16,55 / 16,54 → 16,55 | 16,17–16,62 | 62,29 | 1,01403 → 0,49308 % |
+| Lanzador abierto | 182,00 | 20,62 / 20,68 / 20,62 → 20,62 | 20,54–20,72 | 80,27 | 1,59037 → 0,29834 % |
+
+Medianas GDI/USER, handles y hilos: persistente 58/17, 426 y 10;
+sin periféricos 58/17, 426 y 11; sin reproductor 56/16, 422 y 11;
+sin widgets 52/12, 426 y 10; estático 58/16, 422 y 10; sin Isla
+56/16, 426 y 11; Cápsulas cerrado/abierto 63/25, 455 y 11 en ambos;
+Clásico cerrado 63/25, 455 y 11, abierto 65/29, 488 y 12;
+Lanzador 64/30, 643,5 y 13. Working Set solo informativo.
+
+| Diferencia frente a persistente | Private (MiB) | CPU (pp) |
+|---|---:|---:|
+| Con integración de periféricos | +0,05 | +0,02428 |
+| Con reproductor | +0,60 | +0,13065 |
+| Con tres widgets | +1,21 | +0,05336 |
+| Vivo frente a Estático | +0,27 | +0,12750 |
+| Con Isla y medios | +0,49 | +0,09951 |
+| Abrir Cápsulas, mezclador cerrado / abierto | +3,22 / +3,70 | +0,05085 / +0,09271 |
+| Abrir Clásico, mezclador cerrado / abierto | +3,19 / +3,73 | +0,06541 / +0,26891 |
+| Abrir Lanzador | +7,80 | +0,07416 |
+
+Son diferencias de perfiles, no atribuciones de heap. El Clásico
+cerrado no tomó el primer plano; el popup abierto sí. Cápsulas siguió
+visible sin primer plano. La primera corrida persistente dio 1,96054 %
+(1,90967 % en el hilo principal); la repetición dio 0,22418 %. Se
+conservan ambas: la variación no permite atribuir el coste a una sola
+función ni usar 0,22418 % como máximo.
+
+**Techo provisional de Private: 23 MiB** (20,72 de máximo observado en
+Lanzador más 1,5 MiB de ruido, redondeado). Decisiones pendientes:
+Vivo o Estático por superficie persistente; tres widgets al inicio;
+reproductor flotante y visualizador; medios de Isla y letras en línea;
+mezclador bajo demanda. No se cambiaron los valores de inicio.
+
+Evidencia: `%TEMP%\opencode\v2-reposo-CompletoB1-*` (`memoria.json`,
+`config.ini` y `muestras.txt` por perfil).
+
+## Histórico: B1 · Muestreo adaptativo antes de capturar el fondo (20/12/2026)
 
 La comprobación GDI obtiene hasta 32 × 24 píxeles sin filtrar. Si región,
 óptica y muestra coinciden, devuelve el fotograma anterior sin captura
@@ -147,7 +208,7 @@ La prueba con reproducción activa es distinta del protocolo de reposo:
 WASAPI loopback lee la mezcla completa del dispositivo incluso si se
 publica una sesión SMTC propia.
 
-### B9 · COMPLETO en reposo, sin reproducción
+### Histórico: B9 · COMPLETO en reposo antes de B1
 
 Binario de arnés GNU x64, `rustc 1.100.0`, perfil dev sin símbolos ni
 incremental. Fuente de `3a5c410` con arnés de reposo y contador GPU de esta
