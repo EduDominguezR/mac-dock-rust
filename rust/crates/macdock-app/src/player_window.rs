@@ -730,12 +730,7 @@ mod tests {
         let options = Surfaces::from(&Config::default());
         let mut player = Player::create(options, "").unwrap();
         for dpi in [96u16, 120, 144, 96] {
-            macdock_native::win32::send_message(
-                player.window.hwnd(),
-                0x02E0,
-                usize::from(dpi),
-                0,
-            );
+            macdock_native::win32::send_message(player.window.hwnd(), 0x02E0, usize::from(dpi), 0);
             assert_eq!(player.pending_dpi.get(), dpi);
             player.resize_for_dpi();
             let scale = f32::from(dpi) / 96.0;
