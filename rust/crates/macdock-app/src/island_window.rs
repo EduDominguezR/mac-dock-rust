@@ -121,22 +121,12 @@ fn draw_eyes(
     }
     for (cx, closed) in [(center_x - gap, eyes.left), (center_x + gap, eyes.right)] {
         let h = (eye_h * (1.0 - 0.82 * closed)).max(1.0);
+        let x = cx - eye_w / 2.0;
+        let y = center_y - h / 2.0;
         if closed >= 0.92 {
-            canvas.fill_rect(
-                color,
-                (cx - eye_w / 2.0) as i32,
-                (center_y - h / 2.0) as i32,
-                eye_w as i32,
-                h as i32,
-            );
+            canvas.fill_rect_f(color, x, y, eye_w, h);
         } else {
-            canvas.fill_ellipse(
-                color,
-                (cx - eye_w / 2.0) as i32,
-                (center_y - h / 2.0) as i32,
-                eye_w as i32,
-                h as i32,
-            );
+            canvas.fill_ellipse_f(color, x, y, eye_w, h);
         }
     }
 }
@@ -1705,12 +1695,20 @@ impl IslandRuntime {
         .min()
     }
 
+    fn can_blink(&self) -> bool {
+        self.style.blink && !self.style.clock && !self.expanded_flag && !self.reduced_motion
+    }
+
     pub fn wake_ms_at(&self, now: i64) -> Option<u64> {
+        let can_blink = self.can_blink();
         let animating = self.drag.is_some()
             || (!self.reduced_motion
-                && (!self.settled() || self.nav.fading || self.eq_running || self.blink.active()));
+                && (!self.settled()
+                    || self.nav.fading
+                    || self.eq_running
+                    || can_blink && self.blink.active()));
         let mut blink_in: Option<u64> = None;
-        if self.style.blink && !self.style.clock {
+        if can_blink {
             if let Some(d) = self.blink.deadline_ms() {
                 blink_in = Some(((d - now).max(16)) as u64);
             }
@@ -2240,13 +2238,10 @@ impl IslandRuntime {
         } else if !self.settled() {
             self.advance_spring(now);
         }
-        self.blink.tick(
-            now,
-            !self.reduced_motion,
-            self.style.blink,
-            !self.expanded_flag,
-            0.3,
-        );
+        let eye_seed = now as u64 ^ self.window.hwnd() as u64;
+        let random01 = (eye_seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40) as f32 / 16_777_216.0;
+        let can_blink = self.can_blink();
+        self.blink.update_idle(now, can_blink, random01);
         if self.hover_at.is_some() && !self.reduced_motion && !self.expanded_flag {
             self.blink.eyes.look =
                 macdock_island::model::gaze(macdock_native::cursor_pos().x as f32, self.x, self.w);
