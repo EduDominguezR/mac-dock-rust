@@ -491,6 +491,25 @@ impl PlayerFrame<'_> {
         if let Some(glass) = self.glass {
             glass.draw(c, r(0.0, 0.0, WIDTH, HEIGHT), 26.0 * s, bg);
         }
+        let Some(track) = self.sample else {
+            c.draw_text(
+                "Nada en reproducción",
+                FontKind::SemiBold,
+                18.0 * s,
+                r(22.0, 160.0, 220.0, 23.0),
+                ink,
+                true,
+            );
+            c.draw_text(
+                "▶",
+                FontKind::SemiBold,
+                16.0 * s,
+                r(108.0, 239.0, 48.0, 52.0),
+                if light { 0xff565b60 } else { 0xffa9adb0 },
+                true,
+            );
+            return;
+        };
         c.fill_ellipse_f(0xff121417, 26.0 * s, 26.0 * s, 116.0 * s, 116.0 * s);
         for radius in (24..58).step_by(4) {
             let d = 2 * radius;
@@ -526,11 +545,7 @@ impl PlayerFrame<'_> {
             4.0 * s,
         );
         let muted = if light { 0xff565b60 } else { 0xffa9adb0 };
-        let (title, artist) = self
-            .sample
-            .as_ref()
-            .map(|t| (t.title.as_str(), t.artist.as_str()))
-            .unwrap_or(("Nada en reproducción", ""));
+        let (title, artist) = (track.title.as_str(), track.artist.as_str());
         for (text, size, y, color, bold) in [
             (title, 18.0, 160.0, ink, true),
             (artist, 14.0, 187.0, muted, false),
@@ -584,7 +599,7 @@ impl PlayerFrame<'_> {
                 true,
             );
         }
-        if let Some(waveform) = self.waveform {
+        if let Some(waveform) = self.waveform.filter(|_| track.playing) {
             c.draw_text(
                 "Mezcla del sistema",
                 FontKind::Regular,
@@ -821,11 +836,14 @@ mod tests {
                     let pixel = |x: f32, y: f32| {
                         pixels[(y * scale) as usize * w as usize + (x * scale) as usize] & 0xffffff
                     };
-                    assert_eq!(pixel(84.0, 84.0), 0x121417);
-                    assert_eq!(pixel(72.0, 84.0), 0xd84035);
-                    assert_eq!(pixel(84.0, 42.0), 0x121417);
                     if playing.is_some() {
+                        assert_eq!(pixel(84.0, 84.0), 0x121417);
+                        assert_eq!(pixel(72.0, 84.0), 0xd84035);
+                        assert_eq!(pixel(84.0, 42.0), 0x121417);
                         assert_eq!(pixel(88.0, 224.0), if light { 0x191919 } else { 0xf5f5f5 });
+                    } else {
+                        assert_eq!(pixel(84.0, 84.0), if light { 0xfafafa } else { 0x242424 });
+                        assert_eq!(pixel(88.0, 224.0), if light { 0xfafafa } else { 0x242424 });
                     }
                     if let Some(dir) = &output {
                         let theme = if light { "claro" } else { "oscuro" };

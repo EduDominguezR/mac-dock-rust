@@ -245,8 +245,8 @@ fn skeleton_state(
         capsule_brightness: false,
         volume: 0.45,
         muted: false,
-        media_title: "Reproductor multimedia".into(),
-        media_app: "Control de música y video".into(),
+        media_title: String::new(),
+        media_app: String::new(),
         media_playing: false,
         media_thumb: None,
         media_accent: 0,
@@ -397,27 +397,27 @@ fn load_centro_data(media_enabled: bool) -> CentroData {
 fn load_media_data(enabled: bool) -> MediaData {
     match enabled.then(macdock_native::sys::now_playing).flatten() {
         Some(np) => MediaData {
-            title: if np.title.is_empty() {
-                "Reproductor multimedia".to_string()
-            } else {
-                np.title
-            },
-            app: if !np.artist.is_empty() {
-                np.artist
-            } else if !np.source.is_empty() {
-                np.source
-            } else {
-                "Ahora suena".to_string()
-            },
+            title: np.title,
+            app: np.artist,
             playing: np.playing,
             thumb: np.thumb,
         },
         None => MediaData {
-            title: "Reproductor multimedia".to_string(),
-            app: "Control de música y video".to_string(),
+            title: String::new(),
+            app: String::new(),
             playing: false,
             thumb: None,
         },
+    }
+}
+
+fn media_label(st: &CentroState) -> &str {
+    if !st.media_title.trim().is_empty() {
+        &st.media_title
+    } else if !st.media_app.trim().is_empty() {
+        &st.media_app
+    } else {
+        "Nada en reproducción"
     }
 }
 
@@ -1403,7 +1403,7 @@ fn draw_classic(canvas: &Canvas, st: &CentroState) {
         let tx = l.media_icon.x + l.media_icon.w + 10.0 * s;
         let max_tw = (l.prev_btn.x - tx - 6.0 * s).max(40.0 * s);
         canvas.draw_text_named_default(
-            &st.media_title,
+            media_label(st),
             BOLD,
             12.0 * s,
             RectF {
@@ -1417,7 +1417,7 @@ fn draw_classic(canvas: &Canvas, st: &CentroState) {
             false,
             true,
         );
-        if !st.media_app.is_empty() {
+        if !st.media_title.is_empty() && !st.media_app.is_empty() {
             canvas.draw_text_named_default(
                 &st.media_app,
                 REG,
@@ -2119,13 +2119,8 @@ fn draw_piece(canvas: &Canvas, st: &CentroState, l: &CapsuleLayout, i: usize, r:
                 );
             }
             canvas.stroke_rounded_rect(argb(70, 0, 0, 0), 1.0, l.media_icon.rectf(), 8.0 * s);
-            let title = if st.media_title.trim().is_empty() {
-                "No se reproduce"
-            } else {
-                &st.media_title
-            };
             canvas.draw_text_named_default(
-                title,
+                media_label(st),
                 BOLD,
                 12.0 * s,
                 RectF {
@@ -3640,7 +3635,9 @@ fn apply_click(
                 st.muted = !st.muted;
                 macdock_native::sys::queue_master_volume(st.volume, Some(st.muted));
             }
-            4 | 5 | 6 | 104 | 105 | 106 => {
+            4 | 5 | 6 | 104 | 105 | 106
+                if !st.media_title.trim().is_empty() || !st.media_app.trim().is_empty() =>
+            {
                 // Transporte del juez: teclas multimedia + refresco.
                 let vk = match part {
                     4 | 104 => 0xB1u8,

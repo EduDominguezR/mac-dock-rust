@@ -3073,6 +3073,29 @@ fn await_op<T: windows::core::RuntimeType>(op: windows_future::IAsyncOperation<T
 
 type MediaReply = std::sync::mpsc::Sender<Option<NowPlaying>>;
 type MediaManager = windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
+use windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus;
+
+fn media_playing(status: PlaybackStatus) -> Option<bool> {
+    match status {
+        PlaybackStatus::Playing => Some(true),
+        PlaybackStatus::Paused => Some(false),
+        _ => None,
+    }
+}
+
+fn external_media_metadata(source: &str, title: &str, artist: &str) -> bool {
+    let app = source
+        .trim()
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let app = app.split('!').next().unwrap_or_default();
+    !app.is_empty()
+        && !matches!(app, "macdock" | "macdock.exe" | "macdockwindow")
+        && !app.starts_with("macdock_")
+        && (!title.trim().is_empty() || !artist.trim().is_empty())
+}
 
 #[cfg(feature = "test-harness")]
 static MEDIA_OWNER_TID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -3119,14 +3142,14 @@ fn media_owner(requests: std::sync::mpsc::Receiver<MediaReply>) {
         crate::window::current_thread_id(),
         std::sync::atomic::Ordering::Relaxed,
     );
-    let mut cached: Option<(Instant, Option<NowPlaying>)> = None;
+    let mut previous = None;
     let mut manager = None;
     let mut initialized = false;
     loop {
         let request = match requests.recv_timeout(Duration::from_secs(10)) {
             Ok(request) => request,
             Err(RecvTimeoutError::Timeout) => {
-                cached = None;
+                previous = None;
                 manager = None;
                 if initialized {
                     unsafe { CoUninitialize() };
@@ -3137,17 +3160,6 @@ fn media_owner(requests: std::sync::mpsc::Receiver<MediaReply>) {
             }
             Err(RecvTimeoutError::Disconnected) => break,
         };
-        if let Some((sampled, track)) = &cached {
-            let age = sampled.elapsed();
-            if age < Duration::from_millis(750) {
-                let mut track = track.clone();
-                if let Some(track) = &mut track {
-                    track.advance(age);
-                }
-                let _ = request.send(track);
-                continue;
-            }
-        }
         if !initialized {
             initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
         }
@@ -3155,18 +3167,14 @@ fn media_owner(requests: std::sync::mpsc::Receiver<MediaReply>) {
             manager = MediaManager::RequestAsync().ok().and_then(await_op);
         }
         let sampled = Instant::now();
-        let track = manager
+        let mut track = manager
             .as_ref()
-            .and_then(|manager| {
-                gsmc_now_playing(manager, cached.as_ref().and_then(|(_, t)| t.as_ref()))
-            })
-            .or_else(fallback_now_playing);
-        let mut track = track;
+            .and_then(|manager| gsmc_now_playing(manager, previous.as_ref()));
         if let Some(track) = &mut track {
             track.advance(sampled.elapsed());
         }
         let _ = request.send(track.clone());
-        cached = Some((Instant::now(), track));
+        previous = track;
     }
     drop(manager);
     if initialized {
@@ -3175,14 +3183,9 @@ fn media_owner(requests: std::sync::mpsc::Receiver<MediaReply>) {
 }
 
 fn gsmc_now_playing(mgr: &MediaManager, previous: Option<&NowPlaying>) -> Option<NowPlaying> {
-    use windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus;
     // Sin sesión actual, GetCurrentSession devuelve error (nulo).
     let session = mgr.GetCurrentSession().ok()?;
-    let playing = session
-        .GetPlaybackInfo()
-        .and_then(|i| i.PlaybackStatus())
-        .map(|s| s == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
-        .unwrap_or(false);
+    let playing = media_playing(session.GetPlaybackInfo().ok()?.PlaybackStatus().ok()?)?;
     let mut position = -1.0f64;
     let mut duration = -1.0f64;
     if let Ok(tl) = session.GetTimelineProperties() {
@@ -3220,13 +3223,13 @@ fn gsmc_now_playing(mgr: &MediaManager, previous: Option<&NowPlaying>) -> Option
         .AlbumTitle()
         .map(|s| s.to_string())
         .unwrap_or_default();
-    if title.is_empty() && artist.is_empty() && album.is_empty() {
-        return None;
-    }
     let source = session
         .SourceAppUserModelId()
         .map(|s| s.to_string())
         .unwrap_or_default();
+    if !external_media_metadata(&source, &title, &artist) {
+        return None;
+    }
     let key = format!("{source}|{title}|{artist}|{album}");
     let thumb = previous
         .filter(|track| track.key == key)
@@ -3328,145 +3331,6 @@ pub fn active_audio_pids() -> Vec<u32> {
         Some(pids)
     })
     .unwrap_or_default()
-}
-
-/// Título de la ventana principal visible de un proceso (aprox. de
-/// `Process.MainWindowTitle` del juez): primera ventana visible del
-/// pid con título no vacío.
-fn main_window_title(pid: u32) -> Option<String> {
-    let mut found: Option<String> = None;
-    crate::win32::enum_windows(|hwnd| {
-        if crate::win32::window_process_id(hwnd) == pid && crate::win32::is_window_visible(hwnd) {
-            let text = crate::win32::window_text(hwnd);
-            if !text.trim().is_empty() {
-                found = Some(text);
-                return false;
-            }
-        }
-        true
-    });
-    found
-}
-
-/// `FormatTrack` de Saver.cs: etiqueta de app por nombre de proceso y
-/// recorte de sufijos de título conocidos.
-fn format_track(raw_title: &str, proc_name: &str) -> (String, String) {
-    let pn = proc_name.to_lowercase();
-    let app = if pn.contains("spotify") {
-        "Spotify"
-    } else if pn.contains("music") {
-        "Música"
-    } else if pn.contains("vlc") {
-        "VLC"
-    } else if pn.contains("chrome") {
-        "Chrome"
-    } else if pn.contains("msedge") {
-        "Edge"
-    } else if pn.contains("brave") {
-        "Brave"
-    } else if pn.contains("firefox") {
-        "Firefox"
-    } else {
-        proc_name
-    };
-    let mut title = raw_title.trim().to_string();
-    for sf in [
-        " - Google Chrome",
-        " - Microsoft\u{200B} Edge",
-        " - Microsoft Edge",
-        " - Brave",
-        " - YouTube",
-        " \u{2014} Mozilla Firefox",
-        " - VLC media player",
-    ] {
-        if let Some(split) = title.len().checked_sub(sf.len()) {
-            if title
-                .get(split..)
-                .is_some_and(|tail| tail.eq_ignore_ascii_case(sf))
-            {
-                title.truncate(split);
-                title = title.trim().to_string();
-                break;
-            }
-        }
-    }
-    (title, app.to_string())
-}
-
-/// Fallback sin sesión GSMTC (`MediaControl.GetNowPlaying` de
-/// Saver.cs): primero procesos audibles con título; después,
-/// escaneo de procesos media (`IsMediaProcess`) con título.
-fn is_media_process(pn: &str) -> bool {
-    let pn = pn.to_lowercase();
-    pn.contains("spotify")
-        || pn.contains("applemusic")
-        || pn.contains("music.ui")
-        || pn.contains("vlc")
-        || pn.contains("foobar")
-        || pn.contains("aimp")
-        || pn.contains("wmplayer")
-        || pn.contains("chrome")
-        || pn.contains("msedge")
-        || pn.contains("brave")
-        || pn.contains("firefox")
-        || pn.contains("opera")
-}
-
-fn fallback_now_playing() -> Option<NowPlaying> {
-    let audible = active_audio_pids();
-    for &pid in &audible {
-        let Some(raw) = main_window_title(pid) else {
-            continue;
-        };
-        let path = crate::win32::process_path(pid).unwrap_or_default();
-        let exe = path.rsplit(['\\', '/']).next().unwrap_or("");
-        let proc = exe.strip_suffix(".exe").unwrap_or(exe);
-        if proc.is_empty() {
-            continue;
-        }
-        let (title, app) = format_track(&raw, proc);
-        if title.is_empty() {
-            continue;
-        }
-        return Some(NowPlaying {
-            key: format!("{pid}|{title}|{app}"),
-            title,
-            artist: app.clone(),
-            album: String::new(),
-            source: proc.to_string(),
-            playing: true,
-            position: -1.0,
-            duration: -1.0,
-            thumb: None,
-        });
-    }
-    // Segunda pasada del juez: procesos media con título de ventana.
-    // `playing` conserva "hay procesos audibles" de la primera pasada.
-    for (pid, exe) in crate::win32::process_list() {
-        let proc = exe.strip_suffix(".exe").unwrap_or(&exe);
-        if !is_media_process(proc) {
-            continue;
-        }
-        let Some(raw) = main_window_title(pid) else {
-            continue;
-        };
-        let (title, app) = format_track(&raw, proc);
-        if title.is_empty() {
-            continue;
-        }
-        return Some(NowPlaying {
-            key: format!("{pid}|{title}|{app}"),
-            title,
-            artist: app.clone(),
-            album: String::new(),
-            source: proc.to_string(),
-            playing: !audible.is_empty(),
-            position: -1.0,
-            duration: -1.0,
-            thumb: None,
-        });
-    }
-    None
 }
 
 /// Una sesión de audio por proceso (volumen por app, Ola M):
@@ -3767,19 +3631,23 @@ mod tests {
     }
 
     #[test]
-    fn format_track_matches_judge() {
-        assert_eq!(
-            format_track("Canción - YouTube", "msedge"),
-            ("Canción".into(), "Edge".into())
-        );
-        assert_eq!(
-            format_track("Tema - Spotify", "Spotify"),
-            ("Tema - Spotify".into(), "Spotify".into())
-        );
-        assert_eq!(
-            format_track("  Vídeo  ", "vlc"),
-            ("Vídeo".into(), "VLC".into())
-        );
+    fn media_requires_live_external_session_and_metadata() {
+        assert_eq!(media_playing(PlaybackStatus::Playing), Some(true));
+        assert_eq!(media_playing(PlaybackStatus::Paused), Some(false));
+        assert_eq!(media_playing(PlaybackStatus::Closed), None);
+        assert_eq!(media_playing(PlaybackStatus::Stopped), None);
+        assert!(!external_media_metadata("player.exe", " ", ""));
+        assert!(!external_media_metadata(
+            r"C:\Apps\MacDock.exe",
+            "MacDockWindow",
+            "MacDock"
+        ));
+        assert!(!external_media_metadata(
+            "MacDock_package!App",
+            "Pista",
+            "Artista"
+        ));
+        assert!(external_media_metadata("player.exe", "Pista", "Artista"));
     }
 
     #[test]

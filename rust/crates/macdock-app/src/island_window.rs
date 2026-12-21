@@ -1014,6 +1014,22 @@ impl IslandRuntime {
             return;
         }
         let pal = palette(&self.style);
+        if !self.has_music() {
+            self.rect_prev = RectF::default();
+            self.rect_play = RectF::default();
+            self.rect_next = RectF::default();
+            self.canvas.draw_text_named_styled(
+                "Nada en reproducción",
+                "Inter",
+                15.0 * s,
+                0,
+                content,
+                pal.muted,
+                true,
+                true,
+            );
+            return;
+        }
         let ox = content.x + (content.width - 350.0 * s) / 2.0;
         let oy = content.y + (content.height - 106.0 * s) / 2.0;
         // Carátula (sin ella, el juez no dibuja nada en ese hueco).
@@ -1376,7 +1392,8 @@ impl IslandRuntime {
     /// reloj (si se muestra reloj o el panel Hoy) y la auto-contracción.
     /// ¿Hay pista con título? (`HasMusic` del juez).
     fn has_music(&self) -> bool {
-        self.style.media && !self.track_title.is_empty()
+        self.style.media
+            && (!self.track_title.trim().is_empty() || !self.track_artist.trim().is_empty())
     }
 
     /// Posición estimada de la pista (reloj de la línea de letra).
@@ -2128,7 +2145,11 @@ impl IslandRuntime {
         // Clic en transporte/volumen del panel Música (Island.cs):
         // teclas multimedia y volumen maestro; no expande/contrae.
         if let Some((cx, cy)) = click {
-            if self.expanded_flag && self.nav.current == IslandPanel::Music && self.settled() {
+            if self.expanded_flag
+                && self.nav.current == IslandPanel::Music
+                && self.has_music()
+                && self.settled()
+            {
                 let (px, py) = (cx as f32, cy as f32);
                 let inr =
                     |r: RectF| px >= r.x && px < r.x + r.width && py >= r.y && py < r.y + r.height;
