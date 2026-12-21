@@ -230,6 +230,23 @@ pub fn capture_window(hwnd: Hwnd) -> Option<(i32, i32, Vec<u32>)> {
     })
 }
 
+/// Contenido del DC de la ventana; sirve cuando WDA la excluye de captura.
+#[cfg(feature = "test-harness")]
+pub fn capture_window_dc(hwnd: Hwnd) -> Option<(i32, i32, Vec<u32>)> {
+    let rect = crate::win32::get_window_rect(hwnd)?;
+    let w = rect.right - rect.left;
+    let h = rect.bottom - rect.top;
+    capture_with_dc(w, h, |mem, _screen| unsafe {
+        let dc = GetDC(hwnd);
+        if dc == 0 {
+            return false;
+        }
+        let ok = BitBlt(mem, 0, 0, w, h, dc, 0, 0, SRCCOPY) != 0;
+        ReleaseDC(hwnd, dc);
+        ok
+    })
+}
+
 /// `CaptureScreen` del original: BitBlt 1:1 o StretchBlt HALFTONE si se escala.
 pub fn capture_rect_scaled(rect: Rect, width: i32, height: i32) -> Option<(i32, i32, Vec<u32>)> {
     let src_w = rect.right - rect.left;

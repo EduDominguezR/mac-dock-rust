@@ -1933,8 +1933,8 @@ fn verify_window_surface(hwnd: macdock_native::Hwnd) -> (bool, bool, bool) {
         .map(|r| r.right > r.left && r.bottom > r.top)
         .unwrap_or(false);
     let drawn = if visible && nonzero {
-        macdock_native::capture::capture_window(hwnd)
-            .map(|(w, h, pixels)| {
+        let painted = |cap: Option<(i32, i32, Vec<u32>)>| {
+            cap.is_some_and(|(w, h, pixels)| {
                 if w <= 0 || h <= 0 || pixels.is_empty() {
                     return false;
                 }
@@ -1944,7 +1944,11 @@ fn verify_window_surface(hwnd: macdock_native::Hwnd) -> (bool, bool, bool) {
                 }
                 colors.len() > 8
             })
-            .unwrap_or(false)
+        };
+        // WDA_EXCLUDEFROMCAPTURE (Cápsulas con cristal vivo) oculta la
+        // ventana a PrintWindow, pero su DC conserva lo pintado.
+        painted(macdock_native::capture::capture_window(hwnd))
+            || painted(macdock_native::capture::capture_window_dc(hwnd))
     } else {
         false
     };

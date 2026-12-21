@@ -10,8 +10,8 @@ use windows::core::{Interface, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, PROPERTYKEY};
 use windows::Win32::System::Com::IPersistFile;
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx,
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, IBindCtx, CLSCTX_INPROC_SERVER,
+    COINIT_APARTMENTTHREADED, STGM_READ,
 };
 use windows::Win32::System::SystemServices::{
     SFGAO_FLAGS, SFGAO_HIDDEN, SFGAO_NONENUMERATED, SFGAO_SYSTEM,
@@ -176,33 +176,21 @@ fn to_hwnd(v: Hwnd) -> HWND {
     HWND(v as *mut std::ffi::c_void)
 }
 
-struct ShellSta;
-
-impl Drop for ShellSta {
-    fn drop(&mut self) {
-        unsafe { CoUninitialize() };
-    }
-}
-
-thread_local! {
-    static SHELL_STA: std::cell::OnceCell<ShellSta> = const { std::cell::OnceCell::new() };
-}
-
-/// Mantiene una sola referencia COM por hilo y la libera al salir.
+/// Inicializa COM STA en este hilo si hace falta (idempotente a efectos
+/// prácticos: RPC_E_CHANGED_MODE se ignora como haría el original con su
+/// hilo STA). Devuelve true si COM quedó disponible.
 pub fn ensure_com() -> bool {
-    SHELL_STA.with(|sta| {
-        if sta.get().is_some() {
-            return true;
-        }
-        let result = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        if result.is_ok() {
-            let _ = sta.set(ShellSta);
-            crate::sys::init_com_security();
-            return true;
-        }
-        // El MTA pertenece al llamador; este helper no lo cierra.
-        result == windows::Win32::Foundation::RPC_E_CHANGED_MODE
-    })
+    let result = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let fresh = result.is_ok();
+    // RPC_E_CHANGED_MODE: el hilo ya inicializó COM en MTA; el shell puede
+    // usarse igual y los objetos no deben cruzar apartamentos.
+    let ok = fresh || result == windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+    if fresh {
+        // Tras el primer CoInitializeEx: seguridad del proceso para
+        // WMI (una sola vez; si se llamara antes, falla y se consume).
+        crate::sys::init_com_security();
+    }
+    ok
 }
 
 /// Expansión de `%VAR%` equivalente a `ExpandEnvironmentVariables`.
