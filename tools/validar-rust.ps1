@@ -1,7 +1,8 @@
 # Ejecutar desde un escritorio desbloqueado. No instala ni publica.
 param(
-    [string]$ConfigCompleto,
-    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'Completo', 'Isla', 'AnimVentanas')]
+    [string]$Candidato,
+    [string]$Datos,
+    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'Isla', 'AnimVentanas')]
     [string]$CasoArnes,
     [switch]$SoloArnes,
     [string]$PaqueteUnitario,
@@ -123,26 +124,78 @@ function New-CompleteConfig {
     $dest
 }
 
-function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath) {
+function New-MediaCheck {
+    Add-Type -AssemblyName System.Runtime.WindowsRuntime
+    $managerType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]
+    $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+        $_.Name -eq 'AsTask' -and $_.IsGenericMethodDefinition -and
+            $_.GetParameters().Length -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+    } | Select-Object -First 1
+    $operation = $managerType::RequestAsync()
+    $task = $asTask.MakeGenericMethod($managerType).Invoke($null, @($operation))
+    if (!$task.Wait(5000)) { throw 'NO VERIFICADA: GSMTC no respondió.' }
+    $manager = $task.Result
+    {
+        foreach ($session in $manager.GetSessions()) {
+            if ($session.GetPlaybackInfo().PlaybackStatus.ToString() -eq 'Playing') {
+                throw 'NO VERIFICADA: hay reproducción activa en GSMTC.'
+            }
+        }
+    }.GetNewClosure()
+}
+
+function Wait-StableForeground($Process, $Binary, [int]$TimeoutSec, [scriptblock]$CheckMedia) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $bound = [IntPtr]::Zero
+    $stableSince = 0.0
+    $requested = $false
+    while ($clock.Elapsed.TotalSeconds -lt $TimeoutSec) {
+        Assert-ValidationDefender $started @($Binary.Path)
+        & $CheckMedia
+        if ($Process.HasExited) { throw 'NO VERIFICADA: MacDock se cerró durante la preparación.' }
+        $dock = [MacDockValidationInput]::OwnedWindow($Process.Id, '')
+        if (!$requested -and $dock -ne [IntPtr]::Zero) {
+            [void][MacDockValidationInput]::SetForegroundWindow($dock)
+            $requested = $true
+        }
+        $foreground = [MacDockValidationInput]::GetForegroundWindow()
+        if ($dock -ne [IntPtr]::Zero -and $foreground -eq $dock) {
+            if ($foreground -ne $bound) {
+                $bound = $foreground
+                $stableSince = $clock.Elapsed.TotalSeconds
+            }
+            if ($clock.Elapsed.TotalSeconds - $stableSince -ge 10) { return $bound }
+        } else {
+            $bound = [IntPtr]::Zero
+        }
+        Start-Sleep -Seconds 1
+    }
+    throw "NO VERIFICADA: el mismo HWND de MacDock no conservó el primer plano durante 10 s en el plazo de $TimeoutSec s."
+}
+
+function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptblock]$CheckMedia) {
     Assert-ValidationSession
     Assert-ValidationNoMacDock
     Assert-ValidationDefender $started @($Binary.Path)
-    if ((Get-FileHash -LiteralPath $Binary.Path -Algorithm SHA256).Hash -ne $Binary.Hash) { throw 'Cambió el arnés escaneado.' }
+    if ((Get-FileHash -LiteralPath $Binary.Path -Algorithm SHA256).Hash -ne $Binary.Hash) { throw 'Cambió el candidato escaneado.' }
     $data = Join-Path $run ('memoria-' + $Label)
     New-Item -ItemType Directory -Path $data | Out-Null
-    $config = if ($ConfigPath) { @(Get-Content -LiteralPath $ConfigPath) } else { @('MenuBar=1','Isla=1','IslaMedia=0') }
-    $config = @($config | Where-Object { $_ -notmatch '^\s*(HideTaskbar|DesktopMenu|AppNap|ReserveSpace|Diagnostico)\s*=' })
-    $config += @('HideTaskbar=0', 'DesktopMenu=0', 'AppNap=0', 'ReserveSpace=0', 'Diagnostico=0')
+    $config = if ($ConfigPath) { @(Get-Content -LiteralPath $ConfigPath) } else {
+        @('MenuBar=0', 'Isla=0', 'BatteryHub=0', 'IslaMedia=0', 'MusicaVentana=0',
+          'MusicaCentro=0', 'PerifericosDock=0', 'PerifericosIsla=0', 'PerifericosCentro=0',
+          'AnimVentanas=0', 'WidgetReloj=0', 'WidgetCalendario=0', 'WidgetBateria=0')
+    }
+    $config = @($config | Where-Object { $_ -notmatch '^\s*(HideTaskbar|DesktopMenu|AppNap|ReserveSpace|Diagnostico|AutoRefresh|AutoTheme|VolumeHud|IslaClima|MusicaLetrasEnLinea|LanzadorTeclaWin|QuickLookExplorer)\s*=' })
+    $config += @('HideTaskbar=0', 'DesktopMenu=0', 'AppNap=0', 'ReserveSpace=0', 'Diagnostico=0',
+        'AutoRefresh=0', 'AutoTheme=0', 'VolumeHud=0', 'IslaClima=0', 'MusicaLetrasEnLinea=0',
+        'LanzadorTeclaWin=0', 'QuickLookExplorer=0')
     [IO.File]::WriteAllLines((Join-Path $data 'config.ini'), [string[]]$config)
-    $savedRest = $env:MACDOCK_TEST_REPOSO
-    try {
-        $env:MACDOCK_TEST_REPOSO = 'medicion'
-        $proc = Start-ValidationMacDock $Binary @('--datos', $data) $started
-    } finally { $env:MACDOCK_TEST_REPOSO = $savedRest }
+    & $CheckMedia
+    $proc = Start-ValidationMacDock $Binary @('--datos', $data) $started
     $hwnd = [IntPtr]::Zero
     try {
-        Start-Sleep -Seconds 10
-        Assert-ValidationSession
+        Write-Host "${Label}: deja MacDock en primer plano; se esperan 10 s estables (hasta 60 s)."
+        $foreground = Wait-StableForeground $proc $Binary 60 $CheckMedia
         $hwnd = [MacDockValidationInput]::OwnedWindow($proc.Id, '')
         if ($proc.HasExited -or $hwnd -eq [IntPtr]::Zero) { throw "FALLIDA: no apareció el Dock en $Label." }
         if ([MacDockValidationInput]::Owner([MacDockValidationInput]::GetForegroundWindow()) -ne $proc.Id) {
@@ -151,7 +204,14 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath) {
         $proc.Refresh()
         $cpu = $proc.TotalProcessorTime.TotalSeconds
         $clock = [Diagnostics.Stopwatch]::StartNew()
-        $measure = @(& (Join-Path $PSScriptRoot 'medir.ps1') -Proceso $proc.ProcessName -PidAislado $proc.Id -Muestras 36 -IntervaloSeg 5 -PrimerPlano)
+        $check = {
+            Assert-ValidationDefender $started @($Binary.Path)
+            & $CheckMedia
+            if ([MacDockValidationInput]::GetForegroundWindow() -ne $foreground) {
+                throw 'NO VERIFICADA: cambió la ventana en primer plano durante el muestreo.'
+            }
+        }
+        $measure = @(& (Join-Path $PSScriptRoot 'medir.ps1') -Proceso $proc.ProcessName -PidAislado $proc.Id -Muestras 36 -IntervaloSeg 5 -PrimerPlano -ComprobarMuestra $check)
         $seconds = $clock.Elapsed.TotalSeconds
         $proc.Refresh()
         $cpuPct = 100 * ($proc.TotalProcessorTime.TotalSeconds - $cpu) / $seconds
@@ -196,6 +256,35 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath) {
 Assert-ValidationDefender $started @()
 Assert-ValidationSession
 Assert-ValidationNoMacDock
+if ($Candidato -or $Datos) {
+    if (!$Candidato -or !$Datos -or $PaqueteUnitario -or $CasoArnes -or $SoloArnes -or $UnitariasConArnes) {
+        throw 'La medición requiere exclusivamente -Candidato y -Datos.'
+    }
+    $tempPrefix = [IO.Path]::GetFullPath($temp).TrimEnd('\') + '\'
+    foreach ($path in @($Candidato, $Datos)) {
+        if (![IO.Path]::IsPathRooted($path) -or
+            ![IO.Path]::GetFullPath($path).StartsWith($tempPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'El candidato y los datos deben estar bajo %TEMP%\opencode.'
+        }
+    }
+    Assert-ValidationDataArguments @('--datos', $Datos)
+    $expected = '1ACC031099760FB45C6A5D25371FB0C3B5D34C7B7E402C7AA5B089DFE785908B'
+    $candidate = Test-ValidationBinary $Candidato $incidentCutoff $expected
+    $checkMedia = New-MediaCheck
+    & $checkMedia
+    $run = Join-Path $Datos ('medicion-v5-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+    New-Item -ItemType Directory -Path $run | Out-Null
+    Write-Host "Resultados: $run"
+    $results = @()
+    $complete = New-CompleteConfig
+    foreach ($label in 'BASE', 'COMPLETO') {
+        $configPath = if ($label -eq 'COMPLETO') { $complete } else { '' }
+        $results += Measure-Profile $candidate $label $configPath $checkMedia
+        ConvertTo-Json -InputObject $results -Depth 5 | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $run 'memoria.json')
+    }
+    $results | Format-List
+    return
+}
 New-Item -ItemType Directory -Path $run | Out-Null
 Write-Host "Resultados: $run"
 if ($PaqueteUnitario) {
@@ -290,13 +379,6 @@ Write-Host "Arnés: $($harness.Path) SHA-256=$($harness.Hash)"
 $byteView = [Text.Encoding]::GetEncoding(28591)
 if (!$byteView.GetString([IO.File]::ReadAllBytes($harness.Path)).Contains('MACDOCK_TEST_STABILITY_CYCLES')) {
     throw 'Se requiere un arnés con test-harness; el lote no admite el release.'
-}
-if ($CasoArnes -eq 'Completo') {
-    if (!$ConfigCompleto) { $ConfigCompleto = New-CompleteConfig }
-    $result = Measure-Profile $harness 'COMPLETO' $ConfigCompleto
-    $result | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $run 'memoria.json')
-    $result | Format-List
-    return
 }
 if ($CasoArnes -eq 'Isla') {
     Invoke-ArnesEnv $harness @{ MACDOCK_TEST_ISLA_WINDOW = '1' } @(

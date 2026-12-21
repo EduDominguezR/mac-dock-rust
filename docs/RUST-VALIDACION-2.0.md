@@ -58,8 +58,8 @@ activa `HideTaskbar`; una carpeta vacía no basta para esta revisión.
 | Formato, Clippy y unitarias | APROBADO | 357 pruebas sin arnés en 15 paquetes y 233 con arnés en los dos paquetes que lo admiten. La prueba de hardware sigue filtrada. Clippy sin diagnósticos; queda el aviso de Cargo por el punto de entrada compartido. |
 | Caso individual de 60 ciclos | APROBADO | `validar-rust-20261221-153120-747`: cero fallos y cero cierres `0xE0464645`. Los proveedores de catálogo, audio y datos del Centro se sustituyeron por respuestas aisladas. SHA-256 `046AD2347F74A98E9A6E6AA0364AA27E45F7D5D737FF352588B5A008573842A2`. |
 | Lote de escritorio v5 | PENDIENTE | No se ejecutó el lote completo; el caso de ciclos se ejecutó por separado. |
-| CPU actual de COMPLETO | NO VERIFICADA | El HWND aislado apareció, pero Windows no le concedió primer plano. `-CasoArnes Completo` no inició el muestreo. |
-| Candidato y paquetes | PENDIENTE | El candidato aislado depende del cierre de los puntos previos. El empaquetado sigue fuera del alcance. |
+| CPU actual de BASE y COMPLETO | NO VERIFICADA | El arnés anterior no obtuvo el primer plano. Quedó preparada la medición interactiva sobre el candidato parcial registrado; no se ejecutó. |
+| Candidato y paquetes | PARCIAL | Candidato aislado escaneado, sin ejecutar. Véase [RUST-RELEASE.md](RUST-RELEASE.md). |
 
 El detalle, las dependencias y las tablas de revisión están en
 [RUST-CONTINUACION-V5.md](RUST-CONTINUACION-V5.md).
@@ -99,7 +99,7 @@ fecha y recursos. No modifica Defender.
 | `MACDOCK_TEST_STABILITY_SWITCH=1` | Hasta 90 s | Comprueba cesión y cierre de ventanas propias. |
 | `Ticks`, `WinTap`, `Ajustes`, `Descargas` | Hasta 30 s por caso | Casos individuales; resultados del cierre en `RUST-PROGRESO.md`. |
 | Puerta visual del Dock | 1–3 min | `tools\visual-diff.ps1` requiere un juez original autorizado. |
-| COMPLETO: 3 × 60 s, 36 muestras y CPU ≥180 s | ~3 min 10 s | Caso individual con arnés; exige su PID en primer plano y ausencia de reproducción activa. |
+| BASE y COMPLETO interactivos: 3 × 60 s por perfil | 7–9 min | Rama `-Candidato` con SHA-256 fijado, `-Datos` absoluto bajo `%TEMP%\opencode` y 10 s continuos con el Dock en primer plano antes de cada medición. Detener la reproducción en todas las apps antes de iniciarla; se comprueba además el estado GSMTC durante el muestreo. No ejecutar en paralelo con el lote. |
 
 **NO VERIFICADO**: hardware real y perfil con reproducción activa.
 

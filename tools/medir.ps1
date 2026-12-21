@@ -5,7 +5,8 @@ param(
     [int]$Cada = 1,
     [int]$PidAislado = 0,
     [switch]$GPU,
-    [switch]$PrimerPlano
+    [switch]$PrimerPlano,
+    [scriptblock]$ComprobarMuestra
 )
 $ErrorActionPreference = 'Stop'
 Add-Type @'
@@ -64,6 +65,7 @@ for ($i = 1; $i -le $Muestras; $i++) {
     if ($PrimerPlano -and [MacDockValidationInput]::Owner([MacDockValidationInput]::GetForegroundWindow()) -ne $PidAislado) {
         throw 'NO VERIFICADA: el PID aislado perdió el primer plano durante el muestreo.'
     }
+    if ($ComprobarMuestra) { & $ComprobarMuestra }
     $now = Get-Date
     $cpuNow = 0.0; $priv = 0L; $ws = 0L; $pws = 0L; $handles = 0; $gdi = 0; $usr = 0; $hilos = 0
     foreach ($p in $procs) {
