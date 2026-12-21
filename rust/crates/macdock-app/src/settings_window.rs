@@ -571,22 +571,6 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                     "isla_tema",
                     &["Claro", "Oscuro", "Automático"],
                 ),
-                Toggle("Música", "isla_media"),
-                Toggle("Batería", "isla_bateria"),
-                Choice(
-                    "Umbral de batería baja",
-                    "isla_umbral_bateria",
-                    &[
-                        "5 %", "10 %", "15 %", "20 %", "25 %", "30 %", "35 %", "40 %", "45 %",
-                        "50 %",
-                    ],
-                ),
-                Toggle("Parpadeo", "isla_parpadeo"),
-                Toggle("Panel Hoy", "isla_panel_hoy"),
-                Toggle("Panel Sistema", "isla_panel_sistema"),
-                Toggle("Letras", "isla_letras"),
-                Toggle("Clima", "isla_clima"),
-                Text("Ciudad del clima".into(), "isla_ciudad".into()),
                 Choice(
                     "Tamaño de la Isla",
                     "isla_tamano",
@@ -613,6 +597,33 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                     "isla_posicion",
                     &["Integrada en la barra", "Flotante debajo"],
                 ),
+                Slider("Separación de la barra", "isla_separacion", 4.0, 16.0),
+                Slider("Desplazamiento X", "isla_dx", -300.0, 300.0),
+                Slider("Desplazamiento Y", "isla_dy", -300.0, 300.0),
+                Choice(
+                    "Escala",
+                    "isla_escala",
+                    &["80 %", "90 %", "100 %", "110 %", "120 %", "130 %"],
+                ),
+                Toggle("Brillo", "isla_brillo"),
+                Toggle("Cristal", "isla_vidrio"),
+                Toggle("Brillo de carátula", "isla_brillo_caratula"),
+                Info("«Música en la Isla» está en Reproductor.".into()),
+                Toggle("Letras", "isla_letras"),
+                Toggle("Batería", "isla_bateria"),
+                Choice(
+                    "Umbral de batería baja",
+                    "isla_umbral_bateria",
+                    &[
+                        "5 %", "10 %", "15 %", "20 %", "25 %", "30 %", "35 %", "40 %", "45 %",
+                        "50 %",
+                    ],
+                ),
+                Toggle("Panel Hoy", "isla_panel_hoy"),
+                Toggle("Panel Sistema", "isla_panel_sistema"),
+                Toggle("Clima", "isla_clima"),
+                Text("Ciudad del clima".into(), "isla_ciudad".into()),
+                Toggle("Parpadeo", "isla_parpadeo"),
                 Choice(
                     "Animaciones de la Isla",
                     "isla_animaciones",
@@ -623,9 +634,6 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                     "isla_prioridad",
                     &["Hoy primero", "Música primero"],
                 ),
-                Toggle("Brillo", "isla_brillo"),
-                Toggle("Cristal", "isla_vidrio"),
-                Toggle("Brillo de carátula", "isla_brillo_caratula"),
                 Toggle("Permitir arrastrar", "isla_movible"),
                 Toggle("Auto-contraer", "isla_auto_contraer"),
                 Slider(
@@ -643,14 +651,6 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 ),
                 Toggle("Expandir con eventos", "isla_expandir_eventos"),
                 Slider("Duración del aviso (s)", "isla_aviso_seg", 1.0, 20.0),
-                Slider("Separación de la barra", "isla_separacion", 4.0, 16.0),
-                Slider("Desplazamiento X", "isla_dx", -300.0, 300.0),
-                Slider("Desplazamiento Y", "isla_dy", -300.0, 300.0),
-                Choice(
-                    "Escala",
-                    "isla_escala",
-                    &["80 %", "90 %", "100 %", "110 %", "120 %", "130 %"],
-                ),
                 Toggle("Recordar panel", "isla_recordar_panel"),
             ],
         ),
@@ -677,8 +677,6 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
             "Spotlight y Finder".into(),
             vec![
                 Toggle("Usar el Finder de MacDock", "use_finder"),
-                Toggle("Atajo de teclado de Spotlight", "spotlight_key"),
-                Toggle("Historial de Spotlight", "spotlight_history"),
                 Toggle("Mostrar archivos ocultos", "finder_hidden"),
                 Choice(
                     "Vista del Finder por defecto",
@@ -686,6 +684,8 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                     &["Iconos", "Lista", "Columnas", "Galería"],
                 ),
                 Toggle("Quick Look en el Explorador", "quick_look_explorer"),
+                Toggle("Atajo de teclado de Spotlight", "spotlight_key"),
+                Toggle("Historial de Spotlight", "spotlight_history"),
             ],
         ),
         (
@@ -3328,6 +3328,29 @@ mod tests {
         st.query = "zzzsincoincidencias".into();
         assert!(st.visible_sections().is_empty());
         assert!(st.display_rows().is_empty());
+    }
+
+    #[test]
+    fn each_editable_key_has_one_location_and_a_searchable_label() {
+        let mut st = test_state();
+        let mut fields = std::collections::HashSet::new();
+        for (section, (_, rows)) in st.sections.clone().into_iter().enumerate() {
+            for row in rows {
+                let field = match &row {
+                    Row::Toggle(_, field)
+                    | Row::Slider(_, field, ..)
+                    | Row::Choice(_, field, _) => *field,
+                    Row::Text(_, field) => field.as_str(),
+                    _ => continue,
+                };
+                assert!(fields.insert(field.to_owned()), "clave repetida: {field}");
+                st.query = row_label_of(&row).to_owned();
+                assert!(
+                    st.display_rows().contains(&(section, row.clone())),
+                    "clave no localizable: {field}"
+                );
+            }
+        }
     }
 
     #[test]

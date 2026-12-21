@@ -71,6 +71,17 @@ se filtró la consulta de hardware. Incluyó las pruebas de redirección
 de carpetas y del indicador de Explorer. SHA-256:
 `5A325D37B25760B73481AD141E5052E32EF94A3F58889AF7EA40441B2785E455`.
 
+## Mapa de Ajustes v5 antes de la reorganización
+
+| Antes | Después |
+|---|---|
+| Isla y Reproductor ofrecen dos interruptores para `isla_media`. | Reproductor conserva «Música en la Isla» como única edición; Isla indica dónde está. |
+| Isla intercala tema, contenido, tamaño y comportamiento. | Isla ordena primero apariencia y posición, después contenido y por último comportamiento. |
+| Spotlight y Finder intercala opciones de ambas herramientas. | Finder reúne habilitación, archivos ocultos, vista y Quick Look; después quedan el atajo e historial de Spotlight. |
+| Centro de Control muestra estilo, periféricos y HUD en un bloque. | Conserva sus opciones de Centro al principio y presenta juntas las cuatro opciones del HUD. |
+| General tiene los controles de energía propios de MacDock; Windows y energía tiene la vista del plan. | Se conservan esas ubicaciones: la vista del plan es de solo lectura. |
+| Volumen por aplicación, Periféricos, Lanzador, Widgets, Apariencia, Animaciones, Liquid Glass, Avanzado, Almacenamiento y Sistema. | Conservan sus ediciones y nombres; ninguna clave existente se renombra. |
+
 ## Histórico: auditoría de cierre en `473ff04`
 
 El objetivo de 25–35 MB en `CLAUDE.md` corresponde a C#. Para Rust se
