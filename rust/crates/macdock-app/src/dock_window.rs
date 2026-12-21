@@ -369,6 +369,9 @@ struct DockState {
     mouse_x: f32,
     mag: f32,
     mag_x: f32,
+    motion_allowed: bool,
+    pointer_inside: bool,
+    motion_active: bool,
     hover: Option<usize>,
     pressed: Option<usize>,
     drag_from: Option<usize>,
@@ -769,6 +772,7 @@ fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, mu
         0
     };
     st.cfg = cfg;
+    st.motion_allowed = crate::anim_engine::motion_allowed(&st.cfg);
     st.peripherals = visible_peripherals(&st.pstate.entries, &st.cfg);
     st.next_theme_check = None;
     st.last_nap = None;
@@ -1516,12 +1520,8 @@ fn draw_dock(
         // Rebote tras lanzar (BounceSeconds: descargas 0.9 s, resto 1.6 s).
         let bounce = {
             let it = &state.items[i];
-            if it.launch_at_ms > 0 && state.cfg.anim_ventanas {
-                let dur = if it.kind == ItemKind::Downloads {
-                    0.9
-                } else {
-                    1.6
-                };
+            if it.launch_at_ms > 0 && state.motion_allowed {
+                let dur = bounce_duration_ms(it) as f64 / 1000.0;
                 macdock_dock::layout::bounce_offset(
                     (now - it.launch_at_ms) as f64 / 1000.0,
                     dur,
@@ -2301,6 +2301,13 @@ fn activate(state: &mut DockState, index: usize, win_x: i32, win_y: i32, data_di
                 }
                 other => {
                     let result = execute_app_action(&other, &mut RealAppBackend);
+                    if result
+                        && state.motion_allowed
+                        && !entry_is_explorer(&state.items[index])
+                        && matches!(other, AppAction::LaunchLnk(_) | AppAction::LaunchExe { .. })
+                    {
+                        state.items[index].launch_at_ms = crate::anim_engine::now_ms();
+                    }
                     if trace.is_some() {
                         record(&format!("decisión={other:?} éxito={result}"));
                     }
@@ -5349,40 +5356,49 @@ fn burst_loop_inner(
             .clamp(0.001, 0.05);
         *last_draw = now;
         let target = if inside { 1.0 } else { 0.0 };
-        if !st.cfg.anim_ventanas {
-            st.mag = target;
-        } else {
-            st.mag += (target - st.mag) * (1.0 - (-dt / 0.060).exp());
-            if (target - st.mag).abs() < 0.01 {
-                st.mag = target;
-            }
-        }
+        use macdock_dock::animations::approach;
+        let allowed = st.motion_allowed;
+        st.mag = approach(st.mag, target, dt, 0.060, 0.01, allowed);
         let sliding = st.slide != st.slide_target;
         if sliding {
-            st.slide += (st.slide_target - st.slide) * (1.0 - (-dt / 0.050).exp());
-            if (st.slide_target - st.slide).abs() < 0.015 {
-                st.slide = st.slide_target;
-                if st.slide == 1.0 {
-                    // Oculto por deslizamiento: liberar cachés pesadas.
-                    st.icon_bitmaps.clear();
-                    st.bg_column = None;
-                    st.caps_scratch = None;
-                    st.frame_scratch = Vec::new();
-                    st.frame_release_at = None;
-                    st.last_icon_insert = None;
-                }
+            st.slide = approach(st.slide, st.slide_target, dt, 0.050, 0.015, allowed);
+            if st.slide == 1.0 {
+                // Oculto por deslizamiento: liberar cachés pesadas.
+                st.icon_bitmaps.clear();
+                st.bg_column = None;
+                st.caps_scratch = None;
+                st.frame_scratch = Vec::new();
+                st.frame_release_at = None;
+                st.last_icon_insert = None;
             }
         }
         if inside {
-            if st.mag_x < 0.0 || !st.cfg.anim_ventanas {
+            if st.mag_x < 0.0 || !st.pointer_inside {
                 st.mag_x = mx;
             } else {
-                st.mag_x += (mx - st.mag_x) * (1.0 - (-dt / 0.022).exp());
+                st.mag_x = approach(st.mag_x, mx, dt, 0.022, 0.01, allowed);
             }
             st.mouse_x = st.mag_x;
         } else {
             st.mouse_x = -1000.0;
         }
+        st.pointer_inside = inside;
+        let frame_ms = crate::anim_engine::now_ms();
+        let mut bounce_frame = false;
+        let mut bouncing = false;
+        for item in st.items.iter_mut().filter(|it| it.launch_at_ms > 0) {
+            bounce_frame = true;
+            if !allowed || item.running || frame_ms - item.launch_at_ms >= bounce_duration_ms(item)
+            {
+                item.launch_at_ms = 0;
+            } else {
+                bouncing = true;
+            }
+        }
+        st.motion_active = st.mag != target
+            || (inside && st.mag_x != mx)
+            || st.slide != st.slide_target
+            || bouncing;
         // Hover por posición (como FastTick: cursor real o guionizado).
         {
             let kinds: Vec<DockItemKind> =
@@ -5402,7 +5418,8 @@ fn burst_loop_inner(
             || (st.mag - *last_mag).abs() > 0.001
             || (st.mag_x - *last_mx).abs() > 0.01
             || st.dragging
-            || sliding;
+            || sliding
+            || bounce_frame;
         st.last_cursor = cursor;
         let needs_draw = changed && !st.hidden_full;
         drop(st);
@@ -6545,6 +6562,9 @@ fn setup_dock(
         mouse_x: -1000.0,
         mag: 0.0,
         mag_x: -1000.0,
+        motion_allowed: crate::anim_engine::motion_allowed(&cfg),
+        pointer_inside: false,
+        motion_active: false,
         hover: None,
         pressed: None,
         drag_from: None,
@@ -6911,8 +6931,11 @@ fn setup_dock(
                     crate::glass_engine::invalidate_probes();
                     Some(0)
                 }
-                0x001A if w == 20 => {
-                    crate::glass_engine::invalidate_probes();
+                0x001A => {
+                    st.motion_allowed = crate::anim_engine::motion_allowed(&st.cfg);
+                    if w == 20 {
+                        crate::glass_engine::invalidate_probes();
+                    }
                     None
                 }
                 0x0219 if matches!(w, 0x0000 | 0x0007 | 0x8000 | 0x8004) => {
@@ -6925,6 +6948,7 @@ fn setup_dock(
                     Some(0)
                 }
                 0x0218 if matches!(w, 7 | 10 | 18) => {
+                    st.motion_allowed = crate::anim_engine::motion_allowed(&st.cfg);
                     st.refresh_due |= st.cfg.auto_refresh;
                     let DockState { island, cfg, .. } = &mut *st;
                     if let Some(island) = island {
@@ -8299,7 +8323,15 @@ fn dock_app_owns_a_foreground_dialog_via_its_root_owner() {
 
 fn st_is_settled(state: &Rc<RefCell<DockState>>) -> bool {
     let st = state.borrow();
-    st.mag == 0.0 && !st.dragging
+    !st.motion_active && !st.dragging && !st.items.iter().any(|item| item.launch_at_ms > 0)
+}
+
+fn bounce_duration_ms(item: &DockEntry) -> i64 {
+    if item.kind == ItemKind::Downloads {
+        900
+    } else {
+        1600
+    }
 }
 
 fn run_preview_capture(_dock: &LayeredWindow, dir: &Path, x: i32, y: i32) -> bool {

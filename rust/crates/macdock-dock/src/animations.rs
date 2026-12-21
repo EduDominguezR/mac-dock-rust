@@ -71,6 +71,7 @@ pub enum AnimKind {
 
 pub const OPEN_DURATION_MS: i32 = 200;
 pub const CLOSE_DURATION_MS: i32 = 160;
+pub const LAUNCHER_FADE_MS: u128 = 112;
 const OPEN_START: f32 = 0.88;
 const CLOSE_END: f32 = 0.92;
 const OPEN_ALPHA_START: f32 = 210.0;
@@ -82,6 +83,31 @@ pub fn ease_out(t: f32) -> f32 {
 
 pub fn ease_in_out(t: f32) -> f32 {
     0.5 - 0.5 * (std::f32::consts::PI * t).cos()
+}
+
+pub fn fade_alpha(from: u8, to: u8, elapsed_ms: u128, duration_ms: u128) -> u8 {
+    let progress = elapsed_ms.min(duration_ms) as f32 / duration_ms.max(1) as f32;
+    (f32::from(from) + (f32::from(to) - f32::from(from)) * ease_out(progress)).round_ties_even()
+        as u8
+}
+
+pub fn approach(
+    value: f32,
+    target: f32,
+    dt: f32,
+    time_constant: f32,
+    snap: f32,
+    enabled: bool,
+) -> f32 {
+    if !enabled {
+        return target;
+    }
+    let next = value + (target - value) * (1.0 - (-dt / time_constant).exp());
+    if (next - target).abs() < snap {
+        target
+    } else {
+        next
+    }
 }
 
 pub fn scale_at(opening: bool, t: f32) -> f32 {
@@ -170,6 +196,23 @@ mod tests {
         assert_eq!(alpha_at(false, 1.0), 0);
         assert_eq!(scale_rect(200, 100, 0.5), (50, 25, 100, 50));
         assert_eq!(scale_rect(101, 99, 1.0), (0, 0, 101, 99));
+    }
+
+    #[test]
+    fn approach_reverses_from_current_position_and_settles() {
+        let first = approach(0.0, 1.0, 0.016, 0.05, 0.015, true);
+        assert!(first > 0.0 && first < 1.0);
+        assert_eq!(approach(first, 0.0, 0.0, 0.05, 0.015, true), first);
+        let mut value = first;
+        for _ in 0..30 {
+            value = approach(value, 0.0, 0.016, 0.05, 0.015, true);
+        }
+        assert_eq!(value, 0.0);
+        assert_eq!(approach(first, 1.0, 0.016, 0.05, 0.015, false), 1.0);
+        let opening = fade_alpha(190, 255, 40, LAUNCHER_FADE_MS);
+        assert!(opening > 190 && opening < 255);
+        assert_eq!(fade_alpha(opening, 180, 0, LAUNCHER_FADE_MS), opening);
+        assert_eq!(fade_alpha(opening, 180, 200, LAUNCHER_FADE_MS), 180);
     }
 
     #[test]

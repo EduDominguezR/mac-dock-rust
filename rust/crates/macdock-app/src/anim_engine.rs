@@ -27,6 +27,13 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+pub(crate) fn motion_allowed(cfg: &macdock_core::Config) -> bool {
+    win32::client_area_animation()
+        && !(cfg.app_nap
+            && macdock_native::sys::system_battery()
+                .is_some_and(|(_, charging, present)| present && !charging))
+}
+
 struct Snapshot {
     meta: SnapshotMeta,
     pixels: Vec<u32>,

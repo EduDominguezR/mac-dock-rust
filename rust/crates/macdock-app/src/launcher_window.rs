@@ -2176,7 +2176,12 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         glass_alpha,
     );
     state.borrow_mut().dirty = false;
-    window.present(x, y, 255);
+    use macdock_dock::animations::{fade_alpha, LAUNCHER_FADE_MS};
+    let animate =
+        cfg.anim_ventanas && cfg.isla_animaciones != 0 && crate::anim_engine::motion_allowed(&cfg);
+    let mut fade_at = animate.then(std::time::Instant::now);
+    let mut alpha = if animate { 190 } else { 255 };
+    window.present(x, y, alpha);
     #[cfg(feature = "test-harness")]
     if let Some(probe) = &probe {
         probe.presented(&state.borrow());
@@ -2227,6 +2232,17 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         // Otra ventana modal pidió paso (Ola S): cerrar y ceder.
         if other_open() {
             break;
+        }
+        if let Some(at) = fade_at {
+            let elapsed = at.elapsed().as_millis();
+            let next = fade_alpha(190, 255, elapsed, LAUNCHER_FADE_MS);
+            if next != alpha {
+                alpha = next;
+                window.present(x, y, alpha);
+            }
+            if elapsed >= LAUNCHER_FADE_MS {
+                fade_at = None;
+            }
         }
         if state.borrow().pending_catalog_retry {
             state.borrow_mut().pending_catalog_retry = false;
@@ -2534,7 +2550,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                     glass_img.as_ref(),
                     glass_alpha,
                 );
-                window.present(x, y, 255);
+                window.present(x, y, alpha);
                 #[cfg(feature = "test-harness")]
                 if let Some(probe) = &probe {
                     probe.presented(&state.borrow());
@@ -2552,11 +2568,27 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         #[cfg(feature = "test-harness")]
         launcher_probe::mark(|| "bucle modal".into());
         let pending = catalog_rx.is_some() || icons_rx.is_some();
-        if !crate::modal_loop::pump(if pending { 50 } else { 250 }) {
+        if !crate::modal_loop::pump(if fade_at.is_some() {
+            16
+        } else if pending {
+            50
+        } else {
+            250
+        }) {
             break;
         }
     }
     cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    if animate && state.borrow().closed {
+        let closing_at = std::time::Instant::now();
+        while !other_open() && crate::anim_engine::motion_allowed(&cfg) {
+            let elapsed = closing_at.elapsed().as_millis();
+            window.present(x, y, fade_alpha(alpha, 180, elapsed, LAUNCHER_FADE_MS));
+            if elapsed >= LAUNCHER_FADE_MS || !crate::modal_loop::pump(16) {
+                break;
+            }
+        }
+    }
     window.destroy();
     #[cfg(feature = "test-harness")]
     if let Some(probe) = probe {
