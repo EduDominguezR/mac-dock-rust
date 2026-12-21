@@ -53,9 +53,12 @@ activa `HideTaskbar`; una carpeta vacía no basta para esta revisión.
 | Medios: selección y render vacío | APROBADO | Estado/fuente GSMTC y matriz de dibujo sintética del reproductor (`b7e7667`). |
 | Centro A1 | APROBADO | Arnés individual: cero pinturas e invalidaciones tras estabilizar los cuatro estados; una transición de hover provocó una pintura. Parpadeo real pendiente. |
 | Mezclador Clásico | APROBADO | Timeout, fallo, vacío y dibujo sintéticos (`52e960e`). Proveedor real pendiente. |
-| Ojos e Isla | PENDIENTE | Máquina de párpados probada con reloj y azar inyectados; falta matriz y coste. |
+| Ojos e Isla | APROBADO en arnés | Doble cierre, guiño, mirada y matriz de píxeles por tema y DPI. CPU de 180 s y escritorio habitual pendientes. |
+| Isla sin pista | APROBADO en arnés | Muestra sintética en pausa seguida de una respuesta sin pista. Integración GSMTC real y cadencia pendientes. |
+| Cristal, primer fotograma | APROBADO en prueba aislada | Recorte de la capa compartida con Escarchado y Vivo, cuatro fondos sintéticos y tres escalas. Matriz de superficies y coste pendientes. |
+| Tamaños del reproductor y Ajustes | APROBADO en pruebas aisladas | Conservación del tamaño anterior, persistencia, cambio sin recrear la ventana y coordenadas del transporte. Búsqueda, foco, plegado y restablecimiento probados. |
 | Tipos de atributos reales de OneDrive | APROBADO | Lectura de atributos sin contenido. Sin marcadores observados en el nivel enumerado; marcador real pendiente. |
-| Formato, Clippy y unitarias | APROBADO | 338 pruebas sin arnés, 218 con arnés. Clippy sin diagnósticos; queda el aviso de Cargo por el punto de entrada compartido. |
+| Formato, Clippy y unitarias | APROBADO | Puerta completa de la ronda anterior: 338 sin arnés y 218 con arnés. Revalidación dirigida: 185 de la app por variante, 12 de Isla y 24 de Core. Clippy sin diagnósticos; queda el aviso de Cargo por el punto de entrada compartido. |
 | Lote de escritorio v5 | PENDIENTE | No se ejecutó el lote completo. |
 | CPU actual de COMPLETO | PENDIENTE | El arnés no adquirió primer plano; se descartó la corrida antes de medir. |
 | Release y paquetes | NO APLICA | Entrega suspendida después de la alerta analizada en [RUST-DETECCION-DEFENDER.md](RUST-DETECCION-DEFENDER.md). |
