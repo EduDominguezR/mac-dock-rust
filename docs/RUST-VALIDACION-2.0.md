@@ -32,11 +32,11 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\validar-rust.p
 |---|---|---|
 | Análisis sintáctico del guion | APROBADO | El analizador de PowerShell no encontró errores. |
 | Formato y Clippy de todo el workspace | APROBADO | `fmt --check` y `clippy --all-targets --all-features -- -D warnings`, GNU x64. |
-| B6: Lanzador, escritura y foco | APROBADO | Seis casos en escritorio, con escalas de dibujo 100/125/150 % y ambos temas. Cesión al Dock y regreso al buscador verificados por HWND; `WM_KEYDOWN` produjo `a`. |
-| Lote de escritorio | PENDIENTE | No ejecutado en esta continuación. |
-| Finder con carpeta grande y Centro con Aplicaciones en Cápsulas | PENDIENTE | Tarjeta en acordeón dentro del Centro, iconos reales y pruebas unitarias fuera de pantalla; el arnés prepara 2048 archivos aislados y selecciona Cápsulas. Sin ejecución de escritorio. |
-| Aplicaciones en Clásico | PENDIENTE | Popup con la tarjeta compartida y 60 ciclos añadidos a `MACDOCK_TEST_STABILITY_CYCLES`; sin ejecución de escritorio. |
-| Puerta unitaria aislada (B11) | APROBADO con y sin arnés en todo el workspace | 333 pruebas por variante en 15 paquetes, incluida la aplicación con 175. Se excluyó la consulta de hardware del Centro. La puerta espera al PID de cada artefacto de Cargo, escaneado por ruta exacta. |
+| B6: Lanzador, escritura y foco | APROBADO | Seis casos en escritorio, con escalas de dibujo 100/125/150 % y ambos temas. Cesión al Dock y regreso al buscador verificados por HWND; `WM_KEYDOWN` produjo `a`. Repetido el 20/12/2026 con el arnés de la entrega. |
+| Lote de escritorio | APROBADO con el arnés | `-SoloArnes` superado en `0bcefd5` (`validar-rust-20261220-195649-666`): 60 ciclos con `fallos=0` y centro 120, Finder 60 y resto 60 verificaciones; cesión/cierre, ticks, tecla Win del Lanzador, texto de Ajustes y descargas. `cierres-0xE0464645=0` en las tres corridas. Escritorio real del usuario pendiente. |
+| Finder con carpeta grande y Centro con Aplicaciones en Cápsulas | APROBADO con el arnés | Tarjeta en acordeón dentro del Centro, iconos reales y pruebas unitarias fuera de pantalla; el arnés prepara 2048 archivos aislados, selecciona Cápsulas y cierra/abre en los 60 ciclos (`Centro de Control: 120`, `Finder: 60`, `fallos=0`, `peor-mezclador=268 ms`). Escritorio real del usuario pendiente. |
+| Aplicaciones en Clásico | APROBADO con el arnés | Popup con la tarjeta compartida y 60 ciclos en `MACDOCK_TEST_STABILITY_CYCLES` (`peor-clasico-aplicaciones=1016 ms`, `fallos=0`, `validar-rust-20261220-195649-666`). Escritorio real del usuario pendiente. |
+| Puerta unitaria aislada (B11) | APROBADO con y sin arnés en todo el workspace | Sobre `0bcefd5`: Clippy `-D warnings` y formato sin avisos; 17 corridas aisladas en 0 (15 paquetes sin arnés y `macdock-native`/`macdock-app` con arnés) en `%TEMP%\opencode\puerta-calidad-20261220-2008.log`. Se excluyó la consulta de hardware del Centro. La puerta espera al PID de cada artefacto de Cargo, escaneado por ruta exacta. |
 | B1: cristal Vivo | PARCIAL | Las siete categorías tienen medición antes y después. Capturas compartidas a ≤4 Hz y reutilización del procesamiento para imágenes reducidas iguales. Pendiente sustituir el sondeo GDI; cinco categorías superaron 0,1 % después del cambio. Datos en `RUST-MEMORIA.md`. |
 | B9: perfil COMPLETO en reposo | MEDIDO | Centro Clásico y Cápsulas con y sin Aplicaciones, Lanzador y superficies persistentes, sin reproducción. GPU por PID sin muestras. Configuración, incrementos medidos y presupuesto provisional en `RUST-MEMORIA.md`. |
 | B3: iconos y trabajo pendiente de Finder | APROBADO en código y pruebas | Marcadores y puntos de reanálisis usan iconos de asociación por extensión o carpeta, sin entregar al Shell la ruta. Hasta 32 trabajos de imagen y ocho de enumeración o búsqueda en todo el proceso; canales de filas de ocho lotes. Verificados el icono real de asociación sin archivo y ambas cotas. La lectura de atributos de OneDrive encontró 50 entradas, sin marcadores ni reanálisis; un marcador real permanece NO VERIFICADO. |
@@ -83,7 +83,15 @@ fecha y recursos. No modifica Defender.
 | BASE y PARCIAL | ~6 min 20 s de medición | Más compilación, escaneo y casos del arnés. |
 
 **NO VERIFICADO**: hardware real y perfil con reproducción activa.
-El arnés no cierra el historial del fallo de CoreMessaging.
+
+El fallo `0xE0464645` de `CoreMessaging.dll` en los ciclos rápidos se
+reproducía cuando el proceso se quedaba sin ventanas entre cierres; el
+producto conserva el Dock y el arnés mantiene una ventana oculta
+(`0bcefd5`). Desde entonces `-SoloArnes` y `-CasoArnes Ciclos` cierran
+con `cierres-0xE0464645=0` (`validar-rust-20261220-195649-666`, arnés
+`C5888F61348583BB4E9AF1E4A82E363CF7A6EDC55B1534BAC5451F26393CFC5C`);
+el binario release sigue sin ejecutarse y el fallo fuera del arnés no
+se ha reproducido.
 
 ### B6 · Escritura y recuperación del foco
 
@@ -93,20 +101,25 @@ estado, aunque la activación puede volver al manejador de mensajes.
 El clic ahora activa antes de tomar ese préstamo.
 
 `-CasoArnes Lanzador` aprobó los seis casos con el artefacto escaneado
-`47F3F3E37485B0581F6F493D65BF8436AB2E95F49BA797846F6AA5A82B338079`.
+`C561BDB5AEB994C4C118607B9D5ED709E86BCC5F3357C7B0A9931ADAEC5DA670`
+(20/12/2026; la corrida previa con `47F3F3E3…` dio la misma matriz).
 Tiempos acumulados desde la entrada, en ms; no se cambió el DPI del monitor.
 
 | Escala y tema | Ventana | Esqueleto | Catálogo | Resultados | Iconos | Píxeles de búsqueda distintos |
 |---|---:|---:|---:|---:|---:|---:|
-| 100 % claro | 1 | 18 | 326 | 337 | 758 | 719 |
-| 100 % oscuro | 1 | 19 | 291 | 299 | 581 | 719 |
-| 125 % claro | 1 | 20 | 301 | 310 | 593 | 953 |
-| 125 % oscuro | 0 | 18 | 291 | 299 | 584 | 953 |
-| 150 % claro | 1 | 20 | 309 | 319 | 604 | 1395 |
-| 150 % oscuro | 1 | 20 | 300 | 309 | 594 | 1395 |
+| 100 % claro | 0 | 14 | 320 | 328 | 622 | 719 |
+| 100 % oscuro | 0 | 17 | 313 | 323 | 623 | 719 |
+| 125 % claro | 1 | 18 | 321 | 333 | 613 | 953 |
+| 125 % oscuro | 0 | 19 | 321 | 334 | 623 | 953 |
+| 150 % claro | 0 | 19 | 321 | 338 | 631 | 1395 |
+| 150 % oscuro | 0 | 18 | 328 | 341 | 656 | 1395 |
 
-Trazas en `%TEMP%\opencode\validar-rust-20261219-222252-570`.
-El arnés interceptó el clic final y no abrió la aplicación seleccionada.
+En los seis casos: cesión al Dock 2–3 ms, recuperación del foco en la
+búsqueda 8–11 ms, escritura 7–24 ms, 142 entradas y 18 iconos; la
+consulta `a` dejó fila 1 y el clic se atendió con la ventana cerrada
+(`MACDOCK_TEST_LAUNCHER_STEPS=1`, el arnés intercepta el lanzamiento).
+Trazas en `%TEMP%\opencode\validar-rust-20261220-184310-131` y
+`validar-rust-20261219-222252-570`.
 
 ### A6 · Finder estrecho
 
@@ -119,6 +132,14 @@ ordenable usa esos mismos anchos. El buscador muestra el texto corto
 
 Comparación visual de muestra antes y después en
 `%TEMP%\opencode\validar-rust-20261219-222753-914` y
-`%TEMP%\opencode\validar-rust-20261219-223537-987`. La matriz acredita
-geometría, texto y selección; no solicita miniaturas ni iconos de las
-rutas reales y no modifica archivos del perfil ni de OneDrive.
+`%TEMP%\opencode\validar-rust-20261219-223537-987`.
+
+`-CasoArnes FinderVisual` volvió a pasar el 20/12/2026 con el arnés
+`C561BDB5…`: 72 renders en 650 × 500, 812 × 625 y 975 × 750 (100, 125 y
+150 %) × dos temas × cuatro vistas (Iconos, Lista, Columnas, Galería)
+sobre la carpeta de 2053 archivos, el perfil real (15 filas) y la raíz de
+OneDrive (7 filas). Trazas en
+`%TEMP%\opencode\validar-rust-20261220-184357-643\…\finder-matriz\matriz.txt`.
+La matriz acredita geometría, texto y selección; no solicita miniaturas
+ni iconos de las rutas reales y no modifica archivos del perfil ni de
+OneDrive.

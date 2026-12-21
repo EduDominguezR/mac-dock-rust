@@ -9,8 +9,11 @@
 | Incrementos en COMPLETO | Periféricos +0,05 MiB; reproductor +0,60; tres widgets +1,21; Vivo frente a Estático +0,27; Isla y medios +0,49. Son diferencias de perfiles. |
 | Ventanas abiertas y retorno | Abierta: Cápsulas +2,70 MiB, Clásico +0,95, Lanzador +3,91, Finder +6,51 (2053 archivos), Ajustes +3,17; máximo total 19,34 MiB. Al cerrar vuelven a la línea base en <1 MiB (Δ60 −0,004 a +0,17) y ya a los 10 s; lo único retenido es la carga única de DLL del sistema. |
 | Reproductor visible | CPU 0,16836 → **0,07441 %** al repintar solo cuando cambia la pista; quedan ~96 consultas GSMTC por 180 s, inherentes a detectarla en 2 s. |
-| Pendientes | B1 sigue con sondeo GDI adaptativo y sin garantía de 250 ms para cambios sin aviso. CoreMessaging `0xE0464645` sigue abierto. |
+| Pendientes | B1 sigue con sondeo GDI adaptativo y sin garantía de 250 ms para cambios sin aviso. El guardia STA por hilo de `f8ee99b` provocó el cierre `0xE0464645` en dos ciclos (`185358-899`) y se retiró en `bcdeb34`; el resto de cierres de `CoreMessaging.dll` en ciclos rápidos aparecía cuando el proceso se quedaba sin ventanas y el arnés conserva una ventana oculta (`0bcefd5`). `-SoloArnes` y 60 ciclos pasan con `cierres-0xE0464645=0`. |
+| Puerta de calidad | `0bcefd5`: `fmt --check` y Clippy `-D warnings` sin avisos; 17 corridas unitarias aisladas (15 paquetes sin arnés y `macdock-native`/`macdock-app` con arnés) en 0 (`%TEMP%\opencode\puerta-calidad-20261220-2008.log`); `-SoloArnes` superado (`validar-rust-20261220-195649-666`) con 60 ciclos y `cierres-0xE0464645=0`. |
 | Validación del usuario | Escritorio habitual con sus monitores y tema, fondo Vivo con cambios reales, hardware, reproducción, marcador real de OneDrive y validación visual antes de publicar. |
+
+Las secciones siguientes conservan el historial de cada ronda; el estado vigente es la tabla anterior.
 
 ## B9 · COMPLETO después de B1
 

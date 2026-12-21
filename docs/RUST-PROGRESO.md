@@ -1,46 +1,20 @@
 # RUST-PROGRESO — Estado de las olas (persistencia entre contextos)
 
-## Continuación del cierre
+## Estado actual
 
-Inicio: `874ba8ec20faf9556f87d066c14756ff8cb8f9d2`, sin cambios
-rastreados; solo `prueba/` y `referencias/` sin seguimiento. C: tenía
-5 106 974 720 bytes libres. El objetivo de 25–35 MB de `CLAUDE.md` es
-de C#; la referencia de Rust es aproximadamente 10 MiB Private en BASE.
+| Área | Estado y evidencia |
+|---|---|
+| BASE | 10,34 MiB / 0,01295 % de CPU, release de B2; 11,46 MiB no reproducidos. |
+| COMPLETO, sin reproducción | 12,82 MiB / 0,22418 % de CPU en la repetición después de B1; 1,96054 % en la primera corrida. Techo provisional: 23 MiB. |
+| Incrementos en COMPLETO | Periféricos +0,05 MiB; reproductor +0,60; widgets +1,21; Vivo +0,27; Isla y medios +0,49. |
+| Ventanas abiertas en COMPLETO | Cápsulas 16,04 / 16,52 MiB y Clásico 16,01 / 16,55 MiB (mezclador cerrado / abierto); Lanzador 20,62 MiB. Máximo total medido al abrir y cerrar: 19,34 MiB (Finder con 2053 archivos). |
+| Retorno al cerrar | Vuelven a la línea base en <1 MiB (Δ60 −0,004 a +0,17 MiB) y ya a los 10 s, en Cápsulas, Clásico, Lanzador, Finder y Ajustes; lo retenido tras la primera apertura es la carga única de DLL del sistema (46 en Lanzador). |
+| Reproductor visible | 0,16836 → 0,07441 % de CPU al repintar solo cuando cambia la pista; quedan ~96 consultas GSMTC por 180 s. |
+| Pendientes | El cristal Vivo aún usa la sonda GDI; no hay garantía de 250 ms sin aviso del sistema. El guardia STA de `f8ee99b` se retiró en `bcdeb34`; los cierres restantes de `CoreMessaging.dll` (`0xE0464645`) en ciclos rápidos ocurrían al quedarse el proceso sin ventanas y el arnés conserva una oculta (`0bcefd5`). |
+| Puerta de calidad | `0bcefd5`: formato y Clippy sin avisos; 17 corridas unitarias aisladas (15 paquetes sin arnés y `macdock-native`/`macdock-app` con arnés) en 0 (`puerta-calidad-20261220-2008.log`); `-SoloArnes` superado (`validar-rust-20261220-195649-666`): 60 ciclos, `cierres-0xE0464645=0`. |
+| Validación del usuario | Escritorio y hardware reales, cambios del fondo Vivo, reproducción y marcador real de OneDrive. Publicación pendiente de esta validación. |
 
-### 1. Live Glass — PENDIENTE
-
-La revisión de `glass_engine.rs`, `widgets/appearance.rs`,
-`centro_window.rs` y `launcher_window.rs` encontró plazos periódicos que
-solicitan captura aunque no cambie el fondo. El trabajador agrupa
-rectángulos cercanos, pero el motor compara la imagen en `Layer` después
-de la captura y del desenfoque. Es una causa comprobable de trabajo
-redundante, no una atribución de CPU por superficie.
-
-El backend GDI usado actualmente no proporciona notificación de daño
-del fondo compuesto por región. Las notificaciones de movimiento o
-visibilidad no detectan un vídeo u otro dibujo en una ventana inmóvil.
-Quitar el sondeo sin sustituirlo congelaría Live; conservarlo incumple
-el requisito de cero capturas en reposo. No se degradaron modos ni se
-cambió el motor. Falta una fuente de daño compatible y una medición por
-superficie. Es una limitación del backend dentro del alcance autorizado;
-el perfil histórico no constituye validación posterior al cambio.
-
-### 2. Memoria BASE — PENDIENTE
-
-Las configuraciones guardadas de la muestra histórica de 9,49 MiB y
-la de 11,46 MiB tienen SHA-256 idéntico. Ambas usan 36 muestras cada
-cinco segundos, pero la segunda no acredita el primer plano con la
-misma comprobación. No se encontraron en `%TEMP%\opencode` los dos
-binarios exactos identificados por los hashes de `RUST-MEMORIA.md`.
-
-La revisión de `launcher_window.rs`, `finder_window.rs`,
-`player_window.rs` y `glass_engine.rs` no encontró carga nueva de esos
-recursos en el camino BASE: el catálogo y caché se crean al abrir sus
-ventanas, el reproductor está deshabilitado y Static no encola captura.
-El cambio entre revisiones en `dock_window.rs` afecta al soltado, no al
-arranque. No se eliminó ninguna función ni se atribuyó la diferencia a
-un commit. Queda por reconstruir el par con la misma configuración,
-perfil, espera y control de primer plano; depende de una nueva medición.
+Las secciones que siguen conservan el historial de cada ronda.
 
 ## Auditoría de cierre: punto de partida `473ff04`
 
@@ -806,16 +780,16 @@ La edición previa de este documento sigue sin incluirse en los commits.
 - La lista lateral ajusta el paso a la altura disponible para que las 18 secciones quepan a 100/125/150 % DPI y la última sea visible y clicable. Pruebas nuevas: todos los controles escriben y leen Config; render fuera de pantalla de las 18 secciones en dos temas y tres DPI con desplazamiento al final y comprobación de que la primera fila no queda recortada.
 - Puerta unitaria: 166 pruebas con arnés en macdock-app; formato y Clippy sin avisos. La ventana real en escritorio sigue sin ejecutarse.
 
-### Estado de la continuación
+### Histórico: punto de partida de la continuación 2.0
 
 1. A5, cajón de Aplicaciones e iconos reales: hecho (`6488c7b`).
 2. A3, auditoría de controles: hecho (`19bddab`, `b96f057`).
-3. B1, CPU de Live por superficie: no hecho.
+3. B1, CPU de Live por superficie: pendiente en ese corte.
 4. B2, medición BASE: hecho (`52308bb`).
-5. B9, medición COMPLETO: no hecho.
-6. A6, revisión visual de Finder: no hecho.
-7. B3, iconos de nube y límites globales: no hecho.
-8. B6, matriz del Lanzador: no hecho.
+5. B9, medición COMPLETO: pendiente en ese corte.
+6. A6, revisión visual de Finder: pendiente en ese corte.
+7. B3, iconos de nube y límites globales: pendiente en ese corte.
+8. B6, matriz del Lanzador: pendiente en ese corte.
 
 ### B11 · Puerta de calidad
 
@@ -862,3 +836,51 @@ No hay cadenas `MACDOCK_TEST_` o `PERF_TEST` en ASCII ni UTF-16LE. La
 copia no se ejecutó. Respaldo verificado en
 `%TEMP%\opencode\b1-entrega-20261220-163156\previo.bak`. Se eliminó
 el target de Cargo; quedaron 49 155 338 240 bytes libres en C:.
+
+## Histórico: continuación del cierre (estado en ese corte)
+
+## Continuación del cierre
+
+Inicio: `874ba8ec20faf9556f87d066c14756ff8cb8f9d2`, sin cambios
+rastreados; solo `prueba/` y `referencias/` sin seguimiento. C: tenía
+5 106 974 720 bytes libres. El objetivo de 25–35 MB de `CLAUDE.md` es
+de C#; la referencia de Rust es aproximadamente 10 MiB Private en BASE.
+
+### 1. Live Glass — pendiente en ese corte
+
+La revisión de `glass_engine.rs`, `widgets/appearance.rs`,
+`centro_window.rs` y `launcher_window.rs` encontró plazos periódicos que
+solicitan captura aunque no cambie el fondo. El trabajador agrupa
+rectángulos cercanos, pero el motor compara la imagen en `Layer` después
+de la captura y del desenfoque. Es una causa comprobable de trabajo
+redundante, no una atribución de CPU por superficie.
+
+El backend GDI usado actualmente no proporciona notificación de daño
+del fondo compuesto por región. Las notificaciones de movimiento o
+visibilidad no detectan un vídeo u otro dibujo en una ventana inmóvil.
+Quitar el sondeo sin sustituirlo congelaría Live; conservarlo incumple
+el requisito de cero capturas en reposo. No se degradaron modos ni se
+cambió el motor. Falta una fuente de daño compatible y una medición por
+superficie. Es una limitación del backend dentro del alcance autorizado;
+el perfil histórico no constituye validación posterior al cambio.
+
+### 2. Memoria BASE — pendiente en ese corte
+
+Las configuraciones guardadas de la muestra histórica de 9,49 MiB y
+la de 11,46 MiB tienen SHA-256 idéntico. Ambas usan 36 muestras cada
+cinco segundos, pero la segunda no acredita el primer plano con la
+misma comprobación. No se encontraron en `%TEMP%\opencode` los dos
+binarios exactos identificados por los hashes de `RUST-MEMORIA.md`.
+
+La revisión de `launcher_window.rs`, `finder_window.rs`,
+`player_window.rs` y `glass_engine.rs` no encontró carga nueva de esos
+recursos en el camino BASE: el catálogo y caché se crean al abrir sus
+ventanas, el reproductor está deshabilitado y Static no encola captura.
+El cambio entre revisiones en `dock_window.rs` afecta al soltado, no al
+arranque. No se eliminó ninguna función ni se atribuyó la diferencia a
+un commit. Queda por reconstruir el par con la misma configuración,
+perfil, espera y control de primer plano; depende de una nueva medición.
+
+## Auditoría de cierre: punto de partida `473ff04`
+
+El objetivo de 25–35 MB en `CLAUDE.md` corresponde a C#. Para Rust se
