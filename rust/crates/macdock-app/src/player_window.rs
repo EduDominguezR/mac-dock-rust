@@ -85,7 +85,8 @@ struct Player {
     window: LayeredWindow,
     command: Rc<Cell<Option<u8>>>,
     appearance_changed: Rc<Cell<bool>>,
-    scale: f32,
+    scale: Rc<Cell<f32>>,
+    pending_dpi: Rc<Cell<u16>>,
     sampled_at: Instant,
     next_read: Instant,
     draw_at: Option<Instant>,
@@ -133,6 +134,10 @@ impl Player {
         let input = Rc::clone(&command);
         let appearance_changed = Rc::new(Cell::new(false));
         let appearance_message = Rc::clone(&appearance_changed);
+        let scale = Rc::new(Cell::new(scale));
+        let input_scale = Rc::clone(&scale);
+        let pending_dpi = Rc::new(Cell::new(0));
+        let dpi_message = Rc::clone(&pending_dpi);
         let window = LayeredWindow::create_desktop(
             "MacDockPlayer",
             "Reproductor de MacDock",
@@ -149,6 +154,10 @@ impl Player {
                     appearance_message.set(true);
                     None
                 }
+                0x02E0 => {
+                    dpi_message.set(key as u16);
+                    Some(0)
+                }
                 0x0232 => {
                     if macdock_native::win32::get_window_long_ptr(hwnd, -20) & 8 == 0 {
                         macdock_native::win32::set_window_pos(hwnd, 1, 0, 0, 0, 0, 0x0013);
@@ -158,10 +167,11 @@ impl Player {
                 0x0084 => {
                     let sy = (l >> 16) as i16 as i32;
                     macdock_native::win32::get_window_rect(hwnd)
-                        .filter(|r| sy < r.top + (26.0 * scale) as i32)
+                        .filter(|r| sy < r.top + (26.0 * input_scale.get()) as i32)
                         .map(|_| 2)
                 }
                 0x0202 => {
+                    let scale = input_scale.get();
                     let x = f32::from(l as i16) / scale;
                     let y = f32::from((l >> 16) as i16) / scale;
                     if let Some(key) = click_command(x, y) {
@@ -191,6 +201,7 @@ impl Player {
             command,
             appearance_changed,
             scale,
+            pending_dpi,
             sampled_at: now,
             next_read: now,
             draw_at: Some(now),
@@ -232,6 +243,31 @@ impl Player {
         self.lyrics = Lyrics::Waiting;
     }
 
+    fn resize_for_dpi(&mut self) -> bool {
+        let dpi = self.pending_dpi.replace(0);
+        if dpi == 0 {
+            return false;
+        }
+        let scale = f32::from(dpi) / 96.0;
+        if scale == self.scale.get() {
+            return false;
+        }
+        let width = (WIDTH * scale).round() as i32;
+        let height = (HEIGHT * scale).round() as i32;
+        let Some(surface) =
+            macdock_native::LayeredSurface::create(self.window.hwnd(), width, height)
+        else {
+            return false;
+        };
+        let Some(canvas) = Canvas::from_hdc(surface.dc()) else {
+            return false;
+        };
+        self.canvas = canvas;
+        self.window.surface = Some(surface);
+        self.scale.set(scale);
+        true
+    }
+
     fn tick(&mut self) -> u64 {
         if self.hidden {
             return 1000;
@@ -242,7 +278,8 @@ impl Player {
             profile.ticks += 1;
             profile.waiting += u64::from(self.rx.is_some());
         }
-        if self.appearance_changed.replace(false) {
+        let resized = self.resize_for_dpi();
+        if self.appearance_changed.replace(false) || resized {
             self.draw_at = Some(now);
         }
         if let Some(glass) = &mut self.glass {
@@ -401,7 +438,10 @@ impl Player {
         let Some(rect) = macdock_native::win32::get_window_rect(self.window.hwnd()) else {
             return;
         };
-        let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
+        let Some(surface) = &self.window.surface else {
+            return;
+        };
+        let (w, h) = (surface.width(), surface.height());
         let light = macdock_native::registry::system_uses_light_theme();
         self.canvas.clear(0, w, h);
         let time = self.sample.as_ref().map(|track| {
@@ -421,7 +461,7 @@ impl Player {
             lyric: self.lyrics.text(position, self.options.online),
             glass: self.glass.as_deref(),
         }
-        .draw(&self.canvas, self.scale, light);
+        .draw(&self.canvas, self.scale.get(), light);
         self.window.present(rect.left, rect.top, 255);
     }
 }
@@ -628,6 +668,7 @@ pub(crate) fn apply(options: Surfaces, dir: &str, hidden: bool) {
                 macdock_native::win32::show_window(player.window.hwnd(), 0);
             } else {
                 let now = Instant::now();
+                player.resize_for_dpi();
                 player.draw(now);
                 player.window.place_desktop(options.above, true);
                 player.next_read = now;
@@ -682,6 +723,30 @@ pub(crate) fn close() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dpi_message_resizes_player_canvas_and_input_scale() {
+        use super::*;
+
+        let options = Surfaces::from(&Config::default());
+        let mut player = Player::create(options, "").unwrap();
+        for dpi in [96u16, 120, 144, 96] {
+            macdock_native::win32::send_message(
+                player.window.hwnd(),
+                0x02E0,
+                usize::from(dpi),
+                0,
+            );
+            assert_eq!(player.pending_dpi.get(), dpi);
+            player.resize_for_dpi();
+            let scale = f32::from(dpi) / 96.0;
+            let surface = player.window.surface.as_ref().unwrap();
+            assert_eq!(player.scale.get(), scale);
+            assert_eq!(surface.width(), (WIDTH * scale).round() as i32);
+            assert_eq!(surface.height(), (HEIGHT * scale).round() as i32);
+            player.draw(Instant::now());
+        }
+    }
+
     use super::*;
 
     #[test]
