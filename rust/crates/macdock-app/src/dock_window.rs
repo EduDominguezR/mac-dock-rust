@@ -6555,6 +6555,9 @@ fn setup_dock(
     let msg_desktop_menu = macdock_native::register_window_message("MacDockDesktopMenu");
     let msg_taskbar_created = macdock_native::register_window_message("TaskbarCreated");
     let diagnostic_dir = data_dir.to_owned();
+    #[cfg(feature = "test-harness")]
+    let memory_test =
+        !system_integration && std::env::var("MACDOCK_TEST_REPOSO").as_deref() == Ok("memoria");
     let Some(window) = LayeredWindow::create(
         class_name,
         "MacDockWindow",
@@ -6588,6 +6591,25 @@ fn setup_dock(
             let px = (l & 0xFFFF) as i16 as i32 as f32;
             let py = (l >> 16) as i16 as f32;
             match msg {
+                #[cfg(feature = "test-harness")]
+                0x8057 if memory_test => {
+                    match w {
+                        1 => st.open_centro = true,
+                        2 => st.open_launcher = true,
+                        3 => {
+                            st.finder_at = Some(
+                                Path::new(&diagnostic_dir)
+                                    .join("finder-memoria")
+                                    .to_string_lossy()
+                                    .into_owned(),
+                            );
+                            st.open_finder = true;
+                        }
+                        4 => st.open_settings = true,
+                        _ => {}
+                    }
+                    Some(0)
+                }
                 WM_MOUSEMOVE => {
                     st.mouse_x = px;
                     if let Some(from) = st.drag_from.filter(|_| w & 1 != 0) {

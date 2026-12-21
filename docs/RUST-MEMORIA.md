@@ -1,5 +1,17 @@
 # RUST-MEMORIA — Presupuesto y desglose de memoria (MacDock Rust)
 
+## Estado actual
+
+| Área | Última medición válida o estado |
+|---|---|
+| BASE | **10,34 MiB**, 0,01295 % de CPU en release (`f76b3be`); no se reprodujeron los 11,46 MiB. |
+| COMPLETO, sin reproducción | **12,82 MiB**, 0,22418 % de CPU en la repetición; primera corrida 1,96054 %. Presupuesto provisional: **23 MiB**, incluido Lanzador abierto. |
+| Incrementos en COMPLETO | Periféricos +0,05 MiB; reproductor +0,60; tres widgets +1,21; Vivo frente a Estático +0,27; Isla y medios +0,49. Son diferencias de perfiles. |
+| Ventanas abiertas y retorno | Abierta: Cápsulas +2,70 MiB, Clásico +0,95, Lanzador +3,91, Finder +6,51 (2053 archivos), Ajustes +3,17; máximo total 19,34 MiB. Al cerrar vuelven a la línea base en <1 MiB (Δ60 −0,004 a +0,17) y ya a los 10 s; lo único retenido es la carga única de DLL del sistema. |
+| Reproductor visible | CPU 0,16836 → **0,07441 %** al repintar solo cuando cambia la pista; quedan ~96 consultas GSMTC por 180 s, inherentes a detectarla en 2 s. |
+| Pendientes | B1 sigue con sondeo GDI adaptativo y sin garantía de 250 ms para cambios sin aviso. CoreMessaging `0xE0464645` sigue abierto. |
+| Validación del usuario | Escritorio habitual con sus monitores y tema, fondo Vivo con cambios reales, hardware, reproducción, marcador real de OneDrive y validación visual antes de publicar. |
+
 ## B9 · COMPLETO después de B1
 
 Arnés GNU x64 de `49f2840`, Rust 1.100.0, dev sin símbolos ni
@@ -95,6 +107,48 @@ consulta, lo que retrasaría hasta ese plazo la detección de una pista
 nueva: no se hizo. Evidencia:
 `%TEMP%\opencode\v2-reposo-ReproductorPerfil-antes-20261220-173540` y
 `...-despues-20261220-173922` (`error.log` con los contadores).
+
+## Retorno de memoria al cerrar ventanas (20/12/2026)
+
+Arnés GNU x64
+`110EEE51202C25F9868C697D78D70D1DF7B3D6E87D03C6785B35BA7AE13B5182`,
+perfil sin reproductor, sin Isla de medios y sin widgets de música
+(`MenuBar=1`, `Isla=1`, `IslaMedia=0`, `MusicaVentana=0`, `UseFinder=1`).
+Diez ciclos por caso: Private antes de abrir, con la ventana abierta
+(4 s después), y 10 s y 60 s después de cerrarla. Finder abre una carpeta
+aislada de 2053 archivos. Valores en MiB; «abierta» y «Δ al cerrar» son
+medianas de los diez ciclos, «máx.» el mayor valor abierto y «coste»
+la mediana de abierta menos antes.
+
+| Caso | Antes | Abierta | Máx. | 10 s | 60 s | Δ al cerrar | Coste | Retenido tras el 1.er ciclo |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Cápsulas | 11,09 | 13,79 | 14,93 | 11,40 | 11,09 | +0,004 | +2,70 | +0,54 |
+| Clásico | 11,50 | 12,45 | 12,49 | 11,61 | 11,50 | −0,004 | +0,95 | +1,35 |
+| Lanzador | 13,96 | 17,88 | 18,41 | 14,50 | 14,04 | +0,17 | +3,91 | +4,91 |
+| Finder (2053) | 12,37 | 18,88 | 19,34 | 12,23 | 12,37 | −0,002 | +6,51 | +2,70 |
+| Ajustes | 9,70 | 12,86 | 12,95 | 9,70 | 9,72 | +0,002 | +3,17 | +0,22 |
+
+Al cerrar, los cinco casos vuelven a la línea base con menos de 1 MiB
+de diferencia (Δ60 entre −0,004 y +0,17 MiB) y ya a los 10 s. Las nueve
+aperturas siguientes no acumulan: la mediana de Δ60 no crece entre
+ciclos ni el 60 s se separa del «antes» del ciclo siguiente.
+
+Lo retenido tras el primer ciclo es la carga única de DLL del sistema,
+en el diff de módulos entre el ciclo 1 antes y el ciclo 1 a 60 s:
+Cápsulas y Clásico 19 (medios, radios y Bluetooth, WMI, Windows.UI),
+Lanzador 46 (`appresolver`, `StateRepository`, XAML, Web…), Finder 14,
+Ajustes 5. No es heap propio y Windows no las descarga. En Lanzador el
+primer «antes» es 9,55, el del ciclo 2 sube a 13,84 y los ciclos 2–10
+quedan planos en 13,85–14,6: se paga una vez por proceso.
+
+Se probó un trabajador de UI que se retira a los 15 s inactivo; no
+cambió la retención (Lanzador +4,29 MiB frente a +3,90 del arnés
+anterior, dentro del ruido) y se retiró el cambio. Sí se conserva
+`ensure_com` con `CoUninitialize` emparejado por hilo. Presupuesto de
+ventana abierta: máximo total 19,34 MiB (Finder, +6,97 sobre su línea
+base); ningún caso supera +7 MiB ni el techo de 23 MiB. Evidencia:
+`%TEMP%\opencode\retorno-*-20261220-*` (`ciclos.csv`,
+`1-antes-modulos.txt`, `10-60s-modulos.txt`).
 
 ## Histórico: B1 · Muestreo adaptativo antes de capturar el fondo (20/12/2026)
 
