@@ -38,7 +38,7 @@
 | FFI | `e62c84f`: menús, registro del temporizador y formatos del reloj/calendario en `macdock-native::win32`. `widgets.rs` conserva el callback seguro por su acceso al estado del widget; `main.rs` no declara FFI. `crash_stack.rs` conserva el manejador y las estructuras del diagnóstico de excepción, compilados solo con `test-harness`. |
 | Puerta de calidad | Formato y Clippy `-D warnings` aprobados. 17 corridas aprobadas: 337 pruebas sin arnés en 15 paquetes y 218 con arnés en los dos paquetes que lo admiten (`%TEMP%\opencode\macdock-v3-puerta.log`). Tras el ajuste de la barra (`21beeba`), la aplicación pasó 179 pruebas por variante (`macdock-v3-app-sin.log` y `macdock-v3-app-con.log`); se excluyó una consulta de hardware. Los 39 SHA-256 de `src/*.cs` coinciden. |
 | Lote de escritorio v3 | **PENDIENTE** por instrucción del usuario. `tools/validar-rust.ps1 -SoloArnes` incluye 60 ciclos y el caso FinderRueda. No se ejecutó el lote. La evidencia `validar-rust-20261220-195649-666` corresponde a `0bcefd5` y no acredita la revisión v3. |
-| Binario de prueba | `prueba\MacDock.exe` reconstruido sin `test-harness` desde `bf38de1` (20/12/2026): 1 905 152 B, SHA-256 `9F0867CD95F03E737C1B3F5C4DCFC12AE6A968667C853537C94F5659F7AF3D1B`; escaneado y no ejecutado. |
+| Binario de prueba | `prueba\MacDock.exe` v3, sin `test-harness`, desde `7726a49` (20/12/2026): 1 903 104 B, SHA-256 `9960671B1765DE762607BE130D5E6C5B5EF66863D690BFCAFDA978F7BDF66F4C`; escaneado y no ejecutado. Respaldo verificado y detalles en `RUST-RELEASE.md`. |
 | Validación del usuario | Escritorio y hardware reales, cambios del fondo Vivo, reproducción y marcador real de OneDrive. Publicación pendiente de esta validación. |
 
 Las secciones que siguen conservan el historial de cada ronda.

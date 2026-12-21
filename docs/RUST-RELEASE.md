@@ -1,5 +1,28 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
+## Prueba manual v3 (20/12/2026)
+
+`prueba\MacDock.exe` se recompiló desde `7726a49` con Rust 1.100.0
+(`x86_64-pc-windows-gnu`) en release, sin `test-harness`. Son 1 903 104 B,
+PE x64 GUI con icono y manifiesto `asInvoker`/`PerMonitorV2`. No contiene
+`MACDOCK_TEST_` ni `PERF_TEST` en ASCII o UTF-16LE.
+
+- SHA-256: `9960671B1765DE762607BE130D5E6C5B5EF66863D690BFCAFDA978F7BDF66F4C`.
+- Defender escaneó la compilación y la copia final; ambas dieron el mismo
+  SHA-256. No se ejecutó el release.
+- Respaldo anterior: `%TEMP%\opencode\v2-entrega-final-20261220-210143\previo.bak`.
+  SHA-256 `9F0867CD95F03E737C1B3F5C4DCFC12AE6A968667C853537C94F5659F7AF3D1B`.
+- Los 39 archivos `src\*.cs` conservan sus hashes. Al borrar el target y
+  los datos temporales de las pruebas quedaron 48 611 459 072 B (45,27 GiB)
+  libres en C:. No se modificaron `dist-rust\` ni `Releases-rust\`.
+
+Con MacDock cerrado, preparar `config.ini` en la carpeta aislada con
+`HideTaskbar=0` explícito antes de abrir la copia. Desde la raíz:
+
+```powershell
+& .\prueba\MacDock.exe --datos "$env:TEMP\opencode\prueba-manual"
+```
+
 ## P2 · Preparado, pendiente de validación de escritorio
 
 La prueba manual de `prueba\MacDock.exe` se entrega aparte. La
