@@ -52,3 +52,39 @@ la comparación de los cajones, la escala del Lanzador y el cotejo visual
 del resto de la tabla. No hay p50/p95/máximo, CPU o memoria de 60
 repeticiones comparables para v4. 60 Hz, 144 Hz y fluidez visual quedan
 **NO VERIFICADOS**; dependen del arnés y del escritorio de validación.
+
+## Continuación v5
+
+`10d6248` usa el mismo cálculo de progreso en el fundido del Lanzador y
+en los paneles de Isla. El plazo de Isla es monotónico y termina al
+contraer, activar movimiento reducido o completar el cambio. Un segundo
+desplazamiento toma como punto de partida la imagen visible. La política
+común respeta `AnimVentanas`, `ClientAreaAnimation` y App Nap en batería.
+
+El caso individual `Isla` usó una pista sintética. Los efectos asentaron
+y al desactivar las fuentes de actividad no quedó plazo de fotograma.
+El fundido direccional recorta la imagen saliente a la cápsula y
+conserva la escala de la captura. Los casos individuales `Isla` y
+`AnimVentanas` usaron el mismo arnés escaneado, SHA-256
+`046AD2347F74A98E9A6E6AA0364AA27E45F7D5D737FF352588B5A008573842A2`.
+`AnimVentanas` usó una ventana propia y verificó que el motor terminó los
+tres efectos.
+
+| Efecto a 120 DPI | Fotogramas | p50 | p95 | Máx. |
+|---|---:|---:|---:|---:|
+| Ojos | 42 | 0,64 ms | 0,96 ms | 5,26 ms |
+| Expansión | 26 | 0,71 ms | 1,08 ms | 1,15 ms |
+| Panel Sistema | 14 | 2,00 ms | 2,58 ms | 2,58 ms |
+| Panel Dispositivos | 15 | 1,92 ms | 2,55 ms | 2,55 ms |
+| Contracción | 26 | 0,62 ms | 1,36 ms | 2,21 ms |
+| Apertura de ventana propia | 50 | 1,61 ms | 1,78 ms | 2,44 ms |
+| Genie de ventana propia | 75 | 1,11 ms | 1,89 ms | 2,28 ms |
+| Cierre de ventana propia | 40 | 1,62 ms | 1,78 ms | 2,47 ms |
+
+Es coste de dibujado; no mide latencia hasta la pantalla, 144 Hz,
+regresión de CPU ni Private tras 60 repeticiones.
+
+Siguen pendientes la entrada de ventanas externas con captura cancelable,
+las animaciones de Cápsulas y cajones, el resorte del Lanzador y las
+medidas por efecto fuera de Isla. La revisión de los efectos sin curva
+propia en C# se conserva en la tabla.

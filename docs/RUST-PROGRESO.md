@@ -116,6 +116,25 @@ Intento `validar-rust-20261221-151330-270`, SHA-256 del arnés:
 `51238E1C0F75323A9065D5D562F3B787AC3DC9788BD457BEFDEB892CE58F408D`.
 Se conserva la medición histórica de COMPLETO.
 
+## Compatibilidad y alcance del candidato v5
+
+| Comprobación | Estado |
+|---|---|
+| Windows actual, 125 % de DPI | Arnés de Isla, Finder y casos unitarios verificados; no equivale a una prueba con release. |
+| 100/125/150 %, claro y oscuro | Matrices excluidas de la superficie del escritorio: Ajustes, Finder y cristal de prueba. El cambio físico de monitor y 144 Hz quedan **NO VERIFICADOS**. |
+| Windows 10 y Win+D/Peek | **NO VERIFICADOS** en esta ronda. |
+| Bluetooth, PCM de la salida y marcador de nube | **NO VERIFICADOS**. Se conservan las pruebas sintéticas y recuentos por atributos. |
+| Animaciones de ventanas externas, Cápsulas y Lanzador | Estado por efecto en [RUST-ANIMACIONES.md](RUST-ANIMACIONES.md). Falta cerrar la cobertura y verificar recursos en 60 repeticiones por efecto. |
+| Candidato aislado | Pendiente del cierre de los puntos previos. Sin copia ni empaquetado. |
+
+El caso de 60 aperturas y cierres por grupo se ejecutó individualmente
+(`validar-rust-20261221-153120-747`). Verificó 60 ventanas por grupo y 120
+del Centro (dos variantes de la prueba), con cero fallos y cero cierres
+`0xE0464645`. Catálogo, medios y mezcladores usan proveedores aislados
+en este caso. Esta prueba verifica ventanas visibles y dibujadas; la
+retención de Private de cada animación no se midió. El lote de escritorio
+completo se reservó para ejecución separada.
+
 ## Histórico: auditoría de cierre en `473ff04`
 
 El objetivo de 25–35 MB en `CLAUDE.md` corresponde a C#. Para Rust se

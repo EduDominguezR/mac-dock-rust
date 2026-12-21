@@ -681,7 +681,9 @@ fn main() {
             exit(test_idle_window());
         }
         if let Ok(n) = std::env::var("MACDOCK_TEST_STABILITY_CYCLES") {
-            if raw_args.first().map(String::as_str) != Some("--datos") {
+            if raw_args.first().map(String::as_str) != Some("--datos")
+                || isolated_diagnostic_dir(&data_dir).is_none()
+            {
                 exit(2);
             }
             let cycles: usize = n.parse().unwrap_or(0);
@@ -780,6 +782,13 @@ fn main() {
     let code = dock_window::run_dock_window(&data_dir, true);
     macdock_native::sys::restore_gamma();
     exit(code);
+}
+
+fn stability_fixture() -> bool {
+    #[cfg(feature = "test-harness")]
+    return std::env::var_os("MACDOCK_TEST_STABILITY_CYCLES").is_some();
+    #[cfg(not(feature = "test-harness"))]
+    false
 }
 
 fn lyrics_probe(rest: &[String], data_dir: &str) -> i32 {
@@ -982,6 +991,9 @@ const SPOT_SETTINGS: &[(&str, &str)] = &[
 /// `FirstFolder` del juez; "" si está en la raíz) de cada
 /// .lnk/.url, sin desinstaladores ni ayudas, dedup por título.
 pub fn collect_shortcuts(data_dir: &str) -> Vec<(String, String, String)> {
+    if stability_fixture() {
+        return Vec::new();
+    }
     fn folder_of(root: &str, path: &str) -> String {
         let prefix = format!("{}\\", root.trim_end_matches('\\'));
         if path.len() > prefix.len() && path[..prefix.len()].eq_ignore_ascii_case(&prefix) {
@@ -2744,6 +2756,8 @@ fn test_anim_window(data_dir: &str) -> i32 {
     macdock_native::win32::show_window(hwnd, 0);
     engine.test_start_open(hwnd);
     run_engine_until_done(&mut engine);
+    let open = std::mem::take(&mut engine.stats);
+    let open_settled = engine.active_count() == 0;
 
     engine.test_start_genie(hwnd);
     // Captura a mitad del Genie.
@@ -2758,24 +2772,32 @@ fn test_anim_window(data_dir: &str) -> i32 {
             }
         }
     }
+    let genie = std::mem::take(&mut engine.stats);
+    let genie_settled = engine.active_count() == 0;
 
     engine.test_start_close(hwnd);
     run_engine_until_done(&mut engine);
 
     let dpi = (scale * 96.0).round() as u32;
-    let summary = engine.stats.summary_line(scale as f64, dpi);
+    let summary = [
+        ("apertura", &open),
+        ("genie", &genie),
+        ("cierre", &engine.stats),
+    ]
+    .map(|(stage, stats)| format!("{stage}: {}", stats.summary_line(scale as f64, dpi)))
+    .join("\n");
+    let frames = open.len() + genie.len() + engine.stats.len();
+    let settled = open_settled && genie_settled && engine.active_count() == 0;
+    let measured = !open.is_empty() && !genie.is_empty() && !engine.stats.is_empty();
     out(&format!("Fotogramas (prueba): {summary}"));
     let report = std::path::Path::new(data_dir).join("anim-frames.txt");
     let _ = std::fs::write(
         &report,
-        format!(
-            "{summary}\ncaptura_genie={captured}\nframes={}\n",
-            engine.stats.len()
-        ),
+        format!("{summary}\ncaptura_genie={captured}\nframes={frames}\nasentadas={settled}\n"),
     );
     engine.destroy_all();
     target.destroy();
-    if captured && !engine.stats.is_empty() {
+    if captured && settled && measured {
         out("ANIM_WINDOW_OK");
         0
     } else {

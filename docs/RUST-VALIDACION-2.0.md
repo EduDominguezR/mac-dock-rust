@@ -11,11 +11,8 @@ los ejecutables marcados por Defender**.
   bloqueo por `LockApp`/`LogonUI`).
 - No debe haber ningún proceso MacDock abierto. El script se niega a
   continuar en ese caso.
-- Si se indica `-OriginalExe`, la copia debe estar bajo
-  `%TEMP%\opencode`, con su `-OriginalSha256` de 64 caracteres
-  hexadecimales. Para la puerta del Dock puede usarse una copia del
-  juez C# autorizada; verificar su procedencia antes de pasarla. El
-  script no extrae ni reconstruye el paquete marcado del proyecto.
+- El script no compila ni ejecuta releases. La comparación de escritorio
+  con el juez C# sigue pendiente de una copia autorizada.
 - No toca el volumen maestro ni lanza aplicaciones del usuario.
 
 ## Ejecución
@@ -49,19 +46,20 @@ activa `HideTaskbar`; una carpeta vacía no basta para esta revisión.
 
 | Comprobación | Estado | Evidencia |
 |---|---|---|
-| Finder: rueda, teclado y barra | APROBADO | Caso individual `FinderRueda`, sobre carpeta sintética. La redirección real requiere resolver las ediciones locales. |
+| Finder: rueda, teclado y barra | APROBADO | Caso individual `FinderRueda`, sobre carpeta sintética. La redirección se revalidó tras reconciliar el árbol. |
 | Medios: selección y render vacío | APROBADO | Estado/fuente GSMTC y matriz de dibujo sintética del reproductor (`b7e7667`). |
 | Centro A1 | APROBADO | Arnés individual: cero pinturas e invalidaciones tras estabilizar los cuatro estados; una transición de hover provocó una pintura. Parpadeo real pendiente. |
 | Mezclador Clásico | APROBADO | Timeout, fallo, vacío y dibujo sintéticos (`52e960e`). Proveedor real pendiente. |
 | Ojos e Isla | APROBADO en arnés | Doble cierre, guiño, mirada y matriz de píxeles por tema y DPI. CPU de 180 s y escritorio habitual pendientes. |
 | Isla sin pista | APROBADO en arnés | Muestra sintética en pausa seguida de una respuesta sin pista. Integración GSMTC real y cadencia pendientes. |
 | Cristal, primer fotograma | APROBADO en prueba aislada | Recorte de la capa compartida con Escarchado y Vivo, cuatro fondos sintéticos y tres escalas. Matriz de superficies y coste pendientes. |
-| Tamaños del reproductor y Ajustes | APROBADO en pruebas aisladas | Conservación del tamaño anterior, persistencia, cambio sin recrear la ventana y coordenadas del transporte. Búsqueda, foco, plegado y restablecimiento probados. |
-| Tipos de atributos reales de OneDrive | APROBADO | Lectura de atributos sin contenido. Sin marcadores observados en el nivel enumerado; marcador real pendiente. |
-| Formato, Clippy y unitarias | APROBADO | Puerta completa de la ronda anterior: 338 sin arnés y 218 con arnés. Revalidación dirigida: 185 de la app por variante, 12 de Isla y 24 de Core. Clippy sin diagnósticos; queda el aviso de Cargo por el punto de entrada compartido. |
-| Lote de escritorio v5 | PENDIENTE | No se ejecutó el lote completo. |
-| CPU actual de COMPLETO | PENDIENTE | El arnés no adquirió primer plano; se descartó la corrida antes de medir. |
-| Release y paquetes | NO APLICA | Entrega suspendida después de la alerta analizada en [RUST-DETECCION-DEFENDER.md](RUST-DETECCION-DEFENDER.md). |
+| Personalización del reproductor y Ajustes | APROBADO en pruebas aisladas | Opciones aditivas, tamaño libre con aspecto fijo, persistencia, etiqueta condicionada a la onda y máscara de píxeles. Una ubicación y búsqueda por etiqueta para cada control editable; matriz de render en ambas paletas y tres escalas. |
+| Finder: Documentos y OneDrive | APROBADO en arnés | 72 renders con filas anónimas y recuentos reales por atributos. Sin lectura de contenidos ni marcadores observados. |
+| Formato, Clippy y unitarias | APROBADO | 357 pruebas sin arnés en 15 paquetes y 233 con arnés en los dos paquetes que lo admiten. La prueba de hardware sigue filtrada. Clippy sin diagnósticos; queda el aviso de Cargo por el punto de entrada compartido. |
+| Caso individual de 60 ciclos | APROBADO | `validar-rust-20261221-153120-747`: cero fallos y cero cierres `0xE0464645`. Los proveedores de catálogo, audio y datos del Centro se sustituyeron por respuestas aisladas. SHA-256 `046AD2347F74A98E9A6E6AA0364AA27E45F7D5D737FF352588B5A008573842A2`. |
+| Lote de escritorio v5 | PENDIENTE | No se ejecutó el lote completo; el caso de ciclos se ejecutó por separado. |
+| CPU actual de COMPLETO | NO VERIFICADA | El HWND aislado apareció, pero Windows no le concedió primer plano. `-CasoArnes Completo` no inició el muestreo. |
+| Candidato y paquetes | PENDIENTE | El candidato aislado depende del cierre de los puntos previos. El empaquetado sigue fuera del alcance. |
 
 El detalle, las dependencias y las tablas de revisión están en
 [RUST-CONTINUACION-V5.md](RUST-CONTINUACION-V5.md).
@@ -87,26 +85,6 @@ El detalle, las dependencias y las tablas de revisión están en
 | Windows 10, varios monitores, 144 Hz y Bluetooth | PENDIENTE | Sin comprobación en esos equipos. |
 | Instalación, actualización y desinstalación reales | PENDIENTE | El lote no instala. |
 
-```powershell
-# Ejecuta un solo caso con el arnés existente.
-powershell -NoProfile -ExecutionPolicy RemoteSigned -File tools\validar-rust.ps1 `
-  -RustExe "$env:TEMP\opencode\macdock-rust-target\debug\MacDock.exe" -CasoArnes Ciclos
-
-# Comando histórico de medición con release, no se usa en esta entrega.
-# El segundo perfil se registró como PARCIAL porque
-# configurar funciones no acredita una sesión SMTC propia ni su uso.
-powershell -NoProfile -ExecutionPolicy RemoteSigned -File tools\validar-rust.ps1 `
-  -ConfigCompleto "$env:TEMP\opencode\config-completo.ini"
-
-# Con puerta del Dock y estudios de incremento:
-powershell -NoProfile -ExecutionPolicy RemoteSigned -File tools\validar-rust.ps1 `
-  -OriginalExe "$env:TEMP\opencode\autorizado\MacDock.exe" `
-  -OriginalSha256 "<SHA-256 completo>" `
-  -ConfigCompleto "$env:TEMP\opencode\config-completo.ini" `
-  -ConfigIncrementos "$env:TEMP\opencode\config-incremento-audio.ini", `
-                      "$env:TEMP\opencode\config-incremento-vidrio.ini"
-```
-
 Si el primer intento de Defender falla con `0x80070002`, se usa
 `MpCmdRun.exe` sobre el mismo archivo. Cualquier detección nueva o sobre
 una ruta escaneada detiene el script con `ThreatName`, `ProcessName`,
@@ -116,15 +94,12 @@ fecha y recursos. No modifica Defender.
 
 | Comprobación | Tiempo aproximado | Estado |
 |---|---:|---|
-| Escaneo estático del arnés y del release, una vez por binario | 40 s | Se repite el control del historial después de cada corrida. |
+| Escaneo estático del arnés, una vez por binario exacto | ~20 s | Se repite el control del historial después de cada corrida. |
 | `MACDOCK_TEST_STABILITY_CYCLES=60` | Hasta 300 s por intento | Lanzador, Centro, mezclador, Finder, Spotlight, Ajustes, Quick Look, Periféricos, widgets y reproductor. |
 | `MACDOCK_TEST_STABILITY_SWITCH=1` | Hasta 90 s | Comprueba cesión y cierre de ventanas propias. |
 | `Ticks`, `WinTap`, `Ajustes`, `Descargas` | Hasta 30 s por caso | Casos individuales; resultados del cierre en `RUST-PROGRESO.md`. |
-| Puerta visual del Dock | 1–3 min | Reutiliza `tools\visual-diff.ps1`. Requiere un juez original autorizado. Sin él queda NO VERIFICADA y no usa el ejecutable marcado. |
-| BASE: 3 × 60 s, 36 muestras y CPU 180 s | ~3 min 10 s | Mediciones del cierre en `RUST-MEMORIA.md`. |
-| PARCIAL: igual, con `-ConfigCompleto` opcional | +3 min 10 s | El script genera un perfil parcial si no se suministra el archivo. |
-| Cada `-ConfigIncrementos` | +3 min 40 s | Un archivo por incremento (por ejemplo, mezclador o vidrio). |
-| BASE y PARCIAL | ~6 min 20 s de medición | Más compilación, escaneo y casos del arnés. |
+| Puerta visual del Dock | 1–3 min | `tools\visual-diff.ps1` requiere un juez original autorizado. |
+| COMPLETO: 3 × 60 s, 36 muestras y CPU ≥180 s | ~3 min 10 s | Caso individual con arnés; exige su PID en primer plano y ausencia de reproducción activa. |
 
 **NO VERIFICADO**: hardware real y perfil con reproducción activa.
 

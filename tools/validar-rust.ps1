@@ -1,8 +1,7 @@
 # Ejecutar desde un escritorio desbloqueado. No instala ni publica.
 param(
-    [string]$RustExe,
     [string]$ConfigCompleto,
-    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'Completo')]
+    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'Completo', 'Isla', 'AnimVentanas')]
     [string]$CasoArnes,
     [switch]$SoloArnes,
     [string]$PaqueteUnitario,
@@ -16,6 +15,18 @@ $root = Split-Path -Parent $PSScriptRoot
 $temp = Join-Path $env:TEMP 'opencode'
 $run = Join-Path $temp ('validar-rust-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 . (Join-Path $PSScriptRoot 'rust-validation-guards.ps1')
+$incidentCutoff = ([datetimeoffset]::Parse('2026-12-20T22:09:14-08:00')).LocalDateTime
+Assert-ValidationDefender $incidentCutoff @()
+
+function Wait-ScannedTest($Process, $Binary, [int]$TimeoutMs) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $remaining = [math]::Max(0, $TimeoutMs - $clock.ElapsedMilliseconds)
+        $done = $Process.WaitForExit([int][math]::Min(5000, $remaining))
+        Assert-ValidationDefender $started @($Binary.Path)
+    } until ($done -or $clock.ElapsedMilliseconds -ge $TimeoutMs)
+    $done
+}
 
 function Invoke-Arnes($Binary, [string]$Flag, [string]$Value, [int]$TimeoutMs) {
     Assert-ValidationSession
@@ -37,7 +48,7 @@ function Invoke-Arnes($Binary, [string]$Flag, [string]$Value, [int]$TimeoutMs) {
             New-Item -ItemType Directory -Path $attemptData | Out-Null
             Copy-Item -LiteralPath (Join-Path $data 'config.ini') -Destination (Join-Path $attemptData 'config.ini')
             $proc = Start-ValidationMacDock $Binary @('--datos', $attemptData) $started
-            if (!$proc.WaitForExit($TimeoutMs)) {
+            if (!(Wait-ScannedTest $proc $Binary $TimeoutMs)) {
                 throw "FALLIDA: $Flag no terminó; PID de prueba $($proc.Id)."
             }
             Assert-ValidationDefender $started @($Binary.Path)
@@ -75,7 +86,7 @@ function Invoke-ArnesEnv($Binary, [hashtable]$Vars, [string[]]$ExtraConfig, [int
             [Environment]::SetEnvironmentVariable($key, [string]$Vars[$key], 'Process')
         }
         $proc = Start-ValidationMacDock $Binary @('--datos', $data) $started
-        if (!$proc.WaitForExit($TimeoutMs)) {
+        if (!(Wait-ScannedTest $proc $Binary $TimeoutMs)) {
             throw "FALLIDA: $name no terminó; PID de prueba $($proc.Id)."
         }
         Assert-ValidationDefender $started @($Binary.Path)
@@ -90,9 +101,7 @@ function Invoke-ArnesEnv($Binary, [hashtable]$Vars, [string[]]$ExtraConfig, [int
 }
 
 function New-CompleteConfig {
-    $dir = Join-Path $temp 'RUST-COMPLETO'
-    New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    $dest = Join-Path $dir 'config.ini'
+    $dest = Join-Path $run 'completo.ini'
     $overrides = [ordered]@{
         'MenuBar' = '1'; 'Isla' = '1'; 'BatteryHub' = '1';
         'PerifericosDock' = '1'; 'PerifericosIsla' = '1'; 'PerifericosCentro' = '1';
@@ -236,7 +245,7 @@ if ($PaqueteUnitario) {
             try {
                 $stdout = $test.StandardOutput.ReadToEndAsync()
                 $stderr = $test.StandardError.ReadToEndAsync()
-                if (!$test.WaitForExit(60000)) {
+                 if (!(Wait-ScannedTest $test $binary 60000)) {
                     throw "FALLIDA: las pruebas no terminaron; PID $($test.Id)."
                 }
                 $stdout.GetAwaiter().GetResult()
@@ -254,34 +263,29 @@ if ($PaqueteUnitario) {
     return
 }
 if (!$SoloArnes -and !$CasoArnes) { throw 'Indica -SoloArnes o -CasoArnes. Esta puerta solo admite pruebas.' }
-if (!$RustExe) {
-    if ((Get-PSDrive -Name ([IO.Path]::GetPathRoot($temp).Substring(0, 1))).Free -lt 1.5GB) {
-        throw 'La compilación requiere al menos 1,5 GiB libres.'
-    }
-    $env:CARGO_TARGET_DIR = Join-Path $temp 'macdock-rust-target'
-    $env:CARGO_PROFILE_DEV_DEBUG = '0'
-    $env:CARGO_INCREMENTAL = '0'
-    $tc = @()
-    if (!(Get-Command link.exe -ErrorAction SilentlyContinue)) { $tc += '+stable-x86_64-pc-windows-gnu' }
-    Push-Location (Join-Path $root 'rust')
-    try {
-        if (!$RustExe) {
-            $json = @(& cargo @tc test --locked -p macdock-app --features test-harness `
-                --test macdock_desktop --no-run --message-format=json)
-            $buildExit = $LASTEXITCODE
-            Assert-ValidationDefender $started @()
-            if ($buildExit -ne 0) { throw 'FALLIDA: compilación del arnés.' }
-            $desktopArtifacts = @(Get-ValidationUnitExecutables $json $env:CARGO_TARGET_DIR |
-                Where-Object { [IO.Path]::GetFileName($_) -match '^macdock_desktop-[a-f0-9]{16}\.exe$' } |
-                Sort-Object -Unique)
-            if ($desktopArtifacts.Count -ne 1) { throw 'Cargo no identificó el arnés de escritorio.' }
-            $RustExe = $desktopArtifacts[0]
-        }
-    } finally { Pop-Location }
+if ((Get-PSDrive -Name ([IO.Path]::GetPathRoot($temp).Substring(0, 1))).Free -lt 1.5GB) {
+    throw 'La compilación requiere al menos 1,5 GiB libres.'
 }
+$env:CARGO_TARGET_DIR = Join-Path $temp 'macdock-rust-target'
+$env:CARGO_PROFILE_DEV_DEBUG = '0'
+$env:CARGO_INCREMENTAL = '0'
+$tc = @()
+if (!(Get-Command link.exe -ErrorAction SilentlyContinue)) { $tc += '+stable-x86_64-pc-windows-gnu' }
+Push-Location (Join-Path $root 'rust')
+try {
+    $json = @(& cargo @tc test --locked -p macdock-app --features test-harness `
+        --test macdock_desktop --no-run --message-format=json)
+    $buildExit = $LASTEXITCODE
+    Assert-ValidationDefender $started @()
+    if ($buildExit -ne 0) { throw 'FALLIDA: compilación del arnés.' }
+    $desktopArtifacts = @(Get-ValidationUnitExecutables $json $env:CARGO_TARGET_DIR |
+        Where-Object { [IO.Path]::GetFileName($_) -match '^macdock_desktop-[a-f0-9]{16}\.exe$' } |
+        Sort-Object -Unique)
+    if ($desktopArtifacts.Count -ne 1) { throw 'Cargo no identificó el arnés de escritorio.' }
+} finally { Pop-Location }
 
 Assert-ValidationSession
-$harness = Test-ValidationBinary $RustExe $started
+$harness = Test-ValidationBinary $desktopArtifacts[0] $started
 Write-Host "Arnés: $($harness.Path) SHA-256=$($harness.Hash)"
 $byteView = [Text.Encoding]::GetEncoding(28591)
 if (!$byteView.GetString([IO.File]::ReadAllBytes($harness.Path)).Contains('MACDOCK_TEST_STABILITY_CYCLES')) {
@@ -293,6 +297,15 @@ if ($CasoArnes -eq 'Completo') {
     $result | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $run 'memoria.json')
     $result | Format-List
     return
+}
+if ($CasoArnes -eq 'Isla') {
+    Invoke-ArnesEnv $harness @{ MACDOCK_TEST_ISLA_WINDOW = '1' } @(
+        'IslaParpadeo=1', 'IslaReposo=0', 'IslaAnimaciones=1',
+        'IslaExpandirHover=0', 'IslaClima=0', 'IslaLetras=0'
+    ) 30000
+}
+if ($CasoArnes -eq 'AnimVentanas') {
+    Invoke-ArnesEnv $harness @{ MACDOCK_TEST_ANIM_WINDOW = '1' } @() 30000
 }
 if (!$CasoArnes -or $CasoArnes -eq 'Ciclos') { Invoke-Arnes $harness 'MACDOCK_TEST_STABILITY_CYCLES' '60' 300000 }
 if (!$CasoArnes -or $CasoArnes -eq 'Cesion') { Invoke-Arnes $harness 'MACDOCK_TEST_STABILITY_SWITCH' '1' 90000 }

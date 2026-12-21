@@ -479,7 +479,9 @@ impl Player {
             if let Some(profile) = &mut self.rest_profile {
                 profile.requests += 1;
             }
-            self.rx = macdock_native::sys::request_now_playing();
+            if !crate::stability_fixture() {
+                self.rx = macdock_native::sys::request_now_playing();
+            }
             self.next_read = now + Duration::from_secs(2);
         }
         if let Lyrics::Loading(rx) = &self.lyrics {

@@ -1650,7 +1650,11 @@ fn load_catalog(data_dir: &str, show_system_tools: bool) -> CatalogData {
             })
             .collect()
     };
-    let packaged = macdock_native::shell_com::packaged_apps().unwrap_or_default();
+    let packaged = if crate::stability_fixture() {
+        Vec::new()
+    } else {
+        macdock_native::shell_com::packaged_apps().unwrap_or_default()
+    };
     merge_packaged(&mut entries, &packaged);
     let grouped: Vec<_> = entries
         .iter()

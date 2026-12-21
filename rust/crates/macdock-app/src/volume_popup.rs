@@ -33,7 +33,7 @@ struct VolState {
     drag: Option<usize>,
     icons: Icons,
     cfg: Config,
-    _lease: macdock_native::audio_service::AudioLease,
+    _lease: Option<macdock_native::audio_service::AudioLease>,
 }
 
 fn apply_row(row: &AudioRow, volume: f32, muted: bool) {
@@ -170,9 +170,18 @@ fn draw_popups(canvas: &Canvas, st: &VolState, width: i32, max_height: i32, s: f
 pub fn run_volume_popup(anchor_x: i32, light: bool, cfg: &Config) -> i32 {
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let (wl, wt, ww, _wh, scale) = crate::primary_work();
-    let lease = macdock_native::audio_service::AudioLease::new();
+    let lease = (!crate::stability_fixture()).then(macdock_native::audio_service::AudioLease::new);
     let cfg = cfg.clone();
-    let generation = macdock_native::audio_service::refresh_snapshot();
+    let generation = if lease.is_some() {
+        macdock_native::audio_service::refresh_snapshot()
+    } else {
+        0
+    };
+    let status = if lease.is_some() {
+        CardStatus::Loading
+    } else {
+        CardStatus::Ready
+    };
     let width = (380.0 * scale) as i32;
     let max_height = (mixer::card_height(mixer::VISIBLE, scale).ceil() as i32).max(1);
     let mut x = anchor_x - width;
@@ -186,7 +195,7 @@ pub fn run_volume_popup(anchor_x: i32, light: bool, cfg: &Config) -> i32 {
     let state = Rc::new(RefCell::new(VolState {
         rows: Vec::new(),
         generation,
-        status: CardStatus::Loading,
+        status,
         deadline: Instant::now() + Duration::from_secs(3),
         selected: 0,
         scroll: 0,
@@ -338,7 +347,10 @@ pub fn run_volume_popup(anchor_x: i32, light: bool, cfg: &Config) -> i32 {
         }
         {
             let mut st = state.borrow_mut();
-            let reply = macdock_native::audio_service::snapshot_since(st.generation);
+            let reply = st
+                ._lease
+                .as_ref()
+                .and_then(|_| macdock_native::audio_service::snapshot_since(st.generation));
             poll_rows(&mut st, reply, Instant::now());
             if st.dirty {
                 continue;
@@ -424,7 +436,7 @@ mod tests {
     #[test]
     fn selection_scrolls_after_six_and_keys_adjust_focus() {
         let cfg = Config::default();
-        let lease = macdock_native::audio_service::AudioLease::new();
+        let lease = None;
         let mut st = VolState {
             rows: (0..8)
                 .map(|i| row(&format!("app{i}"), i as u32 + 1))
@@ -499,7 +511,7 @@ mod tests {
                     drag: None,
                     icons: Icons::new(),
                     cfg: Config::default(),
-                    _lease: macdock_native::audio_service::AudioLease::new(),
+                    _lease: None,
                 };
                 {
                     let canvas = Canvas::from_hdc(surface.dc()).unwrap();
@@ -550,7 +562,7 @@ mod tests {
             drag: None,
             icons: Icons::new(),
             cfg: Config::default(),
-            _lease: macdock_native::audio_service::AudioLease::new(),
+            _lease: None,
         };
         use mixer::CardStatus::{Loading, Ready, Unavailable};
         let deadline = st.deadline;

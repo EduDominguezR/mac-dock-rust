@@ -184,6 +184,7 @@ struct CentroUi {
 /// radios, brillo WMI/LCD/DDC, BT y medios pueden tardar; la ventana
 /// se muestra primero con el esqueleto y estos datos se aplican al
 /// llegar. `brightness=None` = sin panel legible (pieza desactivada).
+#[cfg_attr(feature = "test-harness", derive(Default))]
 pub(crate) struct CentroData {
     wifi_state: i32,
     wifi_name: Option<String>,
@@ -208,6 +209,7 @@ pub(crate) struct CentroData {
 }
 
 /// Medios (GSMTC) en plano, sin bitmap (se construye en la UI).
+#[cfg_attr(feature = "test-harness", derive(Default))]
 pub(crate) struct MediaData {
     title: String,
     app: String,
@@ -284,6 +286,14 @@ fn skeleton_state(
 }
 
 fn load_centro_data(media_enabled: bool) -> CentroData {
+    #[cfg(feature = "test-harness")]
+    if crate::stability_fixture() {
+        return CentroData {
+            wifi_state: -1,
+            bt_state: -1,
+            ..Default::default()
+        };
+    }
     // Wi-Fi / Ethernet
     let (mut wifi_state, mut wifi_name, mut is_ethernet) = (-1i32, None, false);
     let net_on = win32::network_available();
@@ -2449,6 +2459,11 @@ fn open_mixer_window(st: &mut CentroState, ui: &mut CentroUi) {
     st.mixer_selected = 0;
     st.mixer_scroll = 0;
     st.mixer_focus = false;
+    #[cfg(feature = "test-harness")]
+    if crate::stability_fixture() {
+        st.mixer_status = crate::mixer::CardStatus::Ready;
+        return;
+    }
     st.mixer_generation = macdock_native::audio_service::snapshot().0;
     ui.mixer_lease
         .get_or_insert_with(macdock_native::audio_service::AudioLease::new);

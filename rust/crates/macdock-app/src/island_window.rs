@@ -782,16 +782,15 @@ impl IslandRuntime {
                 ISLAND_PANEL_FADE_MS,
             ));
             if p < 1.0 {
-                let dx = (-self.fade_dir as f32 * p * boxr.width * 0.35) as i32;
-                self.canvas.graphics().draw_image_full(
-                    img,
-                    (
-                        boxr.x as i32 + dx,
-                        boxr.y as i32,
-                        boxr.width as i32,
-                        boxr.height as i32,
-                    ),
-                );
+                let state = self.canvas.save();
+                if let Some(path) = self.canvas.rounded_rect_path(boxr, self.radius) {
+                    self.canvas.clip_path_intersect(&path);
+                    let dx = (-self.fade_dir as f32 * p * boxr.width) as i32;
+                    self.canvas
+                        .graphics()
+                        .draw_image_full(img, (dx, 0, self.fade_w, self.fade_h));
+                }
+                self.canvas.restore(state);
             }
         }
         self.window.present(self.motion.0, self.motion.1, 255);
@@ -2833,6 +2832,17 @@ pub fn run_island_test(data_dir: &str) -> i32 {
     rt.window.show_no_activate();
     let dir = std::path::Path::new(data_dir);
     let mut captures: Vec<String> = Vec::new();
+    let mut timings = Vec::new();
+    let mut frames = 0;
+    let dpi = (scale * 96.0).round() as u32;
+    let mut record = |label: &str, rt: &mut IslandRuntime| {
+        let stats = std::mem::take(&mut rt.stats);
+        frames += stats.len();
+        timings.push(format!(
+            "{label}: {}",
+            stats.summary_line(scale as f64, dpi)
+        ));
+    };
     let tick_draw = |rt: &mut IslandRuntime| {
         rt.tick();
     };
@@ -2871,17 +2881,19 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         closures += usize::from(now_closed && !closed);
         closed = now_closed;
     }
+    record("ojos", &mut rt);
     captures.push(capture_named(&rt, dir, "isla-compacta.bmp"));
     // 2) Expansión con resorte a Música.
     rt.expanded_flag = true;
     let t0 = std::time::Instant::now();
     while t0.elapsed().as_millis() < 2500 {
         pump_for(2, &mut || tick_draw(&mut rt));
-        let (tx, _ty, tw, _th, _) = rt.target_rect();
-        if (rt.x - tx).abs() < 0.01 && (rt.w - tw).abs() < 0.01 && rt.vx.abs() < 0.01 {
+        if rt.settled() {
             break;
         }
     }
+    let expanded_settled = rt.settled();
+    record("expansion", &mut rt);
     rt.snap();
     rt.draw(now_ms());
     pump_for(60, &mut || {});
@@ -2900,6 +2912,8 @@ pub fn run_island_test(data_dir: &str) -> i32 {
             break;
         }
     }
+    let system_settled = !rt.nav.fading;
+    record("panel-sistema", &mut rt);
     captures.push(capture_named(&rt, dir, "isla-sistema.bmp"));
     // 4) Dispositivos (anillos).
     rt.begin_fade_to(IslandPanel::Devices, -1);
@@ -2907,6 +2921,8 @@ pub fn run_island_test(data_dir: &str) -> i32 {
     while t0.elapsed().as_millis() < 1200 && rt.nav.fading {
         pump_for(2, &mut || tick_draw(&mut rt));
     }
+    let devices_settled = !rt.nav.fading;
+    record("panel-dispositivos", &mut rt);
     rt.nav.fading = false;
     rt.fade_img = None;
     rt.draw(now_ms());
@@ -2917,30 +2933,50 @@ pub fn run_island_test(data_dir: &str) -> i32 {
     let t0 = std::time::Instant::now();
     while t0.elapsed().as_millis() < 2500 {
         pump_for(2, &mut || tick_draw(&mut rt));
-        let (tx, _ty, tw, _th, _) = rt.target_rect();
-        if (rt.x - tx).abs() < 0.01 && (rt.w - tw).abs() < 0.01 && rt.vx.abs() < 0.01 {
+        if rt.settled() {
             break;
         }
     }
+    let compact_settled = rt.settled();
+    record("contraccion", &mut rt);
     rt.snap();
     rt.draw(now_ms());
     pump_for(60, &mut || {});
     captures.push(capture_named(&rt, dir, "isla-compacta2.bmp"));
 
-    let dpi = (scale * 96.0).round() as u32;
-    let summary = rt.stats.summary_line(scale as f64, dpi);
+    rt.style.media = false;
+    rt.style.blink = false;
+    rt.style.clock = false;
+    rt.hover_at = None;
+    rt.pointer_gaze = 0.0;
+    rt.gaze_target = 0.0;
+    rt.reduced_motion = true;
+    rt.begin_fade_to(IslandPanel::Today, 1);
+    let idle = rt.nav.current == IslandPanel::Today
+        && !rt.nav.fading
+        && rt.fade_img.is_none()
+        && rt.wake_ms_at(now_ms()).is_none();
+    let summary = timings.join("\n");
     crate::out(&format!("Fotogramas (prueba): {summary}"));
-    let ok = fallback_ok && captures.iter().all(|p| pathlib_exists(p));
+    let ok = fallback_ok
+        && closures == 2
+        && expanded_settled
+        && system_settled
+        && devices_settled
+        && compact_settled
+        && idle
+        && captures.iter().all(|p| pathlib_exists(p));
     let _ = std::fs::write(
         dir.join("isla-frames.txt"),
         format!(
-            "{summary}\nframes={}\ncierres={closures}\ncompacta_sin_pista={fallback_ok}\ncapturas={}\n",
-            rt.stats.len(),
+            "{summary}\nframes={frames}\ncierres={closures}\ncompacta_sin_pista={fallback_ok}\n\
+             asentadas={expanded_settled},{system_settled},{devices_settled},{compact_settled}\n\
+             reposo_sin_plazo={idle}\ncapturas={}\n",
             captures.join(",")
         ),
     );
     rt.window.destroy();
-    if ok && !rt.stats.is_empty() {
+    if ok && frames != 0 {
         crate::out("ISLA_WINDOW_OK");
         0
     } else {
