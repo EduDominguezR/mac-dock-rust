@@ -20,9 +20,11 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
+mod favorites;
 mod images;
 mod scroll;
 mod toolbar;
+use favorites::{add_favorite_list, can_add_favorite_in, move_favorite_list, remove_favorite_list};
 use images::{
     cache_put_icon, finder_icon_image, finder_thumbnail, media_thumbnail_eligible, preview_blocked,
     GalleryImage, GalleryMsg, IconMsg, PixelImage,
@@ -528,109 +530,8 @@ fn sidebar_favorites(
     items
 }
 
-fn can_add_favorite_in(items: &[SideItem], path: &str) -> bool {
-    let Some(p) = favorite_path(path) else {
-        return false;
-    };
-    items.iter().filter(|i| i.favorite).count() < FAVORITE_LIMIT
-        && !items
-            .iter()
-            .any(|i| i.favorite && i.path.eq_ignore_ascii_case(&p))
-}
-
 fn can_add_favorite(st: &FinderState, path: &str) -> bool {
     can_add_favorite_in(&st.sidebar, path)
-}
-
-/// Guarda las rutas favoritas como `SaveFavorites`: líneas CRLF y
-/// reemplazo atómico mediante archivo temporal.
-fn save_favorites(data_dir: &str, items: &[SideItem]) -> bool {
-    let dir = Path::new(data_dir);
-    if std::fs::create_dir_all(dir).is_err() {
-        return false;
-    }
-    let mut text = String::new();
-    for item in items.iter().filter(|i| i.favorite) {
-        text.push_str(&item.path);
-        text.push_str("\r\n");
-    }
-    let file = dir.join("favoritos.txt");
-    let tmp = dir.join(format!("favoritos.txt.{}.tmp", std::process::id()));
-    if std::fs::write(&tmp, text).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-        return false;
-    }
-    if std::fs::rename(&tmp, &file).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-        return false;
-    }
-    true
-}
-
-fn add_favorite_list(items: &mut Vec<SideItem>, path: &str, data_dir: &str) -> bool {
-    if !can_add_favorite_in(items, path) {
-        return false;
-    }
-    let Some(p) = favorite_path(path) else {
-        return false;
-    };
-    let name = Path::new(&p)
-        .file_name()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let title = if name.is_empty() { p.clone() } else { name };
-    let count = items.iter().filter(|i| i.favorite).count();
-    let pos = (1 + count).min(items.len());
-    let mut next = items.clone();
-    next.insert(
-        pos,
-        SideItem {
-            title,
-            path: p,
-            glyph: GLYPH_FOLDER.to_string(),
-            favorite: true,
-            missing: false,
-        },
-    );
-    if !save_favorites(data_dir, &next) {
-        return false;
-    }
-    *items = next;
-    true
-}
-
-fn remove_favorite_list(items: &mut Vec<SideItem>, index: usize, data_dir: &str) -> bool {
-    if !items.get(index).is_some_and(|i| i.favorite) {
-        return false;
-    }
-    let mut next = items.clone();
-    next.remove(index);
-    if !save_favorites(data_dir, &next) {
-        return false;
-    }
-    *items = next;
-    true
-}
-
-fn move_favorite_list(items: &mut Vec<SideItem>, from: usize, to: usize, data_dir: &str) -> bool {
-    if from == 0
-        || from == to
-        || to == 0
-        || from >= items.len()
-        || to >= items.len()
-        || !items[from].favorite
-        || !items[to].favorite
-    {
-        return false;
-    }
-    let mut next = items.clone();
-    let item = next.remove(from);
-    next.insert(to, item);
-    if !save_favorites(data_dir, &next) {
-        return false;
-    }
-    *items = next;
-    true
 }
 
 fn add_favorite(data_dir: &str, st: &mut FinderState, path: &str) -> bool {
@@ -4320,6 +4221,7 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
 #[cfg(feature = "test-harness")]
 fn capture_finder_matrix(state: &mut FinderState, dir: &Path, demo: &Path) -> std::io::Result<()> {
     use macdock_native::capture::{bitmap_to_argb, encode_bmp_argb};
+    use std::os::windows::fs::MetadataExt;
 
     let output = dir.join("finder-matriz");
     std::fs::create_dir(&output)?;
@@ -4327,23 +4229,41 @@ fn capture_finder_matrix(state: &mut FinderState, dir: &Path, demo: &Path) -> st
         std::fs::write(demo.join(format!("Archivo de prueba {i:04}.txt")), b"")?;
     }
     let mut summary = String::new();
-    for (name, folder) in [
-        ("grande", demo.to_path_buf()),
-        (
-            "perfil",
-            macdock_native::KnownFolder::Profile
-                .path()
-                .unwrap_or_default(),
-        ),
-        (
-            "onedrive",
-            macdock_native::onedrive_folder().unwrap_or_default(),
-        ),
+    state.sidebar.clear();
+    for (name, source) in [
+        ("grande", Some(demo.to_path_buf())),
+        ("Documentos", macdock_native::KnownFolder::Documents.path()),
+        ("OneDrive", macdock_native::onedrive_folder()),
     ] {
-        let (entries, issue) = load_entries(&folder.to_string_lossy(), false);
-        if issue.is_some() || entries.is_empty() {
-            return Err(std::io::Error::other(format!("No se pudo enumerar {name}")));
+        let source =
+            source.ok_or_else(|| std::io::Error::other(format!("{name} no disponible")))?;
+        let mut counts = std::collections::BTreeMap::<u32, usize>::new();
+        for item in std::fs::read_dir(source)? {
+            let attributes = item?.metadata()?.file_attributes();
+            *counts.entry(attributes).or_default() += 1;
         }
+        let folder = demo.join(name);
+        let mut entries = Vec::new();
+        for (&attributes, &count) in &counts {
+            let is_dir = attributes & 0x10 != 0;
+            if !folder_entry_visible("", is_dir, attributes, false) {
+                continue;
+            }
+            for _ in 0..count {
+                let label = if is_dir { "Carpeta" } else { "Archivo" };
+                let row_name = format!("{label} {:04}", entries.len() + 1);
+                entries.push(EntryInfo {
+                    path: folder.join(&row_name).to_string_lossy().into_owned(),
+                    name: row_name,
+                    is_dir,
+                    modified_ms: 0,
+                    size: if is_dir { -1 } else { 0 },
+                    type_name: label.into(),
+                });
+            }
+        }
+        use std::fmt::Write;
+        let _ = writeln!(summary, "{name}: atributos={counts:08x?}");
         state.current = folder.to_string_lossy().into_owned();
         state.entries = ordered(&entries, state.sort);
         state.multi = vec![false; state.entries.len()];
@@ -4386,7 +4306,6 @@ fn capture_finder_matrix(state: &mut FinderState, dir: &Path, demo: &Path) -> st
                         output.join(&capture),
                         encode_bmp_argb(width, height, &pixels),
                     )?;
-                    use std::fmt::Write;
                     let _ = writeln!(
                         summary,
                         "{capture} {width}x{height} filas={}",
@@ -4498,7 +4417,6 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         dirty: true,
     }));
     if std::env::var_os("MACDOCK_TEST_FINDER_MATRIZ").is_some() {
-        state.borrow_mut().sidebar = build_sidebar(data_dir);
         return match capture_finder_matrix(&mut state.borrow_mut(), dir, &demo) {
             Ok(()) => 0,
             Err(err) => {
