@@ -62,7 +62,7 @@ fn base_size(kind: Widget) -> (i32, i32) {
     }
 }
 
-fn nearest_monitor(monitors: &[MonitorRaw], x: i32, y: i32) -> Option<&MonitorRaw> {
+pub(crate) fn nearest_monitor(monitors: &[MonitorRaw], x: i32, y: i32) -> Option<&MonitorRaw> {
     monitors.iter().min_by_key(|m| {
         {
             let dx = f64::from(x)

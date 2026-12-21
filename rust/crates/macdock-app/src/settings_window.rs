@@ -44,7 +44,6 @@ enum Act {
     Power(u8),
     AdminRestart,
     RestoreShellIcons,
-    ResetPlayer,
     ResetGlass,
     ResetAudio,
     HideCurrentApps,
@@ -369,6 +368,7 @@ fn cfg_int(cfg: &Config, field: &str) -> i32 {
     }
     match field {
         "widgets_above" => i32::from(cfg.widgets_above),
+        "musica_tamano" => cfg.musica_tamano,
         "finder_default_view" => cfg.finder_default_view,
         "perifericos_lado" => cfg.perifericos_lado,
         "perifericos_color" => cfg.perifericos_color,
@@ -428,6 +428,7 @@ fn set_cfg_int(cfg: &mut Config, field: &str, v: i32) {
     }
     match field {
         "widgets_above" => cfg.widgets_above = v == 1,
+        "musica_tamano" => cfg.musica_tamano = v.clamp(0, 2),
         "finder_default_view" => cfg.finder_default_view = v,
         "perifericos_lado" => cfg.perifericos_lado = v.clamp(0, 1),
         "perifericos_color" => cfg.perifericos_color = v.clamp(0, 8),
@@ -806,11 +807,17 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
         (
             "Reproductor".into(),
             vec![
+                Toggle("Reproductor flotante", "musica_ventana"),
+                Choice(
+                    "Tamaño del reproductor",
+                    "musica_tamano",
+                    &["Pequeño", "Mediano", "Grande"],
+                ),
+                Toggle("Visualizador de música", "musica_visualizador"),
                 Toggle("Música en la Isla", "isla_media"),
                 Toggle("Música en el Centro", "musica_centro"),
                 Toggle("Buscar letras en línea", "musica_letras_en_linea"),
                 Info("Al buscar letras se envían el título y el artista a LRCLIB.".into()),
-                Button("Restablecer", Act::ResetPlayer),
             ],
         ),
         (
@@ -825,8 +832,6 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                         "Encima de las ventanas",
                     ],
                 ),
-                Toggle("Reproductor flotante", "musica_ventana"),
-                Toggle("Visualizador de música", "musica_visualizador"),
                 Info("Arrastra para mover. Clic derecho para cambiar el tamaño.".into()),
                 Toggle("Mostrar reloj", "widget.reloj.enabled"),
                 Choice(
@@ -907,10 +912,7 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
         let resets = rows.iter().any(|row| {
             matches!(
                 row,
-                Button(
-                    _,
-                    Act::ResetWidgets | Act::ResetAudio | Act::ResetGlass | Act::ResetPlayer
-                )
+                Button(_, Act::ResetWidgets | Act::ResetAudio | Act::ResetGlass)
             )
         });
         if editable && !resets {
@@ -1090,8 +1092,6 @@ impl SettingsState {
         self.cfg.widgets = Default::default();
         self.cfg.widget_clock = Default::default();
         self.cfg.widgets_above = false;
-        self.cfg.musica_ventana = Config::default().musica_ventana;
-        self.cfg.musica_visualizador = Config::default().musica_visualizador;
         self.reset_widget_layout = true;
         self.save();
     }
@@ -1251,6 +1251,7 @@ impl SettingsState {
                     let name = self.sections[*section].0.as_str();
                     ((name == "Widgets" && !matches!(row, Row::Info(_)))
                         || (name == "Dock" && !matches!(row, Row::Info(_)))
+                        || (name == "Reproductor" && !matches!(row, Row::Info(_)))
                         || (name == "Periféricos"
                             && matches!(
                                 row,
@@ -2865,15 +2866,6 @@ pub fn run_settings_window(
                                 Err(e) => st.admin_notice = Some(e),
                             }
                         }
-                        Row::Button(_, Act::ResetPlayer) => {
-                            let defaults = Config::default();
-                            st.cfg.musica_letras_en_linea = defaults.musica_letras_en_linea;
-                            st.cfg.isla_media = defaults.isla_media;
-                            st.cfg.musica_centro = defaults.musica_centro;
-                            st.cfg.musica_ventana = defaults.musica_ventana;
-                            st.cfg.musica_visualizador = defaults.musica_visualizador;
-                            st.save();
-                        }
                         Row::Button(_, Act::HideCurrentApps) => {
                             st.hidden_rx = Some(crate::ui_worker::submit(|| {
                                 macdock_native::audio_service::query_sessions()
@@ -3410,6 +3402,31 @@ mod tests {
         assert_eq!(st.cfg.icon_size, Config::default().icon_size);
         assert_eq!(st.cfg.magnify, Config::default().magnify);
         assert!(!st.cfg.isla);
+    }
+
+    #[test]
+    fn player_options_are_searchable_and_reset_with_the_player() {
+        let mut st = test_state();
+        st.data_dir = std::env::temp_dir()
+            .join("opencode")
+            .join(format!("reproductor-ajustes-{}", std::process::id()))
+            .to_string_lossy()
+            .into_owned();
+        st.query = "tamano del reproductor".into();
+        let rows = st.display_rows();
+        assert_eq!(rows.len(), 1);
+        let (section, row) = &rows[0];
+        assert!(matches!(row, Row::Choice(_, "musica_tamano", _)));
+        st.cfg.musica_ventana = true;
+        st.cfg.musica_tamano = 2;
+        st.cfg.musica_visualizador = false;
+        st.reset_widgets();
+        assert_eq!(st.cfg.musica_tamano, 2);
+        assert!(st.cfg.musica_ventana);
+        st.reset_section(*section);
+        assert_eq!(st.cfg.musica_tamano, 1);
+        assert!(!st.cfg.musica_ventana);
+        assert!(st.cfg.musica_visualizador);
     }
 
     #[test]

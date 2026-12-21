@@ -22,6 +22,7 @@ pub(crate) struct Surfaces {
     pub island: bool,
     pub center: bool,
     pub player: bool,
+    size: i32,
     pub visualizer: bool,
     pub online: bool,
     pub glass: macdock_core::glass::Optics,
@@ -34,12 +35,24 @@ impl From<&Config> for Surfaces {
             island: cfg.isla_media,
             center: cfg.musica_centro,
             player: cfg.musica_ventana,
+            size: cfg.musica_tamano,
             visualizer: cfg.musica_visualizador,
             online: cfg.musica_letras_en_linea,
             glass: crate::glass_engine::optics(cfg, macdock_core::glass::Surface::Player),
             above: cfg.widgets_above,
         }
     }
+}
+
+fn fitted_scale(dpi_scale: f32, size: i32, work_w: i32, work_h: i32) -> f32 {
+    let multiplier = match size {
+        0 => 0.85,
+        2 => 1.20,
+        _ => 1.0,
+    };
+    (dpi_scale * multiplier)
+        .min(work_w as f32 / (WIDTH + 24.0))
+        .min(work_h as f32 / (HEIGHT + 32.0))
 }
 
 #[derive(Default)]
@@ -86,6 +99,7 @@ struct Player {
     command: Rc<Cell<Option<u8>>>,
     appearance_changed: Rc<Cell<bool>>,
     scale: Rc<Cell<f32>>,
+    dpi_scale: f32,
     pending_dpi: Rc<Cell<u16>>,
     sampled_at: Instant,
     next_read: Instant,
@@ -111,9 +125,7 @@ struct Player {
 impl Player {
     fn create(options: Surfaces, data_dir: &str) -> Option<Self> {
         let (left, top, work_w, work_h, s) = crate::primary_work();
-        let scale = s
-            .min(work_w as f32 / (WIDTH + 24.0))
-            .min(work_h as f32 / (HEIGHT + 32.0));
+        let scale = fitted_scale(s, options.size, work_w, work_h);
         let (w, h) = (
             (WIDTH * scale).round() as i32,
             (HEIGHT * scale).round() as i32,
@@ -201,6 +213,7 @@ impl Player {
             command,
             appearance_changed,
             scale,
+            dpi_scale: s,
             pending_dpi,
             sampled_at: now,
             next_read: now,
@@ -248,15 +261,36 @@ impl Player {
         if dpi == 0 {
             return false;
         }
-        let scale = f32::from(dpi) / 96.0;
+        self.resize(f32::from(dpi) / 96.0)
+    }
+
+    fn resize(&mut self, dpi_scale: f32) -> bool {
+        let hwnd = self.window.hwnd();
+        let Some(rect) = macdock_native::win32::get_window_rect(hwnd) else {
+            return false;
+        };
+        let monitors = macdock_native::monitors();
+        let Some(monitor) = crate::widgets::nearest_monitor(
+            &monitors,
+            rect.left + (rect.right - rect.left) / 2,
+            rect.top + (rect.bottom - rect.top) / 2,
+        ) else {
+            return false;
+        };
+        let area = monitor.work;
+        let scale = fitted_scale(
+            dpi_scale,
+            self.options.size,
+            area.right - area.left,
+            area.bottom - area.top,
+        );
         if scale == self.scale.get() {
+            self.dpi_scale = dpi_scale;
             return false;
         }
         let width = (WIDTH * scale).round() as i32;
         let height = (HEIGHT * scale).round() as i32;
-        let Some(surface) =
-            macdock_native::LayeredSurface::create(self.window.hwnd(), width, height)
-        else {
+        let Some(surface) = macdock_native::LayeredSurface::create(hwnd, width, height) else {
             return false;
         };
         let Some(canvas) = Canvas::from_hdc(surface.dc()) else {
@@ -265,6 +299,12 @@ impl Player {
         self.canvas = canvas;
         self.window.surface = Some(surface);
         self.scale.set(scale);
+        self.dpi_scale = dpi_scale;
+        let x = rect.left.clamp(area.left, area.right - width);
+        let y = rect.top.clamp(area.top, area.bottom - height);
+        if (x, y) != (rect.left, rect.top) {
+            macdock_native::win32::set_window_pos(hwnd, 0, x, y, 0, 0, 0x0015);
+        }
         true
     }
 
@@ -667,7 +707,11 @@ pub(crate) fn apply(options: Surfaces, dir: &str, hidden: bool) {
         if player.options != options {
             player.draw_at = Some(Instant::now());
         }
+        let size_changed = player.options.size != options.size;
         player.options = options;
+        if size_changed {
+            player.resize(player.dpi_scale);
+        }
         crate::glass_engine::Layer::apply_style(
             &mut player.glass,
             options.glass,
@@ -758,6 +802,42 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn player_size_roundtrips_and_reallocates_without_recreating_the_window() {
+        let mut cfg = Config::parse("MusicaVentana=1\n");
+        assert_eq!(cfg.musica_tamano, 1);
+        apply((&cfg).into(), "", true);
+        let current_window = || PLAYER.with_borrow(|slot| slot.as_ref().unwrap().window.hwnd());
+        let hwnd = current_window();
+        let (_, _, work_w, work_h, dpi_scale) = crate::primary_work();
+        for size in [0, 2, 1] {
+            cfg.musica_tamano = size;
+            assert_eq!(Config::parse(&cfg.to_ini_text()).musica_tamano, size);
+            apply((&cfg).into(), "", true);
+            assert_eq!(current_window(), hwnd);
+            PLAYER.with_borrow(|slot| {
+                let player = slot.as_ref().unwrap();
+                let scale = fitted_scale(dpi_scale, size, work_w, work_h);
+                let surface = player.window.surface.as_ref().unwrap();
+                assert_eq!(
+                    (surface.width(), surface.height()),
+                    (
+                        (WIDTH * scale).round() as i32,
+                        (HEIGHT * scale).round() as i32,
+                    )
+                );
+                let x = (132.0 * scale).round() as isize;
+                let y = (265.0 * scale).round() as isize;
+                macdock_native::win32::send_message(hwnd, 0x0202, 0, x | (y << 16));
+                assert_eq!(player.command.take(), Some(0xB3));
+            });
+        }
+        close();
+        assert_eq!(fitted_scale(1.0, 0, 1920, 1080), 0.85);
+        assert_eq!(fitted_scale(1.0, 2, 1920, 1080), 1.20);
+        assert!(HEIGHT * fitted_scale(2.0, 2, 640, 480) < 480.0);
+    }
 
     #[test]
     fn repeated_paused_sample_does_not_request_repaint() {

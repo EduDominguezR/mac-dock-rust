@@ -186,6 +186,7 @@ pub struct Config {
     pub musica_letras_en_linea: bool,
     pub musica_centro: bool,
     pub musica_ventana: bool,
+    pub musica_tamano: i32,
     pub musica_visualizador: bool,
     pub isla_bateria: bool,
     pub isla_letras: bool,
@@ -314,6 +315,7 @@ impl Default for Config {
             musica_letras_en_linea: false,
             musica_centro: true,
             musica_ventana: false,
+            musica_tamano: 1,
             musica_visualizador: true,
             isla_bateria: false,
             isla_letras: false,
@@ -504,6 +506,11 @@ impl Config {
                 "musicaletrasenlinea" => cfg.musica_letras_en_linea = is1,
                 "musicacentro" => cfg.musica_centro = is1,
                 "musicaventana" => cfg.musica_ventana = is1,
+                "musicatamano" => {
+                    if let Some(i) = iv {
+                        cfg.musica_tamano = i.clamp(0, 2);
+                    }
+                }
                 "musicavisualizador" => cfg.musica_visualizador = is1,
                 "volumenappdock" => cfg.volumen_app_dock = is1,
                 "volumenappmenu" => cfg.volumen_app_menu = is1,
@@ -957,6 +964,7 @@ impl Config {
         }
         line("MusicaCentro", b(self.musica_centro).to_string());
         line("MusicaVentana", b(self.musica_ventana).to_string());
+        line("MusicaTamano", self.musica_tamano.to_string());
         line(
             "MusicaVisualizador",
             b(self.musica_visualizador).to_string(),
