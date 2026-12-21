@@ -4,7 +4,8 @@ param(
     [double]$IntervaloSeg = 5,
     [int]$Cada = 1,
     [int]$PidAislado = 0,
-    [switch]$GPU
+    [switch]$GPU,
+    [switch]$PrimerPlano
 )
 $ErrorActionPreference = 'Stop'
 Add-Type @'
@@ -46,6 +47,9 @@ if ($Proceso -like '*MacDock*' -or @($procs | Where-Object ProcessName -Like '*M
     }
     Assert-ValidationDataArguments @('--datos', $Matches[1])
 }
+if ($PrimerPlano -and (!$PidAislado -or !('MacDockValidationInput' -as [type]))) {
+    throw 'El control de primer plano requiere un PID aislado de MacDock.'
+}
 $cores = [Environment]::ProcessorCount
 $filas = New-Object System.Collections.ArrayList
 $prevCpu = 0.0
@@ -56,6 +60,9 @@ for ($i = 1; $i -le $Muestras; $i++) {
     $procs = @(Get-Process -Name $Proceso -ErrorAction Stop)
     if ($PidAislado -and ($procs.Count -ne 1 -or $procs[0].Id -ne $PidAislado)) {
         throw 'Cambió la instancia aislada durante la medición.'
+    }
+    if ($PrimerPlano -and [MacDockValidationInput]::Owner([MacDockValidationInput]::GetForegroundWindow()) -ne $PidAislado) {
+        throw 'NO VERIFICADA: el PID aislado perdió el primer plano durante el muestreo.'
     }
     $now = Get-Date
     $cpuNow = 0.0; $priv = 0L; $ws = 0L; $pws = 0L; $handles = 0; $gdi = 0; $usr = 0; $hilos = 0

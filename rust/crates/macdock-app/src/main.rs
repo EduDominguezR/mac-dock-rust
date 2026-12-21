@@ -561,7 +561,10 @@ fn main() {
         if let Ok(surface) = std::env::var("MACDOCK_TEST_REPOSO") {
             if raw_args.first().map(String::as_str) != Some("--datos")
                 || isolated_diagnostic_dir(&data_dir).is_none()
-                || !matches!(surface.as_str(), "dock" | "centro" | "lanzador" | "memoria")
+                || !matches!(
+                    surface.as_str(),
+                    "dock" | "centro" | "lanzador" | "memoria" | "medicion"
+                )
             {
                 exit(2);
             }

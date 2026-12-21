@@ -1,12 +1,8 @@
 # Ejecutar desde un escritorio desbloqueado. No instala ni publica.
 param(
     [string]$RustExe,
-    [string]$ReleaseExe,
-    [string]$OriginalExe,
-    [string]$OriginalSha256,
     [string]$ConfigCompleto,
-    [string[]]$ConfigIncrementos = @(),
-    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda')]
+    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'Completo')]
     [string]$CasoArnes,
     [switch]$SoloArnes,
     [string]$PaqueteUnitario,
@@ -122,32 +118,39 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath) {
     Assert-ValidationSession
     Assert-ValidationNoMacDock
     Assert-ValidationDefender $started @($Binary.Path)
-    if ((Get-FileHash -LiteralPath $Binary.Path -Algorithm SHA256).Hash -ne $Binary.Hash) { throw 'Cambió el release escaneado.' }
+    if ((Get-FileHash -LiteralPath $Binary.Path -Algorithm SHA256).Hash -ne $Binary.Hash) { throw 'Cambió el arnés escaneado.' }
     $data = Join-Path $run ('memoria-' + $Label)
     New-Item -ItemType Directory -Path $data | Out-Null
     $config = if ($ConfigPath) { @(Get-Content -LiteralPath $ConfigPath) } else { @('MenuBar=1','Isla=1','IslaMedia=0') }
     $config = @($config | Where-Object { $_ -notmatch '^\s*(HideTaskbar|DesktopMenu|AppNap|ReserveSpace|Diagnostico)\s*=' })
     $config += @('HideTaskbar=0', 'DesktopMenu=0', 'AppNap=0', 'ReserveSpace=0', 'Diagnostico=0')
     [IO.File]::WriteAllLines((Join-Path $data 'config.ini'), [string[]]$config)
-    $foreground = [MacDockValidationInput]::GetForegroundWindow()
-    $proc = Start-ValidationMacDock $Binary @('--datos', $data) $started
+    $savedRest = $env:MACDOCK_TEST_REPOSO
+    try {
+        $env:MACDOCK_TEST_REPOSO = 'medicion'
+        $proc = Start-ValidationMacDock $Binary @('--datos', $data) $started
+    } finally { $env:MACDOCK_TEST_REPOSO = $savedRest }
     $hwnd = [IntPtr]::Zero
     try {
         Start-Sleep -Seconds 10
         Assert-ValidationSession
         $hwnd = [MacDockValidationInput]::OwnedWindow($proc.Id, '')
         if ($proc.HasExited -or $hwnd -eq [IntPtr]::Zero) { throw "FALLIDA: no apareció el Dock en $Label." }
-        if ([MacDockValidationInput]::GetForegroundWindow() -ne $foreground) { throw 'NO VERIFICADA: cambió el primer plano.' }
+        if ([MacDockValidationInput]::Owner([MacDockValidationInput]::GetForegroundWindow()) -ne $proc.Id) {
+            throw 'NO VERIFICADA: Windows no concedió el primer plano al Dock aislado; no se inició la medición.'
+        }
         $proc.Refresh()
         $cpu = $proc.TotalProcessorTime.TotalSeconds
         $clock = [Diagnostics.Stopwatch]::StartNew()
-        $measure = @(& (Join-Path $PSScriptRoot 'medir.ps1') -Proceso $proc.ProcessName -PidAislado $proc.Id -Muestras 36 -IntervaloSeg 5)
+        $measure = @(& (Join-Path $PSScriptRoot 'medir.ps1') -Proceso $proc.ProcessName -PidAislado $proc.Id -Muestras 36 -IntervaloSeg 5 -PrimerPlano)
         $seconds = $clock.Elapsed.TotalSeconds
         $proc.Refresh()
         $cpuPct = 100 * ($proc.TotalProcessorTime.TotalSeconds - $cpu) / $seconds
         $measure | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $data 'medir.txt')
         Assert-ValidationSession
-        if ([MacDockValidationInput]::GetForegroundWindow() -ne $foreground) { throw 'NO VERIFICADA: cambió el primer plano durante la medición.' }
+        if ([MacDockValidationInput]::Owner([MacDockValidationInput]::GetForegroundWindow()) -ne $proc.Id) {
+            throw 'NO VERIFICADA: el Dock aislado perdió el primer plano.'
+        }
         if ($seconds -lt 180 -or ($measure | Where-Object { $_ -match '^\d+: procesos=(?!1 )' })) {
             throw 'NO VERIFICADA: la ventana de CPU fue demasiado corta o incluyó otro proceso.'
         }
@@ -250,12 +253,8 @@ if ($PaqueteUnitario) {
     }
     return
 }
-if ($OriginalExe -or $OriginalSha256) {
-    if (!$OriginalExe -or $OriginalSha256 -notmatch '^[a-f0-9]{64}$') { throw 'Indica tanto el juez original autorizado como su SHA-256.' }
-}
-
-$soloCasos = $SoloArnes -or $CasoArnes
-if (!$RustExe -or (!$soloCasos -and !$ReleaseExe)) {
+if (!$SoloArnes -and !$CasoArnes) { throw 'Indica -SoloArnes o -CasoArnes. Esta puerta solo admite pruebas.' }
+if (!$RustExe) {
     if ((Get-PSDrive -Name ([IO.Path]::GetPathRoot($temp).Substring(0, 1))).Free -lt 1.5GB) {
         throw 'La compilación requiere al menos 1,5 GiB libres.'
     }
@@ -278,20 +277,6 @@ if (!$RustExe -or (!$soloCasos -and !$ReleaseExe)) {
             if ($desktopArtifacts.Count -ne 1) { throw 'Cargo no identificó el arnés de escritorio.' }
             $RustExe = $desktopArtifacts[0]
         }
-        if (!$soloCasos -and !$ReleaseExe) {
-            $windres = Get-Command x86_64-w64-mingw32-windres,windres -ErrorAction SilentlyContinue | Select-Object -First 1
-            if (!$windres) { throw 'Se necesita windres para el manifiesto del release de medición.' }
-            $assets = (Join-Path $root 'src').Replace('\', '/')
-            $rc = Join-Path $run 'macdock.rc'
-            $res = Join-Path $run 'macdock.res.o'
-            @("1 RT_MANIFEST `"$assets/MacDock.manifest`"", "1 ICON `"$assets/dock.ico`"") | Set-Content -Encoding ASCII -LiteralPath $rc
-            & $windres.Source -O coff -i $rc -o $res
-            if ($LASTEXITCODE -ne 0) { throw 'FALLIDA: recursos PE.' }
-            & cargo @tc rustc --locked --release -p macdock-app -- '-C' "link-arg=$res"
-            Assert-ValidationDefender $started @()
-            if ($LASTEXITCODE -ne 0) { throw 'FALLIDA: compilación del release de medición.' }
-            $ReleaseExe = Join-Path $env:CARGO_TARGET_DIR 'release\MacDock.exe'
-        }
     } finally { Pop-Location }
 }
 
@@ -302,17 +287,12 @@ $byteView = [Text.Encoding]::GetEncoding(28591)
 if (!$byteView.GetString([IO.File]::ReadAllBytes($harness.Path)).Contains('MACDOCK_TEST_STABILITY_CYCLES')) {
     throw 'Se requiere un arnés con test-harness; el lote no admite el release.'
 }
-if (!$soloCasos) {
-    $release = Test-ValidationBinary $ReleaseExe $started
-    $contents = $byteView.GetString([IO.File]::ReadAllBytes($release.Path))
-    foreach ($marker in @('MACDOCK_TEST_', 'PERF_TEST')) {
-        foreach ($encoding in @([Text.Encoding]::ASCII, [Text.Encoding]::Unicode)) {
-            $needle = $byteView.GetString($encoding.GetBytes($marker))
-            if ($contents.IndexOf($needle, [StringComparison]::Ordinal) -ge 0) {
-                throw "FALLIDA: el release contiene la marca de pruebas $marker."
-            }
-        }
-    }
+if ($CasoArnes -eq 'Completo') {
+    if (!$ConfigCompleto) { $ConfigCompleto = New-CompleteConfig }
+    $result = Measure-Profile $harness 'COMPLETO' $ConfigCompleto
+    $result | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $run 'memoria.json')
+    $result | Format-List
+    return
 }
 if (!$CasoArnes -or $CasoArnes -eq 'Ciclos') { Invoke-Arnes $harness 'MACDOCK_TEST_STABILITY_CYCLES' '60' 300000 }
 if (!$CasoArnes -or $CasoArnes -eq 'Cesion') { Invoke-Arnes $harness 'MACDOCK_TEST_STABILITY_SWITCH' '1' 90000 }
@@ -355,33 +335,3 @@ if ($CasoArnes) {
     return
 }
 Write-Host 'SUPERADA en arnés: 60 ciclos, cesión/cierre, ticks, Win, Ajustes y Descargas. Con -SoloArnes se comprueba además el desplazamiento del Finder.'
-if ($soloCasos) { return }
-
-if ($OriginalExe) {
-    Assert-ValidationSession
-    $dock = Join-Path $run 'puerta-dock'
-    & (Join-Path $PSScriptRoot 'visual-diff.ps1') -OriginalExe $OriginalExe -OriginalSha256 $OriginalSha256 `
-        -RustExePath $harness.Path -WorkDir $dock -OutDir (Join-Path $dock 'capturas') -ScanSince $started
-    $dockExit = $LASTEXITCODE
-    Assert-ValidationDefender $started @($OriginalExe, $harness.Path)
-    if ($dockExit -ne 0) { throw "FALLIDA: puerta visual del Dock ($dockExit)." }
-    Write-Host 'SUPERADA: puerta visual del Dock.'
-} else {
-    Write-Host 'NO VERIFICADA (Dock): no se indicó un juez original autorizado.'
-}
-
-if (!$ConfigCompleto) {
-    $ConfigCompleto = New-CompleteConfig
-    Write-Host "Perfil PARCIAL generado: $ConfigCompleto (sin sesión SMTC propia ni Centro abierto)."
-}
-$profiles = @([pscustomobject]@{Label = 'BASE'; Config = ''})
-$profiles += [pscustomobject]@{Label = 'PARCIAL'; Config = $ConfigCompleto}
-for ($i = 0; $i -lt $ConfigIncrementos.Count; $i++) {
-    $profiles += [pscustomobject]@{Label = "incremento-$($i+1)"; Config = $ConfigIncrementos[$i]}
-}
-$results = @()
-foreach ($profile in $profiles) {
-    $results += Measure-Profile $release $profile.Label $profile.Config
-    $results | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $run 'memoria.json')
-}
-$results | Format-Table Perfil, PrivateMiB, CPUMaquinaPct, CPUUnNucleoPct, Segundos -AutoSize

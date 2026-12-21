@@ -102,6 +102,20 @@ actualmente; son muestras de material con un fondo sintético. Los
 valores iniciales no cambian. La prueba del Dock cubre su ruta de fondo,
 no una sesión con iconos y ventanas del usuario.
 
+## Medición de COMPLETO v5
+
+**NO VERIFICADA.** `validar-rust.ps1 -CasoArnes Completo` usa el arnés
+identificado por Cargo y `medir.ps1 -PrimerPlano` comprueba su PID en
+cada muestra. El Dock aislado se mostró con activación habilitada y
+se pidió el primer plano por la API ordinaria. El HWND propio apareció,
+pero a los 10 s el primer plano pertenecía a otro PID. Se cerró
+normalmente el arnés y no empezó el muestreo. No se usaron uniones
+de hilos ni entrada simulada para forzar el foco.
+
+Intento `validar-rust-20261221-151330-270`, SHA-256 del arnés:
+`51238E1C0F75323A9065D5D562F3B787AC3DC9788BD457BEFDEB892CE58F408D`.
+Se conserva la medición histórica de COMPLETO.
+
 ## Histórico: auditoría de cierre en `473ff04`
 
 El objetivo de 25–35 MB en `CLAUDE.md` corresponde a C#. Para Rust se

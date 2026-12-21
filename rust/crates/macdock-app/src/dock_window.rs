@@ -8100,6 +8100,14 @@ pub fn run_dock_window(data_dir: &str, system_integration: bool) -> i32 {
     } = setup;
     let window = Rc::new(window);
     let canvas = Rc::new(canvas);
+    #[cfg(feature = "test-harness")]
+    if !system_integration && std::env::var("MACDOCK_TEST_REPOSO").as_deref() == Ok("medicion") {
+        let hwnd = window.hwnd();
+        let style = win32::get_window_long_ptr(hwnd, -20);
+        win32::set_window_long_ptr(hwnd, -20, style & !0x0800_0000);
+        win32::show_window(hwnd, 5);
+        let _ = win32::set_foreground_window(hwnd);
+    }
     {
         let mut st = state.borrow_mut();
         crate::widgets::apply(&st.cfg, data_dir, &st.peripherals);
