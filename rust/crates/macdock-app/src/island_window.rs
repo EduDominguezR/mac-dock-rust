@@ -7,9 +7,10 @@ use crate::anim_engine::now_ms;
 use macdock_battery::ring::draw_ring;
 use macdock_battery::PeripheralEntry;
 use macdock_core::Config;
+use macdock_dock::animations::{ease_in_out, timed_progress, ISLAND_PANEL_FADE_MS};
 use macdock_island::model::{
-    dimensions, place_bounds, progress, spring, spring_steps, weather_condition, BlinkMachine,
-    IslandEyes, IslandPanel, IslandStyle, PanelNav, PANEL_TITLES,
+    dimensions, place_bounds, spring, spring_steps, weather_condition, BlinkMachine, IslandEyes,
+    IslandPanel, IslandStyle, PanelNav, PANEL_TITLES,
 };
 use macdock_native::gdiplus::RectF;
 #[cfg(feature = "test-harness")]
@@ -19,6 +20,7 @@ use macdock_native::{capture, win32};
 use macdock_render::canvas::{Canvas, FontKind};
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Instant;
 
 const WEEKDAYS: [&str; 7] = [
     "Domingo",
@@ -254,6 +256,7 @@ pub struct IslandRuntime {
     style: IslandStyle,
     scale: f32,
     reduced_motion: bool,
+    motion_options: (bool, bool),
     drag: Option<Drag>,
     offset: (i32, i32),
     persisted_offset: Option<(i32, i32)>,
@@ -291,7 +294,7 @@ pub struct IslandRuntime {
     fade_h: i32,
     fade_img: Option<macdock_native::gdiplus::BitmapImage>,
     was_expanded: bool,
-    fade_start: i64,
+    fade_start: Instant,
     fade_dir: i32,
     last_frame_ms: i64,
     last_draw_ms: i64,
@@ -774,7 +777,10 @@ impl IslandRuntime {
         // Fundido direccional: la copia saliente (capturada una vez al
         // cambiar de panel) se desliza encima sin asignar por fotograma.
         if let Some(img) = self.fade_img.as_ref() {
-            let p = macdock_dock::animations::ease_in_out(progress(self.fade_start, now, 0.24));
+            let p = ease_in_out(timed_progress(
+                self.fade_start.elapsed().as_millis(),
+                ISLAND_PANEL_FADE_MS,
+            ));
             if p < 1.0 {
                 let dx = (-self.fade_dir as f32 * p * boxr.width * 0.35) as i32;
                 self.canvas.graphics().draw_image_full(
@@ -1433,6 +1439,8 @@ impl IslandRuntime {
 
     pub(crate) fn apply_config(&mut self, cfg: &Config, light: bool) {
         self.style = IslandStyle::from_config(cfg, light, self.style.dpi_scale);
+        self.motion_options = (cfg.anim_ventanas, cfg.app_nap);
+        self.sync_motion_policy();
         self.clock12 = cfg.clock12h;
         self.visualizer = cfg.musica_visualizador;
         self.configure_weather(cfg);
@@ -2191,6 +2199,7 @@ impl IslandRuntime {
             if self.expanded_flag {
                 // ArrowAt exige la forma asentada (Island.cs:698).
                 if self.settled() {
+                    let fading = std::mem::take(&mut self.nav.fading);
                     if let Some((_from, to)) = self.nav.switch(
                         arrow,
                         self.has_music(),
@@ -2198,6 +2207,8 @@ impl IslandRuntime {
                         &self.style,
                     ) {
                         self.begin_fade_to(to, arrow);
+                    } else {
+                        self.nav.fading = fading;
                     }
                 }
             } else {
@@ -2261,10 +2272,11 @@ impl IslandRuntime {
         if !animate_eyes {
             self.pointer_gaze = 0.0;
         }
-        if self.nav.fading && progress(self.fade_start, now, 0.24) >= 1.0 {
-            let _ = self
-                .nav
-                .fade_done(self.nav.current == IslandPanel::Music, true, &self.style);
+        if self.nav.fading
+            && (!self.expanded_flag
+                || self.reduced_motion
+                || self.fade_start.elapsed().as_millis() >= ISLAND_PANEL_FADE_MS)
+        {
             self.fade_img = None;
             self.nav.fading = false;
         }
@@ -2308,13 +2320,19 @@ impl IslandRuntime {
         self.persisted_panel.take()
     }
 
+    fn sync_motion_policy(&mut self) {
+        let (animations, app_nap) = self.motion_options;
+        self.reduced_motion = self.style.animations == 0
+            || !crate::anim_engine::motion_allowed_for(animations, app_nap);
+    }
+
     fn pointer(&mut self, now: i64) -> Option<i32> {
         let (down, motion_changed) = {
             let mut ui = self.ui.borrow_mut();
             (ui.down.take(), std::mem::take(&mut ui.motion_changed))
         };
         if motion_changed {
-            self.reduced_motion = self.style.animations == 0 || !win32::client_area_animation();
+            self.sync_motion_policy();
         }
         let cursor = macdock_native::cursor_pos();
         let button_down = win32::key_down(1);
@@ -2425,8 +2443,10 @@ impl IslandRuntime {
         if self.reduced_motion {
             self.nav.current = target;
             self.nav.fading = false;
+            self.fade_img = None;
             return;
         }
+        self.fade_img = None;
         if let Some(surf) = self.window.surface.as_ref() {
             if let Some((w, h)) =
                 capture::bitmap_to_argb_into(surf.dib_handle(), &mut self.fade_buf)
@@ -2438,9 +2458,9 @@ impl IslandRuntime {
             }
         }
         self.nav.current = target;
-        self.nav.fading = true;
+        self.nav.fading = self.fade_img.is_some();
         self.fade_dir = dir;
-        self.fade_start = now_ms();
+        self.fade_start = Instant::now();
     }
 }
 
@@ -2559,7 +2579,8 @@ pub fn create_runtime(
         canvas,
         style,
         scale,
-        reduced_motion: style.animations == 0 || !win32::client_area_animation(),
+        reduced_motion: style.animations == 0 || !crate::anim_engine::motion_allowed(cfg),
+        motion_options: (cfg.anim_ventanas, cfg.app_nap),
         drag: None,
         offset: (compact.0 - base.0, compact.1 - base.1),
         persisted_offset: None,
@@ -2593,7 +2614,7 @@ pub fn create_runtime(
         fade_h: 0,
         fade_img: None,
         was_expanded: false,
-        fade_start: 0,
+        fade_start: Instant::now(),
         fade_dir: 0,
         last_frame_ms: now_ms(),
         last_draw_ms: 0,
@@ -2716,6 +2737,7 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         style,
         scale,
         reduced_motion: false,
+        motion_options: (true, false),
         drag: None,
         offset: (0, 0),
         persisted_offset: None,
@@ -2749,7 +2771,7 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         fade_h: 0,
         fade_img: None,
         was_expanded: false,
-        fade_start: 0,
+        fade_start: Instant::now(),
         fade_dir: 0,
         last_frame_ms: now_ms(),
         last_draw_ms: 0,

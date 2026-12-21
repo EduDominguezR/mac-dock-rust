@@ -28,10 +28,29 @@ pub fn now_ms() -> i64 {
 }
 
 pub(crate) fn motion_allowed(cfg: &macdock_core::Config) -> bool {
-    win32::client_area_animation()
-        && !(cfg.app_nap
+    motion_allowed_for(cfg.anim_ventanas, cfg.app_nap)
+}
+
+pub(crate) fn motion_allowed_for(animations: bool, app_nap: bool) -> bool {
+    motion_enabled(
+        animations,
+        win32::client_area_animation(),
+        app_nap
             && macdock_native::sys::system_battery()
-                .is_some_and(|(_, charging, present)| present && !charging))
+                .is_some_and(|(_, charging, present)| present && !charging),
+    )
+}
+
+fn motion_enabled(animations: bool, system_motion: bool, battery_saver: bool) -> bool {
+    animations && system_motion && !battery_saver
+}
+
+#[test]
+fn motion_respects_each_disable_reason() {
+    assert!(motion_enabled(true, true, false));
+    assert!(!motion_enabled(false, true, false));
+    assert!(!motion_enabled(true, false, false));
+    assert!(!motion_enabled(true, true, true));
 }
 
 struct Snapshot {

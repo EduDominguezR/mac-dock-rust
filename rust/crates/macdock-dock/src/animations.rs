@@ -72,6 +72,7 @@ pub enum AnimKind {
 pub const OPEN_DURATION_MS: i32 = 200;
 pub const CLOSE_DURATION_MS: i32 = 160;
 pub const LAUNCHER_FADE_MS: u128 = 112;
+pub const ISLAND_PANEL_FADE_MS: u128 = 240;
 const OPEN_START: f32 = 0.88;
 const CLOSE_END: f32 = 0.92;
 const OPEN_ALPHA_START: f32 = 210.0;
@@ -86,9 +87,17 @@ pub fn ease_in_out(t: f32) -> f32 {
 }
 
 pub fn fade_alpha(from: u8, to: u8, elapsed_ms: u128, duration_ms: u128) -> u8 {
-    let progress = elapsed_ms.min(duration_ms) as f32 / duration_ms.max(1) as f32;
+    let progress = timed_progress(elapsed_ms, duration_ms);
     (f32::from(from) + (f32::from(to) - f32::from(from)) * ease_out(progress)).round_ties_even()
         as u8
+}
+
+pub fn timed_progress(elapsed_ms: u128, duration_ms: u128) -> f32 {
+    if elapsed_ms >= duration_ms {
+        1.0
+    } else {
+        elapsed_ms as f32 / duration_ms as f32
+    }
 }
 
 pub fn approach(
@@ -213,6 +222,15 @@ mod tests {
         assert!(opening > 190 && opening < 255);
         assert_eq!(fade_alpha(opening, 180, 0, LAUNCHER_FADE_MS), opening);
         assert_eq!(fade_alpha(opening, 180, 200, LAUNCHER_FADE_MS), 180);
+    }
+
+    #[test]
+    fn timed_progress_reaches_the_end_and_snaps_for_zero_duration() {
+        assert_eq!(timed_progress(0, ISLAND_PANEL_FADE_MS), 0.0);
+        assert_eq!(timed_progress(120, ISLAND_PANEL_FADE_MS), 0.5);
+        assert_eq!(timed_progress(241, ISLAND_PANEL_FADE_MS), 1.0);
+        assert_eq!(timed_progress(0, 0), 1.0);
+        assert_eq!(fade_alpha(30, 255, 0, 0), 255);
     }
 
     #[test]
