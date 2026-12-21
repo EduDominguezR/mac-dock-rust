@@ -280,13 +280,14 @@ struct ColumnView {
     pending: Option<ColumnLoad>,
 }
 
-type ColumnReply = (u64, Vec<EntryInfo>, Option<String>);
+type DirectoryReply<T> = (std::sync::mpsc::Receiver<T>, Arc<DirectoryPermit>);
 
 struct ColumnLoad {
     generation: u64,
     selected_path: Option<String>,
     _lease: Arc<()>,
-    reply: std::sync::mpsc::Receiver<ColumnReply>,
+    reply: DirectoryReply<ListMsg>,
+    entries: Vec<EntryInfo>,
 }
 
 /// Columnas visibles y desplazamiento horizontal (la última queda
@@ -326,7 +327,7 @@ struct FinderState {
     content_scroll: usize,
     scroll_drag: Option<ScrollDrag>,
     load_gen: u64,
-    load_rx: Option<std::sync::mpsc::Receiver<ListMsg>>,
+    load_rx: Option<DirectoryReply<ListMsg>>,
     load_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     loading: bool,
     load_selected: Option<String>,
@@ -356,7 +357,7 @@ struct FinderState {
     date_index: i32,
     scope_index: i32,
     searching: bool,
-    search_rx: Option<std::sync::mpsc::Receiver<SearchMsg>>,
+    search_rx: Option<DirectoryReply<SearchMsg>>,
     search_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     filter_pills: FilterPills,
     pending_filter: Option<(usize, i32, i32)>,
@@ -1320,10 +1321,12 @@ fn enumerate_batches(
     gen: u64,
     folder: String,
     show_hidden: bool,
-    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    cancelled: impl Fn() -> bool,
     tx: std::sync::mpsc::SyncSender<ListMsg>,
 ) {
-    use std::sync::atomic::Ordering;
+    if cancelled() {
+        return;
+    }
     let mut out = Vec::new();
     let rd = match std::fs::read_dir(&folder) {
         Ok(rd) => rd,
@@ -1337,7 +1340,7 @@ fn enumerate_batches(
     };
     let mut first_error = None;
     for entry in rd {
-        if cancel.load(Ordering::Relaxed) {
+        if cancelled() {
             return;
         }
         if let Some(e) = read_entry(entry, show_hidden, &mut first_error) {
@@ -1354,7 +1357,7 @@ fn enumerate_batches(
             return;
         }
     }
-    if cancel.load(Ordering::Relaxed) {
+    if cancelled() {
         return;
     }
     if !out.is_empty() && tx.send(ListMsg::Batch { gen, entries: out }).is_err() {
@@ -1573,18 +1576,25 @@ impl FinderState {
         };
         let (tx, rx) = std::sync::mpsc::sync_channel(PENDING_LIST_BATCHES);
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        self.load_rx = Some(rx);
+        let permit = Arc::new(permit);
+        self.load_rx = Some((rx, permit.clone()));
         self.load_cancel = Some(cancel.clone());
         let folder = self.current.clone();
         let show_hidden = self.show_hidden;
         crate::ui_worker::submit(move || {
             let _permit = permit;
-            enumerate_batches(gen, folder, show_hidden, cancel, tx);
+            enumerate_batches(
+                gen,
+                folder,
+                show_hidden,
+                || cancel.load(Ordering::Relaxed),
+                tx,
+            );
         });
     }
     /// Drena los lotes del trabajador; devuelve si hubo cambios.
     fn poll_load(&mut self) -> bool {
-        let Some(rx) = self.load_rx.take() else {
+        let Some((rx, permit)) = self.load_rx.take() else {
             return false;
         };
         let gen = self.load_gen;
@@ -1633,7 +1643,7 @@ impl FinderState {
             }
         }
         if keep {
-            self.load_rx = Some(rx);
+            self.load_rx = Some((rx, permit));
         }
         if changed {
             self.dirty = true;
@@ -1681,47 +1691,61 @@ impl FinderState {
         };
         let path = column.path.clone();
         let show_hidden = self.show_hidden;
-        let sort = self.sort;
         let lease = Arc::new(());
         let cancel = Arc::downgrade(&lease);
-        let reply = crate::ui_worker::submit(move || {
-            let _permit = permit;
-            let (entries, issue) =
-                load_entries_until(&path, show_hidden, || cancel.strong_count() == 0);
-            (generation, ordered(&entries, sort), issue)
+        let (tx, rx) = std::sync::mpsc::sync_channel(PENDING_LIST_BATCHES);
+        let permit = Arc::new(permit);
+        let worker_permit = permit.clone();
+        crate::ui_worker::submit(move || {
+            let _permit = worker_permit;
+            enumerate_batches(
+                generation,
+                path,
+                show_hidden,
+                || cancel.strong_count() == 0,
+                tx,
+            );
         });
         column.pending = Some(ColumnLoad {
             generation,
             selected_path,
             _lease: lease,
-            reply,
+            reply: (rx, permit),
+            entries: Vec::new(),
         });
         self.dirty = true;
     }
 
     fn poll_columns(&mut self) {
         for column in &mut self.columns {
-            let Some(load) = &column.pending else {
+            let Some(load) = &mut column.pending else {
                 continue;
             };
-            match load.reply.try_recv() {
-                Ok((generation, entries, issue)) if generation == load.generation => {
-                    column.selected = load.selected_path.as_ref().and_then(|path| {
-                        entries
-                            .iter()
-                            .position(|entry| entry.path.eq_ignore_ascii_case(path))
-                    });
-                    column.entries = entries;
-                    column.listing_issue = issue;
-                    column.scroll = column.scroll.min(column.entries.len().saturating_sub(1));
+            loop {
+                match load.reply.0.try_recv() {
+                    Ok(ListMsg::Batch { gen, entries }) if gen == load.generation => {
+                        load.entries.extend(entries);
+                    }
+                    Ok(ListMsg::Done { gen, issue }) if gen == load.generation => {
+                        column.entries = ordered(&load.entries, self.sort);
+                        column.selected = load.selected_path.as_ref().and_then(|path| {
+                            column
+                                .entries
+                                .iter()
+                                .position(|entry| entry.path.eq_ignore_ascii_case(path))
+                        });
+                        column.scroll = column.scroll.min(column.entries.len().saturating_sub(1));
+                        column.listing_issue = issue;
+                    }
+                    Ok(_) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        column.listing_issue = Some("No se pudo completar el listado".into());
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 }
-                Ok(_) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    column.listing_issue = Some("No se pudo completar el listado".into());
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => continue,
+                column.pending = None;
+                self.dirty = true;
+                break;
             }
-            column.pending = None;
-            self.dirty = true;
         }
     }
     fn reload_columns(&mut self) {
@@ -1873,7 +1897,6 @@ impl FinderState {
             let gw = gallery_width(width, scale, self.side_width);
             let size = ((gw - 24.0 * scale).round() as i32).clamp(128, 384);
             crate::ui_worker::submit(move || {
-                let _permit = permit;
                 if cancel.load(Ordering::Relaxed) {
                     return;
                 }
@@ -1897,6 +1920,7 @@ impl FinderState {
                     gen,
                     path: p,
                     image,
+                    _permit: permit,
                 });
             });
         }
@@ -1921,7 +1945,6 @@ impl FinderState {
             let cancel = self.icon_cancel.clone();
             let tx = self.icon_tx.clone();
             crate::ui_worker::submit(move || {
-                let _permit = permit;
                 if cancel.load(Ordering::Relaxed) {
                     return;
                 }
@@ -1930,6 +1953,7 @@ impl FinderState {
                     gen,
                     path: p,
                     image,
+                    _permit: permit,
                 });
             });
         }
@@ -1937,7 +1961,10 @@ impl FinderState {
     /// Drena resultados de iconos y vista previa sin bloquear.
     fn poll_images(&mut self) -> bool {
         let mut changed = false;
-        while let Ok(IconMsg::Done { gen, path, image }) = self.icon_rx.try_recv() {
+        while let Ok(IconMsg::Done {
+            gen, path, image, ..
+        }) = self.icon_rx.try_recv()
+        {
             if gen != self.icon_gen {
                 continue;
             }
@@ -1945,7 +1972,10 @@ impl FinderState {
             cache_put_icon(&mut self.icons, &mut self.icon_order, path, image);
             changed = true;
         }
-        while let Ok(GalleryMsg { gen, path, image }) = self.gallery_rx.try_recv() {
+        while let Ok(GalleryMsg {
+            gen, path, image, ..
+        }) = self.gallery_rx.try_recv()
+        {
             if gen != self.gallery_gen {
                 continue;
             }
@@ -2354,17 +2384,18 @@ impl FinderState {
         let scoped = self.scope_index == 1;
         let show_hidden = self.show_hidden;
         let ty = self.type_index;
+        let permit = Arc::new(permit);
+        self.search_rx = Some((rx, permit.clone()));
         std::thread::spawn(move || {
             let _permit = permit;
             walk_search(root, q, ty, from_ms, scoped, show_hidden, c2, tx);
         });
-        self.search_rx = Some(rx);
         self.search_cancel = Some(cancel);
     }
     /// Drena los mensajes del hilo de búsqueda (equivalente a
     /// PostRows/PostProgress/PostDone del juez).
     fn poll_search(&mut self) -> bool {
-        let Some(rx) = self.search_rx.take() else {
+        let Some((rx, permit)) = self.search_rx.take() else {
             return false;
         };
         let mut changed = false;
@@ -2427,7 +2458,7 @@ impl FinderState {
             }
         }
         if restore {
-            self.search_rx = Some(rx);
+            self.search_rx = Some((rx, permit));
         }
         if changed {
             self.dirty = true;
@@ -6091,26 +6122,49 @@ mod tests {
 
     #[test]
     fn finder_column_worker_lists_large_folder_and_honors_cancellation() {
+        use super::{enumerate_batches, ListMsg, LOAD_BATCH, PENDING_LIST_BATCHES};
+        use std::time::Duration;
+
         let root = std::env::temp_dir().join(format!("macdock-column-{}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
         for i in 0..2048 {
             std::fs::write(root.join(format!("{i}.txt")), b"").unwrap();
         }
         let path = root.to_string_lossy().into_owned();
-        let reply =
-            crate::ui_worker::submit(move || super::load_entries_until(&path, false, || false));
-        let (entries, issue) = reply
-            .recv_timeout(std::time::Duration::from_secs(10))
-            .unwrap();
+        let (tx, rx) = std::sync::mpsc::sync_channel(PENDING_LIST_BATCHES);
+        crate::ui_worker::submit(move || enumerate_batches(1, path, false, || false, tx));
+        let mut total = 0;
+        loop {
+            match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+                ListMsg::Batch { gen: 1, entries } => {
+                    assert!(entries.len() <= LOAD_BATCH);
+                    total += entries.len();
+                }
+                ListMsg::Done {
+                    gen: 1,
+                    issue: None,
+                } => break,
+                _ => panic!("Listado de columna inesperado"),
+            }
+        }
         let checks = std::cell::Cell::new(0);
-        let (cancelled, _) = super::load_entries_until(&root.to_string_lossy(), false, || {
-            checks.set(checks.get() + 1);
-            checks.get() > 16
-        });
+        let (tx, rx) = std::sync::mpsc::sync_channel(PENDING_LIST_BATCHES);
+        enumerate_batches(
+            2,
+            root.to_string_lossy().into_owned(),
+            false,
+            || {
+                checks.set(checks.get() + 1);
+                checks.get() > 16
+            },
+            tx,
+        );
         std::fs::remove_dir_all(root).unwrap();
-        assert_eq!(entries.len(), 2048);
-        assert_eq!(issue, None);
-        assert!(cancelled.is_empty());
+        assert_eq!(total, 2048);
+        assert!(matches!(
+            rx.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        ));
     }
 
     #[test]
@@ -6462,7 +6516,7 @@ mod tests {
     #[test]
     fn finder_async_enumeration_batches_and_cancel() {
         use super::{enumerate_batches, ListMsg, LOAD_BATCH};
-        use std::sync::atomic::AtomicBool;
+        use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::Arc;
         let root = std::env::temp_dir().join(format!("macdock-async-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -6473,7 +6527,7 @@ mod tests {
         }
         let run = |folder: String, cancel: Arc<AtomicBool>| {
             let (tx, rx) = std::sync::mpsc::sync_channel(super::PENDING_LIST_BATCHES);
-            enumerate_batches(7, folder, false, cancel, tx);
+            enumerate_batches(7, folder, false, || cancel.load(Ordering::Relaxed), tx);
             let mut entries = Vec::new();
             let mut batches = Vec::new();
             let mut issue = None;

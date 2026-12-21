@@ -97,6 +97,7 @@ pub(super) enum IconMsg {
         gen: u64,
         path: String,
         image: Option<PixelImage>,
+        _permit: ImagePermit,
     },
 }
 
@@ -111,6 +112,7 @@ pub(super) struct GalleryMsg {
     pub(super) gen: u64,
     pub(super) path: String,
     pub(super) image: GalleryImage,
+    pub(super) _permit: ImagePermit,
 }
 
 pub(super) fn cache_put_icon(
@@ -191,8 +193,17 @@ mod tests {
         let mut permits: Vec<_> = (0..IMAGE_WORK_MAX)
             .map(|_| ImagePermit::acquire().unwrap())
             .collect();
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert!(tx
+            .send(IconMsg::Done {
+                gen: 0,
+                path: String::new(),
+                image: None,
+                _permit: permits.pop().unwrap(),
+            })
+            .is_ok());
         assert!(ImagePermit::acquire().is_none());
-        permits.pop();
+        drop(rx.recv().unwrap());
         assert!(ImagePermit::acquire().is_some());
     }
 }
