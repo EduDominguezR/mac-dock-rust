@@ -522,6 +522,45 @@ pub struct Layer {
 }
 
 impl Layer {
+    pub fn preview(optics: Optics) -> Option<Self> {
+        let mode = optics.mode.unwrap_or(GlassMode::Static);
+        if mode == GlassMode::Static {
+            return None;
+        }
+        let profile = GlassProfile {
+            mode,
+            divisor: 1.0,
+            blur_radius: i32::from(optics.intensity) / 15,
+            blur_passes: 2,
+            upscale: false,
+            saturation: 1.0,
+            optics,
+        };
+        let background = (0..48 * 32)
+            .map(|i| {
+                let (x, y) = (i % 48, i / 48);
+                match ((x / 12) + (y / 8)) % 4 {
+                    0 => 0xffef_d4b0,
+                    1 => 0xff83_aec3,
+                    2 => 0xffb8_caa0,
+                    _ => 0xff57_637d,
+                }
+            })
+            .collect();
+        let pixels = process_glass(background, 48, 32, &profile, None)?;
+        let frame = BitmapImage::from_argb_pixels(pixels.w, pixels.h, &pixels.px)?;
+        Some(Self {
+            hwnd: 0,
+            optics,
+            source: None,
+            frame: Some(frame),
+            pixels: Some(pixels),
+            stream: CaptureStream::default(),
+            rx: None,
+            due: Instant::now(),
+        })
+    }
+
     pub fn apply(slot: &mut Option<Box<Self>>, cfg: &Config, surface: Surface, hwnd: Hwnd) {
         let mode = mode(cfg, surface);
         let optics = Optics {

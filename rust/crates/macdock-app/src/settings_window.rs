@@ -35,6 +35,7 @@ enum Row {
     Text(String, String),
     Button(&'static str, Act),
     Info(String),
+    PlayerPreview,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -109,6 +110,12 @@ fn cfg_bool(cfg: &Config, field: &str) -> bool {
         "musica_centro" => cfg.musica_centro,
         "musica_ventana" => cfg.musica_ventana,
         "musica_visualizador" => cfg.musica_visualizador,
+        "musica_disco" => cfg.player_look.disc,
+        "musica_letras" => cfg.player_look.lyrics,
+        "musica_artista" => cfg.player_look.artist,
+        "musica_progreso" => cfg.player_look.progress,
+        "musica_controles" => cfg.player_look.controls,
+        "musica_etiqueta_mezcla" => cfg.player_look.mix_label,
         "isla_bateria" => cfg.isla_bateria,
         "isla_letras" => cfg.isla_letras,
         "isla_brillo" => cfg.isla_brillo,
@@ -228,6 +235,12 @@ fn set_cfg_bool(cfg: &mut Config, field: &str, v: bool) {
         "musica_centro" => cfg.musica_centro = v,
         "musica_ventana" => cfg.musica_ventana = v,
         "musica_visualizador" => cfg.musica_visualizador = v,
+        "musica_disco" => cfg.player_look.disc = v,
+        "musica_letras" => cfg.player_look.lyrics = v,
+        "musica_artista" => cfg.player_look.artist = v,
+        "musica_progreso" => cfg.player_look.progress = v,
+        "musica_controles" => cfg.player_look.controls = v,
+        "musica_etiqueta_mezcla" => cfg.player_look.mix_label = v,
         "isla_bateria" => cfg.isla_bateria = v,
         "isla_letras" => cfg.isla_letras = v,
         "isla_brillo" => cfg.isla_brillo = v,
@@ -277,6 +290,11 @@ fn set_cfg_bool(cfg: &mut Config, field: &str, v: bool) {
 }
 
 fn cfg_f32(cfg: &Config, field: &str) -> f32 {
+    match field {
+        "musica_opacidad" => return cfg.player_look.opacity as f32,
+        "musica_radio" => return cfg.player_look.radius as f32,
+        _ => {}
+    }
     if let Some((surface, property)) = glass_field(field) {
         let optics = cfg.glass_surfaces[surface as usize];
         return f32::from(match property {
@@ -309,6 +327,17 @@ fn cfg_f32(cfg: &Config, field: &str) -> f32 {
 }
 
 fn set_cfg_f32(cfg: &mut Config, field: &str, v: f32) {
+    match field {
+        "musica_opacidad" => {
+            cfg.player_look.opacity = (v.round() as i32).clamp(80, 100);
+            return;
+        }
+        "musica_radio" => {
+            cfg.player_look.radius = (v.round() as i32).clamp(0, 40);
+            return;
+        }
+        _ => {}
+    }
     if let Some((surface, property)) = glass_field(field) {
         let optics = &mut cfg.glass_surfaces[surface as usize];
         let value = v.round().clamp(0.0, 100.0) as u8;
@@ -369,6 +398,8 @@ fn cfg_int(cfg: &Config, field: &str) -> i32 {
     match field {
         "widgets_above" => i32::from(cfg.widgets_above),
         "musica_tamano" => cfg.musica_tamano,
+        "musica_estilo_disco" => cfg.player_look.disc_style,
+        "musica_acento" => cfg.player_look.accent,
         "finder_default_view" => cfg.finder_default_view,
         "perifericos_lado" => cfg.perifericos_lado,
         "perifericos_color" => cfg.perifericos_color,
@@ -429,6 +460,8 @@ fn set_cfg_int(cfg: &mut Config, field: &str, v: i32) {
     match field {
         "widgets_above" => cfg.widgets_above = v == 1,
         "musica_tamano" => cfg.musica_tamano = v.clamp(0, 2),
+        "musica_estilo_disco" => cfg.player_look.disc_style = v.clamp(0, 2),
+        "musica_acento" => cfg.player_look.accent = v.clamp(0, 4),
         "finder_default_view" => cfg.finder_default_view = v,
         "perifericos_lado" => cfg.perifericos_lado = v.clamp(0, 1),
         "perifericos_color" => cfg.perifericos_color = v.clamp(0, 8),
@@ -814,10 +847,35 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                     &["Pequeño", "Mediano", "Grande"],
                 ),
                 Toggle("Visualizador de música", "musica_visualizador"),
+                Toggle("Etiqueta «Mezcla del sistema»", "musica_etiqueta_mezcla"),
+                Toggle("Mostrar disco", "musica_disco"),
+                Choice(
+                    "Estilo de disco",
+                    "musica_estilo_disco",
+                    &["Vinilo", "Anillo", "Carátula"],
+                ),
+                Choice(
+                    "Acento del reproductor",
+                    "musica_acento",
+                    &["De la carátula", "Rojo", "Azul", "Verde", "Morado"],
+                ),
+                Toggle("Mostrar artista", "musica_artista"),
+                Toggle("Mostrar letras", "musica_letras"),
+                Toggle("Mostrar progreso", "musica_progreso"),
+                Toggle("Mostrar controles", "musica_controles"),
+                Slider("Opacidad de la tarjeta (%)", "musica_opacidad", 80.0, 100.0),
+                Slider("Radio de esquina", "musica_radio", 0.0, 40.0),
+                Info("Arrastra el borde superior para mover y la esquina inferior derecha para redimensionar.".into()),
+                Choice(
+                    "Perfil de reproductor",
+                    "vidrio.reproductor.modo",
+                    &["Predeterminado", "Static", "Frosted", "Live"],
+                ),
                 Toggle("Música en la Isla", "isla_media"),
                 Toggle("Música en el Centro", "musica_centro"),
                 Toggle("Buscar letras en línea", "musica_letras_en_linea"),
                 Info("Al buscar letras se envían el título y el artista a LRCLIB.".into()),
+                PlayerPreview,
             ],
         ),
         (
@@ -905,7 +963,10 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
             ],
         ),
     ];
-    for (index, (_, rows)) in sections.iter_mut().enumerate() {
+    for (index, (name, rows)) in sections.iter_mut().enumerate() {
+        if name == "Liquid Glass" {
+            rows.retain(|row| !matches!(row, Choice(_, "vidrio.reproductor.modo", _)));
+        }
         let editable = rows
             .iter()
             .any(|row| matches!(row, Toggle(..) | Slider(..) | Choice(..) | Text(..)));
@@ -1035,7 +1096,7 @@ fn row_label_of(row: &Row) -> &str {
     match row {
         Row::Toggle(l, _) | Row::Slider(l, _, _, _) | Row::Choice(l, _, _) | Row::Button(l, _) => l,
         Row::Text(l, _) => l,
-        Row::Info(_) => "",
+        Row::Info(_) | Row::PlayerPreview => "",
     }
 }
 
@@ -1098,6 +1159,10 @@ impl SettingsState {
 
     fn reset_section(&mut self, index: usize) {
         let defaults = Config::default();
+        if self.sections[index].0 == "Reproductor" && !self.data_dir.is_empty() {
+            let _ =
+                std::fs::remove_file(Path::new(&self.data_dir).join("reproductor-posicion.txt"));
+        }
         for row in &self.sections[index].1 {
             match row {
                 Row::Toggle(_, field) => {
@@ -1251,7 +1316,8 @@ impl SettingsState {
                     let name = self.sections[*section].0.as_str();
                     ((name == "Widgets" && !matches!(row, Row::Info(_)))
                         || (name == "Dock" && !matches!(row, Row::Info(_)))
-                        || (name == "Reproductor" && !matches!(row, Row::Info(_)))
+                        || (name == "Reproductor"
+                            && !matches!(row, Row::Info(_) | Row::PlayerPreview))
                         || (name == "Periféricos"
                             && matches!(
                                 row,
@@ -1371,7 +1437,10 @@ impl SettingsState {
         let mut out = Vec::new();
         for (si, (name, rows)) in self.sections.iter().enumerate() {
             for row in rows {
-                if matches!(row, Row::Info(_) | Row::Button(_, Act::ToggleDockAdvanced)) {
+                if matches!(
+                    row,
+                    Row::Info(_) | Row::PlayerPreview | Row::Button(_, Act::ToggleDockAdvanced)
+                ) {
                     continue;
                 }
                 if settings_matches(row_label_of(row), q) || settings_matches(name, q) {
@@ -1402,6 +1471,7 @@ const RADIO_ITEM_H: f32 = 26.0;
 fn row_height(row: &Row, s: f32) -> f32 {
     let base = ROW_H * s;
     match row {
+        Row::PlayerPreview => 226.0 * s,
         Row::Choice(_, "isla_tema", _) => base.max(116.0 * s),
         Row::Choice(_, _, options) if (2..=4).contains(&options.len()) => {
             base.max((10.0 + RADIO_ITEM_H * options.len() as f32) * s)
@@ -2026,6 +2096,20 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
             Row::Choice(l, _, _) => l,
             Row::Text(ref l, _) => l.as_str(),
             Row::Button(l, _) => l,
+            Row::PlayerPreview => {
+                crate::player_window::draw_preview(
+                    canvas,
+                    RectF {
+                        x: cx + 12.0 * s,
+                        y: ry + 8.0 * s,
+                        width: cw - 24.0 * s,
+                        height: rh - 16.0 * s,
+                    },
+                    &st.cfg,
+                    st.light,
+                );
+                continue;
+            }
             Row::Info(t) => {
                 canvas.draw_text(
                     &t,
@@ -2369,7 +2453,7 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
                     true,
                 );
             }
-            Row::Info(_) => unreachable!(),
+            Row::Info(_) | Row::PlayerPreview => unreachable!(),
         }
         if ri + 1 < display.len() && ry + rh < height as f32 - 16.0 * s {
             canvas.fill_rect(border, cx as i32, (ry + rh) as i32, cw as i32, 1);
@@ -2914,7 +2998,7 @@ pub fn run_settings_window(
                             st.widget_focus = None;
                             st.toggle_dock_advanced(height, scale);
                         }
-                        Row::Info(_) => {}
+                        Row::Info(_) | Row::PlayerPreview => {}
                     }
                     Some(0)
                 }
@@ -3747,6 +3831,8 @@ mod tests {
             "volume_hud_duration_ms",
             "volumen_app_paso",
             "volumen_app_osd_seg",
+            "musica_opacidad",
+            "musica_radio",
         ];
         let numeric = |field: &str| -> bool {
             numeric_sliders.contains(&field)
@@ -3802,7 +3888,7 @@ mod tests {
                         set_cfg_int(&mut cfg, field, before);
                     }
                     Row::Text(_, field) => assert!(!field.is_empty()),
-                    Row::Button(..) | Row::Info(_) => {}
+                    Row::Button(..) | Row::Info(_) | Row::PlayerPreview => {}
                 }
             }
         }

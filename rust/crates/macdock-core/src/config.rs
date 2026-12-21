@@ -107,6 +107,37 @@ fn percent_encode(s: &str) -> String {
     out
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayerLook {
+    pub disc: bool,
+    pub lyrics: bool,
+    pub artist: bool,
+    pub progress: bool,
+    pub controls: bool,
+    pub mix_label: bool,
+    pub disc_style: i32,
+    pub accent: i32,
+    pub opacity: i32,
+    pub radius: i32,
+}
+
+impl Default for PlayerLook {
+    fn default() -> Self {
+        Self {
+            disc: true,
+            lyrics: true,
+            artist: true,
+            progress: true,
+            controls: true,
+            mix_label: true,
+            disc_style: 0,
+            accent: 0,
+            opacity: 100,
+            radius: 26,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub widgets: [crate::widgets::WidgetOptions; 3],
@@ -187,6 +218,7 @@ pub struct Config {
     pub musica_centro: bool,
     pub musica_ventana: bool,
     pub musica_tamano: i32,
+    pub player_look: PlayerLook,
     pub musica_visualizador: bool,
     pub isla_bateria: bool,
     pub isla_letras: bool,
@@ -316,6 +348,7 @@ impl Default for Config {
             musica_centro: true,
             musica_ventana: false,
             musica_tamano: 1,
+            player_look: PlayerLook::default(),
             musica_visualizador: true,
             isla_bateria: false,
             isla_letras: false,
@@ -512,6 +545,32 @@ impl Config {
                     }
                 }
                 "musicavisualizador" => cfg.musica_visualizador = is1,
+                "musicadisco" => cfg.player_look.disc = is1,
+                "musicaletras" => cfg.player_look.lyrics = is1,
+                "musicaartista" => cfg.player_look.artist = is1,
+                "musicaprogreso" => cfg.player_look.progress = is1,
+                "musicacontroles" => cfg.player_look.controls = is1,
+                "musicaetiquetamezcla" => cfg.player_look.mix_label = is1,
+                "musicaestilodisco" => {
+                    if let Some(i) = iv {
+                        cfg.player_look.disc_style = i.clamp(0, 2);
+                    }
+                }
+                "musicaacento" => {
+                    if let Some(i) = iv {
+                        cfg.player_look.accent = i.clamp(0, 4);
+                    }
+                }
+                "musicaopacidad" => {
+                    if let Some(i) = iv {
+                        cfg.player_look.opacity = i.clamp(80, 100);
+                    }
+                }
+                "musicaradio" => {
+                    if let Some(i) = iv {
+                        cfg.player_look.radius = i.clamp(0, 40);
+                    }
+                }
                 "volumenappdock" => cfg.volumen_app_dock = is1,
                 "volumenappmenu" => cfg.volumen_app_menu = is1,
                 "volumenappcentro" => cfg.volumen_app_centro = is1,
@@ -965,6 +1024,17 @@ impl Config {
         line("MusicaCentro", b(self.musica_centro).to_string());
         line("MusicaVentana", b(self.musica_ventana).to_string());
         line("MusicaTamano", self.musica_tamano.to_string());
+        let player = self.player_look;
+        line("MusicaDisco", b(player.disc).to_string());
+        line("MusicaLetras", b(player.lyrics).to_string());
+        line("MusicaArtista", b(player.artist).to_string());
+        line("MusicaProgreso", b(player.progress).to_string());
+        line("MusicaControles", b(player.controls).to_string());
+        line("MusicaEtiquetaMezcla", b(player.mix_label).to_string());
+        line("MusicaEstiloDisco", player.disc_style.to_string());
+        line("MusicaAcento", player.accent.to_string());
+        line("MusicaOpacidad", player.opacity.to_string());
+        line("MusicaRadio", player.radius.to_string());
         line(
             "MusicaVisualizador",
             b(self.musica_visualizador).to_string(),

@@ -1,5 +1,6 @@
 use crate::island_window::{cover_glow_color, lyric_at};
-use macdock_core::Config;
+use crate::widgets::Placement;
+use macdock_core::{config::PlayerLook, Config};
 use macdock_media::lyrics::{Line, LyricsCache, WinHttpLyricsFetcher};
 use macdock_native::gdiplus::{BitmapImage, RectF};
 use macdock_native::loopback::{self, Waveform};
@@ -23,6 +24,7 @@ pub(crate) struct Surfaces {
     pub center: bool,
     pub player: bool,
     size: i32,
+    look: PlayerLook,
     pub visualizer: bool,
     pub online: bool,
     pub glass: macdock_core::glass::Optics,
@@ -36,6 +38,7 @@ impl From<&Config> for Surfaces {
             center: cfg.musica_centro,
             player: cfg.musica_ventana,
             size: cfg.musica_tamano,
+            look: cfg.player_look,
             visualizer: cfg.musica_visualizador,
             online: cfg.musica_letras_en_linea,
             glass: crate::glass_engine::optics(cfg, macdock_core::glass::Surface::Player),
@@ -44,15 +47,25 @@ impl From<&Config> for Surfaces {
     }
 }
 
-fn fitted_scale(dpi_scale: f32, size: i32, work_w: i32, work_h: i32) -> f32 {
-    let multiplier = match size {
-        0 => 0.85,
-        2 => 1.20,
-        _ => 1.0,
-    };
-    (dpi_scale * multiplier)
+fn preset_percent(size: i32) -> i32 {
+    match size {
+        0 => 85,
+        2 => 120,
+        _ => 100,
+    }
+}
+
+fn fitted_scale(dpi_scale: f32, percent: i32, work_w: i32, work_h: i32) -> f32 {
+    (dpi_scale * (percent as f32 / 100.0))
         .min(work_w as f32 / (WIDTH + 24.0))
         .min(work_h as f32 / (HEIGHT + 32.0))
+}
+
+#[derive(Default)]
+struct PlacementInput {
+    resizing: Cell<bool>,
+    requested: Cell<Option<f32>>,
+    save: Cell<bool>,
 }
 
 #[derive(Default)]
@@ -100,6 +113,8 @@ struct Player {
     appearance_changed: Rc<Cell<bool>>,
     scale: Rc<Cell<f32>>,
     dpi_scale: f32,
+    placement: Placement,
+    placement_input: Rc<PlacementInput>,
     pending_dpi: Rc<Cell<u16>>,
     sampled_at: Instant,
     next_read: Instant,
@@ -124,24 +139,52 @@ struct Player {
 
 impl Player {
     fn create(options: Surfaces, data_dir: &str) -> Option<Self> {
-        let (left, top, work_w, work_h, s) = crate::primary_work();
-        let scale = fitted_scale(s, options.size, work_w, work_h);
+        let placement = (!data_dir.is_empty())
+            .then(|| {
+                std::fs::read_to_string(PathBuf::from(data_dir).join("reproductor-posicion.txt"))
+                    .ok()
+            })
+            .flatten()
+            .and_then(|text| Placement::parse(&text))
+            .unwrap_or(Placement {
+                origin: None,
+                size: preset_percent(options.size),
+            });
+        let (mut left, mut top, mut work_w, mut work_h, mut s) = crate::primary_work();
+        if let Some((x, y)) = placement.origin {
+            let monitors = macdock_native::monitors();
+            if let Some(monitor) = crate::widgets::nearest_monitor(&monitors, x, y) {
+                left = monitor.work.left;
+                top = monitor.work.top;
+                work_w = monitor.work.right - left;
+                work_h = monitor.work.bottom - top;
+                s = monitor.scale();
+            }
+        }
+        let scale = fitted_scale(s, placement.size, work_w, work_h);
         let (w, h) = (
             (WIDTH * scale).round() as i32,
             (HEIGHT * scale).round() as i32,
         );
-        let (x, y) = crate::widgets::default_origin(
-            macdock_native::Rect {
-                left,
-                top,
-                right: left + work_w,
-                bottom: top + work_h,
-            },
-            w,
-            h,
-            s,
-            &crate::widgets::desktop_rects(),
-        );
+        let (x, y) = if let Some((x, y)) = placement.origin {
+            (
+                x.clamp(left, left + work_w - w),
+                y.clamp(top, top + work_h - h),
+            )
+        } else {
+            crate::widgets::default_origin(
+                macdock_native::Rect {
+                    left,
+                    top,
+                    right: left + work_w,
+                    bottom: top + work_h,
+                },
+                w,
+                h,
+                s,
+                &crate::widgets::desktop_rects(),
+            )
+        };
         let command = Rc::new(Cell::new(None));
         let input = Rc::clone(&command);
         let appearance_changed = Rc::new(Cell::new(false));
@@ -150,6 +193,8 @@ impl Player {
         let input_scale = Rc::clone(&scale);
         let pending_dpi = Rc::new(Cell::new(0));
         let dpi_message = Rc::clone(&pending_dpi);
+        let placement_input = Rc::new(PlacementInput::default());
+        let layout = Rc::clone(&placement_input);
         let window = LayeredWindow::create_desktop(
             "MacDockPlayer",
             "Reproductor de MacDock",
@@ -171,10 +216,33 @@ impl Player {
                     Some(0)
                 }
                 0x0232 => {
+                    layout.save.set(true);
                     if macdock_native::win32::get_window_long_ptr(hwnd, -20) & 8 == 0 {
                         macdock_native::win32::set_window_pos(hwnd, 1, 0, 0, 0, 0, 0x0013);
                     }
                     None
+                }
+                0x0201 => {
+                    let scale = input_scale.get();
+                    let x = f32::from(l as i16) / scale;
+                    let y = f32::from((l >> 16) as i16) / scale;
+                    if x >= WIDTH - 24.0 && y >= HEIGHT - 22.0 {
+                        layout.resizing.set(true);
+                        macdock_native::win32::set_capture(hwnd);
+                        Some(0)
+                    } else {
+                        None
+                    }
+                }
+                0x0200 if layout.resizing.get() => {
+                    let x = f32::from(l as i16) / WIDTH;
+                    let y = f32::from((l >> 16) as i16) / HEIGHT;
+                    layout.requested.set(Some(x.max(y)));
+                    Some(0)
+                }
+                0x0215 if layout.resizing.replace(false) => {
+                    layout.save.set(true);
+                    Some(0)
                 }
                 0x0084 => {
                     let sy = (l >> 16) as i16 as i32;
@@ -183,6 +251,11 @@ impl Player {
                         .map(|_| 2)
                 }
                 0x0202 => {
+                    if layout.resizing.replace(false) {
+                        layout.save.set(true);
+                        macdock_native::win32::release_capture();
+                        return Some(0);
+                    }
                     let scale = input_scale.get();
                     let x = f32::from(l as i16) / scale;
                     let y = f32::from((l >> 16) as i16) / scale;
@@ -214,6 +287,8 @@ impl Player {
             appearance_changed,
             scale,
             dpi_scale: s,
+            placement,
+            placement_input,
             pending_dpi,
             sampled_at: now,
             next_read: now,
@@ -280,7 +355,7 @@ impl Player {
         let area = monitor.work;
         let scale = fitted_scale(
             dpi_scale,
-            self.options.size,
+            self.placement.size,
             area.right - area.left,
             area.bottom - area.top,
         );
@@ -308,6 +383,28 @@ impl Player {
         true
     }
 
+    fn update_placement(&mut self) -> bool {
+        let resized = if let Some(scale) = self.placement_input.requested.take() {
+            let percent = ((scale / self.dpi_scale * 100.0).round() as i32).clamp(80, 160);
+            if percent == self.placement.size {
+                false
+            } else {
+                self.placement.size = percent;
+                self.resize(self.dpi_scale)
+            }
+        } else {
+            false
+        };
+        if self.placement_input.save.replace(false) && !self.data_dir.as_os_str().is_empty() {
+            if let Some(rect) = macdock_native::win32::get_window_rect(self.window.hwnd()) {
+                self.placement.origin = Some((rect.left, rect.top));
+                self.placement
+                    .save(&self.data_dir.join("reproductor-posicion.txt"));
+            }
+        }
+        resized
+    }
+
     fn tick(&mut self) -> u64 {
         if self.hidden {
             return 1000;
@@ -318,7 +415,7 @@ impl Player {
             profile.ticks += 1;
             profile.waiting += u64::from(self.rx.is_some());
         }
-        let resized = self.resize_for_dpi();
+        let resized = self.resize_for_dpi() | self.update_placement();
         if self.appearance_changed.replace(false) || resized {
             self.draw_at = Some(now);
         }
@@ -328,7 +425,7 @@ impl Player {
             }
         }
         if let Some(key) = self.command.take() {
-            if self.sample.is_some() {
+            if self.options.look.controls && self.sample.is_some() {
                 macdock_native::sys::media_key(&[key]);
                 self.next_read = now;
             }
@@ -398,7 +495,7 @@ impl Player {
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
-        if let Some(track) = &self.sample {
+        if let Some(track) = self.sample.as_ref().filter(|_| self.options.look.lyrics) {
             if matches!(self.lyrics, Lyrics::Waiting) {
                 let (tx, rx) = mpsc::channel();
                 let (title, artist, dir, online) = (
@@ -500,9 +597,11 @@ impl Player {
             waveform: self.waveform.as_ref(),
             lyric: self.lyrics.text(position, self.options.online),
             glass: self.glass.as_deref(),
+            look: self.options.look,
         }
         .draw(&self.canvas, self.scale.get(), light);
-        self.window.present(rect.left, rect.top, 255);
+        let opacity = (self.options.look.opacity * 255 + 50) / 100;
+        self.window.present(rect.left, rect.top, opacity as u8);
     }
 }
 
@@ -515,10 +614,40 @@ struct PlayerFrame<'a> {
     waveform: Option<&'a Waveform>,
     lyric: &'a str,
     glass: Option<&'a crate::glass_engine::Layer>,
+    look: PlayerLook,
 }
 
 impl PlayerFrame<'_> {
     fn draw(&self, c: &Canvas, s: f32, light: bool) {
+        let card = RectF {
+            x: 0.0,
+            y: 0.0,
+            width: WIDTH * s,
+            height: HEIGHT * s,
+        };
+        let radius = self.look.radius as f32 * s;
+        let bg = if light { 0xFFFAFAFA } else { 0xFF242424 };
+        c.fill_rounded_rect(bg, card, radius);
+        if let Some(glass) = self.glass {
+            glass.draw(c, card, radius, bg);
+        }
+        let saved = c.save();
+        if let Some(path) = c.rounded_rect_path(card, radius) {
+            c.clip_path_intersect(&path);
+            self.draw_content(c, s, light);
+            c.draw_line(
+                if light { 0xff666666 } else { 0xffb5b5b5 },
+                s,
+                ((WIDTH - 24.0) * s) as i32,
+                ((HEIGHT - 13.0) * s) as i32,
+                ((WIDTH - 15.0) * s) as i32,
+                ((HEIGHT - 22.0) * s) as i32,
+            );
+        }
+        c.restore(saved);
+    }
+
+    fn draw_content(&self, c: &Canvas, s: f32, light: bool) {
         let r = |x, y, width, height| RectF {
             x: x * s,
             y: y * s,
@@ -526,11 +655,6 @@ impl PlayerFrame<'_> {
             height: height * s,
         };
         let ink = if light { 0xFF191919 } else { 0xFFF5F5F5 };
-        let bg = if light { 0xFFFAFAFA } else { 0xFF242424 };
-        c.fill_rounded_rect(bg, r(0.0, 0.0, WIDTH, HEIGHT), 26.0 * s);
-        if let Some(glass) = self.glass {
-            glass.draw(c, r(0.0, 0.0, WIDTH, HEIGHT), 26.0 * s, bg);
-        }
         let Some(track) = self.sample else {
             c.draw_text(
                 "Nada en reproducción",
@@ -540,16 +664,117 @@ impl PlayerFrame<'_> {
                 ink,
                 true,
             );
-            c.draw_text(
-                "▶",
-                FontKind::SemiBold,
-                16.0 * s,
-                r(108.0, 239.0, 48.0, 52.0),
-                if light { 0xff565b60 } else { 0xffa9adb0 },
-                true,
-            );
+            if self.look.controls {
+                c.draw_text(
+                    "▶",
+                    FontKind::SemiBold,
+                    16.0 * s,
+                    r(108.0, 239.0, 48.0, 52.0),
+                    if light { 0xff565b60 } else { 0xffa9adb0 },
+                    true,
+                );
+            }
             return;
         };
+        if self.look.disc {
+            self.draw_disc(c, s);
+        }
+        let muted = if light { 0xff565b60 } else { 0xffa9adb0 };
+        let (title, artist) = (track.title.as_str(), track.artist.as_str());
+        for (text, size, y, color, bold) in [
+            (title, 18.0, 156.0, ink, true),
+            (artist, 14.0, 180.0, muted, false),
+        ] {
+            if bold || self.look.artist {
+                c.draw_text_named_default(
+                    text,
+                    "Segoe UI",
+                    size * s,
+                    r(22.0, y, 220.0, 23.0),
+                    color,
+                    bold,
+                    false,
+                    true,
+                );
+            }
+        }
+        if self.look.progress && track.position >= 0.0 && track.duration > 0.0 {
+            let progress = 220.0 * (track.position / track.duration).clamp(0.0, 1.0) as f32;
+            c.fill_rect_f(muted, 22.0 * s, 223.0 * s, 220.0 * s, 2.0 * s);
+            c.fill_rect_f(ink, 22.0 * s, 223.0 * s, progress * s, 2.0 * s);
+            c.fill_ellipse_f(ink, (17.0 + progress) * s, 219.0 * s, 10.0 * s, 10.0 * s);
+        }
+        if self.look.controls {
+            self.draw_controls(c, s, light, track.playing, ink);
+        }
+        if self.look.lyrics {
+            c.draw_text(
+                self.lyric,
+                FontKind::Medium,
+                12.0 * s,
+                r(22.0, 204.0, 220.0, 15.0),
+                ink,
+                true,
+            );
+        }
+        if let Some(waveform) = self.waveform.filter(|_| track.playing) {
+            if self.look.mix_label {
+                c.draw_text(
+                    "Mezcla del sistema",
+                    FontKind::Regular,
+                    10.0 * s,
+                    r(146.0, 119.0, 105.0, 18.0),
+                    muted,
+                    true,
+                );
+            }
+            for (i, pair) in waveform.windows(2).enumerate() {
+                let x = 158.0 + i as f32 * 3.5;
+                c.draw_line(
+                    ink,
+                    s,
+                    (x * s) as i32,
+                    ((82.0 - pair[0] * 30.0) * s) as i32,
+                    ((x + 3.5) * s) as i32,
+                    ((82.0 - pair[1] * 30.0) * s) as i32,
+                );
+            }
+        }
+    }
+
+    fn draw_disc(&self, c: &Canvas, s: f32) {
+        let accent = match self.look.accent {
+            1 => 0xffd84035,
+            2 => 0xff2869bd,
+            3 => 0xff228050,
+            4 => 0xff8750ad,
+            _ if self.accent != 0 => self.accent | 0xff000000,
+            _ => 0xffd84035,
+        };
+        if self.look.disc_style == 2 {
+            let rect = RectF {
+                x: 26.0 * s,
+                y: 26.0 * s,
+                width: 116.0 * s,
+                height: 116.0 * s,
+            };
+            c.fill_rounded_rect(accent, rect, 6.0 * s);
+            if let Some(art) = self.art {
+                c.draw_image_rect_f(art, rect);
+            }
+            return;
+        }
+        if self.look.disc_style == 1 {
+            c.stroke_ellipse(
+                accent,
+                5.0 * s,
+                (28.0 * s) as i32,
+                (28.0 * s) as i32,
+                (112.0 * s) as i32,
+                (112.0 * s) as i32,
+            );
+            return;
+        }
         c.fill_ellipse_f(0xff121417, 26.0 * s, 26.0 * s, 116.0 * s, 116.0 * s);
         for radius in (24..58).step_by(4) {
             let d = 2 * radius;
@@ -562,19 +787,17 @@ impl PlayerFrame<'_> {
                 (d as f32 * s) as i32,
             );
         }
-        c.fill_ellipse_f(
-            if self.accent == 0 {
-                0xffd84035
-            } else {
-                self.accent | 0xff000000
-            },
-            63.0 * s,
-            63.0 * s,
-            42.0 * s,
-            42.0 * s,
-        );
+        c.fill_ellipse_f(accent, 63.0 * s, 63.0 * s, 42.0 * s, 42.0 * s);
         if let Some(art) = self.art {
-            c.draw_image_rect_f(art, r(73.0, 73.0, 22.0, 22.0));
+            c.draw_image_rect_f(
+                art,
+                RectF {
+                    x: 73.0 * s,
+                    y: 73.0 * s,
+                    width: 22.0 * s,
+                    height: 22.0 * s,
+                },
+            );
         }
         c.fill_ellipse_f(0xff121417, 81.0 * s, 81.0 * s, 6.0 * s, 6.0 * s);
         c.fill_ellipse_f(
@@ -584,81 +807,83 @@ impl PlayerFrame<'_> {
             4.0 * s,
             4.0 * s,
         );
-        let muted = if light { 0xff565b60 } else { 0xffa9adb0 };
-        let (title, artist) = (track.title.as_str(), track.artist.as_str());
-        for (text, size, y, color, bold) in [
-            (title, 18.0, 156.0, ink, true),
-            (artist, 14.0, 180.0, muted, false),
-        ] {
-            c.draw_text_named_default(
-                text,
-                "Segoe UI",
-                size * s,
-                r(22.0, y, 220.0, 23.0),
-                color,
-                bold,
-                false,
-                true,
-            );
-        }
-        if let Some(track) = self.sample {
-            if track.position >= 0.0 && track.duration > 0.0 {
-                let progress = 220.0 * (track.position / track.duration).clamp(0.0, 1.0) as f32;
-                c.fill_rect_f(muted, 22.0 * s, 223.0 * s, 220.0 * s, 2.0 * s);
-                c.fill_rect_f(ink, 22.0 * s, 223.0 * s, progress * s, 2.0 * s);
-                c.fill_ellipse_f(ink, (17.0 + progress) * s, 219.0 * s, 10.0 * s, 10.0 * s);
-            }
-            c.fill_ellipse_f(
-                if light { 0xffdedfe1 } else { 0xff41474d },
-                105.0 * s,
-                238.0 * s,
-                54.0 * s,
-                54.0 * s,
-            );
-            for (x, key, label) in CONTROLS {
-                let label = if key == 0xB3 && track.playing {
-                    "Ⅱ"
-                } else {
-                    label
-                };
-                c.draw_text(
-                    label,
-                    FontKind::SemiBold,
-                    16.0 * s,
-                    r(x - 24.0, 239.0, 48.0, 52.0),
-                    ink,
-                    true,
-                );
-            }
+    }
+
+    fn draw_controls(&self, c: &Canvas, s: f32, light: bool, playing: bool, ink: u32) {
+        c.fill_ellipse_f(
+            if light { 0xffdedfe1 } else { 0xff41474d },
+            105.0 * s,
+            238.0 * s,
+            54.0 * s,
+            54.0 * s,
+        );
+        for (x, key, label) in CONTROLS {
+            let label = if key == 0xB3 && playing { "Ⅱ" } else { label };
             c.draw_text(
-                self.lyric,
-                FontKind::Medium,
-                12.0 * s,
-                r(22.0, 204.0, 220.0, 15.0),
+                label,
+                FontKind::SemiBold,
+                16.0 * s,
+                RectF {
+                    x: (x - 24.0) * s,
+                    y: 239.0 * s,
+                    width: 48.0 * s,
+                    height: 52.0 * s,
+                },
                 ink,
                 true,
             );
         }
-        if let Some(waveform) = self.waveform.filter(|_| track.playing) {
-            c.draw_text(
-                "Mezcla del sistema",
-                FontKind::Regular,
-                10.0 * s,
-                r(146.0, 119.0, 105.0, 18.0),
-                muted,
-                true,
+    }
+}
+
+pub(crate) fn draw_preview(canvas: &Canvas, dst: RectF, cfg: &Config, light: bool) {
+    let scale = (dst.width / WIDTH).min(dst.height / HEIGHT);
+    let width = (WIDTH * scale).round() as i32;
+    let height = (HEIGHT * scale).round() as i32;
+    let Some(surface) = macdock_native::LayeredSurface::create(0, width, height) else {
+        return;
+    };
+    let Some(preview) = Canvas::from_hdc(surface.dc()) else {
+        return;
+    };
+    let sample = NowPlaying {
+        title: "Pista de muestra".into(),
+        artist: "Artista de muestra".into(),
+        playing: true,
+        position: 41.0,
+        duration: 100.0,
+        ..Default::default()
+    };
+    let wave = std::array::from_fn(|i| (i as f32 * 0.7).sin() * 0.56);
+    let options = Surfaces::from(cfg);
+    let glass = crate::glass_engine::Layer::preview(options.glass);
+    preview.clear(0, width, height);
+    PlayerFrame {
+        sample: Some(&sample),
+        waveform: options.visualizer.then_some(&wave),
+        lyric: "Ejemplo de letra sincronizada",
+        glass: glass.as_ref(),
+        look: options.look,
+        ..Default::default()
+    }
+    .draw(&preview, scale, light);
+    drop(preview);
+    if let Some((_, _, mut pixels)) = macdock_native::capture::bitmap_to_argb(surface.dib_handle())
+    {
+        let opacity = options.look.opacity as u32;
+        for px in &mut pixels {
+            *px = (*px & 0x00ff_ffff) | (((*px >> 24) * opacity / 100) << 24);
+        }
+        if let Some(image) = BitmapImage::from_argb_pixels(width, height, &pixels) {
+            canvas.draw_image_rect_f(
+                &image,
+                RectF {
+                    x: dst.x + (dst.width - width as f32) / 2.0,
+                    y: dst.y,
+                    width: width as f32,
+                    height: height as f32,
+                },
             );
-            for (i, pair) in waveform.windows(2).enumerate() {
-                let x = 158.0 + i as f32 * 3.5;
-                c.draw_line(
-                    ink,
-                    s,
-                    (x * s) as i32,
-                    ((82.0 - pair[0] * 30.0) * s) as i32,
-                    ((x + 3.5) * s) as i32,
-                    ((82.0 - pair[1] * 30.0) * s) as i32,
-                );
-            }
         }
     }
 }
@@ -697,7 +922,9 @@ pub(crate) fn apply(options: Surfaces, dir: &str, hidden: bool) {
             *slot = Player::create(options, dir);
         }
         let Some(player) = slot else { return };
-        if player.options.online != options.online {
+        if player.options.online != options.online
+            || player.options.look.lyrics != options.look.lyrics
+        {
             player.permission = Arc::new(());
             player.lyrics = Lyrics::Waiting;
         }
@@ -710,7 +937,12 @@ pub(crate) fn apply(options: Surfaces, dir: &str, hidden: bool) {
         let size_changed = player.options.size != options.size;
         player.options = options;
         if size_changed {
+            player.placement.size = preset_percent(options.size);
             player.resize(player.dpi_scale);
+            if player.placement.origin.is_some() {
+                player.placement_input.save.set(true);
+                player.update_placement();
+            }
         }
         crate::glass_engine::Layer::apply_style(
             &mut player.glass,
@@ -804,6 +1036,103 @@ mod tests {
     use super::*;
 
     #[test]
+    fn player_preferences_roundtrip_and_limit_geometry() {
+        let cfg = Config::parse(
+            "MusicaDisco=0\nMusicaLetras=0\nMusicaArtista=0\nMusicaProgreso=0\n\
+             MusicaControles=0\nMusicaEtiquetaMezcla=0\nMusicaEstiloDisco=2\n\
+             MusicaAcento=4\nMusicaOpacidad=40\nMusicaRadio=90\n",
+        );
+        let look = cfg.player_look;
+        assert!(!look.disc && !look.lyrics && !look.artist && !look.progress);
+        assert!(!look.controls && !look.mix_label);
+        assert_eq!(
+            (look.disc_style, look.accent, look.opacity, look.radius),
+            (2, 4, 80, 40)
+        );
+        assert_eq!(Config::parse(&cfg.to_ini_text()).player_look, look);
+    }
+
+    #[test]
+    fn free_player_size_and_position_survive_reopening() {
+        let dir = std::env::temp_dir().join(format!("reproductor-posicion-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let data = dir.to_str().unwrap();
+        let options = Surfaces::from(&Config::default());
+        let mut player = Player::create(options, data).unwrap();
+        player
+            .placement_input
+            .requested
+            .set(Some(player.dpi_scale * 1.37));
+        player.placement_input.save.set(true);
+        player.update_placement();
+        let saved = player.placement;
+        assert_eq!(saved.size, 137);
+        assert!(saved.origin.is_some());
+        drop(player);
+        let reopened = Player::create(options, data).unwrap();
+        assert_eq!(reopened.placement, saved);
+        assert_eq!(
+            reopened.window.surface.as_ref().unwrap().width(),
+            (WIDTH * reopened.scale.get()).round() as i32
+        );
+        std::fs::remove_file(dir.join("reproductor-posicion.txt")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn player_mix_label_requires_a_live_wave_and_card_corners_stay_clear() {
+        let width = WIDTH as i32;
+        let height = HEIGHT as i32;
+        let surface = macdock_native::LayeredSurface::create(0, width, height).unwrap();
+        let canvas = Canvas::from_hdc(surface.dc()).unwrap();
+        let wave = [0.25; loopback::WAVE_POINTS];
+        let render = |playing, mix_label, with_wave| {
+            let track = NowPlaying {
+                playing,
+                ..Default::default()
+            };
+            canvas.clear(0, width, height);
+            PlayerFrame {
+                sample: Some(&track),
+                waveform: if with_wave { Some(&wave) } else { None },
+                look: PlayerLook {
+                    radius: 40,
+                    mix_label,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+            .draw(&canvas, 1.0, false);
+            macdock_native::capture::bitmap_to_argb(surface.dib_handle())
+                .unwrap()
+                .2
+        };
+        let active = render(true, true, true);
+        assert_ne!(active, render(true, false, true));
+        assert_eq!(render(true, true, false), render(true, false, false));
+        assert_eq!(render(false, true, true), render(false, false, true));
+        canvas.clear(0, width, height);
+        canvas.fill_rounded_rect(
+            0xff242424,
+            RectF {
+                x: 0.0,
+                y: 0.0,
+                width: WIDTH,
+                height: HEIGHT,
+            },
+            40.0,
+        );
+        let mask = macdock_native::capture::bitmap_to_argb(surface.dib_handle())
+            .unwrap()
+            .2;
+        for (pixel, base) in active.into_iter().zip(mask) {
+            if base >> 24 == 0 {
+                assert_eq!(pixel >> 24, 0);
+            }
+        }
+    }
+
+    #[test]
     fn player_size_roundtrips_and_reallocates_without_recreating_the_window() {
         let mut cfg = Config::parse("MusicaVentana=1\n");
         assert_eq!(cfg.musica_tamano, 1);
@@ -818,7 +1147,7 @@ mod tests {
             assert_eq!(current_window(), hwnd);
             PLAYER.with_borrow(|slot| {
                 let player = slot.as_ref().unwrap();
-                let scale = fitted_scale(dpi_scale, size, work_w, work_h);
+                let scale = fitted_scale(dpi_scale, preset_percent(size), work_w, work_h);
                 let surface = player.window.surface.as_ref().unwrap();
                 assert_eq!(
                     (surface.width(), surface.height()),
@@ -834,9 +1163,9 @@ mod tests {
             });
         }
         close();
-        assert_eq!(fitted_scale(1.0, 0, 1920, 1080), 0.85);
-        assert_eq!(fitted_scale(1.0, 2, 1920, 1080), 1.20);
-        assert!(HEIGHT * fitted_scale(2.0, 2, 640, 480) < 480.0);
+        assert_eq!(fitted_scale(1.0, 85, 1920, 1080), 0.85);
+        assert_eq!(fitted_scale(1.0, 120, 1920, 1080), 1.20);
+        assert!(HEIGHT * fitted_scale(2.0, 120, 640, 480) < 480.0);
     }
 
     #[test]

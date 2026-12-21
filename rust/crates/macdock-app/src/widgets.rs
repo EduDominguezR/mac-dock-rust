@@ -18,9 +18,9 @@ const INPUT: usize = 1;
 const TICK: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Placement {
-    origin: Option<(i32, i32)>,
-    size: i32,
+pub(crate) struct Placement {
+    pub origin: Option<(i32, i32)>,
+    pub size: i32,
 }
 
 impl Default for Placement {
@@ -33,7 +33,7 @@ impl Default for Placement {
 }
 
 impl Placement {
-    fn parse(text: &str) -> Option<Self> {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
         let mut parts = text.split_whitespace();
         let x = parts.next()?.parse::<i32>().ok()?;
         let y = parts.next()?.parse::<i32>().ok()?;
@@ -44,7 +44,7 @@ impl Placement {
         })
     }
 
-    fn save(self, path: &Path) {
+    pub(crate) fn save(self, path: &Path) {
         if let Some((x, y)) = self.origin {
             let temporary = path.with_extension("tmp");
             if std::fs::write(&temporary, format!("{x} {y} {}\n", self.size)).is_ok() {
