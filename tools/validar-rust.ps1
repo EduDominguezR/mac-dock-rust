@@ -291,9 +291,12 @@ if (!$RustExe -or (!$soloCasos -and !$ReleaseExe)) {
 
 Assert-ValidationSession
 $harness = Test-ValidationBinary $RustExe $started
+$byteView = [Text.Encoding]::GetEncoding(28591)
+if (!$byteView.GetString([IO.File]::ReadAllBytes($harness.Path)).Contains('MACDOCK_TEST_STABILITY_CYCLES')) {
+    throw 'Se requiere un arnés con test-harness; el lote no admite el release.'
+}
 if (!$soloCasos) {
     $release = Test-ValidationBinary $ReleaseExe $started
-    $byteView = [Text.Encoding]::GetEncoding(28591)
     $contents = $byteView.GetString([IO.File]::ReadAllBytes($release.Path))
     foreach ($marker in @('MACDOCK_TEST_', 'PERF_TEST')) {
         foreach ($encoding in @([Text.Encoding]::ASCII, [Text.Encoding]::Unicode)) {
