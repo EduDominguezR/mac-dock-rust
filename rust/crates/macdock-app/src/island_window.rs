@@ -1556,16 +1556,24 @@ impl IslandRuntime {
         self.set_online_lyrics(options.online);
         if !options.island {
             self.media_rx = None;
-            self.track_key.clear();
-            self.track_title.clear();
-            self.track_artist.clear();
-            self.track_playing = false;
-            self.track_art = None;
-            self.lyric_lines.clear();
-            self.lyric_rx = None;
-            self.lyric_key.clear();
+            self.clear_track();
         }
         self.media_due_ms = now_ms();
+    }
+
+    fn clear_track(&mut self) {
+        self.track_key.clear();
+        self.track_title.clear();
+        self.track_artist.clear();
+        self.track_playing = false;
+        self.track_duration = -1.0;
+        self.track_pos_at = 0.0;
+        self.track_poll_ms = 0;
+        self.track_art = None;
+        self.cover_glow = 0;
+        self.lyric_lines.clear();
+        self.lyric_rx = None;
+        self.lyric_key.clear();
     }
 
     /// Sondeo GSMTC en hilo corto (como el ThreadPool del juez):
@@ -1654,14 +1662,7 @@ impl IslandRuntime {
                         self.media_due_ms = now + if np.playing { 2000 } else { 5000 };
                     }
                     None => {
-                        self.track_key.clear();
-                        self.track_title.clear();
-                        self.track_artist.clear();
-                        self.track_playing = false;
-                        self.track_duration = -1.0;
-                        self.lyric_lines.clear();
-                        self.lyric_key.clear();
-                        self.track_art = None;
+                        self.clear_track();
                         self.media_due_ms = now + 5000;
                     }
                 }
@@ -2814,6 +2815,29 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         rt.tick();
     };
 
+    let sample = macdock_native::sys::NowPlaying {
+        key: "pista aislada".into(),
+        title: "Pista de prueba".into(),
+        position: 24.0,
+        duration: 90.0,
+        ..Default::default()
+    };
+    rt.lyric_key.clone_from(&sample.key);
+    let (tx, rx) = std::sync::mpsc::channel();
+    rt.media_rx = Some(rx);
+    tx.send((Some(sample), None)).unwrap();
+    rt.poll_media(now_ms());
+    let showed_track = rt.compact_media_visible();
+    let (tx, rx) = std::sync::mpsc::channel();
+    rt.media_rx = Some(rx);
+    tx.send((None, None)).unwrap();
+    rt.poll_media(now_ms());
+    rt.media_due_ms = i64::MAX;
+    let fallback_ok = showed_track
+        && !rt.compact_media_visible()
+        && !rt.compact_lyrics_visible()
+        && rt.lyric_pos() == 0.0;
+
     rt.blink
         .start(macdock_island::model::Gesture::DoubleBlink, now_ms(), 0.05);
     let t0 = std::time::Instant::now();
@@ -2884,11 +2908,11 @@ pub fn run_island_test(data_dir: &str) -> i32 {
     let dpi = (scale * 96.0).round() as u32;
     let summary = rt.stats.summary_line(scale as f64, dpi);
     crate::out(&format!("Fotogramas (prueba): {summary}"));
-    let ok = captures.iter().all(|p| pathlib_exists(p));
+    let ok = fallback_ok && captures.iter().all(|p| pathlib_exists(p));
     let _ = std::fs::write(
         dir.join("isla-frames.txt"),
         format!(
-            "{summary}\nframes={}\ncierres={closures}\ncapturas={}\n",
+            "{summary}\nframes={}\ncierres={closures}\ncompacta_sin_pista={fallback_ok}\ncapturas={}\n",
             rt.stats.len(),
             captures.join(",")
         ),
