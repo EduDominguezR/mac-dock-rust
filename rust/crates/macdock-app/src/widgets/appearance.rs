@@ -18,7 +18,7 @@ pub(super) struct Glass {
     pixels: Vec<u32>,
     stream: CaptureStream,
     raw: Option<Arc<GlassFrame>>,
-    attempted: Option<Instant>,
+    attempted: bool,
 }
 
 impl Glass {
@@ -35,6 +35,7 @@ impl Glass {
         }
         if let Some(pending) = &self.pending {
             let result = pending.rx.try_recv();
+            let delay = pending.rx.interval().as_millis() as u32;
             if matches!(result, Err(mpsc::TryRecvError::Empty))
                 && pending.started.elapsed() < Duration::from_secs(3)
             {
@@ -47,34 +48,32 @@ impl Glass {
                     .as_ref()
                     .is_some_and(|old| Arc::ptr_eq(old, &frame))
                 {
-                    return (false, (mode == GlassMode::Live).then_some(1000));
+                    return (false, (mode == GlassMode::Live).then_some(delay));
                 }
                 let mut pixels = frame.px.clone();
                 tint(&mut pixels, light, options.opacity);
-                if self.pixels != pixels {
-                    if let Some(image) = BitmapImage::from_argb_pixels(frame.w, frame.h, &pixels) {
-                        self.frame = Some(image);
-                        self.pixels = pixels;
-                        self.raw = Some(frame);
-                        return (true, (mode == GlassMode::Live).then_some(1000));
-                    }
+                if self.pixels == pixels {
+                    self.raw = Some(frame);
+                    return (false, (mode == GlassMode::Live).then_some(delay));
+                }
+                if let Some(image) = BitmapImage::from_argb_pixels(frame.w, frame.h, &pixels) {
+                    self.frame = Some(image);
+                    self.pixels = pixels;
+                    self.raw = Some(frame);
+                    return (true, (mode == GlassMode::Live).then_some(delay));
                 }
             }
+            return (false, (mode == GlassMode::Live).then_some(5000));
         }
-        if let Some(attempted) = self.attempted {
-            if mode == GlassMode::Frosted {
-                return (false, None);
-            }
-            let elapsed = attempted.elapsed().as_millis();
-            if elapsed < 1000 {
-                return (false, Some((1000 - elapsed) as u32));
-            }
+        if mode == GlassMode::Frosted && self.attempted {
+            return (false, None);
         }
-        self.attempted = Some(Instant::now());
+        self.attempted = true;
         if !win32::set_window_display_affinity(hwnd, 0x11) {
             return (false, None);
         }
         let rx = self.stream.request(
+            hwnd,
             rect,
             GlassProfile {
                 mode,

@@ -4937,6 +4937,7 @@ fn burst_loop_inner(
     let started = std::time::Instant::now();
     loop {
         let player_wake = crate::player_window::tick();
+        let widget_glass_wake = crate::widgets::tick_glass();
         let reflow = state.borrow().reflow.clone();
         let (x, y, width, height) = reflow
             .as_ref()
@@ -5819,7 +5820,7 @@ fn burst_loop_inner(
                 }
             }
             if st.cfg.diagnostico {
-                crate::glass_engine::log_stats(data_dir);
+                crate::glass_engine::log_stats(data_dir, false);
             }
             if let Some(isl) = st.island.as_mut() {
                 isl.tick();
@@ -5887,7 +5888,12 @@ fn burst_loop_inner(
         {
             let events = win32::drain_win_events();
             let mut st = state.borrow_mut();
-            if st.taskbar_created || events.iter().any(|(event, _)| *event == 0x0003) {
+            let foreground_changed = events.iter().any(|(event, _)| *event == 0x0003);
+            if foreground_changed {
+                crate::glass_engine::invalidate_probes();
+                crate::widgets::refresh_visible_glass();
+            }
+            if st.taskbar_created || foreground_changed {
                 crate::widgets::reassert_desktop();
                 crate::player_window::reassert_desktop();
             }
@@ -6164,7 +6170,7 @@ fn burst_loop_inner(
             // (auto-ocultar/esquinas) despertares de 120 ms como el timer.
             let wake = {
                 let st = state.borrow();
-                let mut w = player_wake;
+                let mut w = player_wake.into_iter().chain(widget_glass_wake).min();
                 if let Some(ms) = st
                     .system_hud
                     .as_ref()
@@ -6807,7 +6813,12 @@ fn setup_dock(
                     let diag = st.cfg.diagnostico;
                     let full = st.full_app;
                     st.taskbar.on_display_change(hide, diag, full);
+                    crate::glass_engine::invalidate_probes();
                     Some(0)
+                }
+                0x001A if w == 20 => {
+                    crate::glass_engine::invalidate_probes();
+                    None
                 }
                 0x0219 if matches!(w, 0x0000 | 0x0007 | 0x8000 | 0x8004) => {
                     // WM_DEVICECHANGE: debounce de reconexión de
@@ -8075,6 +8086,9 @@ pub fn run_dock_window(data_dir: &str, system_integration: bool) -> i32 {
     }
     if let Some(mut isl) = state.borrow_mut().island.take() {
         isl.destroy();
+    }
+    if state.borrow().cfg.diagnostico {
+        crate::glass_engine::log_stats(data_dir, true);
     }
     state.borrow_mut().taskbar.restore();
     if system_integration {

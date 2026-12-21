@@ -51,31 +51,50 @@ pub struct GlassFrame {
 type GlassHistory = Arc<Mutex<Option<ProcessedGlass>>>;
 
 struct CaptureRequest {
+    hwnd: Hwnd,
     rect: Rect,
     profile: GlassProfile,
     reply: mpsc::Sender<Option<Arc<GlassFrame>>>,
     active: Weak<()>,
     previous: Option<GlassHistory>,
+    interval_ms: Arc<AtomicU64>,
+    reset_cadence: bool,
 }
 
 #[derive(Default)]
-pub struct CaptureStream(Option<GlassHistory>);
+pub struct CaptureStream {
+    history: Option<GlassHistory>,
+    hint: u64,
+}
+
+static BACKDROP_HINT: AtomicU64 = AtomicU64::new(0);
+
+pub fn invalidate_probes() {
+    BACKDROP_HINT.fetch_add(1, Ordering::Relaxed);
+}
 
 struct ProcessedGlass {
     size: (i32, i32),
     profile: GlassProfile,
     reduced: Vec<u32>,
     frame: Arc<GlassFrame>,
+    probe: Option<(Rect, Vec<u32>)>,
+    unchanged: u8,
 }
 
 pub struct PendingCapture {
     rx: mpsc::Receiver<Option<Arc<GlassFrame>>>,
     _active: Arc<()>,
+    interval_ms: Arc<AtomicU64>,
 }
 
 impl PendingCapture {
     pub fn try_recv(&self) -> Result<Option<Arc<GlassFrame>>, mpsc::TryRecvError> {
         self.rx.try_recv()
+    }
+
+    pub fn interval(&self) -> Duration {
+        Duration::from_millis(self.interval_ms.load(Ordering::Relaxed))
     }
 }
 
@@ -83,40 +102,53 @@ static REQUESTS: AtomicU64 = AtomicU64::new(0);
 static CAPTURES: AtomicU64 = AtomicU64::new(0);
 static FAILED: AtomicU64 = AtomicU64::new(0);
 static REUSED: AtomicU64 = AtomicU64::new(0);
+static CHECKS: AtomicU64 = AtomicU64::new(0);
+static CAPTURE_US: AtomicU64 = AtomicU64::new(0);
+static PROCESSED: AtomicU64 = AtomicU64::new(0);
 
-pub fn log_stats(data_dir: &str) {
+pub fn log_stats(data_dir: &str, final_sample: bool) {
     static LAST: std::sync::Mutex<Option<(Instant, u64)>> = std::sync::Mutex::new(None);
     let captures = CAPTURES.load(Ordering::Relaxed);
-    if captures == 0 {
+    let requests = REQUESTS.load(Ordering::Relaxed);
+    if requests == 0 {
         return;
     }
     let Ok(mut last) = LAST.try_lock() else {
         return;
     };
-    if last.is_some_and(|(at, previous)| {
-        previous == captures || at.elapsed() < Duration::from_secs(60)
-    }) {
+    if !final_sample
+        && last.is_some_and(|(at, previous)| {
+            previous == requests || at.elapsed() < Duration::from_secs(60)
+        })
+    {
         return;
     }
-    *last = Some((Instant::now(), captures));
+    *last = Some((Instant::now(), requests));
     crate::log_error(
         data_dir,
         &format!(
-            "cristal solicitudes={} capturas={captures} fallos={} fotogramas_reutilizados={}",
-            REQUESTS.load(Ordering::Relaxed),
+            "cristal solicitudes={requests} comprobaciones={} capturas={captures} captura_us={} fallos={} procesados={} fotogramas_reutilizados={}",
+            CHECKS.load(Ordering::Relaxed),
+            CAPTURE_US.load(Ordering::Relaxed),
             FAILED.load(Ordering::Relaxed),
+            PROCESSED.load(Ordering::Relaxed),
             REUSED.load(Ordering::Relaxed)
         ),
     );
 }
 
 impl CaptureStream {
-    pub fn request(&mut self, rect: Rect, profile: GlassProfile) -> PendingCapture {
+    pub fn hinted(&self) -> bool {
+        self.hint != BACKDROP_HINT.load(Ordering::Relaxed)
+    }
+
+    pub fn request(&mut self, hwnd: Hwnd, rect: Rect, profile: GlassProfile) -> PendingCapture {
         static CAPTURE: OnceLock<Option<mpsc::SyncSender<CaptureRequest>>> = OnceLock::new();
         let (reply, rx) = mpsc::channel();
         let pending = PendingCapture {
             rx,
             _active: Arc::new(()),
+            interval_ms: Arc::new(AtomicU64::new(250)),
         };
         if profile.mode == GlassMode::Static || area(rect) == 0 {
             let _ = reply.send(None);
@@ -126,18 +158,33 @@ impl CaptureStream {
             let (tx, pending) = mpsc::sync_channel(16);
             std::thread::Builder::new()
                 .name("macdock-glass".into())
-                .spawn(move || capture_worker(pending, macdock_native::capture::capture_rect))
+                .spawn(move || {
+                    capture_worker(
+                        pending,
+                        macdock_native::capture::capture_rect,
+                        macdock_native::capture::capture_probes,
+                    )
+                })
                 .ok()?;
             Some(tx)
         }) {
-            let previous = (profile.mode == GlassMode::Live)
-                .then(|| Arc::clone(self.0.get_or_insert_with(|| Arc::new(Mutex::new(None)))));
+            let hint = BACKDROP_HINT.load(Ordering::Relaxed);
+            let reset_cadence = std::mem::replace(&mut self.hint, hint) != hint;
+            let previous = (profile.mode == GlassMode::Live).then(|| {
+                Arc::clone(
+                    self.history
+                        .get_or_insert_with(|| Arc::new(Mutex::new(None))),
+                )
+            });
             let _ = sender.try_send(CaptureRequest {
+                hwnd,
                 rect,
                 profile,
                 reply,
                 active: Arc::downgrade(&pending._active),
                 previous,
+                interval_ms: Arc::clone(&pending.interval_ms),
+                reset_cadence,
             });
         }
         pending
@@ -165,6 +212,7 @@ fn batch_union(a: Rect, b: Rect) -> Option<Rect> {
 fn capture_worker(
     pending: mpsc::Receiver<CaptureRequest>,
     capture: impl Fn(Rect) -> Option<(i32, i32, Vec<u32>)>,
+    sample: impl Fn(&[Rect]) -> Vec<Option<Vec<u32>>>,
 ) {
     const CAPTURE_INTERVAL: Duration = Duration::from_millis(250);
     let mut next_capture = Instant::now();
@@ -178,13 +226,77 @@ fn capture_worker(
             };
             requests.push(next);
         }
-        requests.retain(|request| request.active.strong_count() != 0);
-        while let Some(first) = requests.pop() {
+        REQUESTS.fetch_add(requests.len() as u64, Ordering::Relaxed);
+        if requests.iter().any(|request| request.hwnd != 0) && win32::session_locked() {
+            for request in requests {
+                let _ = request.reply.send(None);
+            }
+            continue;
+        }
+        requests.retain(|request| {
+            if request.active.strong_count() == 0 {
+                return false;
+            }
+            if request.hwnd != 0
+                && (!win32::is_window_visible(request.hwnd)
+                    || win32::is_iconic(request.hwnd)
+                    || win32::foreground_covers(request.hwnd, request.rect))
+            {
+                let _ = request.reply.send(None);
+                return false;
+            }
+            true
+        });
+        let rects = requests
+            .iter()
+            .filter(|request| request.previous.is_some())
+            .map(|request| request.rect)
+            .collect::<Vec<_>>();
+        CHECKS.fetch_add(rects.len() as u64, Ordering::Relaxed);
+        let mut probes = sample(&rects).into_iter();
+        let mut requests: Vec<_> = requests
+            .into_iter()
+            .filter_map(|request| {
+                let probe = request
+                    .previous
+                    .as_ref()
+                    .and_then(|_| probes.next().flatten());
+                if request.previous.is_some() && probe.is_none() {
+                    let _ = request.reply.send(None);
+                    return None;
+                }
+                if let (Some(previous), Some(probe)) = (&request.previous, &probe) {
+                    let mut previous = previous.lock().unwrap();
+                    if let Some(cached) = previous.as_mut().filter(|cached| {
+                        cached.profile == request.profile
+                            && cached.probe.as_ref().is_some_and(|(rect, pixels)| {
+                                *rect == request.rect && pixels == probe
+                            })
+                    }) {
+                        cached.unchanged = if request.reset_cadence {
+                            0
+                        } else {
+                            cached.unchanged.saturating_add(1)
+                        };
+                        let interval = match cached.unchanged {
+                            0..=3 => 250,
+                            4..=7 => 1000,
+                            _ => 5000,
+                        };
+                        request.interval_ms.store(interval, Ordering::Relaxed);
+                        let _ = request.reply.send(Some(Arc::clone(&cached.frame)));
+                        return None;
+                    }
+                }
+                Some((request, probe))
+            })
+            .collect();
+        while let Some((first, probe)) = requests.pop() {
             let mut rect = first.rect;
-            let mut group = vec![first];
+            let mut group = vec![(first, probe)];
             let mut i = 0;
             while i < requests.len() {
-                if let Some(merged) = batch_union(rect, requests[i].rect) {
+                if let Some(merged) = batch_union(rect, requests[i].0.rect) {
                     rect = merged;
                     group.push(requests.swap_remove(i));
                 } else {
@@ -197,18 +309,19 @@ fn capture_worker(
             }
             if group
                 .iter()
-                .all(|request| request.active.strong_count() == 0)
+                .all(|(request, _)| request.active.strong_count() == 0)
             {
                 continue;
             }
+            let started = Instant::now();
             let captured = capture(rect);
+            CAPTURE_US.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
             next_capture = Instant::now() + CAPTURE_INTERVAL;
-            REQUESTS.fetch_add(group.len() as u64, Ordering::Relaxed);
             CAPTURES.fetch_add(1, Ordering::Relaxed);
             if captured.is_none() {
                 FAILED.fetch_add(1, Ordering::Relaxed);
             }
-            for request in group {
+            for (request, probe) in group {
                 if request.active.strong_count() == 0 {
                     continue;
                 }
@@ -222,6 +335,12 @@ fn capture_worker(
                         request.previous.as_deref(),
                     )
                 });
+                if let (Some(previous), Some(_)) = (&request.previous, &frame) {
+                    if let Some(cached) = previous.lock().unwrap().as_mut() {
+                        cached.probe = probe.map(|pixels| (request.rect, pixels));
+                        cached.unchanged = 0;
+                    }
+                }
                 let _ = request.reply.send(frame);
             }
         }
@@ -293,6 +412,7 @@ fn process_glass(
         }
     }
     let reduced = previous.is_some().then(|| small_px.clone());
+    PROCESSED.fetch_add(1, Ordering::Relaxed);
     let frame = Arc::new(finish_glass(small_px, sw, sh, width, height, profile)?);
     if let (Some(previous), Some(reduced)) = (previous.as_deref_mut(), reduced) {
         *previous = Some(ProcessedGlass {
@@ -300,6 +420,8 @@ fn process_glass(
             profile: *profile,
             reduced,
             frame: Arc::clone(&frame),
+            probe: None,
+            unchanged: 0,
         });
     }
     Some(frame)
@@ -389,6 +511,7 @@ pub fn mode(cfg: &Config, surface: Surface) -> GlassMode {
 }
 
 pub struct Layer {
+    hwnd: Hwnd,
     optics: Optics,
     source: Option<Rect>,
     frame: Option<BitmapImage>,
@@ -421,6 +544,7 @@ impl Layer {
         }
         if win32::set_window_display_affinity(hwnd, 0x11) {
             *slot = Some(Box::new(Self {
+                hwnd,
                 optics,
                 source: None,
                 frame: None,
@@ -453,6 +577,7 @@ impl Layer {
         if let Some(rx) = &self.rx {
             match rx.try_recv() {
                 Ok(Some(frame)) => {
+                    self.due = Instant::now() + rx.interval();
                     if !self
                         .pixels
                         .as_ref()
@@ -478,8 +603,11 @@ impl Layer {
             }
         }
         let mode = self.optics.mode.unwrap_or(GlassMode::Static);
-        if Instant::now() >= self.due && (changed_rect || mode == GlassMode::Live) {
+        if (Instant::now() >= self.due || mode == GlassMode::Live && self.stream.hinted())
+            && (changed_rect || mode == GlassMode::Live)
+        {
             self.rx = Some(self.stream.request(
+                self.hwnd,
                 rect,
                 GlassProfile {
                     mode,
@@ -501,10 +629,14 @@ impl Layer {
             Some(50)
         } else if self.source.is_some() && self.optics.mode == Some(GlassMode::Live) {
             Some(
-                self.due
-                    .saturating_duration_since(Instant::now())
-                    .as_millis()
-                    .max(1) as u64,
+                if self.stream.hinted() {
+                    Instant::now()
+                } else {
+                    self.due
+                }
+                .saturating_duration_since(Instant::now())
+                .as_millis()
+                .max(1) as u64,
             )
         } else {
             None
@@ -545,6 +677,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         tx.send(None).unwrap();
         let mut layer = Layer {
+            hwnd: 0,
             optics: Optics {
                 mode: Some(GlassMode::Live),
                 ..Default::default()
@@ -556,6 +689,7 @@ mod tests {
             rx: Some(PendingCapture {
                 rx,
                 _active: Arc::new(()),
+                interval_ms: Arc::new(AtomicU64::new(250)),
             }),
             due: Instant::now(),
         };
@@ -597,7 +731,7 @@ mod tests {
             bottom: 0,
         };
         assert!(CaptureStream::default()
-            .request(rect, profile)
+            .request(0, rect, profile)
             .try_recv()
             .unwrap()
             .is_none());
@@ -610,8 +744,10 @@ mod tests {
         let pending = PendingCapture {
             rx,
             _active: Arc::new(()),
+            interval_ms: Arc::new(AtomicU64::new(250)),
         };
         tx.send(CaptureRequest {
+            hwnd: 0,
             rect: Rect {
                 left: 0,
                 top: 0,
@@ -630,11 +766,17 @@ mod tests {
             reply,
             active: Arc::downgrade(&pending._active),
             previous: None,
+            interval_ms: Arc::clone(&pending.interval_ms),
+            reset_cadence: false,
         })
         .unwrap();
         drop(pending);
         drop(tx);
-        capture_worker(queue, |_| panic!("se intentó una captura cancelada"));
+        capture_worker(
+            queue,
+            |_| panic!("se intentó una captura cancelada"),
+            |_| Vec::new(),
+        );
     }
 
     #[test]
@@ -653,7 +795,9 @@ mod tests {
         for left in [0, 10_000] {
             let (reply, rx) = mpsc::channel();
             let active = Arc::new(());
+            let interval_ms = Arc::new(AtomicU64::new(250));
             tx.send(CaptureRequest {
+                hwnd: 0,
                 rect: Rect {
                     left,
                     top: 0,
@@ -664,19 +808,26 @@ mod tests {
                 reply,
                 active: Arc::downgrade(&active),
                 previous: None,
+                interval_ms: Arc::clone(&interval_ms),
+                reset_cadence: false,
             })
             .unwrap();
             pending.push(PendingCapture {
                 rx,
                 _active: active,
+                interval_ms,
             });
         }
         drop(tx);
         let times = std::cell::RefCell::new(Vec::new());
-        capture_worker(queue, |_| {
-            times.borrow_mut().push(Instant::now());
-            None
-        });
+        capture_worker(
+            queue,
+            |_| {
+                times.borrow_mut().push(Instant::now());
+                None
+            },
+            |_| Vec::new(),
+        );
         let times = times.into_inner();
         assert_eq!(times.len(), 2);
         assert!(times[1] - times[0] >= Duration::from_millis(250));
@@ -704,6 +855,82 @@ mod tests {
         let first = render(0xff00_0000);
         assert!(Arc::ptr_eq(&first, &render(0xff00_0000)));
         assert!(!Arc::ptr_eq(&first, &render(0xff00_00ff)));
+    }
+
+    #[test]
+    fn static_probes_back_off_and_only_changed_probe_captures() {
+        let surface = macdock_native::LayeredSurface::create(0, 16, 16).unwrap();
+        let _canvas = Canvas::from_hdc(surface.dc()).unwrap();
+        let rect = Rect {
+            left: 0,
+            top: 0,
+            right: 16,
+            bottom: 16,
+        };
+        let profile = GlassProfile {
+            mode: GlassMode::Live,
+            divisor: 2.0,
+            blur_radius: 1,
+            blur_passes: 2,
+            upscale: false,
+            saturation: 1.0,
+            optics: Optics::default(),
+        };
+        let history = Arc::new(Mutex::new(None));
+        let original = process_glass(vec![0; 256], 16, 16, &profile, Some(&history)).unwrap();
+        history.lock().unwrap().as_mut().unwrap().probe = Some((rect, vec![0]));
+        let (tx, queue) = mpsc::channel();
+        let mut pending = Vec::new();
+        for _ in 0..9 {
+            let (reply, rx) = mpsc::channel();
+            let active = Arc::new(());
+            let interval_ms = Arc::new(AtomicU64::new(250));
+            tx.send(CaptureRequest {
+                hwnd: 0,
+                rect,
+                profile,
+                reply,
+                active: Arc::downgrade(&active),
+                previous: Some(Arc::clone(&history)),
+                interval_ms: Arc::clone(&interval_ms),
+                reset_cadence: false,
+            })
+            .unwrap();
+            pending.push(PendingCapture {
+                rx,
+                _active: active,
+                interval_ms,
+            });
+        }
+        drop(tx);
+        let checks = std::cell::Cell::new(0);
+        let captures = std::cell::Cell::new(0);
+        capture_worker(
+            queue,
+            |_| {
+                captures.set(captures.get() + 1);
+                Some((16, 16, vec![255; 256]))
+            },
+            |rects| {
+                assert_eq!(rects.len(), 9);
+                checks.set(rects.len());
+                (0..rects.len())
+                    .map(|i| Some(vec![u32::from(i == 8)]))
+                    .collect()
+            },
+        );
+        assert_eq!(checks.get(), 9);
+        assert_eq!(captures.get(), 1);
+        let idle: Duration = pending[..8].iter().map(PendingCapture::interval).sum();
+        assert_eq!(idle, Duration::from_millis(9_750));
+        for reply in &pending[..8] {
+            assert!(Arc::ptr_eq(&original, &reply.try_recv().unwrap().unwrap()));
+        }
+        assert_eq!(pending[8].interval(), Duration::from_millis(250));
+        assert!(!Arc::ptr_eq(
+            &original,
+            &pending[8].try_recv().unwrap().unwrap()
+        ));
     }
 
     #[test]

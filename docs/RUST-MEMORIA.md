@@ -1,5 +1,97 @@
 # RUST-MEMORIA — Presupuesto y desglose de memoria (MacDock Rust)
 
+## B1 · Muestreo adaptativo antes de capturar el fondo (20/12/2026)
+
+La comprobación GDI obtiene hasta 32 × 24 píxeles sin filtrar. Si región,
+óptica y muestra coinciden, devuelve el fotograma anterior sin captura
+completa, desenfoque ni composición. Tras tres comprobaciones iguales
+con plazo de 250 ms, pasa a 1 s en la cuarta y a 5 s en la octava. Una
+muestra distinta vuelve al plazo de 250 ms. El trabajador común comprueba
+las solicitudes y agrupa las capturas completas compatibles. La versión final lee las
+muestras del lote juntas en GDI. Los avisos de primer plano que recibe
+el Dock y los mensajes de pantalla y fondo invalidan la cadencia. No
+se instalaron hooks.
+
+Se comprueba el bloqueo de sesión y se descartan solicitudes de HWND
+ocultos, minimizados o cubiertos por una ventana opaca en primer plano
+que esté encima. La oclusión por varias ventanas no se detecta. La
+versión final concentra los plazos de cristal de los widgets en la
+espera del Dock, en vez de armar un temporizador Win32 por widget.
+GDI no avisa de cambios de píxeles en ventanas quietas. El respaldo
+lento espera 5 s antes de volver a pedir una muestra, y un cambio fuera
+de la cuadrícula puede pasar inadvertido. La prueba simula 9,75 s de
+plazos: ocho muestras iguales no capturan ni procesan otro fotograma;
+la novena, distinta, sí lo hace y restablece la cadencia de 250 ms.
+Eso no certifica una latencia de 250 ms desde un cambio real en pantalla.
+
+Primera serie con sonda individual, arnés GNU x64, SHA-256
+`E10F08416DB912BC159AC6404C296FB355C99478E4FF836565238DBD37A7F895`.
+Un proceso aislado, 10 s de estabilización, 36 muestras cada 5 s,
+CPU acumulada normalizada al equipo. Se activó `Diagnostico=1` para
+obtener los contadores; los anteriores no registraban captura por
+segundo ni duración. Los conteos incluyen la estabilización y el cierre,
+mientras que la CPU usa solo la ventana de medida.
+
+| Superficie | CPU de referencia | CPU con sonda | Capturas completas/s | ms/captura | Comprobaciones / capturas / procesados |
+|---|---:|---:|---:|---:|---:|
+| Lanzador | 0,35986 % | 0,07882 % | 0,026 | 22,04 | 58 / 5 / 5 |
+| Centro Cápsulas | 0,20093 % | 0,08314 % | 0,005 | 13,45 | 44 / 1 / 1 |
+| Reproductor | 0,39306 % | 0,39091 % | 0,005 | 13,62 | 45 / 1 / 1 |
+
+Centro visible sin primer plano. En esta primera serie, el reproductor
+seguía repintando aun sin avance de pista: el hilo principal consumió
+0,33908 % de CPU del equipo pese a una sola captura completa.
+
+Trazas en `%TEMP%\opencode\v2-reposo-Sonda-*`.
+
+### Medición del código final de B1
+
+GNU x64 1.100.0; release
+`B6BA6DD285D361AC00B1AF7558F61D8525F47AC82A5D52D0B73E16D24BC5DE67`
+para Dock, barra, Isla y widgets; arnés
+`29E51C1210EDC572C5BEC9CA8BE0BD6E938C35F1326B44D50374A7B68AC610C1`
+para Centro, Lanzador y reproductor. Un perfil por proceso con solo el
+cristal indicado en Vivo, 10 s de estabilización, tres ventanas de 60 s
+(12 muestras cada una) y CPU acumulada durante 180,83–180,88 s. La CPU
+es del proceso completo, normalizada al equipo. El Lanzador estuvo en
+primer plano; Centro Cápsulas estuvo visible sin tomar el primer plano.
+
+| Superficie | CPU anterior | CPU actual | Capturas completas/s | ms/captura | Sondas / capturas / procesados |
+|---|---:|---:|---:|---:|---:|
+| Dock | 0,08103 % | 0,00972 % | 0,0052 | 13,96 | 45 / 1 / 1 |
+| Barra de menús | 0,07346 % | 0,01620 % | 0,0052 | 11,51 | 45 / 1 / 1 |
+| Isla compacta | 0,10146 % | 0,03240 % | 0,0052 | 13,42 | 45 / 1 / 1 |
+| Centro Cápsulas | 0,20093 % | 0,08208 % | 0,0052 | 17,39 | 44 / 1 / 1 |
+| Lanzador | 0,35986 % | 0,07885 % | 0,0052 | 28,81 | 42 / 1 / 1 |
+| Tres widgets | 0,20960 % | 0,01404 % | 0,0105 | 16,47 | 135 / 2 / 3 |
+| Reproductor visible | 0,39306 % | **0,15659 %** | 0,0052 | 17,66 | 45 / 1 / 1 |
+
+Las tasas de captura incluyen el arranque (conteo total dividido por los
+180 s de medida más 10 s de estabilización). A partir de la primera traza
+periódica, no hubo otra captura ni desenfoque en ninguna corrida, y no se
+registraron fallos de captura. Los perfiles históricos no midieron tasas
+ni tiempos de captura. Las sesiones anteriores y actuales son distintas;
+las diferencias de CPU no aíslan el coste de GDI.
+
+En la posición de escritorio, el reproductor quedó cubierto: 0,10583 %
+con 38 solicitudes descartadas y cero sondas, capturas y procesados.
+Se repitió con `WidgetsUbicacion=1` para que el reproductor propio
+quedara por encima, sin cambiar la ventana del usuario. El mínimo
+válido con la superficie visible fue 0,15659 %: 0,10691 % correspondió
+al hilo principal. El reproductor dejó de repintar periódicamente con
+la vista vacía, pero conserva consultas a GSMTC y puede repintar al
+recibir una pista pausada. Queda sin atribuir el coste exacto de esas
+operaciones. La salida del arnés por detectar una sesión reproduciendo
+se descartó y no se controló ningún reproductor externo.
+
+Trazas bajo `%TEMP%\opencode`: `v2-perfil-20261220-154928`,
+`v2-perfil-20261220-155309`, `v2-perfil-20261220-155651`,
+`v2-perfil-20261220-160033` y `v2-reposo-B1Sonda*`.
+Medianas de Private en las tres ventanas, en MiB: Dock 9,57 / 9,64 /
+9,58; barra 10,24 / 10,21 / 10,18; Isla 9,60 / 9,62 / 9,59; Centro
+13,78 / 13,78 / 13,75; Lanzador 17,97 / 17,97 / 17,91; widgets 11,22 /
+11,16 / 11,16; reproductor visible 11,30 / 11,66 / 11,70.
+
 ## B2 · BASE de la continuación v2
 
 Release GNU x64 de `f76b3be`, SHA-256

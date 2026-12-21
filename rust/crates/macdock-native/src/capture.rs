@@ -250,6 +250,44 @@ pub fn capture_rect_scaled(rect: Rect, width: i32, height: i32) -> Option<(i32, 
     })
 }
 
+/// Muestras dispersas en una sola lectura GDI. COLORONCOLOR descarta
+/// píxeles en vez de filtrarlos.
+pub fn capture_probes(rects: &[Rect]) -> Vec<Option<Vec<u32>>> {
+    const W: i32 = 32;
+    const H: i32 = 24;
+    if rects.is_empty() || rects.len() > 16 {
+        return vec![None; rects.len()];
+    }
+    let mut valid = vec![false; rects.len()];
+    let pixels = capture_with_dc(W, H * rects.len() as i32, |mem, screen| unsafe {
+        SetStretchBltMode(mem, 3);
+        for (i, rect) in rects.iter().enumerate() {
+            valid[i] = StretchBlt(
+                mem,
+                0,
+                i as i32 * H,
+                W,
+                H,
+                screen,
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                SRCCOPY,
+            ) != 0;
+        }
+        valid.iter().any(|ok| *ok) && GdiFlush() != 0
+    });
+    let Some((_, _, pixels)) = pixels else {
+        return vec![None; rects.len()];
+    };
+    valid
+        .into_iter()
+        .zip(pixels.as_chunks::<{ (W * H) as usize }>().0)
+        .map(|(ok, pixels)| ok.then(|| pixels.iter().map(|pixel| pixel & 0x00ff_ffff).collect()))
+        .collect()
+}
+
 /// Copia un fotograma completo sin escalado; respeta el recorte del DC destino.
 pub fn blit(dst: isize, src: isize, width: i32, height: i32) -> bool {
     unsafe { BitBlt(dst, 0, 0, width, height, src, 0, 0, SRCCOPY) != 0 }

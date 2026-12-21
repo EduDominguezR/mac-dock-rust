@@ -836,3 +836,29 @@ Se sustituyó `prueba\MacDock.exe` por el release de `d7694ec`, escaneado
 y verificado sin ejecutar. Archivo, SHA-256, instrucciones y respaldo
 en `RUST-RELEASE.md`. B1 conserva la limitación del sondeo GDI y B11
 deja pendiente el lote de escritorio; CoreMessaging sigue abierto.
+
+### B1 · Cristal Vivo con sonda adaptativa
+
+Las siete mediciones y los contadores están en `RUST-MEMORIA.md`. Seis
+superficies quedaron por debajo de 0,1 % de CPU. El reproductor visible
+quedó en 0,15659 %. La primera captura de cada fondo sigue tomando
+contenido real; sobre fondo quieto las sondas reutilizan el fotograma
+sin repetir captura completa ni desenfoque.
+
+B1 sigue parcial: no se verifica el límite de 250 ms para cambios
+sin aviso del sistema, ni la oclusión por varias ventanas. GDI aún
+muestrea a baja frecuencia cuando el fondo permanece quieto.
+
+Formato y Clippy del workspace con `-D warnings` aprobados. Pasaron
+335 pruebas por variante, con y sin `test-harness`, en 15 paquetes;
+se excluyó la consulta de hardware del Centro.
+
+Se reemplazó `prueba\MacDock.exe` por el release GNU x64 sin arnés,
+de 1 904 640 bytes, con manifiesto `asInvoker`/`PerMonitorV2`. Defender
+escaneó el binario compilado y el archivo de entrega por sus rutas
+exactas, sin detecciones. SHA-256 de ambos:
+`114699A3EDEFA85A4BCA3E47829BE219AF3A39CF725F88D07F74106FBFA5AD9D`.
+No hay cadenas `MACDOCK_TEST_` o `PERF_TEST` en ASCII ni UTF-16LE. La
+copia no se ejecutó. Respaldo verificado en
+`%TEMP%\opencode\b1-entrega-20261220-163156\previo.bak`. Se eliminó
+el target de Cargo; quedaron 49 155 338 240 bytes libres en C:.

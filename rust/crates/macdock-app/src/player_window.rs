@@ -73,10 +73,11 @@ struct Player {
     canvas: Canvas,
     window: LayeredWindow,
     command: Rc<Cell<Option<u8>>>,
+    appearance_changed: Rc<Cell<bool>>,
     scale: f32,
     sampled_at: Instant,
     next_read: Instant,
-    draw_at: Instant,
+    draw_at: Option<Instant>,
     sample: Option<NowPlaying>,
     rx: Option<mpsc::Receiver<Option<NowPlaying>>>,
     art: Option<BitmapImage>,
@@ -117,6 +118,8 @@ impl Player {
         );
         let command = Rc::new(Cell::new(None));
         let input = Rc::clone(&command);
+        let appearance_changed = Rc::new(Cell::new(false));
+        let appearance_message = Rc::clone(&appearance_changed);
         let window = LayeredWindow::create_desktop(
             "MacDockPlayer",
             "Reproductor de MacDock",
@@ -129,6 +132,10 @@ impl Player {
             Box::new(move |hwnd, msg, key, l| match msg {
                 0x0010 => Some(0),
                 0x0021 => Some(3),
+                0x001A | 0x031A | 0x0320 => {
+                    appearance_message.set(true);
+                    None
+                }
                 0x0232 => {
                     if macdock_native::win32::get_window_long_ptr(hwnd, -20) & 8 == 0 {
                         macdock_native::win32::set_window_pos(hwnd, 1, 0, 0, 0, 0, 0x0013);
@@ -169,10 +176,11 @@ impl Player {
             window,
             canvas,
             command,
+            appearance_changed,
             scale,
             sampled_at: now,
             next_read: now,
-            draw_at: now,
+            draw_at: Some(now),
             sample: None,
             rx: None,
             art: None,
@@ -209,9 +217,12 @@ impl Player {
             return 1000;
         }
         let now = Instant::now();
+        if self.appearance_changed.replace(false) {
+            self.draw_at = Some(now);
+        }
         if let Some(glass) = &mut self.glass {
             if glass.tick(macdock_native::win32::get_window_rect(self.window.hwnd())) {
-                self.draw_at = now;
+                self.draw_at = Some(now);
             }
         }
         if let Some(key) = self.command.take() {
@@ -223,6 +234,9 @@ impl Player {
         if let Some(rx) = &self.rx {
             match rx.try_recv() {
                 Ok(track) => {
+                    if self.sample.is_some() || track.is_some() {
+                        self.draw_at = Some(now);
+                    }
                     if self.sample.as_ref().map(|t| &t.key) != track.as_ref().map(|t| &t.key) {
                         self.permission = Arc::new(());
                         self.lyrics = Lyrics::Waiting;
@@ -245,7 +259,6 @@ impl Player {
                     self.sampled_at = now;
                     self.sample = track;
                     self.rx = None;
-                    self.draw_at = now;
                 }
                 Err(mpsc::TryRecvError::Disconnected) => self.rx = None,
                 Err(mpsc::TryRecvError::Empty) => {}
@@ -257,8 +270,14 @@ impl Player {
         }
         if let Lyrics::Loading(rx) = &self.lyrics {
             match rx.try_recv() {
-                Ok(lines) if !lines.is_empty() => self.lyrics = Lyrics::Ready(lines),
-                Ok(_) | Err(mpsc::TryRecvError::Disconnected) => self.lyrics = Lyrics::Missing,
+                Ok(lines) if !lines.is_empty() => {
+                    self.lyrics = Lyrics::Ready(lines);
+                    self.draw_at = Some(now);
+                }
+                Ok(_) | Err(mpsc::TryRecvError::Disconnected) => {
+                    self.lyrics = Lyrics::Missing;
+                    self.draw_at = Some(now);
+                }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
@@ -306,9 +325,9 @@ impl Player {
         } else if self.rx.is_some() || matches!(self.lyrics, Lyrics::Loading(_)) {
             150
         } else {
-            500
+            (self.next_read.saturating_duration_since(now).as_millis() as u64).max(1)
         };
-        if now >= self.draw_at {
+        if self.draw_at.is_some_and(|at| now >= at) {
             if playing {
                 self.rotation = (self.rotation + 0.12) % std::f32::consts::TAU;
             }
@@ -323,7 +342,7 @@ impl Player {
                 }
             }
             self.draw(now);
-            self.draw_at = now + Duration::from_millis(delay);
+            self.draw_at = playing.then(|| now + Duration::from_millis(delay));
         }
         self.glass
             .as_ref()
@@ -531,7 +550,7 @@ pub(crate) fn apply(options: Surfaces, dir: &str, hidden: bool) {
             player.window.place_desktop(options.above, false);
         }
         if player.options != options {
-            player.draw_at = Instant::now();
+            player.draw_at = Some(Instant::now());
         }
         player.options = options;
         crate::glass_engine::Layer::apply_style(
@@ -552,7 +571,7 @@ pub(crate) fn apply(options: Surfaces, dir: &str, hidden: bool) {
                 player.draw(now);
                 player.window.place_desktop(options.above, true);
                 player.next_read = now;
-                player.draw_at = now;
+                player.draw_at = None;
             }
         }
     });
@@ -584,6 +603,20 @@ pub(crate) fn close() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_player_does_not_schedule_repaints_without_changes() {
+        let config = macdock_core::Config::default();
+        let mut player = Player::create((&config).into(), "").unwrap();
+        player.hidden = false;
+        player.next_read = Instant::now() + Duration::from_secs(2);
+        assert!(player.tick() > 1000);
+        assert!(player.draw_at.is_none());
+        player.appearance_changed.set(true);
+        player.tick();
+        assert!(!player.appearance_changed.get());
+        assert!(player.draw_at.is_none());
+    }
 
     #[test]
     fn offscreen_player_reference_geometry() {

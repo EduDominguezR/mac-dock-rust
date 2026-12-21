@@ -2218,8 +2218,8 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
             right: x + width,
             bottom: y + height,
         };
-        glass_rx = Some(glass_capture.request(rect, glass_profile));
-        glass_at = Some(std::time::Instant::now());
+        glass_rx = Some(glass_capture.request(window.hwnd(), rect, glass_profile));
+        glass_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(1));
     }
     type IconBatch = Vec<(String, i32, i32, Vec<u32>)>;
     let mut icons_rx: Option<std::sync::mpsc::Receiver<IconBatch>> = None;
@@ -2287,6 +2287,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         if let Some(rx) = &glass_rx {
             match rx.try_recv() {
                 Ok(Some(frame)) => {
+                    glass_at = Some(std::time::Instant::now() + rx.interval());
                     let changed = glass_seen
                         .as_ref()
                         .map(|old| {
@@ -2310,9 +2311,10 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
             && glass_wda
             && macdock_native::win32::is_window_visible(window.hwnd())
             && glass_rx.is_none()
-            && glass_at
-                .map(|t| t.elapsed() >= std::time::Duration::from_secs(1))
-                .unwrap_or(true)
+            && (glass_capture.hinted()
+                || glass_at
+                    .map(|t| std::time::Instant::now() >= t)
+                    .unwrap_or(true))
         {
             let rect = macdock_native::Rect {
                 left: x,
@@ -2320,8 +2322,8 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                 right: x + width,
                 bottom: y + height,
             };
-            glass_rx = Some(glass_capture.request(rect, glass_profile));
-            glass_at = Some(std::time::Instant::now());
+            glass_rx = Some(glass_capture.request(window.hwnd(), rect, glass_profile));
+            glass_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(1));
         }
         if let Some(rx) = &icons_rx {
             match rx.try_recv() {

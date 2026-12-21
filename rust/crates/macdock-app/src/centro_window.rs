@@ -3093,9 +3093,8 @@ pub fn run_centro_window(
         optics,
     };
     let mut capture = crate::glass_engine::CaptureStream::default();
-    let mut request_glass = |rect| capture.request(rect, profile);
-    let mut glass_rx = glass_wda.then(|| request_glass(glass_rect));
     window.show_no_activate();
+    let mut glass_rx = glass_wda.then(|| capture.request(window.hwnd(), glass_rect, profile));
     let _ = win32::set_foreground_window(window.hwnd());
     invalidate(window.hwnd());
     if cfg.diagnostico {
@@ -3120,7 +3119,7 @@ pub fn run_centro_window(
         Some(crate::ui_worker::submit(move || {
             (gd, load_centro_data(media_enabled))
         }));
-    let mut glass_at = Instant::now();
+    let mut glass_at = Instant::now() + std::time::Duration::from_secs(1);
     let mut data_at = Instant::now();
     let mut retried_data = false;
     let mut media_rx: Option<std::sync::mpsc::Receiver<(u64, MediaData)>> = None;
@@ -3236,6 +3235,7 @@ pub fn run_centro_window(
         if let Some(rx) = &glass_rx {
             match rx.try_recv() {
                 Ok(Some(frame)) => {
+                    glass_at = Instant::now() + rx.interval();
                     let mut st = shared.borrow_mut();
                     let changed = st
                         .glass_small
@@ -3262,16 +3262,14 @@ pub fn run_centro_window(
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
-        // Recaptura viva a 1 Hz como máximo (K2) si WDA excluye esta
-        // ventana; el fondo cambia detrás y las piezas se reentonan.
         let glass_due = mode == GlassMode::Live
             && glass_wda
             && win32::is_window_visible(window.hwnd())
             && glass_rx.is_none()
-            && glass_at.elapsed() >= std::time::Duration::from_secs(1);
+            && (capture.hinted() || Instant::now() >= glass_at);
         if glass_due {
-            glass_rx = Some(request_glass(glass_rect));
-            glass_at = Instant::now();
+            glass_rx = Some(capture.request(window.hwnd(), glass_rect, profile));
+            glass_at = Instant::now() + std::time::Duration::from_secs(1);
         }
         // Refresco de medios programado (tecla de transporte).
         let media_due = ui
@@ -3466,8 +3464,8 @@ pub fn run_centro_window(
                         st.glass_small = None;
                     }
                     if glass_wda {
-                        glass_rx = Some(request_glass(glass_rect));
-                        glass_at = Instant::now();
+                        glass_rx = Some(capture.request(window.hwnd(), glass_rect, profile));
+                        glass_at = Instant::now() + std::time::Duration::from_secs(1);
                     }
                     invalidate(window.hwnd());
                 }

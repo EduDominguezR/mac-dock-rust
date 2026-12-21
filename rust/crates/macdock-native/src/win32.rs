@@ -327,6 +327,40 @@ pub fn window_owner(hwnd: Hwnd) -> Option<Hwnd> {
 pub fn foreground_window() -> Hwnd {
     unsafe { GetForegroundWindow() }
 }
+
+/// Solo considera oclusión si una ventana opaca en primer plano está encima.
+pub fn foreground_covers(hwnd: Hwnd, region: Rect) -> bool {
+    let foreground = foreground_window();
+    if foreground == 0
+        || foreground == hwnd
+        || is_iconic(foreground)
+        || !is_window_visible(foreground)
+        || get_window_long_ptr(foreground, -20) & 0x80000 != 0
+    {
+        return false;
+    }
+    let Some(rect) = get_window_rect(foreground) else {
+        return false;
+    };
+    if rect.left > region.left
+        || rect.top > region.top
+        || rect.right < region.right
+        || rect.bottom < region.bottom
+    {
+        return false;
+    }
+    let mut above = hwnd;
+    for _ in 0..256 {
+        above = unsafe { GetWindow(above, 3) }; // GW_HWNDPREV
+        if above == foreground {
+            return true;
+        }
+        if above == 0 {
+            return false;
+        }
+    }
+    false
+}
 pub fn set_foreground_window(hwnd: Hwnd) -> bool {
     unsafe { SetForegroundWindow(hwnd) != 0 }
 }

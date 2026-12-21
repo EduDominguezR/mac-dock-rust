@@ -16,7 +16,6 @@ use std::rc::Rc;
 
 const INPUT: usize = 1;
 const TICK: usize = 2;
-const GLASS: usize = 3;
 
 #[link(name = "user32")]
 extern "system" {
@@ -235,6 +234,7 @@ struct WidgetWindow {
     kind: Widget,
     options: WidgetOptions,
     glass: appearance::Glass,
+    glass_due: Option<std::time::Instant>,
     light: bool,
     clock: ClockOptions,
     calendar: calendar::Calendar,
@@ -307,6 +307,7 @@ impl WidgetWindow {
             kind,
             options,
             glass: appearance::Glass::default(),
+            glass_due: None,
             light: theme_light(options),
             clock: ClockOptions::default(),
             calendar: calendar::Calendar::default(),
@@ -346,10 +347,11 @@ impl WidgetWindow {
     fn stop_updates(&mut self) {
         self.drag = None;
         self.input.borrow_mut().clear();
-        for id in [INPUT, TICK, GLASS] {
+        for id in [INPUT, TICK] {
             win32::kill_timer(self.window.hwnd(), id);
         }
         self.glass = appearance::Glass::default();
+        self.glass_due = None;
     }
 
     fn position(&mut self, pointer: Option<Point>, neighbors: &[Rect]) {
@@ -455,12 +457,13 @@ impl WidgetWindow {
     }
 
     fn refresh_glass(&mut self) {
+        self.glass_due = None;
         if self.is_shown() && self.drag.is_none() {
             let hwnd = self.window.hwnd();
             let (changed, delay) = self.glass.update(hwnd, self.rect, self.options, self.light);
-            if let Some(delay) = delay {
-                schedule(hwnd, GLASS, delay);
-            }
+            self.glass_due = delay.map(|ms| {
+                std::time::Instant::now() + std::time::Duration::from_millis(u64::from(ms))
+            });
             if changed {
                 self.draw();
             }
@@ -468,7 +471,6 @@ impl WidgetWindow {
     }
 
     fn reset_glass(&mut self) {
-        win32::kill_timer(self.window.hwnd(), GLASS);
         self.glass = appearance::Glass::default();
         self.refresh_glass();
     }
@@ -564,6 +566,34 @@ pub(crate) fn reassert_desktop() {
     });
 }
 
+pub(crate) fn refresh_visible_glass() {
+    HOST.with_borrow_mut(|host| {
+        for widget in host.windows.iter_mut().flatten() {
+            if widget.options.glass == crate::glass_engine::GlassMode::Live {
+                widget.refresh_glass();
+            }
+        }
+    });
+}
+
+pub(crate) fn tick_glass() -> Option<u64> {
+    let now = std::time::Instant::now();
+    HOST.with_borrow_mut(|host| {
+        host.windows
+            .iter_mut()
+            .flatten()
+            .filter_map(|widget| {
+                if widget.glass_due.is_some_and(|due| due <= now) {
+                    widget.refresh_glass();
+                }
+                widget
+                    .glass_due
+                    .map(|due| (due.saturating_duration_since(now).as_millis() as u64).max(1))
+            })
+            .min()
+    })
+}
+
 pub(crate) fn desktop_rects() -> Vec<Rect> {
     HOST.with_borrow(|host| {
         host.windows
@@ -648,12 +678,12 @@ unsafe extern "system" fn timer(hwnd: Hwnd, _: u32, id: usize, _: u32) {
     HOST.with(|host| {
         if let Ok(mut host) = host.try_borrow_mut() {
             win32::kill_timer(hwnd, id);
-            tick(&mut host, hwnd, id);
+            tick(&mut host, hwnd);
         }
     });
 }
 
-fn tick(host: &mut Host, hwnd: Hwnd, id: usize) {
+fn tick(host: &mut Host, hwnd: Hwnd) {
     let Some(kind) = host
         .windows
         .iter()
@@ -665,10 +695,6 @@ fn tick(host: &mut Host, hwnd: Hwnd, id: usize) {
     };
     if !host.windows[kind.index()].as_ref().unwrap().is_shown() {
         host.windows[kind.index()].as_mut().unwrap().stop_updates();
-        return;
-    }
-    if id == GLASS {
-        host.windows[kind.index()].as_mut().unwrap().refresh_glass();
         return;
     }
     let neighbors = host.neighbors(kind);
