@@ -69,6 +69,17 @@ thread_local! {
     static PLAYER: RefCell<Option<Player>> = const { RefCell::new(None) };
 }
 
+#[cfg(feature = "test-harness")]
+#[derive(Default)]
+struct RestProfile {
+    legacy_repaint: bool,
+    ticks: u64,
+    requests: u64,
+    waiting: u64,
+    draws: u64,
+    draw_time: Duration,
+}
+
 struct Player {
     canvas: Canvas,
     window: LayeredWindow,
@@ -92,6 +103,8 @@ struct Player {
     options: Surfaces,
     hidden: bool,
     glass: Option<Box<crate::glass_engine::Layer>>,
+    #[cfg(feature = "test-harness")]
+    rest_profile: Option<RestProfile>,
 }
 
 impl Player {
@@ -195,6 +208,13 @@ impl Player {
             options,
             hidden: true,
             glass: None,
+            #[cfg(feature = "test-harness")]
+            rest_profile: std::env::var("MACDOCK_TEST_PLAYER_PERFIL")
+                .ok()
+                .map(|mode| RestProfile {
+                    legacy_repaint: mode == "antes",
+                    ..RestProfile::default()
+                }),
         })
     }
 
@@ -217,6 +237,11 @@ impl Player {
             return 1000;
         }
         let now = Instant::now();
+        #[cfg(feature = "test-harness")]
+        if let Some(profile) = &mut self.rest_profile {
+            profile.ticks += 1;
+            profile.waiting += u64::from(self.rx.is_some());
+        }
         if self.appearance_changed.replace(false) {
             self.draw_at = Some(now);
         }
@@ -234,7 +259,18 @@ impl Player {
         if let Some(rx) = &self.rx {
             match rx.try_recv() {
                 Ok(track) => {
-                    if self.sample.is_some() || track.is_some() {
+                    let repaint = track_changed(self.sample.as_ref(), track.as_ref());
+                    #[cfg(feature = "test-harness")]
+                    let repaint = if self
+                        .rest_profile
+                        .as_ref()
+                        .is_some_and(|profile| profile.legacy_repaint)
+                    {
+                        self.sample.is_some() || track.is_some()
+                    } else {
+                        repaint
+                    };
+                    if repaint {
                         self.draw_at = Some(now);
                     }
                     if self.sample.as_ref().map(|t| &t.key) != track.as_ref().map(|t| &t.key) {
@@ -265,6 +301,10 @@ impl Player {
             }
         }
         if self.rx.is_none() && now >= self.next_read {
+            #[cfg(feature = "test-harness")]
+            if let Some(profile) = &mut self.rest_profile {
+                profile.requests += 1;
+            }
             self.rx = macdock_native::sys::request_now_playing();
             self.next_read = now + Duration::from_secs(2);
         }
@@ -341,7 +381,14 @@ impl Player {
                     Err(mpsc::TryRecvError::Empty) => {}
                 }
             }
+            #[cfg(feature = "test-harness")]
+            let started = self.rest_profile.as_ref().map(|_| Instant::now());
             self.draw(now);
+            #[cfg(feature = "test-harness")]
+            if let (Some(profile), Some(started)) = (&mut self.rest_profile, started) {
+                profile.draws += 1;
+                profile.draw_time += started.elapsed();
+            }
             self.draw_at = playing.then(|| now + Duration::from_millis(delay));
         }
         self.glass
@@ -521,6 +568,19 @@ impl PlayerFrame<'_> {
     }
 }
 
+fn track_changed(previous: Option<&NowPlaying>, current: Option<&NowPlaying>) -> bool {
+    match (previous, current) {
+        (Some(previous), Some(current)) => {
+            previous.key != current.key
+                || previous.playing != current.playing
+                || previous.position.to_bits() != current.position.to_bits()
+                || previous.duration.to_bits() != current.duration.to_bits()
+        }
+        (None, None) => false,
+        _ => true,
+    }
+}
+
 fn click_command(x: f32, y: f32) -> Option<u8> {
     if !(239.0..291.0).contains(&y) {
         return None;
@@ -597,12 +657,51 @@ pub(crate) fn tick() -> Option<u64> {
 }
 
 pub(crate) fn close() {
-    PLAYER.with_borrow_mut(|slot| *slot = None);
+    PLAYER.with_borrow_mut(|slot| {
+        #[cfg(feature = "test-harness")]
+        if let Some(player) = slot.as_ref() {
+            if let Some(p) = &player.rest_profile {
+                crate::log_error(
+                    &player.data_dir.to_string_lossy(),
+                    &format!(
+                        "reproductor hilo_ui={} hilo_gsmtc={} ticks={} solicitudes={} espera={} repintados={} pintura_us={}",
+                        macdock_native::window::current_thread_id(),
+                        macdock_native::sys::media_owner_thread_id(),
+                        p.ticks,
+                        p.requests,
+                        p.waiting,
+                        p.draws,
+                        p.draw_time.as_micros()
+                    ),
+                );
+            }
+        }
+        *slot = None;
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_paused_sample_does_not_request_repaint() {
+        let paused = NowPlaying {
+            key: "pista de prueba".to_string(),
+            position: 12.0,
+            duration: 60.0,
+            ..NowPlaying::default()
+        };
+        assert!(!track_changed(Some(&paused), Some(&paused.clone())));
+        assert!(track_changed(None, Some(&paused)));
+        assert!(track_changed(Some(&paused), None));
+        let mut changed = paused.clone();
+        changed.position += 1.0;
+        assert!(track_changed(Some(&paused), Some(&changed)));
+        changed.position = paused.position;
+        changed.playing = true;
+        assert!(track_changed(Some(&paused), Some(&changed)));
+    }
 
     #[test]
     fn idle_player_does_not_schedule_repaints_without_changes() {

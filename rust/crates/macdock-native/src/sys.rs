@@ -3074,6 +3074,14 @@ fn await_op<T: windows::core::RuntimeType>(op: windows_future::IAsyncOperation<T
 type MediaReply = std::sync::mpsc::Sender<Option<NowPlaying>>;
 type MediaManager = windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
 
+#[cfg(feature = "test-harness")]
+static MEDIA_OWNER_TID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(feature = "test-harness")]
+pub fn media_owner_thread_id() -> u32 {
+    MEDIA_OWNER_TID.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Lectura para trabajadores. El gestor WinRT y la última muestra viven
 /// en un solo MTA, independientemente de cuántas ventanas los consulten.
 pub fn now_playing() -> Option<NowPlaying> {
@@ -3106,6 +3114,11 @@ fn media_owner(requests: std::sync::mpsc::Receiver<MediaReply>) {
     use std::time::{Duration, Instant};
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 
+    #[cfg(feature = "test-harness")]
+    MEDIA_OWNER_TID.store(
+        crate::window::current_thread_id(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     let mut cached: Option<(Instant, Option<NowPlaying>)> = None;
     let mut manager = None;
     let mut initialized = false;

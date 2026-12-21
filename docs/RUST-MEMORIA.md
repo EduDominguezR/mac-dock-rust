@@ -61,6 +61,41 @@ mezclador bajo demanda. No se cambiaron los valores de inicio.
 Evidencia: `%TEMP%\opencode\v2-reposo-CompletoB1-*` (`memoria.json`,
 `config.ini` y `muestras.txt` por perfil).
 
+## Reproductor visible · atribución de CPU (20/12/2026)
+
+Perfil `MusicaVentana=1`, `WidgetsUbicacion=1`,
+`Vidrio.reproductor=3,50,50,0` y `Diagnostico=1`, sin reproducción:
+ventana del reproductor visible con el visualizador. Arnés GNU x64,
+SHA-256 `110EEE51202C25F9868C697D78D70D1DF7B3D6E87D03C6785B35BA7AE13B5182`,
+36 muestras cada 5 s durante 181 s, CPU acumulada normalizada al equipo.
+El mismo binario midió las dos variantes: `MACDOCK_TEST_PLAYER_PERFIL=antes`
+restaura el repintado anterior y `despues` usa el actual, así que la
+diferencia no es del arnés.
+
+| Dato | Antes | Después |
+|---|---:|---:|
+| CPU del equipo | 0,16836 % | **0,07441 %** |
+| CPU de un núcleo | 1,34685 % | 0,59530 % |
+| Hilo principal | 0,11547 % | 0,02912 % |
+| Repintados en 181 s | 99 | 4 |
+| Pintura acumulada | 1 188 480 µs | 17 264 µs |
+
+Los ticks (304 y 303), las solicitudes a GSMTC (96) y las esperas (96)
+no cambian: la diferencia es solo la pintura. Cada respuesta de GSMTC
+pedía un repintado aunque la pista fuera la misma; a dos consultas por
+segundo eran 99 repintados de 6,6 ms. Ahora `track_changed` compara
+pista, estado, posición y duración, y solo repinta cuando cambian
+(prueba unitaria `repeated_paused_sample_does_not_request_repaint`).
+
+Queda 0,07441 % (0,02912 % en el hilo principal): 17 ms de pintura y
+unas 96 consultas GSMTC de 2 s (~11 ms cada una) más 303 ticks de
+~590 ms. La miniatura ya se reutiliza por clave y la caché del
+trabajador de medios dura 750 ms. Bajar de ahí exige espaciar la
+consulta, lo que retrasaría hasta ese plazo la detección de una pista
+nueva: no se hizo. Evidencia:
+`%TEMP%\opencode\v2-reposo-ReproductorPerfil-antes-20261220-173540` y
+`...-despues-20261220-173922` (`error.log` con los contadores).
+
 ## Histórico: B1 · Muestreo adaptativo antes de capturar el fondo (20/12/2026)
 
 La comprobación GDI obtiene hasta 32 × 24 píxeles sin filtrar. Si región,
