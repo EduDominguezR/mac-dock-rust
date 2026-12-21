@@ -2,7 +2,7 @@
 //! Reutiliza la tarjeta de Aplicaciones del Centro (paleta neutra,
 //! iconos reales, seis filas con desplazamiento y foco visible).
 
-use crate::mixer::{self, Hit, Icons};
+use crate::mixer::{self, CardStatus, Hit, Icons};
 use macdock_core::Config;
 use macdock_media::volume::{group_sessions, AudioRow, RawSession};
 use macdock_native::gdiplus::RectF;
@@ -10,6 +10,7 @@ use macdock_native::window::{activate_window, LayeredWindow};
 use macdock_render::canvas::Canvas;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 const WM_CLOSE: u32 = 0x0010;
 const WM_KEYDOWN: u32 = 0x0100;
@@ -21,6 +22,8 @@ const WM_MOUSEWHEEL: u32 = 0x020A;
 struct VolState {
     rows: Vec<AudioRow>,
     generation: u64,
+    status: CardStatus,
+    deadline: Instant,
     selected: usize,
     scroll: usize,
     light: bool,
@@ -48,8 +51,8 @@ fn config_rows(cfg: &Config, raw: Vec<RawSession>) -> Vec<AudioRow> {
     )
 }
 
-fn raw_from_snapshot() -> Vec<RawSession> {
-    macdock_native::audio_service::query_sessions()
+fn raw_from_snapshot(snapshot: Vec<macdock_native::sys::AudioSessionInfo>) -> Vec<RawSession> {
+    snapshot
         .into_iter()
         .map(|s| RawSession {
             pid: s.pid,
@@ -61,6 +64,35 @@ fn raw_from_snapshot() -> Vec<RawSession> {
             active: s.active,
         })
         .collect()
+}
+
+fn request_rows(st: &mut VolState) {
+    st.generation = macdock_native::audio_service::refresh_snapshot();
+    st.status = CardStatus::Loading;
+    st.deadline = Instant::now() + Duration::from_secs(3);
+    st.dirty = true;
+}
+
+fn poll_rows(
+    st: &mut VolState,
+    reply: Option<(u64, Option<Vec<macdock_native::sys::AudioSessionInfo>>)>,
+    now: Instant,
+) {
+    if let Some((generation, rows)) = reply {
+        st.generation = generation;
+        st.status = if rows.is_some() {
+            CardStatus::Ready
+        } else {
+            CardStatus::Unavailable
+        };
+        st.rows = config_rows(&st.cfg, raw_from_snapshot(rows.unwrap_or_default()));
+        st.selected = st.selected.min(st.rows.len().saturating_sub(1));
+        ensure_visible(st);
+        st.dirty = true;
+    } else if st.status == CardStatus::Loading && now >= st.deadline {
+        st.status = CardStatus::Unavailable;
+        st.dirty = true;
+    }
 }
 
 fn ensure_visible(st: &mut VolState) {
@@ -129,7 +161,7 @@ fn draw_popups(canvas: &Canvas, st: &VolState, width: i32, max_height: i32, s: f
         st.selected,
         st.scroll,
         st.focus,
-        mixer::CardStatus::Ready,
+        st.status,
         &st.icons,
     );
 }
@@ -140,8 +172,7 @@ pub fn run_volume_popup(anchor_x: i32, light: bool, cfg: &Config) -> i32 {
     let (wl, wt, ww, _wh, scale) = crate::primary_work();
     let lease = macdock_native::audio_service::AudioLease::new();
     let cfg = cfg.clone();
-    let rows = config_rows(&cfg, raw_from_snapshot());
-    let (generation, _) = macdock_native::audio_service::snapshot();
+    let generation = macdock_native::audio_service::refresh_snapshot();
     let width = (380.0 * scale) as i32;
     let max_height = (mixer::card_height(mixer::VISIBLE, scale).ceil() as i32).max(1);
     let mut x = anchor_x - width;
@@ -153,8 +184,10 @@ pub fn run_volume_popup(anchor_x: i32, light: bool, cfg: &Config) -> i32 {
         x = wl + ww - width - 4;
     }
     let state = Rc::new(RefCell::new(VolState {
-        rows,
+        rows: Vec::new(),
         generation,
+        status: CardStatus::Loading,
+        deadline: Instant::now() + Duration::from_secs(3),
         selected: 0,
         scroll: 0,
         light,
@@ -190,6 +223,12 @@ pub fn run_volume_popup(anchor_x: i32, light: bool, cfg: &Config) -> i32 {
                     let card = card_rect(st.rows.len(), width, scale);
                     if !mixer::inside(card, px, py) {
                         st.closed = true;
+                        return Some(0);
+                    }
+                    if st.status == CardStatus::Unavailable
+                        && mixer::inside(mixer::retry_rect(card, scale), px, py)
+                    {
+                        request_rows(&mut st);
                         return Some(0);
                     }
                     let hit = mixer::hit(card, px, py, scale, st.rows.len(), st.scroll);
@@ -257,6 +296,8 @@ pub fn run_volume_popup(anchor_x: i32, light: bool, cfg: &Config) -> i32 {
                     st.dirty = true;
                     if w == 0x1B {
                         st.closed = true;
+                    } else if w == 0x0D && st.status == CardStatus::Unavailable {
+                        request_rows(&mut st);
                     } else if let Some((row, v, m)) = handle_key(&mut st, w) {
                         apply_row(&row, v, m);
                     }
@@ -295,30 +336,13 @@ pub fn run_volume_popup(anchor_x: i32, light: bool, cfg: &Config) -> i32 {
                 continue;
             }
         }
-        let (gen, _) = macdock_native::audio_service::snapshot();
-        if gen != state.borrow().generation {
+        {
             let mut st = state.borrow_mut();
-            st.generation = gen;
-            let raw: Vec<RawSession> = macdock_native::audio_service::snapshot()
-                .1
-                .into_iter()
-                .map(|s| RawSession {
-                    pid: s.pid,
-                    name: s.name,
-                    exe_path: s.exe_path,
-                    aumid: s.aumid,
-                    volume: s.volume,
-                    muted: s.muted,
-                    active: s.active,
-                })
-                .collect();
-            st.rows = config_rows(&st.cfg, raw);
-            if st.selected >= st.rows.len() {
-                st.selected = st.rows.len().saturating_sub(1);
+            let reply = macdock_native::audio_service::snapshot_since(st.generation);
+            poll_rows(&mut st, reply, Instant::now());
+            if st.dirty {
+                continue;
             }
-            ensure_visible(&mut st);
-            st.dirty = true;
-            continue;
         }
         if !crate::modal_loop::pump(100) {
             break;
@@ -406,6 +430,8 @@ mod tests {
                 .map(|i| row(&format!("app{i}"), i as u32 + 1))
                 .collect(),
             generation: 0,
+            status: CardStatus::Ready,
+            deadline: Instant::now(),
             selected: 0,
             scroll: 0,
             light: true,
@@ -462,6 +488,8 @@ mod tests {
                 let st = VolState {
                     rows,
                     generation: 0,
+                    status: CardStatus::Ready,
+                    deadline: Instant::now(),
                     selected: 7,
                     scroll: 2,
                     light,
@@ -511,6 +539,8 @@ mod tests {
         let mut st = VolState {
             rows: Vec::new(),
             generation: 0,
+            status: CardStatus::Loading,
+            deadline: Instant::now(),
             selected: 0,
             scroll: 0,
             light: false,
@@ -523,6 +553,13 @@ mod tests {
             _lease: macdock_native::audio_service::AudioLease::new(),
         };
         use mixer::CardStatus::{Loading, Ready, Unavailable};
+        let deadline = st.deadline;
+        poll_rows(&mut st, None, deadline);
+        assert!(st.status == Unavailable);
+        poll_rows(&mut st, Some((1, Some(Vec::new()))), deadline);
+        assert!(st.status == Ready);
+        poll_rows(&mut st, Some((2, None)), deadline);
+        assert!(st.status == Unavailable);
         let pixels = |state: &VolState, status| {
             let canvas = Canvas::from_hdc(surface.dc()).unwrap();
             canvas.clear(0, width, max_height);

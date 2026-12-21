@@ -16,6 +16,7 @@ struct Inner {
     exited: bool,
     snapshot: Vec<AudioSessionInfo>,
     generation: u64,
+    available: bool,
 }
 
 struct Shared {
@@ -98,6 +99,24 @@ pub fn release() {
 pub fn snapshot() -> (u64, Vec<AudioSessionInfo>) {
     let inner = shared().inner.lock().unwrap_or_else(|e| e.into_inner());
     (inner.generation, inner.snapshot.clone())
+}
+
+pub fn refresh_snapshot() -> u64 {
+    let shared = shared();
+    let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+    inner.dirty = true;
+    shared.wake.notify_all();
+    inner.generation
+}
+
+pub fn snapshot_since(previous: u64) -> Option<(u64, Option<Vec<AudioSessionInfo>>)> {
+    let inner = shared().inner.lock().unwrap_or_else(|e| e.into_inner());
+    (inner.generation != previous).then(|| {
+        (
+            inner.generation,
+            inner.available.then(|| inner.snapshot.clone()),
+        )
+    })
 }
 
 pub struct AudioLease;
@@ -321,19 +340,15 @@ mod runtime {
             })
         }
 
-        fn refresh(&mut self) -> Vec<AudioSessionInfo> {
+        fn refresh(&mut self) -> Option<Vec<AudioSessionInfo>> {
             for (control, events) in self.sessions.iter().zip(self.events.iter()) {
                 let _ = unsafe { control.UnregisterAudioSessionNotification(events) };
             }
             self.sessions.clear();
             self.events.clear();
             let mut out = Vec::new();
-            let Ok(sessions) = (unsafe { self.manager.GetSessionEnumerator() }) else {
-                return out;
-            };
-            let Ok(count) = (unsafe { sessions.GetCount() }) else {
-                return out;
-            };
+            let sessions = unsafe { self.manager.GetSessionEnumerator() }.ok()?;
+            let count = unsafe { sessions.GetCount() }.ok()?;
             for i in 0..count {
                 let Ok(control) = (unsafe { sessions.GetSession(i) }) else {
                     continue;
@@ -395,7 +410,7 @@ mod runtime {
                     muted,
                 });
             }
-            out
+            Some(out)
         }
     }
 
@@ -413,20 +428,18 @@ mod runtime {
             if inner.dirty {
                 inner.dirty = false;
                 drop(inner);
-                if let Some(active) = manager.as_mut() {
-                    let snapshot = active.refresh();
-                    let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-                    inner.snapshot = snapshot;
-                    inner.generation = inner.generation.wrapping_add(1);
-                } else {
+                if manager.is_none() {
                     manager = Manager::create();
-                    if manager.is_none() {
-                        let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-                        inner.snapshot.clear();
-                    }
-                    shared.wake.notify_all();
-                    continue;
                 }
+                let snapshot = manager.as_mut().and_then(Manager::refresh);
+                if snapshot.is_none() {
+                    manager = None;
+                }
+                let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                inner.available = snapshot.is_some();
+                inner.snapshot = snapshot.unwrap_or_default();
+                inner.generation = inner.generation.wrapping_add(1);
+                shared.wake.notify_all();
                 continue;
             }
             if consumers == 0 && idle_expired(release_at, Instant::now(), IDLE_RELEASE) {
@@ -475,6 +488,7 @@ mod runtime {
                 let snapshot = crate::sys::audio_sessions();
                 let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
                 inner.snapshot = snapshot;
+                inner.available = true;
                 inner.generation = inner.generation.wrapping_add(1);
                 continue;
             }
