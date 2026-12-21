@@ -358,26 +358,63 @@ pub fn shell_execute_runas(path: &Path) -> bool {
     result > 32
 }
 
-/// FOLDERID_Downloads {374DE290-123F-4565-9164-39C4925E467B} (Native.Downloads).
-pub fn downloads_folder() -> Option<PathBuf> {
-    let guid = Guid::parse("374DE290-123F-4565-9164-39C4925E467B")?;
-    let mut ptr: *mut u16 = std::ptr::null_mut();
-    let hr = unsafe { SHGetKnownFolderPath(&guid, 0, 0, &mut ptr) };
-    if hr != 0 || ptr.is_null() {
-        return None;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum KnownFolder {
+    Profile,
+    Desktop,
+    Downloads,
+    Documents,
+    Pictures,
+    Videos,
+    Music,
+}
+
+impl KnownFolder {
+    pub fn under_profile(self, profile: PathBuf) -> PathBuf {
+        match self {
+            Self::Profile => profile,
+            Self::Desktop => profile.join("Desktop"),
+            Self::Downloads => profile.join("Downloads"),
+            Self::Documents => profile.join("Documents"),
+            Self::Pictures => profile.join("Pictures"),
+            Self::Videos => profile.join("Videos"),
+            Self::Music => profile.join("Music"),
+        }
     }
-    let text = wide_lossy(ptr);
-    unsafe { CoTaskMemFree(ptr) };
-    if text.is_empty() {
-        None
-    } else {
-        Some(PathBuf::from(text))
+
+    pub fn path(self) -> Option<PathBuf> {
+        let id = match self {
+            Self::Profile => "5E6C858F-0E22-4760-9AFE-EA3317B67173",
+            Self::Desktop => "B4BFCC3A-DB2C-424C-B029-7FE99A87C641",
+            Self::Downloads => "374DE290-123F-4565-9164-39C4925E467B",
+            Self::Documents => "FDD39AD0-238F-46AF-ADB4-6C85480369C7",
+            Self::Pictures => "33E28130-4E1E-4676-835A-98395C3BC3BB",
+            Self::Videos => "18989B1D-99B5-455B-841C-AB7C74E4DDFC",
+            Self::Music => "4BD8D571-6D19-48D3-BE97-422220080E43",
+        };
+        known_folder_path(id).or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .filter(|p| !p.is_empty())
+                .map(|p| self.under_profile(p.into()))
+        })
     }
 }
 
-/// FOLDERID_Desktop {B4BFCC3A-DB2C-424C-B029-7FE99A87C641} (redirigida a OneDrive si aplica).
+pub fn downloads_folder() -> Option<PathBuf> {
+    KnownFolder::Downloads.path()
+}
+
 pub fn desktop_folder() -> Option<PathBuf> {
-    known_folder_path("B4BFCC3A-DB2C-424C-B029-7FE99A87C641")
+    KnownFolder::Desktop.path()
+}
+
+pub fn onedrive_folder() -> Option<PathBuf> {
+    ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .chain(known_folder_path("A52BBA46-E9E1-435F-B3D9-28DAA648C0F6"))
+        .find(|p| p.is_dir())
 }
 
 /// FOLDERID_Public {DFDF76A2-C82A-4D63-906A-5644AC457385}.
@@ -388,17 +425,14 @@ pub fn public_folder() -> Option<PathBuf> {
 fn known_folder_path(guid_str: &str) -> Option<PathBuf> {
     let guid = Guid::parse(guid_str)?;
     let mut ptr: *mut u16 = std::ptr::null_mut();
-    let hr = unsafe { SHGetKnownFolderPath(&guid, 0, 0, &mut ptr) };
-    if hr != 0 || ptr.is_null() {
+    // KF_FLAG_DONT_VERIFY conserva el destino redirigido aunque esté desconectado.
+    let hr = unsafe { SHGetKnownFolderPath(&guid, 0x4000, 0, &mut ptr) };
+    if ptr.is_null() {
         return None;
     }
-    let text = wide_lossy(ptr);
+    let text = (hr >= 0).then(|| wide_lossy(ptr));
     unsafe { CoTaskMemFree(ptr) };
-    if text.is_empty() {
-        None
-    } else {
-        Some(PathBuf::from(text))
-    }
+    text.filter(|p| !p.is_empty()).map(PathBuf::from)
 }
 
 #[derive(Clone, Debug)]

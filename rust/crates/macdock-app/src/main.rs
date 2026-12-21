@@ -1034,8 +1034,8 @@ pub fn collect_shortcuts(data_dir: &str) -> Vec<(String, String, String)> {
     if let Ok(ad) = std::env::var("APPDATA") {
         dirs.push((format!(r"{ad}\Microsoft\Windows\Start Menu\Programs"), true));
     }
-    if let Ok(up) = std::env::var("USERPROFILE") {
-        dirs.push((format!(r"{up}\Desktop"), false));
+    if let Some(desktop) = macdock_native::desktop_folder() {
+        dirs.push((desktop.to_string_lossy().into_owned(), false));
     }
     dirs.push((format!(r"{data_dir}\Apps"), false));
     let mut files: Vec<(String, String)> = Vec::new();
@@ -1330,13 +1330,13 @@ fn spot_remember_history(data_dir: &str, kind: i32, path: &str) {
 /// juez: nombres que contienen la consulta, recientes primero,
 /// sin AppData/node_modules/.git). Corre en un hilo corto.
 fn spot_search_files(q: &str) -> Vec<SpotResult> {
-    let home = std::env::var("USERPROFILE").unwrap_or_default();
-    if home.is_empty() {
+    let Some(home) = macdock_native::KnownFolder::Profile.path() else {
         return Vec::new();
-    }
+    };
+    let home = home.to_string_lossy();
     let ql = q.to_lowercase();
     let mut hits: Vec<(i64, String, bool)> = Vec::new();
-    let mut stack = vec![home.clone()];
+    let mut stack = vec![home.to_string()];
     let mut visited = 0usize;
     while let Some(dir) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&dir) else {

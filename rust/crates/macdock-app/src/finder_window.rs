@@ -402,71 +402,7 @@ struct FinderState {
 /// y Papelera. Síncrono (el juez carga en segundo plano con texto
 /// «Cargando favoritos.»; aquí no hay parpadeo que disimular).
 pub fn build_sidebar(data_dir: &str) -> Vec<SideItem> {
-    let home = std::env::var("USERPROFILE").unwrap_or_default();
-    let join = |tail: &str| -> String {
-        if home.is_empty() {
-            return String::new();
-        }
-        Path::new(&home).join(tail).to_string_lossy().into_owned()
-    };
-    let user = std::env::var("USERNAME").unwrap_or_default();
-    let known: Vec<(String, String)> = vec![
-        (format!("Inicio ({user})"), home.clone()),
-        ("Escritorio".into(), join("Desktop")),
-        ("Descargas".into(), join("Downloads")),
-        ("Documentos".into(), join("Documents")),
-        ("Imágenes".into(), join("Pictures")),
-        ("Videos".into(), join("Videos")),
-        ("Música".into(), join("Music")),
-    ];
-    let fav_file = Path::new(data_dir).join("favoritos.txt");
-    let saved: Vec<String> = match std::fs::read_to_string(&fav_file) {
-        Ok(text) => {
-            let mut v: Vec<String> = Vec::new();
-            for p in parse_favorites(&text) {
-                if !v.iter().any(|x| x.eq_ignore_ascii_case(&p)) {
-                    v.push(p);
-                }
-                if v.len() >= FAVORITE_LIMIT {
-                    break;
-                }
-            }
-            v
-        }
-        Err(_) => known
-            .iter()
-            .map(|(_, p)| p.clone())
-            .filter(|p| !p.is_empty() && Path::new(p).is_dir())
-            .collect(),
-    };
-    let mut items = vec![SideItem {
-        title: "Favoritos".into(),
-        path: String::new(),
-        glyph: String::new(),
-        favorite: false,
-        missing: false,
-    }];
-    for p in &saved {
-        let kidx = known.iter().position(|(_, kp)| kp.eq_ignore_ascii_case(p));
-        let missing = !Path::new(p).is_dir();
-        let mut title = match kidx {
-            Some(i) => known[i].0.clone(),
-            None => folder_title(p, "", "", ""),
-        };
-        if missing {
-            title = format!("{title} (no disponible)");
-        }
-        items.push(SideItem {
-            title,
-            path: p.clone(),
-            glyph: match kidx {
-                Some(i) if i < SIDEBAR_GLYPHS.len() => SIDEBAR_GLYPHS[i].to_string(),
-                _ => GLYPH_FOLDER.to_string(),
-            },
-            favorite: true,
-            missing,
-        });
-    }
+    let mut items = sidebar_favorites(data_dir, macdock_native::KnownFolder::path);
     items.push(SideItem {
         title: "Ubicaciones".into(),
         path: String::new(),
@@ -474,6 +410,15 @@ pub fn build_sidebar(data_dir: &str) -> Vec<SideItem> {
         favorite: false,
         missing: false,
     });
+    if let Some(path) = macdock_native::onedrive_folder() {
+        items.push(SideItem {
+            title: "OneDrive".into(),
+            path: path.to_string_lossy().into_owned(),
+            glyph: GLYPH_FOLDER.to_string(),
+            favorite: false,
+            missing: false,
+        });
+    }
     for root in macdock_native::win32::logical_drives() {
         items.push(SideItem {
             title: format!("Disco local ({})", root.trim_end_matches('\\')),
@@ -490,6 +435,96 @@ pub fn build_sidebar(data_dir: &str) -> Vec<SideItem> {
         favorite: false,
         missing: false,
     });
+    items
+}
+
+fn sidebar_favorites(
+    data_dir: &str,
+    resolve: impl Fn(macdock_native::KnownFolder) -> Option<std::path::PathBuf>,
+) -> Vec<SideItem> {
+    use macdock_native::KnownFolder::*;
+
+    let user = std::env::var("USERNAME").unwrap_or_default();
+    let folders = [
+        (Profile, format!("Inicio ({user})")),
+        (Desktop, "Escritorio".into()),
+        (Downloads, "Descargas".into()),
+        (Documents, "Documentos".into()),
+        (Pictures, "Imágenes".into()),
+        (Videos, "Videos".into()),
+        (Music, "Música".into()),
+    ];
+    let profile = resolve(Profile);
+    let known: Vec<_> = folders
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, (folder, title))| {
+            let path = if folder == Profile {
+                profile.clone()
+            } else {
+                resolve(folder)
+            }?;
+            let legacy = profile.clone().map(|p| folder.under_profile(p));
+            Some((title, path.to_string_lossy().into_owned(), i, legacy))
+        })
+        .collect();
+    let fav_file = Path::new(data_dir).join("favoritos.txt");
+    let saved: Vec<String> = match std::fs::read_to_string(&fav_file) {
+        Ok(text) => {
+            let mut v: Vec<String> = Vec::new();
+            for p in parse_favorites(&text) {
+                let path = known
+                    .iter()
+                    .find_map(|(_, path, _, legacy)| {
+                        legacy
+                            .as_ref()
+                            .filter(|old| old.to_string_lossy().eq_ignore_ascii_case(&p))
+                            .map(|_| path)
+                    })
+                    .cloned()
+                    .unwrap_or(p);
+                if !v.iter().any(|x| x.eq_ignore_ascii_case(&path)) {
+                    v.push(path);
+                }
+                if v.len() >= FAVORITE_LIMIT {
+                    break;
+                }
+            }
+            v
+        }
+        Err(_) => known.iter().map(|(_, path, _, _)| path.clone()).collect(),
+    };
+    let mut items = vec![SideItem {
+        title: "Favoritos".into(),
+        path: String::new(),
+        glyph: String::new(),
+        favorite: false,
+        missing: false,
+    }];
+    for p in &saved {
+        let known_folder = known
+            .iter()
+            .find(|(_, kp, _, _)| kp.eq_ignore_ascii_case(p));
+        let missing = !Path::new(p).is_dir();
+        let mut title = match known_folder {
+            Some((title, _, _, _)) => title.clone(),
+            None => folder_title(p, "", "", ""),
+        };
+        if missing {
+            title = format!("{title} (no disponible)");
+        }
+        items.push(SideItem {
+            title,
+            path: p.clone(),
+            glyph: known_folder
+                .and_then(|(_, _, i, _)| SIDEBAR_GLYPHS.get(*i))
+                .copied()
+                .unwrap_or(GLYPH_FOLDER)
+                .to_string(),
+            favorite: true,
+            missing,
+        });
+    }
     items
 }
 
@@ -4285,7 +4320,6 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
 #[cfg(feature = "test-harness")]
 fn capture_finder_matrix(state: &mut FinderState, dir: &Path, demo: &Path) -> std::io::Result<()> {
     use macdock_native::capture::{bitmap_to_argb, encode_bmp_argb};
-    use std::path::PathBuf;
 
     let output = dir.join("finder-matriz");
     std::fs::create_dir(&output)?;
@@ -4297,15 +4331,13 @@ fn capture_finder_matrix(state: &mut FinderState, dir: &Path, demo: &Path) -> st
         ("grande", demo.to_path_buf()),
         (
             "perfil",
-            std::env::var_os("USERPROFILE")
-                .map(PathBuf::from)
+            macdock_native::KnownFolder::Profile
+                .path()
                 .unwrap_or_default(),
         ),
         (
             "onedrive",
-            std::env::var_os("OneDrive")
-                .map(PathBuf::from)
-                .unwrap_or_default(),
+            macdock_native::onedrive_folder().unwrap_or_default(),
         ),
     ] {
         let (entries, issue) = load_entries(&folder.to_string_lossy(), false);
@@ -4875,9 +4907,10 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
     let start_dir = if !start.is_empty() {
         start.to_string()
     } else {
-        std::env::var("USERPROFILE")
-            .ok()
-            .filter(|s| Path::new(s).is_dir())
+        macdock_native::KnownFolder::Profile
+            .path()
+            .filter(|p| p.is_dir())
+            .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|| data_dir.to_string())
     };
     let (icon_tx, icon_rx) = std::sync::mpsc::channel::<IconMsg>();
@@ -6140,6 +6173,52 @@ fn save_named(window: &LayeredWindow, dir: &Path, name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sidebar_uses_redirected_and_missing_known_folders_without_rewriting_favorites() {
+        use macdock_native::KnownFolder::*;
+        let root =
+            std::env::temp_dir().join(format!("finder-known-folders-{}", std::process::id()));
+        let profile = root.join("profile");
+        let redirected = root.join("redirected");
+        let data = root.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let resolve = |folder: macdock_native::KnownFolder| {
+            Some(if folder == Profile {
+                profile.clone()
+            } else {
+                folder.under_profile(redirected.clone())
+            })
+        };
+        for folder in [Profile, Desktop, Downloads, Documents, Videos, Music] {
+            std::fs::create_dir_all(resolve(folder).unwrap()).unwrap();
+        }
+        let defaults = super::sidebar_favorites(data.to_str().unwrap(), resolve);
+        for (item, folder) in defaults.iter().skip(1).zip([
+            Profile, Desktop, Downloads, Documents, Pictures, Videos, Music,
+        ]) {
+            assert_eq!(std::path::Path::new(&item.path), resolve(folder).unwrap());
+            assert_eq!(item.missing, folder == Pictures);
+        }
+        assert_eq!(defaults.len(), 8);
+        let saved = data.join("favoritos.txt");
+        let content = format!(
+            "{}\n{}\n",
+            profile.join("Documents").display(),
+            profile.join("Desktop").display()
+        );
+        std::fs::write(&saved, &content).unwrap();
+        let favorites = super::sidebar_favorites(data.to_str().unwrap(), resolve);
+        assert_eq!(favorites.len(), 3);
+        assert_eq!(favorites[1].title, "Documentos");
+        assert_eq!(
+            std::path::Path::new(&favorites[1].path),
+            redirected.join("Documents")
+        );
+        assert_eq!(favorites[2].title, "Escritorio");
+        assert_eq!(std::fs::read_to_string(saved).unwrap(), content);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     use super::{
         add_favorite_list, can_add_favorite_in, civil_days, column_layout, content_top,
         crumb_label, date_from_now, finder_window_metrics, gallery_width, load_entries,
