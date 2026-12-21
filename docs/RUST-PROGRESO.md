@@ -28,7 +28,14 @@
 | Límite de la optimización de memoria | Cápsulas alcanza 13,79 MiB en el perfil aislado; en COMPLETO parte de 12,82 MiB y añade 3,22–3,70 MiB. El Lanzador queda por encima de 16 MiB en ambos perfiles: 17,88 MiB aislado y 20,62 MiB en COMPLETO. En el primer cierre del Lanzador quedan cargadas 46 DLL del sistema; retirar el trabajador inactivo no produjo una reducción fuera del ruido. Los datos no aíslan el coste de cada DLL o asignación. |
 | Carga diferida en BASE | **NO VERIFICADA**. `dock_window.rs` inicia el barrido PnP aun sin consumidores visibles; la frecuencia posterior ya usa la configuración. `macdock-render` reserva 4096 bytes para las muestras de cada anillo `FrameStats`, muy por debajo de los 0,34 MiB que faltan. Se revisaron ambas rutas; falta una comparación de Private antes/después en el mismo perfil con un arnés medible, sin ejecutar release. No se atribuye ahorro ni se cambia el arranque sin medirlo. |
 | Reproductor visible | 0,16836 → 0,07441 % de CPU al repintar solo cuando cambia la pista; quedan ~96 consultas GSMTC por 180 s. |
-| Pendientes | El cristal Vivo aún usa la sonda GDI; no hay garantía de 250 ms sin aviso del sistema. El guardia STA de `f8ee99b` se retiró en `bcdeb34`; los cierres restantes de `CoreMessaging.dll` (`0xE0464645`) en ciclos rápidos ocurrían al quedarse el proceso sin ventanas y el arnés conserva una oculta (`0bcefd5`). |
+| Finder B3/B5 | Iconos por atributos sin abrir contenido (`f30676b`, `8f41ab8`, prueba con proveedor espía); resultados de imagen y directorio acotados hasta su consumo y columnas por lotes con cancelación (`a32ca91`, 178 pruebas). Geometría del pulgar extraída sin cambiar el comportamiento (`8bea9a4`, 178 pruebas). Rueda, AvPág y arrastre llegan al manejador real en el nuevo caso (`d6b34b4`); compilado, ejecución pendiente del lote de escritorio. No se ha comprobado la carrera de cambio de atributos ni un marcador real de OneDrive. |
+| Centro A1 | `centro_window.rs` cuenta `WM_PAINT` e invalidaciones con `Diagnostico=1`. En `error.log`, buscar `centro pintura`, esperar los datos iniciales y comparar el reposo con el puntero quieto fuera y dentro, con Aplicaciones abierto y con Vivo sobre fondo inmóvil. Dividir cada recuento por `ms/1000`: debe acercarse a cero cuando no cambie el contenido; un pico al abrir, redimensionar o mover el fondo no mide reposo. Compilado; tasa y parpadeo **NO VERIFICADOS**: falta ejecutar esos estados en el escritorio. |
+| Barra A2 | `231f831` registra los WinEvent consumidos y la visibilidad observada; `50d9cc7` reconcilia eventos retrasados con esa lectura. Prueba de traza y carreras con backend falso. En `barra-tareas.txt` de la carpeta aislada, comparar `WinEvent` y `barra` al cambiar de ventana o volver de pantalla completa, dejando `HideTaskbar=0`; comprobar que no desaparece la barra. Visibilidad real **NO VERIFICADA**. |
+| Pendientes | El cristal Vivo aún usa la sonda GDI; no hay garantía de 250 ms sin aviso del sistema. `CoreMessaging.dll (0xE0464645)` sigue **ABIERTO**. Ocurrió con y sin el guardia STA; `0bcefd5` mitiga el fallo solo en el arnés. |
+| Superficies del escritorio | `80d440c` y `6010957`: posición y reaplicación del orden con APIs de ventanas normales; las pruebas con monitores simulados cubren margen, apilado y monitor retirado. Win+D/Peek **NO VERIFICADOS** en el escritorio: el orden inferior no garantiza que Explorer conserve la ventana visible. Sin SetParent, inyección ni ganchos nuevos. `bc935b9` prueba 96/120/144 DPI con mensaje sintético en la ventana del reproductor; transición física entre monitores pendiente. |
+| PCM y letras | `746f507`: arranca PCM al reproducir con visualizador visible; ocultar o cerrar suelta el receptor. `0c2a7fd`: pruebas sintéticas de límites y saltos de letra y parada de picos; la prueba de sesión SMTC/tono WASAPI propios detecta ambos, sin ejercitar el ciclo de vida de PCM. `macdock-media` usa loopback de la salida completa: falta validar el ciclo en una salida aislada para no captar audio ajeno. |
+| Ajustes y cajones | `19bddab`/`b96f057`: opciones discretas y renders de las 18 secciones en dos temas y tres escalas. `6488c7b`: tarjeta compartida de Aplicaciones en Cápsulas y popup Clásico; `dff5fce` acota la espera del trabajador en Cápsulas y habilita Reintentar. Wi-Fi, Bluetooth y Salidas tienen plazo en `centro_drawer.rs`; Periféricos usa la instantánea del Dock. La matriz completa de fallos y el reintento en Aplicaciones Clásico **NO VERIFICADOS**: el popup actual distingue el vacío, pero su proveedor de instantáneas no expone un fallo. |
+| FFI | `e62c84f`: menús, registro del temporizador y formatos del reloj/calendario en `macdock-native::win32`. `widgets.rs` conserva el callback seguro por su acceso al estado del widget; `main.rs` no declara FFI. `crash_stack.rs` conserva el manejador y las estructuras del diagnóstico de excepción, compilados solo con `test-harness`. |
 | Puerta de calidad | `0bcefd5`: formato y Clippy sin avisos; 17 corridas unitarias aisladas (15 paquetes sin arnés y `macdock-native`/`macdock-app` con arnés) en 0 (`puerta-calidad-20261220-2008.log`); `-SoloArnes` superado (`validar-rust-20261220-195649-666`): 60 ciclos, `cierres-0xE0464645=0`. |
 | Binario de prueba | `prueba\MacDock.exe` reconstruido sin `test-harness` desde `bf38de1` (20/12/2026): 1 905 152 B, SHA-256 `9F0867CD95F03E737C1B3F5C4DCFC12AE6A968667C853537C94F5659F7AF3D1B`; escaneado y no ejecutado. |
 | Validación del usuario | Escritorio y hardware reales, cambios del fondo Vivo, reproducción y marcador real de OneDrive. Publicación pendiente de esta validación. |
@@ -858,8 +865,6 @@ el target de Cargo; quedaron 49 155 338 240 bytes libres en C:.
 
 ## Histórico: continuación del cierre (estado en ese corte)
 
-## Continuación del cierre
-
 Inicio: `874ba8ec20faf9556f87d066c14756ff8cb8f9d2`, sin cambios
 rastreados; solo `prueba/` y `referencias/` sin seguimiento. C: tenía
 5 106 974 720 bytes libres. El objetivo de 25–35 MB de `CLAUDE.md` es
@@ -899,7 +904,3 @@ El cambio entre revisiones en `dock_window.rs` afecta al soltado, no al
 arranque. No se eliminó ninguna función ni se atribuyó la diferencia a
 un commit. Queda por reconstruir el par con la misma configuración,
 perfil, espera y control de primer plano; depende de una nueva medición.
-
-## Auditoría de cierre: punto de partida `473ff04`
-
-El objetivo de 25–35 MB en `CLAUDE.md` corresponde a C#. Para Rust se

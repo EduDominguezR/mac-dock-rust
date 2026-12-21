@@ -26,30 +26,51 @@ Lote de escritorio, sin release ni mediciones de memoria:
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\validar-rust.ps1 -SoloArnes
 ```
 
+En el escritorio habitual, con datos aislados y `HideTaskbar=0`:
+
+- Con `Diagnostico=1`, abrir el Centro y esperar a que carguen los datos.
+  Dejar quieto el puntero fuera y luego sobre un control; repetir con
+  Aplicaciones abierto y con cristal Vivo sobre un fondo inmóvil.
+  En `error.log`, comprobar que `pinturas` e `invalidaciones` se acercan
+  a cero por segundo tras estabilizarse. Anotar si reaparece el parpadeo
+  y en qué estado, sin cambiar el DPI ni la configuración global.
+- En `barra-tareas.txt`, comparar el `WinEvent` observado con `barra`
+  (visibilidad leída en ese momento). Al cambiar de foco y salir de
+  pantalla completa, comprobar que la barra sigue visible con
+  `HideTaskbar=0`.
+- Para Win+D o Peek, anotar si los widgets y el reproductor permanecen
+  visibles, si quedan debajo de otras ventanas al regresar y si
+  recuperan su posición. Para DPI, comprobar tamaño y hitboxes al
+  mover el reproductor entre monitores ya configurados.
+
 ### Matriz de la continuación
 
 | Comprobación | Estado | Evidencia o condición |
 |---|---|---|
 | Análisis sintáctico del guion | APROBADO | El analizador de PowerShell no encontró errores. |
 | Formato y Clippy de todo el workspace | APROBADO | `fmt --check` y `clippy --all-targets --all-features -- -D warnings`, GNU x64. |
-| B6: Lanzador, escritura y foco | APROBADO | Seis casos en escritorio, con escalas de dibujo 100/125/150 % y ambos temas. Cesión al Dock y regreso al buscador verificados por HWND; `WM_KEYDOWN` produjo `a`. Repetido el 20/12/2026 con el arnés de la entrega. |
-| Lote de escritorio | APROBADO con el arnés | `-SoloArnes` superado en `0bcefd5` (`validar-rust-20261220-195649-666`): 60 ciclos con `fallos=0` y centro 120, Finder 60 y resto 60 verificaciones; cesión/cierre, ticks, tecla Win del Lanzador, texto de Ajustes y descargas. `cierres-0xE0464645=0` en las tres corridas. Escritorio real del usuario pendiente. |
-| Finder con carpeta grande y Centro con Aplicaciones en Cápsulas | APROBADO con el arnés | Tarjeta en acordeón dentro del Centro, iconos reales y pruebas unitarias fuera de pantalla; el arnés prepara 2048 archivos aislados, selecciona Cápsulas y cierra/abre en los 60 ciclos (`Centro de Control: 120`, `Finder: 60`, `fallos=0`, `peor-mezclador=268 ms`). Escritorio real del usuario pendiente. |
-| Aplicaciones en Clásico | APROBADO con el arnés | Popup con la tarjeta compartida y 60 ciclos en `MACDOCK_TEST_STABILITY_CYCLES` (`peor-clasico-aplicaciones=1016 ms`, `fallos=0`, `validar-rust-20261220-195649-666`). Escritorio real del usuario pendiente. |
-| Puerta unitaria aislada (B11) | APROBADO con y sin arnés en todo el workspace | Sobre `0bcefd5`: Clippy `-D warnings` y formato sin avisos; 17 corridas aisladas en 0 (15 paquetes sin arnés y `macdock-native`/`macdock-app` con arnés) en `%TEMP%\opencode\puerta-calidad-20261220-2008.log`. Se excluyó la consulta de hardware del Centro. La puerta espera al PID de cada artefacto de Cargo, escaneado por ruta exacta. |
-| B1: cristal Vivo | PARCIAL | Las siete categorías tienen medición antes y después. Capturas compartidas a ≤4 Hz y reutilización del procesamiento para imágenes reducidas iguales. Pendiente sustituir el sondeo GDI; cinco categorías superaron 0,1 % después del cambio. Datos en `RUST-MEMORIA.md`. |
-| B9: perfil COMPLETO en reposo | MEDIDO | Centro Clásico y Cápsulas con y sin Aplicaciones, Lanzador y superficies persistentes, sin reproducción. GPU por PID sin muestras. Configuración, incrementos medidos y presupuesto provisional en `RUST-MEMORIA.md`. |
-| B3: iconos y trabajo pendiente de Finder | APROBADO en código y pruebas | Marcadores y puntos de reanálisis usan iconos de asociación por extensión o carpeta, sin entregar al Shell la ruta. Hasta 32 trabajos de imagen y ocho de enumeración o búsqueda en todo el proceso; canales de filas de ocho lotes. Verificados el icono real de asociación sin archivo y ambas cotas. La lectura de atributos de OneDrive encontró 50 entradas, sin marcadores ni reanálisis; un marcador real permanece NO VERIFICADO. |
-| A6: Finder en ventana estrecha | APROBADO fuera de pantalla | 72 renders en 650 × 500 unidades lógicas: cuatro vistas, dos temas, 100/125/150 %, carpeta con 2053 entradas, perfil real y raíz de OneDrive. Las dos raíces reales se enumeraron en solo lectura. |
+| B6: Lanzador, escritura y foco | APROBADO | Matriz histórica de seis casos con ambos temas, cambio de foco por HWND y `WM_KEYDOWN`. |
+| Lote de escritorio actual | PENDIENTE | Ejecuta los 60 ciclos y el nuevo caso de desplazamiento en el Finder. La corrida histórica `validar-rust-20261220-195649-666` (`0bcefd5`) cubrió Finder grande, ambas variantes del Centro con Aplicaciones, Ajustes, widgets y reproductor con `fallos=0`; no valida esta entrega. |
+| Centro A1 y barra A2 | PENDIENTE | A1 cuenta pinturas e invalidaciones con `Diagnostico=1`; falta medir quietud y parpadeo. A2 lee visibilidad tras WinEvent y tiene pruebas con backend falso (`231f831`, `50d9cc7`); falta observar la barra real sin cambiar su configuración. |
+| Ajustes | APROBADO | Opciones discretas y renders de las 18 secciones fuera de pantalla, ambos temas y 100/125/150 %. |
+| Cajones del Centro | PENDIENTE | Estado de fallo y reintento del mezclador Cápsulas implementados; tarjeta compartida y renders sintéticos probados. Falta acreditar indisponibilidad en Clásico y todos los cajones con proveedores reales. |
+| Puerta unitaria aislada (B11) | APROBADO | `0bcefd5` pasó 17 corridas; en esta revisión, 179 pruebas de la aplicación con arnés pasaron tras la auditoría FFI (`validar-rust-20261220-204800-008`). La consulta real de hardware del Centro se excluye. |
+| B1: cristal Vivo | PENDIENTE | Se conserva sondeo adaptativo GDI; seis de siete superficies quedaron por debajo de 0,1 % en B1. La nueva medición aislada del reproductor dio 0,07441 %. Sin garantía de 250 ms para cambios sin aviso. |
+| B9: perfil COMPLETO en reposo | APROBADO | Medición histórica pos-B1: perfiles equivalentes y CPU ≥180 s; GPU por PID sin muestras. Presupuesto provisional de 23 MiB en `RUST-MEMORIA.md`. |
+| B3: iconos y trabajo pendiente de Finder | APROBADO | Pruebas de asociación sin archivo, proveedor espía y cotas de 32 imágenes, ocho solicitudes de directorio y ocho mensajes por canal. El marcador real y un cambio simultáneo de atributos quedan pendientes. |
+| A6: Finder en ventana estrecha | APROBADO | 72 renders fuera de pantalla en 650 × 500 unidades lógicas: cuatro vistas, dos temas, 100/125/150 %, carpeta grande, perfil real y raíz de OneDrive. Lectura de nombres solo durante la enumeración; el informe conserva únicamente recuentos. |
+| DPI, escritorio y sonido | PENDIENTE | Ventana del reproductor probada con `WM_DPICHANGED` sintético; Win+D, Peek y DPI entre monitores necesitan escritorio real. Las letras y el tono propio tienen pruebas; falta validar el ciclo de PCM en una salida aislada. |
+| Memoria de GPU por PID | NO DISPONIBLE | El contador no devolvió muestras. |
 | Windows 10, varios monitores, 144 Hz y Bluetooth | PENDIENTE | Sin comprobación en esos equipos. |
-| Instalación real | NO APLICA | Este lote no instala. |
+| Instalación, actualización y desinstalación reales | PENDIENTE | El lote no instala. |
 
 ```powershell
 # Ejecuta un solo caso con el arnés existente.
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File tools\validar-rust.ps1 `
   -RustExe "$env:TEMP\opencode\macdock-rust-target\debug\MacDock.exe" -CasoArnes Ciclos
 
-# Puerta completa: el segundo perfil se registra como PARCIAL porque
+# Comando histórico de medición con release, no se usa en esta entrega.
+# El segundo perfil se registró como PARCIAL porque
 # configurar funciones no acredita una sesión SMTC propia ni su uso.
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File tools\validar-rust.ps1 `
   -ConfigCompleto "$env:TEMP\opencode\config-completo.ini"
@@ -84,14 +105,13 @@ fecha y recursos. No modifica Defender.
 
 **NO VERIFICADO**: hardware real y perfil con reproducción activa.
 
-El fallo `0xE0464645` de `CoreMessaging.dll` en los ciclos rápidos se
-reproducía cuando el proceso se quedaba sin ventanas entre cierres; el
-producto conserva el Dock y el arnés mantiene una ventana oculta
-(`0bcefd5`). Desde entonces `-SoloArnes` y `-CasoArnes Ciclos` cierran
-con `cierres-0xE0464645=0` (`validar-rust-20261220-195649-666`, arnés
+El fallo `0xE0464645` de `CoreMessaging.dll` sigue **ABIERTO**. La
+ventana oculta de `0bcefd5` mitigó los cierres rápidos del arnés.
+Hubo una corrida `-SoloArnes` con `cierres-0xE0464645=0`
+(`validar-rust-20261220-195649-666`, arnés
 `C5888F61348583BB4E9AF1E4A82E363CF7A6EDC55B1534BAC5451F26393CFC5C`);
-el binario release sigue sin ejecutarse y el fallo fuera del arnés no
-se ha reproducido.
+eso no valida el comportamiento fuera del arnés. El binario release
+sigue sin ejecutarse.
 
 ### B6 · Escritura y recuperación del foco
 

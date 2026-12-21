@@ -4,19 +4,20 @@
 
 | Área | Última medición válida o estado |
 |---|---|
-| BASE | **10,34 MiB**, 0,01295 % de CPU en release (`f76b3be`); no se reprodujeron los 11,46 MiB. |
+| BASE | **10,34 MiB Private**, 32,60 MiB WS, 0,01295 % de CPU en 181,01 s, GDI/USER 50/11, 376 handles y 7 hilos (`f76b3be`); GPU sin dato. Meta ≤10 MiB **NO VERIFICADA**. No se demostró ahorro del barrido PnP inicial ni del anillo de 4096 B con diagnóstico apagado. |
 | COMPLETO, sin reproducción | **12,82 MiB**, 0,22418 % de CPU en la repetición; primera corrida 1,96054 %. Presupuesto provisional: **23 MiB**, incluido Lanzador abierto. |
-| Incrementos en COMPLETO | Periféricos +0,05 MiB; reproductor +0,60; tres widgets +1,21; Vivo frente a Estático +0,27; Isla y medios +0,49. Son diferencias de perfiles. |
-| Ventanas abiertas y retorno | Abierta: Cápsulas +2,70 MiB, Clásico +0,95, Lanzador +3,91, Finder +6,51 (2053 archivos), Ajustes +3,17; máximo total 19,34 MiB. Al cerrar vuelven a la línea base en <1 MiB (Δ60 −0,004 a +0,17) y ya a los 10 s; lo único retenido es la carga única de DLL del sistema. |
+| Incrementos en COMPLETO | Periféricos +0,05 MiB; reproductor +0,60; tres widgets +1,21; Vivo frente a Estático +0,27; Isla y medios +0,49; Cápsulas cerrado/abierto +3,22/+3,70; Clásico cerrado/abierto +3,19/+3,73; Lanzador +7,80. Son diferencias de perfiles; no hay muestras de GPU por PID. |
+| Apertura y retorno (Private, MiB) | Antes / abierta / 10 s / 60 s: Cápsulas 11,09/13,79/11,40/11,09; Clásico 11,50/12,45/11,61/11,50; Lanzador 13,96/17,88/14,50/14,04; Finder 12,37/18,88/12,23/12,37 (2053 archivos); Ajustes 9,70/12,86/9,70/9,72. Máximo 19,34 MiB en Finder en este perfil; en COMPLETO el Lanzador llegó a 20,72 MiB. |
+| Valores de inicio por decidir | Vivo o Estático por superficie persistente, tres widgets, reproductor flotante y visualizador, medios de Isla, letras en línea y mezclador bajo demanda. |
 | Reproductor visible | CPU 0,16836 → **0,07441 %** al repintar solo cuando cambia la pista; quedan ~96 consultas GSMTC por 180 s, inherentes a detectarla en 2 s. |
-| Pendientes | B1 sigue con sondeo GDI adaptativo y sin garantía de 250 ms para cambios sin aviso. El guardia STA por hilo de `f8ee99b` provocó el cierre `0xE0464645` en dos ciclos (`185358-899`) y se retiró en `bcdeb34`; el resto de cierres de `CoreMessaging.dll` en ciclos rápidos aparecía cuando el proceso se quedaba sin ventanas y el arnés conserva una ventana oculta (`0bcefd5`). `-SoloArnes` y 60 ciclos pasan con `cierres-0xE0464645=0`. |
+| Pendientes | B1 sigue con sondeo GDI adaptativo y sin garantía de 250 ms para cambios sin aviso. `CoreMessaging.dll (0xE0464645)` sigue **ABIERTO**: también falló sin el guardia STA (retirado en `bcdeb34`). La ventana oculta de `0bcefd5` solo mitiga el fallo del arnés; no demuestra que la aplicación esté libre del fallo. |
 | Puerta de calidad | `0bcefd5`: `fmt --check` y Clippy `-D warnings` sin avisos; 17 corridas unitarias aisladas (15 paquetes sin arnés y `macdock-native`/`macdock-app` con arnés) en 0 (`%TEMP%\opencode\puerta-calidad-20261220-2008.log`); `-SoloArnes` superado (`validar-rust-20261220-195649-666`) con 60 ciclos y `cierres-0xE0464645=0`. |
 | Binario de prueba | `prueba\MacDock.exe` reconstruido sin `test-harness` desde `bf38de1` (20/12/2026): 1 905 152 B, SHA-256 `9F0867CD95F03E737C1B3F5C4DCFC12AE6A968667C853537C94F5659F7AF3D1B`; escaneado y no ejecutado. |
 | Validación del usuario | Escritorio habitual con sus monitores y tema, fondo Vivo con cambios reales, hardware, reproducción, marcador real de OneDrive y validación visual antes de publicar. |
 
 Las secciones siguientes conservan el historial de cada ronda; el estado vigente es la tabla anterior.
 
-## B9 · COMPLETO después de B1
+## Evidencia B9 · COMPLETO después de B1
 
 Arnés GNU x64 de `49f2840`, Rust 1.100.0, dev sin símbolos ni
 incremental. SHA-256
@@ -147,8 +148,8 @@ quedan planos en 13,85–14,6: se paga una vez por proceso.
 
 Se probó un trabajador de UI que se retira a los 15 s inactivo; no
 cambió la retención (Lanzador +4,29 MiB frente a +3,90 del arnés
-anterior, dentro del ruido) y se retiró el cambio. Sí se conserva
-`ensure_com` con `CoUninitialize` emparejado por hilo. Presupuesto de
+anterior, dentro del ruido) y se retiró el cambio. El guardia STA con
+`CoUninitialize` se probó en esa ronda y se retiró después en `bcdeb34`. Presupuesto de
 ventana abierta: máximo total 19,34 MiB (Finder, +6,97 sobre su línea
 base); ningún caso supera +7 MiB ni el techo de 23 MiB. Evidencia:
 `%TEMP%\opencode\retorno-*-20261220-*` (`ciclos.csv`,

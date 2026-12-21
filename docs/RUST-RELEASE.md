@@ -1,6 +1,30 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
-## B12 · Prueba manual del 20/12/2026
+## P2 · Preparado, pendiente de validación de escritorio
+
+La prueba manual de `prueba\MacDock.exe` se entrega aparte. La
+publicación empieza solo después de recibir los resultados del
+escritorio. Instalación, actualización y desinstalación reales:
+**NO VERIFICADAS**.
+
+1. Exportar `HEAD` limpio con `git archive` a `%TEMP%\opencode` y
+   anotar el commit, la versión de Rust y el target de compilación.
+   Un candidato GNU x64 no acredita MSVC. Usar el único target aislado
+   y `-p macdock-app`, sin `test-harness` y con el espacio mínimo exigido.
+2. Verificar PE x64 GUI, manifiesto `asInvoker`/`PerMonitorV2`, recursos
+   y cero `MACDOCK_TEST_`/`PERF_TEST` en ASCII y UTF-16LE. Registrar el
+   SHA-256 y escanear la ruta exacta con Defender sin lanzar el release.
+3. Preparar los ZIP en la carpeta temporal. Extraer y escanear el
+   ejecutable de cada ZIP; comprobar que su SHA-256 coincide con el
+   candidato y anotar también el hash de cada ZIP.
+4. Respaldar los archivos anteriores de `dist-rust\` y `Releases-rust\`
+   en `%TEMP%\opencode\RUST-prev\` con sus rutas y hashes. Verificar ese
+   respaldo y sustituir archivos solo después de aprobar el candidato.
+5. Registrar `PERF: Memory and rendering optimization` si hubo cambios
+   de código de optimización y `RELEASE: Rust package 2.0` al publicar.
+   No versionar ejecutables ni ZIP.
+
+## Histórico: B12 · Prueba manual del 20/12/2026
 
 `prueba\MacDock.exe`, compilado desde `d7694ec` con Rust GNU x64 1.100.0
 en release sin arnés. PE x64 de escritorio, manifiesto `asInvoker` y
