@@ -12,6 +12,7 @@
 | Reproductor visible | 0,16836 → 0,07441 % de CPU al repintar solo cuando cambia la pista; quedan ~96 consultas GSMTC por 180 s. |
 | Pendientes | El cristal Vivo aún usa la sonda GDI; no hay garantía de 250 ms sin aviso del sistema. El guardia STA de `f8ee99b` se retiró en `bcdeb34`; los cierres restantes de `CoreMessaging.dll` (`0xE0464645`) en ciclos rápidos ocurrían al quedarse el proceso sin ventanas y el arnés conserva una oculta (`0bcefd5`). |
 | Puerta de calidad | `0bcefd5`: formato y Clippy sin avisos; 17 corridas unitarias aisladas (15 paquetes sin arnés y `macdock-native`/`macdock-app` con arnés) en 0 (`puerta-calidad-20261220-2008.log`); `-SoloArnes` superado (`validar-rust-20261220-195649-666`): 60 ciclos, `cierres-0xE0464645=0`. |
+| Binario de prueba | `prueba\MacDock.exe` reconstruido sin `test-harness` desde `bf38de1` (20/12/2026): 1 905 152 B, SHA-256 `9F0867CD95F03E737C1B3F5C4DCFC12AE6A968667C853537C94F5659F7AF3D1B`; escaneado y no ejecutado. |
 | Validación del usuario | Escritorio y hardware reales, cambios del fondo Vivo, reproducción y marcador real de OneDrive. Publicación pendiente de esta validación. |
 
 Las secciones que siguen conservan el historial de cada ronda.

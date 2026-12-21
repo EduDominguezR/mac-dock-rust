@@ -11,6 +11,7 @@
 | Reproductor visible | CPU 0,16836 → **0,07441 %** al repintar solo cuando cambia la pista; quedan ~96 consultas GSMTC por 180 s, inherentes a detectarla en 2 s. |
 | Pendientes | B1 sigue con sondeo GDI adaptativo y sin garantía de 250 ms para cambios sin aviso. El guardia STA por hilo de `f8ee99b` provocó el cierre `0xE0464645` en dos ciclos (`185358-899`) y se retiró en `bcdeb34`; el resto de cierres de `CoreMessaging.dll` en ciclos rápidos aparecía cuando el proceso se quedaba sin ventanas y el arnés conserva una ventana oculta (`0bcefd5`). `-SoloArnes` y 60 ciclos pasan con `cierres-0xE0464645=0`. |
 | Puerta de calidad | `0bcefd5`: `fmt --check` y Clippy `-D warnings` sin avisos; 17 corridas unitarias aisladas (15 paquetes sin arnés y `macdock-native`/`macdock-app` con arnés) en 0 (`%TEMP%\opencode\puerta-calidad-20261220-2008.log`); `-SoloArnes` superado (`validar-rust-20261220-195649-666`) con 60 ciclos y `cierres-0xE0464645=0`. |
+| Binario de prueba | `prueba\MacDock.exe` reconstruido sin `test-harness` desde `bf38de1` (20/12/2026): 1 905 152 B, SHA-256 `9F0867CD95F03E737C1B3F5C4DCFC12AE6A968667C853537C94F5659F7AF3D1B`; escaneado y no ejecutado. |
 | Validación del usuario | Escritorio habitual con sus monitores y tema, fondo Vivo con cambios reales, hardware, reproducción, marcador real de OneDrive y validación visual antes de publicar. |
 
 Las secciones siguientes conservan el historial de cada ronda; el estado vigente es la tabla anterior.
