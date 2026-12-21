@@ -46,6 +46,31 @@
 
 Las secciones que siguen conservan el historial de cada ronda.
 
+## Reconciliación de los cambios locales de v5
+
+Los nueve cambios locales coincidían archivo por archivo con `8990880`.
+Se comparó el hash Git normalizado de cada archivo y la ausencia del
+archivo de auditoría. La reaplicación de los cambios posteriores dejó
+vigentes `2f8e9fe`, `3a6dfe6` y `5463e45`. El estado anterior sigue
+disponible en `8990880` y no se hallaron cambios sin clasificar.
+
+| Archivo | `git diff --stat` inicial (+/−) | Cambios ya registrados |
+|---|---:|---|
+| `docs/RUST-ANIMACIONES.md` | 0/54 | Auditoría de `5463e45`. |
+| `docs/RUST-PROGRESO.md` | 0/3 | Evidencia de Finder, indicador y animaciones. |
+| `rust/crates/macdock-app/src/anim_engine.rs` | 0/7 | Preferencia de movimiento de `5463e45`. |
+| `rust/crates/macdock-app/src/dock_window.rs` | 69/249 | Indicador de `3a6dfe6`; movimiento de `5463e45`. |
+| `rust/crates/macdock-app/src/finder_window.rs` | 61/140 | Carpetas conocidas y favoritos de `2f8e9fe`. |
+| `rust/crates/macdock-app/src/launcher_window.rs` | 3/35 | Fundido de `5463e45`. |
+| `rust/crates/macdock-app/src/main.rs` | 6/6 | Uso de carpetas conocidas de `2f8e9fe`. |
+| `rust/crates/macdock-dock/src/animations.rs` | 0/43 | Interpolación y prueba de reversión de `5463e45`. |
+| `rust/crates/macdock-native/src/lib.rs` | 23/57 | Resolvedor de `2f8e9fe`. |
+
+La validación unitaria de la aplicación con arnés pasó 187 pruebas;
+se filtró la consulta de hardware. Incluyó las pruebas de redirección
+de carpetas y del indicador de Explorer. SHA-256:
+`5A325D37B25760B73481AD141E5052E32EF94A3F58889AF7EA40441B2785E455`.
+
 ## Histórico: auditoría de cierre en `473ff04`
 
 El objetivo de 25–35 MB en `CLAUDE.md` corresponde a C#. Para Rust se
