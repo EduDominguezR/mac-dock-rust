@@ -283,8 +283,20 @@ pub struct IslandEyes {
 pub enum Gesture {
     Look,
     Blink,
+    DoubleBlink,
     Wink,
     Surprise,
+}
+
+impl Gesture {
+    fn duration_ms(self) -> i64 {
+        match self {
+            Self::Look => 300,
+            Self::Surprise => 200,
+            Self::DoubleBlink => 340,
+            Self::Blink | Self::Wink => 150,
+        }
+    }
 }
 
 /// `IslandBlink` puro: el llamador inyecta azar y reloj.
@@ -313,7 +325,6 @@ impl BlinkMachine {
     pub fn active(&self) -> bool {
         self.started_ms.is_some()
     }
-    /// Programa la primera mirada/parpadeo a los 4-9 s (idle).
     pub fn arm(&mut self, now_ms: i64, delay_ms: i64) {
         self.armed_at_ms = Some(now_ms + delay_ms.max(0));
     }
@@ -326,16 +337,9 @@ impl BlinkMachine {
     /// Instante (ms) del próximo cambio visible del parpadeo: fin del
     /// gesto en curso o la señal armada; None si no hay nada pendiente.
     pub fn deadline_ms(&self) -> Option<i64> {
-        if let Some(started) = self.started_ms {
-            let duration = match self.gesture {
-                Gesture::Look => 300,
-                Gesture::Surprise => 200,
-                _ => 150,
-            };
-            Some(started + duration)
-        } else {
-            self.armed_at_ms
-        }
+        self.started_ms
+            .map(|started| started + self.gesture.duration_ms())
+            .or(self.armed_at_ms)
     }
     pub fn dispose(&mut self) {
         self.started_ms = None;
@@ -343,8 +347,9 @@ impl BlinkMachine {
         self.eyes = IslandEyes::default();
     }
 
-    pub fn update_idle(&mut self, now_ms: i64, enabled: bool, random01: f32) -> bool {
-        if !enabled {
+    pub fn update(&mut self, now_ms: i64, visible: bool, idle: bool, random01: f32) -> bool {
+        let winking = self.active() && self.gesture == Gesture::Wink;
+        if !visible || !(idle || winking) {
             let changed = self.active();
             self.dispose();
             return changed;
@@ -352,7 +357,7 @@ impl BlinkMachine {
         if self.deadline_ms().is_none() {
             self.arm(now_ms, blink_interval(random01));
         }
-        self.tick(now_ms, true, true, true, random01)
+        self.tick(now_ms, true, true, idle, random01)
     }
 
     /// Avanza un tick: devuelve true si hubo que redibujar (update()).
@@ -372,7 +377,9 @@ impl BlinkMachine {
             match self.armed_at_ms {
                 Some(at) if now_ms >= at => {
                     self.start(
-                        if allow_blink && random01 < 0.5 {
+                        if allow_blink && random01 < 0.1 {
+                            Gesture::DoubleBlink
+                        } else if allow_blink && random01 < 0.5 {
                             Gesture::Blink
                         } else {
                             Gesture::Look
@@ -385,16 +392,12 @@ impl BlinkMachine {
                 _ => return false,
             }
         }
-        let duration = match self.gesture {
-            Gesture::Look => 300.0,
-            Gesture::Surprise => 200.0,
-            _ => 150.0,
-        };
         let Some(started) = self.started_ms else {
             return false;
         };
-        let t = (now_ms - started).max(0) as f32 / duration;
-        if t >= 1.0 {
+        let elapsed = (now_ms - started).max(0);
+        let duration = self.gesture.duration_ms();
+        if elapsed >= duration {
             self.started_ms = None;
             self.eyes = IslandEyes::default();
             if idle {
@@ -403,6 +406,17 @@ impl BlinkMachine {
                 self.dispose();
             }
         } else {
+            let t = if self.gesture == Gesture::DoubleBlink {
+                // Los dos cierres se separan por 40 ms con los ojos abiertos.
+                let phase = if elapsed < 150 {
+                    elapsed
+                } else {
+                    (elapsed - 190).max(0)
+                };
+                phase as f32 / 150.0
+            } else {
+                elapsed as f32 / duration as f32
+            };
             let bend = (std::f32::consts::PI * t).sin();
             self.eyes = match self.gesture {
                 Gesture::Look => IslandEyes {
@@ -413,7 +427,7 @@ impl BlinkMachine {
                     wide: bend,
                     ..Default::default()
                 },
-                Gesture::Blink => IslandEyes {
+                Gesture::Blink | Gesture::DoubleBlink => IslandEyes {
                     left: bend,
                     right: bend,
                     ..Default::default()
@@ -696,23 +710,50 @@ mod tests {
     #[test]
     fn idle_blink_suspends_its_deadline_and_rearms_on_return() {
         let mut blink = BlinkMachine::default();
-        assert!(!blink.update_idle(0, true, 0.2));
+        assert!(!blink.update(0, true, true, 0.2));
         assert_eq!(blink.deadline_ms(), Some(4000));
-        assert!(blink.update_idle(4000, true, 0.2));
-        blink.update_idle(4037, true, 0.2);
+        assert!(blink.update(4000, true, true, 0.2));
+        blink.update(4037, true, true, 0.2);
         let closing = blink.eyes.left;
-        blink.update_idle(4075, true, 0.2);
+        blink.update(4075, true, true, 0.2);
         assert!((0.5..0.9).contains(&closing));
         assert_eq!(blink.eyes.left, 1.0);
-        blink.update_idle(4113, true, 0.2);
+        blink.update(4113, true, true, 0.2);
         assert!((0.5..0.9).contains(&blink.eyes.left));
-        assert!(blink.update_idle(4120, false, 0.2));
+        assert!(blink.update(4120, false, true, 0.2));
         assert_eq!(blink.eyes.left, 0.0);
         assert_eq!(blink.deadline_ms(), None);
-        assert!(!blink.update_idle(100_000, false, 0.0));
+        assert!(!blink.update(100_000, false, true, 0.0));
         assert_eq!(blink.deadline_ms(), None);
-        assert!(!blink.update_idle(100_000, true, 0.8));
+        assert!(!blink.update(100_000, true, true, 0.8));
         assert_eq!(blink.deadline_ms(), Some(107_000));
+    }
+
+    #[test]
+    fn double_blink_reopens_between_closures_then_rearms_once() {
+        let mut blink = BlinkMachine::default();
+        blink.arm(0, 3000);
+        blink.update(3000, true, true, 0.05);
+        for (now, closure) in [(3075, 1.0), (3170, 0.0), (3265, 1.0), (3340, 0.0)] {
+            assert!(blink.update(now, true, true, 0.2));
+            assert_eq!((blink.eyes.left, blink.eyes.right), (closure, closure));
+        }
+        assert!(!blink.active());
+        assert_eq!(blink.deadline_ms(), Some(7340));
+    }
+
+    #[test]
+    fn wink_works_with_idle_blink_disabled_and_stops_when_hidden() {
+        let mut blink = BlinkMachine::default();
+        blink.start(Gesture::Wink, 0, 0.2);
+        assert!(blink.update(75, true, false, 0.2));
+        assert_eq!((blink.eyes.left, blink.eyes.right), (1.0, 0.0));
+        assert!(blink.update(100, false, false, 0.2));
+        assert_eq!(blink.eyes, IslandEyes::default());
+        assert_eq!(blink.deadline_ms(), None);
+        blink.start(Gesture::Wink, 200, 0.2);
+        assert!(blink.update(350, true, false, 0.2));
+        assert_eq!(blink.deadline_ms(), None);
     }
 
     #[test]

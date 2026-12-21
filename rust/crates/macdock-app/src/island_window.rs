@@ -280,6 +280,8 @@ pub struct IslandRuntime {
     vr: f32,
     expanded_flag: bool,
     blink: BlinkMachine,
+    pointer_gaze: f32,
+    gaze_target: f32,
     nav: PanelNav,
     // Buffer del fundido reutilizado (tamaño exacto de la superficie):
     // se captura una vez por transición y su imagen GDI+ vive durante
@@ -732,7 +734,7 @@ impl IslandRuntime {
                     &self.canvas,
                     (boxr.x, boxr.y, boxr.width, boxr.height),
                     &self.style,
-                    &self.blink.eyes,
+                    &self.eye_pose(),
                 );
             }
             if let Some((temp, code)) = if self.battery_in_front()
@@ -829,7 +831,7 @@ impl IslandRuntime {
                 &self.canvas,
                 (header.x, header.y, header.width, header.height),
                 &self.style,
-                &self.blink.eyes,
+                &self.eye_pose(),
             );
         }
     }
@@ -879,7 +881,7 @@ impl IslandRuntime {
                     &self.canvas,
                     (header.x, header.y, header.width, header.height),
                     &self.style,
-                    &self.blink.eyes,
+                    &self.eye_pose(),
                 );
             }
             return;
@@ -1695,20 +1697,29 @@ impl IslandRuntime {
         .min()
     }
 
-    fn can_blink(&self) -> bool {
-        self.style.blink && !self.style.clock && !self.expanded_flag && !self.reduced_motion
+    fn can_animate_eyes(&self) -> bool {
+        !self.style.clock && !self.expanded_flag && !self.reduced_motion
+    }
+
+    fn eye_pose(&self) -> IslandEyes {
+        let mut eyes = self.blink.eyes;
+        if self.hover_at.is_some() || self.pointer_gaze != 0.0 {
+            eyes.look = self.pointer_gaze;
+        }
+        eyes
     }
 
     pub fn wake_ms_at(&self, now: i64) -> Option<u64> {
-        let can_blink = self.can_blink();
+        let animate_eyes = self.can_animate_eyes();
         let animating = self.drag.is_some()
             || (!self.reduced_motion
                 && (!self.settled()
                     || self.nav.fading
                     || self.eq_running
-                    || can_blink && self.blink.active()));
+                    || animate_eyes
+                        && (self.blink.active() || self.pointer_gaze != self.gaze_target)));
         let mut blink_in: Option<u64> = None;
-        if can_blink {
+        if animate_eyes && self.style.blink {
             if let Some(d) = self.blink.deadline_ms() {
                 blink_in = Some(((d - now).max(16)) as u64);
             }
@@ -2116,7 +2127,7 @@ impl IslandRuntime {
             self.last_draw_ms = 0;
         }
         let now = now_ms();
-        self.pointer(now);
+        let hover_x = self.pointer(now);
         if self.glass.is_some() {
             let (x, y, w, h, _) = self.target_rect();
             let rect =
@@ -2240,11 +2251,14 @@ impl IslandRuntime {
         }
         let eye_seed = now as u64 ^ self.window.hwnd() as u64;
         let random01 = (eye_seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40) as f32 / 16_777_216.0;
-        let can_blink = self.can_blink();
-        self.blink.update_idle(now, can_blink, random01);
-        if self.hover_at.is_some() && !self.reduced_motion && !self.expanded_flag {
-            self.blink.eyes.look =
-                macdock_island::model::gaze(macdock_native::cursor_pos().x as f32, self.x, self.w);
+        let animate_eyes = self.can_animate_eyes();
+        self.blink
+            .update(now, animate_eyes, self.style.blink, random01);
+        self.gaze_target = hover_x.filter(|_| animate_eyes).map_or(0.0, |x| {
+            macdock_island::model::gaze(x as f32, self.x, self.w)
+        });
+        if !animate_eyes {
+            self.pointer_gaze = 0.0;
         }
         if self.nav.fading && progress(self.fade_start, now, 0.24) >= 1.0 {
             let _ = self
@@ -2265,6 +2279,7 @@ impl IslandRuntime {
             win32::heap_compact_process();
         }
         if now - self.last_draw_ms >= 16 {
+            self.pointer_gaze = step_gaze(self.pointer_gaze, self.gaze_target);
             let started = std::time::Instant::now();
             if self.expanded_flag && self.nav.current == IslandPanel::Music {
                 self.track_pos += 0.016;
@@ -2292,7 +2307,7 @@ impl IslandRuntime {
         self.persisted_panel.take()
     }
 
-    fn pointer(&mut self, now: i64) {
+    fn pointer(&mut self, now: i64) -> Option<i32> {
         let (down, motion_changed) = {
             let mut ui = self.ui.borrow_mut();
             (ui.down.take(), std::mem::take(&mut ui.motion_changed))
@@ -2329,7 +2344,7 @@ impl IslandRuntime {
                     work,
                 });
             }
-            if !self.reduced_motion && !self.style.clock && !self.expanded_flag {
+            if self.can_animate_eyes() {
                 self.blink
                     .start(macdock_island::model::Gesture::Wink, now, 0.3);
             }
@@ -2392,9 +2407,10 @@ impl IslandRuntime {
                 self.expanded_flag = true;
                 self.last_input_ms = now;
             }
-        } else if self.hover_at.take().is_some() && !self.blink.active() {
-            self.blink.eyes.look = 0.0;
+        } else {
+            self.hover_at = None;
         }
+        inside.then_some(cursor.x)
     }
 
     fn begin_fade_to(&mut self, target: IslandPanel, dir: i32) {
@@ -2568,6 +2584,8 @@ pub fn create_runtime(
         vr: 0.0,
         expanded_flag: false,
         blink,
+        pointer_gaze: 0.0,
+        gaze_target: 0.0,
         nav,
         fade_buf: Vec::new(),
         fade_w: 0,
@@ -2722,6 +2740,8 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         vr: 0.0,
         expanded_flag: false,
         blink: BlinkMachine::default(),
+        pointer_gaze: 0.0,
+        gaze_target: 0.0,
         nav: PanelNav::default(),
         fade_buf: Vec::new(),
         fade_w: 0,
@@ -2749,7 +2769,7 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         track_art: None,
         cover_glow: 0,
         media_rx: None,
-        media_due_ms: 0,
+        media_due_ms: i64::MAX,
         vol_level: 0.0,
         vol_muted: false,
         rect_prev: RectF::default(),
@@ -2787,7 +2807,6 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         clock12: false,
     };
     rt.nav.current = IslandPanel::Music;
-    rt.blink.arm(now_ms(), 250);
     rt.window.show_no_activate();
     let dir = std::path::Path::new(data_dir);
     let mut captures: Vec<String> = Vec::new();
@@ -2795,10 +2814,16 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         rt.tick();
     };
 
-    // 1) Compacta con parpadeo.
+    rt.blink
+        .start(macdock_island::model::Gesture::DoubleBlink, now_ms(), 0.05);
     let t0 = std::time::Instant::now();
+    let mut closures = 0;
+    let mut closed = false;
     while t0.elapsed().as_millis() < 700 {
         pump_for(2, &mut || tick_draw(&mut rt));
+        let now_closed = rt.blink.eyes.left >= 0.85;
+        closures += usize::from(now_closed && !closed);
+        closed = now_closed;
     }
     captures.push(capture_named(&rt, dir, "isla-compacta.bmp"));
     // 2) Expansión con resorte a Música.
@@ -2863,7 +2888,7 @@ pub fn run_island_test(data_dir: &str) -> i32 {
     let _ = std::fs::write(
         dir.join("isla-frames.txt"),
         format!(
-            "{summary}\nframes={}\ncapturas={}\n",
+            "{summary}\nframes={}\ncierres={closures}\ncapturas={}\n",
             rt.stats.len(),
             captures.join(",")
         ),
@@ -2919,6 +2944,15 @@ fn auto_contract_due(
 }
 
 /// Despertar único: 16 ms animando; si no, el menor plazo pendiente.
+fn step_gaze(current: f32, target: f32) -> f32 {
+    let delta = target - current;
+    if delta.abs() <= 0.16 {
+        target
+    } else {
+        current + delta.signum() * 0.16
+    }
+}
+
 fn wake_from_parts(
     animating: bool,
     blink_in: Option<u64>,
@@ -2945,6 +2979,63 @@ mod tests {
         assert_eq!(ms_to_next_minute(0, 0), 60_030);
         assert_eq!(ms_to_next_minute(59, 500), 530);
         assert_eq!(ms_to_next_minute(30, 0), 30_030);
+    }
+
+    #[test]
+    fn pointer_gaze_moves_in_steps_and_reaches_each_target() {
+        let first = step_gaze(0.0, 1.0);
+        assert!((0.0..1.0).contains(&first));
+        let settled = (0..7).fold(first, |look, _| step_gaze(look, 1.0));
+        assert_eq!(settled, 1.0);
+        let returning = step_gaze(settled, 0.0);
+        assert!((0.0..1.0).contains(&returning));
+        assert_eq!((0..7).fold(returning, |look, _| step_gaze(look, 0.0)), 0.0);
+    }
+
+    #[test]
+    fn eye_render_coverage_decreases_as_each_lid_closes() {
+        let cfg = Config {
+            isla_tema: 2,
+            ..Config::default()
+        };
+        for light in [false, true] {
+            for scale in [1.0, 1.25, 1.5] {
+                let style = IslandStyle::from_config(&cfg, light, scale);
+                assert_eq!(style.light, light);
+                let width = (96.0 * scale) as i32;
+                let height = (32.0 * scale) as i32;
+                let surface = macdock_native::LayeredSurface::create(0, width, height).unwrap();
+                let canvas = Canvas::from_hdc(surface.dc()).unwrap();
+                let coverage = |left, right| {
+                    canvas.clear(0, width, height);
+                    draw_eyes(
+                        &canvas,
+                        (0.0, 0.0, width as f32, height as f32),
+                        &style,
+                        &IslandEyes {
+                            left,
+                            right,
+                            ..Default::default()
+                        },
+                    );
+                    let (_, _, pixels) = capture::bitmap_to_argb(surface.dib_handle()).unwrap();
+                    let mut halves = [0u32; 2];
+                    for (i, pixel) in pixels.into_iter().enumerate() {
+                        let half = usize::from(i % width as usize >= width as usize / 2);
+                        halves[half] += pixel >> 24;
+                    }
+                    halves
+                };
+                let open = coverage(0.0, 0.0);
+                let half = coverage(0.5, 0.5);
+                let closed = coverage(1.0, 1.0);
+                let wink = coverage(1.0, 0.0);
+                for eye in 0..2 {
+                    assert!(0 < closed[eye] && closed[eye] < half[eye] && half[eye] < open[eye]);
+                }
+                assert_eq!(wink, [closed[0], open[1]]);
+            }
+        }
     }
 
     #[test]
