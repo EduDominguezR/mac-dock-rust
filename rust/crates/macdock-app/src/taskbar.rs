@@ -515,7 +515,11 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
         }
     }
 
-    pub fn trace_win_event(&self, event: u32, hwnd: isize) {
+    pub fn trace_win_event(&mut self, event: u32, hwnd: isize) {
+        if self.trace_dir.is_none() {
+            return;
+        }
+        self.ensure_trays();
         self.trace(|| {
             format!(
                 "WinEvent={event:#06x} hwnd={hwnd:#x} barra={:?}",
@@ -1770,8 +1774,19 @@ mod tests {
         let mut runtime = TaskbarRuntime::with_backend(fake.clone(), "", true);
         runtime.trace_win_event(3, tray);
         assert!(fake.0.borrow().logs.is_empty());
-        runtime.setup(true, false);
+        let original = fake.appbar_state(tray);
+        runtime.setup(false, false);
         runtime.trace_dir = Some(PathBuf::from("datos-aislados"));
+        runtime.trace_win_event(3, tray);
+        assert!(fake
+            .0
+            .borrow()
+            .logs
+            .iter()
+            .any(|line| line.contains("WinEvent=0x0003") && line.contains("true")));
+        assert_eq!(fake.appbar_state(tray), original);
+        assert!(fake.is_visible(tray));
+        runtime.apply_policy(true, false, false);
         runtime.trace_win_event(3, tray);
         runtime.restore();
         let state = fake.0.borrow();
