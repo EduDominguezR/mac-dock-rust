@@ -667,6 +667,91 @@ mod tests {
     use super::*;
 
     #[test]
+    fn glass_keeps_the_fallback_until_the_first_frame_and_respects_rounded_bounds() {
+        let backgrounds = [
+            vec![0xfff8_f8f8; 64],
+            vec![0xff08_0808; 64],
+            (0..64)
+                .map(|i| {
+                    if (i / 8 + i % 8) % 2 == 0 {
+                        0xff00_0000
+                    } else {
+                        0xffff_ffff
+                    }
+                })
+                .collect(),
+            (0..64).map(|i| 0xff10_2040 + i * 0x0003_0201).collect(),
+        ];
+        for scale in [1.0, 1.25, 1.5] {
+            let width = (72.0 * scale) as i32;
+            let height = (40.0 * scale) as i32;
+            let surface = macdock_native::LayeredSurface::create(0, width, height).unwrap();
+            let canvas = Canvas::from_hdc(surface.dc()).unwrap();
+            let bounds = RectF {
+                x: 4.0 * scale,
+                y: 4.0 * scale,
+                width: 64.0 * scale,
+                height: 32.0 * scale,
+            };
+            let radius = 12.0 * scale;
+            let fallback = 0xff63_676b;
+            let rect = Rect {
+                left: 0,
+                top: 0,
+                right: width,
+                bottom: height,
+            };
+            for mode in [GlassMode::Frosted, GlassMode::Live] {
+                for background in &backgrounds {
+                    let (tx, rx) = mpsc::channel();
+                    let mut layer = Layer {
+                        hwnd: 0,
+                        optics: Optics {
+                            mode: Some(mode),
+                            ..Default::default()
+                        },
+                        source: Some(rect),
+                        frame: None,
+                        pixels: None,
+                        stream: CaptureStream::default(),
+                        rx: Some(PendingCapture {
+                            rx,
+                            _active: Arc::new(()),
+                            interval_ms: Arc::new(AtomicU64::new(250)),
+                        }),
+                        due: Instant::now(),
+                    };
+                    let render = |layer: &Layer| {
+                        canvas.clear(0, width, height);
+                        canvas.fill_rounded_rect(fallback, bounds, radius);
+                        layer.draw(&canvas, bounds, radius, fallback);
+                        macdock_native::capture::bitmap_to_argb(surface.dib_handle())
+                            .unwrap()
+                            .2
+                    };
+                    let before = render(&layer);
+                    assert!(!layer.tick(Some(rect)));
+                    tx.send(Some(Arc::new(GlassFrame {
+                        w: 8,
+                        h: 8,
+                        px: background.clone(),
+                    })))
+                    .unwrap();
+                    assert!(layer.tick(Some(rect)));
+                    let after = render(&layer);
+                    let center = (height / 2 * width + width / 2) as usize;
+                    assert_eq!(before[center], fallback);
+                    assert_ne!(after[center], before[center]);
+                    assert!(after
+                        .iter()
+                        .zip(before)
+                        .all(|(actual, base)| base != 0 || *actual == 0));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn live_capture_backs_off_after_a_failed_frame() {
         let rect = Rect {
             left: 0,
