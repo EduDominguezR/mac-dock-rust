@@ -2545,36 +2545,79 @@ fn preview_target(
     px >= (rx - x) as f32 && px < (rx - x + rs) as f32 && py >= ry - y && py < ry - y + rs
 }
 
-/// Ventanas actuales del item (re-enumeración al abrir la vista previa:
-/// el snapshot de arranque puede perder ventanas cloaked en ese instante).
+#[derive(Default)]
+struct DockWindowFacts {
+    visible: bool,
+    owned: bool,
+    tool: bool,
+    titled: bool,
+    cloaked: bool,
+    sized: bool,
+}
+
+impl DockWindowFacts {
+    fn accepts(&self) -> bool {
+        self.visible && !self.owned && !self.tool && self.titled && !self.cloaked && self.sized
+    }
+}
+
+fn dock_window_eligible(hwnd: isize, own_finder: bool) -> bool {
+    if !win32::is_window_visible(hwnd) {
+        return false;
+    }
+    DockWindowFacts {
+        visible: true,
+        owned: win32::window_owner(hwnd).is_some(),
+        tool: !own_finder && win32::get_window_long_ptr(hwnd, -20) & 0x80 != 0,
+        titled: !win32::window_text(hwnd).is_empty(),
+        cloaked: dwm::dwm_get_window_attribute_i32(hwnd, 14).unwrap_or(0) != 0,
+        sized: win32::get_window_rect(hwnd).is_some_and(|r| r.right > r.left && r.bottom > r.top),
+    }
+    .accepts()
+}
+
+fn explorer_window_class(class: &str) -> bool {
+    matches!(class, "CabinetWClass" | "ExploreWClass")
+}
+
+fn finder_window_class(class: &str) -> bool {
+    class.starts_with("MacDockFinder_")
+}
+
+fn assign_running_windows(item: &mut DockEntry, windows: Vec<isize>) -> bool {
+    if item.windows == windows {
+        return false;
+    }
+    item.running = !windows.is_empty();
+    item.windows = windows;
+    true
+}
+
+/// Ventanas actuales del item, sin depender de la instantánea de arranque.
 fn find_item_windows(item: &DockEntry) -> Vec<isize> {
     let mut out = Vec::new();
     let my_pid = std::process::id();
     let explorer_target = entry_is_explorer(item);
     win32::enum_windows(|h| {
-        if !win32::is_window_visible(h) {
+        let pid = win32::window_process_id(h);
+        let own_finder =
+            pid == my_pid && explorer_target && finder_window_class(&win32::class_name(h));
+        if !dock_window_eligible(h, own_finder) {
             return true;
         }
-        let pid = win32::window_process_id(h);
+        if own_finder {
+            out.push(h);
+        }
         if pid == 0 || pid == my_pid {
             return true;
         }
-        if win32::window_owner(h).is_some() {
-            return true;
-        }
-        if win32::get_window_long_ptr(h, -20) as i32 & 0x80 != 0 {
-            return true;
-        }
-        if win32::window_text(h).is_empty() {
-            return true;
-        }
-        if dwm::dwm_get_window_attribute_i32(h, 14).unwrap_or(0) != 0 {
+        if explorer_target && !explorer_window_class(&win32::class_name(h)) {
             return true;
         }
         let path = win32::process_path(pid).unwrap_or_default();
         let lp = path.to_lowercase();
         let matched = if explorer_target {
-            lp.ends_with("\\explorer.exe") && win32::class_name(h) == "CabinetWClass"
+            lp.ends_with("\\explorer.exe")
         } else {
             // Las apps empaquetadas usan explorer.exe como lanzador; sus
             // ventanas no son las del Explorador ni deben coincidir por ruta.
@@ -5889,6 +5932,36 @@ fn burst_loop_inner(
             let events = win32::drain_win_events();
             let mut st = state.borrow_mut();
             let foreground_changed = events.iter().any(|(event, _)| *event == 0x0003);
+            if !events.is_empty() {
+                let mut changed = false;
+                for item in st.items.iter_mut().filter(|it| it.kind == ItemKind::App) {
+                    if entry_is_explorer(item) {
+                        let related = foreground_changed
+                            || events.iter().any(|(_, hwnd)| {
+                                item.windows.contains(hwnd) || {
+                                    let class = win32::class_name(*hwnd);
+                                    explorer_window_class(&class) || finder_window_class(&class)
+                                }
+                            });
+                        if related {
+                            let windows = find_item_windows(item);
+                            changed |= assign_running_windows(item, windows);
+                        }
+                    } else if !item.windows.is_empty() {
+                        let old_count = item.windows.len();
+                        item.windows
+                            .retain(|&hwnd| dock_window_eligible(hwnd, false));
+                        item.running = !item.windows.is_empty();
+                        changed |= item.windows.len() != old_count;
+                    }
+                }
+                if changed {
+                    draw_dock(canvas, window, &mut st, stats);
+                    let m = dock_metrics(st.cfg.icon_size as f32, st.scale);
+                    let offset = (st.slide * (m.bottom_m + m.bar_h + 8.0 * st.scale)) as i32;
+                    present(x, y + offset);
+                }
+            }
             if foreground_changed {
                 crate::glass_engine::invalidate_probes();
                 crate::widgets::refresh_visible_glass();
@@ -8323,34 +8396,34 @@ fn collect_transients(items: &mut [DockEntry]) -> Vec<DockEntry> {
     let mut wins: Vec<Win> = Vec::new();
     let my_pid = std::process::id();
     win32::enum_windows(|h| {
-        if !win32::is_window_visible(h) {
-            return true;
-        }
         let pid = win32::window_process_id(h);
+        let own_finder = pid == my_pid && finder_window_class(&win32::class_name(h));
+        if !dock_window_eligible(h, own_finder) {
+            return true;
+        }
+        if own_finder {
+            if let Some(item) = items.iter_mut().find(|it| entry_is_explorer(it)) {
+                item.running = true;
+                item.windows.push(h);
+            }
+        }
         if pid == 0 || pid == my_pid {
-            return true;
-        }
-        if win32::window_owner(h).is_some() {
-            return true;
-        }
-        let ex = win32::get_window_long_ptr(h, -20) as i32;
-        if ex & 0x80 != 0 {
-            return true;
-        }
-        if win32::window_text(h).is_empty() {
-            return true;
-        }
-        if dwm::dwm_get_window_attribute_i32(h, 14).unwrap_or(0) != 0 {
             return true;
         }
         let path = win32::process_path(pid).unwrap_or_default();
         let cls = win32::class_name(h);
+        if path.to_lowercase().ends_with("\\explorer.exe") && !explorer_window_class(&cls) {
+            return true;
+        }
         let aumid = if path.is_empty() {
             String::new()
         } else {
             macdock_native::shell_com::window_aumid(h).unwrap_or_default()
         };
-        if path.to_lowercase().ends_with("\\explorer.exe") && cls != "CabinetWClass" {
+        if aumid.is_empty()
+            && (cls.eq_ignore_ascii_case("ApplicationFrameHost")
+                || exe_file_name(&path).eq_ignore_ascii_case("ApplicationFrameHost.exe"))
+        {
             return true;
         }
         wins.push(Win {
@@ -8379,13 +8452,15 @@ fn collect_transients(items: &mut [DockEntry]) -> Vec<DockEntry> {
         // 2) Coincidencia con ancladas por AUMID (no guardamos AUMID en ancladas:
         // se compara por exe abajo si no hay) o por ruta normalizada o por exe único.
         let np = norm_path(&w.path);
-        let mut matched = items.iter_mut().any(|it| {
+        let matched = items.iter_mut().find(|it| {
             it.kind == ItemKind::App
                 && !entry_is_explorer(it)
                 && !it.target.is_empty()
                 && norm_path(&it.target) == np
         });
-        if matched {
+        if let Some(item) = matched {
+            item.running = true;
+            item.windows.push(w.hwnd);
             continue;
         }
         let exe = exe_file_name(&w.path);
@@ -8399,9 +8474,6 @@ fn collect_transients(items: &mut [DockEntry]) -> Vec<DockEntry> {
             .collect();
         let by_exe_single = by_exe.len() == 1;
         if by_exe_single {
-            matched = true;
-        }
-        if matched {
             // Marca en ejecución la ancla coincidente (ruta o exe unico).
             for it in items.iter_mut() {
                 if it.kind == ItemKind::App
@@ -8421,9 +8493,6 @@ fn collect_transients(items: &mut [DockEntry]) -> Vec<DockEntry> {
             || w.path
                 .to_lowercase()
                 .ends_with("\\applicationframehost.exe");
-        if w.aumid.is_empty() && frame {
-            continue;
-        }
         let already = transients.iter().any(|t: &DockEntry| {
             (!w.aumid.is_empty() && t.aumid.eq_ignore_ascii_case(&w.aumid))
                 || norm_path(&t.target) == np
@@ -8723,6 +8792,85 @@ mod tests {
             launch_at_ms: 0,
             aumid: String::new(),
         }
+    }
+
+    #[test]
+    fn explorer_indicator_tracks_only_file_windows_and_loses_stale_handles() {
+        let mut item = app_entry(r"C:\Windows\explorer.exe", None, "Explorador");
+        let visible = || DockWindowFacts {
+            visible: true,
+            titled: true,
+            sized: true,
+            ..DockWindowFacts::default()
+        };
+        let mut fake = vec![
+            (1, "Shell_TrayWnd", visible()),
+            (2, "Progman", visible()),
+            (3, "WorkerW", visible()),
+            (4, "Shell_SecondaryTrayWnd", visible()),
+            (5, "NotifyIconOverflowWindow", visible()),
+            (
+                6,
+                "CabinetWClass",
+                DockWindowFacts {
+                    cloaked: true,
+                    ..visible()
+                },
+            ),
+            (
+                7,
+                "CabinetWClass",
+                DockWindowFacts {
+                    visible: false,
+                    ..visible()
+                },
+            ),
+            (
+                8,
+                "CabinetWClass",
+                DockWindowFacts {
+                    tool: true,
+                    ..visible()
+                },
+            ),
+            (
+                9,
+                "CabinetWClass",
+                DockWindowFacts {
+                    owned: true,
+                    ..visible()
+                },
+            ),
+            (
+                10,
+                "CabinetWClass",
+                DockWindowFacts {
+                    sized: false,
+                    ..visible()
+                },
+            ),
+        ];
+        let handles = |windows: &[(isize, &str, DockWindowFacts)]| {
+            windows
+                .iter()
+                .filter(|(_, class, facts)| explorer_window_class(class) && facts.accepts())
+                .map(|(hwnd, _, _)| *hwnd)
+                .collect()
+        };
+        assert!(!assign_running_windows(&mut item, handles(&fake)));
+        assert!(!item.running);
+        for (id, class) in [(11, "CabinetWClass"), (12, "ExploreWClass")] {
+            fake.push((id, class, visible()));
+            assert!(assign_running_windows(&mut item, handles(&fake)));
+            assert!(item.running);
+            assert_eq!(item.windows.len(), (id - 10) as usize);
+        }
+        fake.truncate(10);
+        assert!(assign_running_windows(&mut item, handles(&fake)));
+        assert!(!item.running);
+        assert!(finder_window_class("MacDockFinder_1"));
+        assert!(!finder_window_class("MacDockFinderTest_1"));
+        assert!(!explorer_window_class("MacDockFinder_1"));
     }
 
     #[test]
