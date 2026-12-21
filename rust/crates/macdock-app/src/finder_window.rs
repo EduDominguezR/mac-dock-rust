@@ -1692,6 +1692,7 @@ impl FinderState {
                 match load.reply.0.try_recv() {
                     Ok(ListMsg::Batch { gen, entries }) if gen == load.generation => {
                         load.entries.extend(entries);
+                        continue;
                     }
                     Ok(ListMsg::Done { gen, issue }) if gen == load.generation => {
                         column.entries = ordered(&load.entries, self.sort);
