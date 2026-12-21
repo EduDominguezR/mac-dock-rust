@@ -17,28 +17,6 @@ use std::rc::Rc;
 const INPUT: usize = 1;
 const TICK: usize = 2;
 
-#[link(name = "user32")]
-extern "system" {
-    fn SetTimer(
-        hwnd: Hwnd,
-        id: usize,
-        interval: u32,
-        callback: unsafe extern "system" fn(Hwnd, u32, usize, u32),
-    ) -> usize;
-    fn CreatePopupMenu() -> isize;
-    fn AppendMenuW(menu: isize, flags: u32, id: usize, text: *const u16) -> i32;
-    fn TrackPopupMenu(
-        menu: isize,
-        flags: u32,
-        x: i32,
-        y: i32,
-        reserved: i32,
-        hwnd: Hwnd,
-        rect: *const Rect,
-    ) -> i32;
-    fn DestroyMenu(menu: isize) -> i32;
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Placement {
     origin: Option<(i32, i32)>,
@@ -429,7 +407,7 @@ impl WidgetWindow {
                 let time = clock::LocalTime::now();
                 self.calendar.draw(&canvas, self.zoom, time, fg, accent);
                 if self.drag.is_none() {
-                    schedule(self.window.hwnd(), TICK, time.until_midnight());
+                    schedule(self.window.hwnd(), TICK, clock::until_midnight(time));
                 }
             }
             Widget::Battery => {
@@ -671,10 +649,10 @@ pub fn reset_layout(data_dir: &str) {
 }
 
 fn schedule(hwnd: Hwnd, id: usize, interval: u32) {
-    unsafe { SetTimer(hwnd, id, interval, timer) };
+    win32::set_timer_callback(hwnd, id, interval, timer);
 }
 
-unsafe extern "system" fn timer(hwnd: Hwnd, _: u32, id: usize, _: u32) {
+extern "system" fn timer(hwnd: Hwnd, _: u32, id: usize, _: u32) {
     HOST.with(|host| {
         if let Ok(mut host) = host.try_borrow_mut() {
             win32::kill_timer(hwnd, id);
@@ -744,7 +722,7 @@ fn tick(host: &mut Host, hwnd: Hwnd) {
                 if kind == Widget::Battery && widget.batteries.len() > capacity {
                     items.extend([("Periféricos anteriores", 7), ("Periféricos siguientes", 8)]);
                 }
-                match menu(hwnd, point, items) {
+                match win32::popup_menu(hwnd, point, items) {
                     1 => widget.resize(widget.placement.size - 20, &neighbors),
                     2 => widget.resize(widget.placement.size + 20, &neighbors),
                     3 => {
@@ -820,22 +798,6 @@ fn tick(host: &mut Host, hwnd: Hwnd) {
         widget.reset_glass();
     }
     widget.draw();
-}
-
-fn menu(hwnd: Hwnd, point: Point, items: impl IntoIterator<Item = (&'static str, usize)>) -> i32 {
-    unsafe {
-        let menu = CreatePopupMenu();
-        if menu == 0 {
-            return 0;
-        }
-        for (label, id) in items {
-            let text: Vec<u16> = label.encode_utf16().chain([0]).collect();
-            AppendMenuW(menu, 0, id, text.as_ptr());
-        }
-        let selected = TrackPopupMenu(menu, 0x0182, point.x, point.y, 0, hwnd, std::ptr::null());
-        DestroyMenu(menu);
-        selected
-    }
 }
 
 #[cfg(test)]
@@ -985,7 +947,7 @@ mod tests {
     fn widgets_offscreen_matrix_covers_scales_themes_and_states() {
         use macdock_native::{capture, LayeredSurface};
 
-        let time = clock::LocalTime::fixed();
+        let time = clock::fixed();
         let now_ms = 1_800_000;
         let mut entries = vec![
             PeripheralEntry {

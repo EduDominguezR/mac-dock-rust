@@ -1,4 +1,5 @@
 use super::{box_at, clock::LocalTime};
+use macdock_native::win32::CalendarLocale as Locale;
 use macdock_render::canvas::{Canvas, FontKind};
 
 pub(super) const SIZE: (i32, i32) = (264, 306);
@@ -8,74 +9,6 @@ const CELL_W: f32 = 32.0;
 const CELL_H: f32 = 28.0;
 const PREV_X: f32 = 160.0;
 const NEXT_X: f32 = 207.0;
-
-#[link(name = "kernel32")]
-extern "system" {
-    fn GetUserDefaultUILanguage() -> u16;
-    fn LCIDToLocaleName(lcid: u32, locale: *mut u16, capacity: i32, flags: u32) -> i32;
-    fn GetLocaleInfoEx(locale: *const u16, kind: u32, value: *mut u16, capacity: i32) -> i32;
-    fn GetCalendarInfoEx(
-        locale: *const u16,
-        calendar: u32,
-        reserved: *const u16,
-        kind: u32,
-        value: *mut u16,
-        capacity: i32,
-        number: *mut u32,
-    ) -> i32;
-}
-
-struct Locale {
-    name: [u16; 85],
-    first_day: u16,
-}
-
-impl Locale {
-    fn windows() -> Self {
-        let mut name = [0; 85];
-        let mut first_day = 0u32;
-        unsafe {
-            LCIDToLocaleName(
-                u32::from(GetUserDefaultUILanguage()),
-                name.as_mut_ptr(),
-                name.len() as i32,
-                0,
-            );
-            // LOCALE_IFIRSTDAYOFWEEK | LOCALE_RETURN_NUMBER, 0 = lunes.
-            GetLocaleInfoEx(
-                std::ptr::null(),
-                0x2000_100C,
-                (&mut first_day as *mut u32).cast(),
-                2,
-            );
-        }
-        Self {
-            name,
-            first_day: (first_day % 7) as u16,
-        }
-    }
-
-    fn name(&self, kind: u32) -> Option<String> {
-        let locale = if self.name[0] == 0 {
-            std::ptr::null()
-        } else {
-            self.name.as_ptr()
-        };
-        let mut name = [0; 85];
-        let len = unsafe {
-            GetCalendarInfoEx(
-                locale,
-                1,
-                std::ptr::null(),
-                kind,
-                name.as_mut_ptr(),
-                name.len() as i32,
-                std::ptr::null_mut(),
-            )
-        };
-        (len > 1).then(|| String::from_utf16_lossy(&name[..len as usize - 1]))
-    }
-}
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Calendar {
@@ -317,7 +250,7 @@ mod tests {
         assert_eq!(cell_day(2026, 12, 2, 0), (29, false));
         assert_eq!(cell_day(2026, 12, 2, 2), (1, true));
         assert_eq!(cell_day(2026, 12, 2, 41), (9, false));
-        let now = LocalTime::fixed();
+        let now = super::super::clock::fixed();
         let view = Calendar::default();
         assert!(matches!(view.hit(182.0, 35.0, now), Some(Action::Previous)));
         assert!(matches!(view.hit(229.0, 35.0, now), Some(Action::Next)));
@@ -345,7 +278,7 @@ mod tests {
 
     #[test]
     fn hover_tracks_valid_day_cells_only() {
-        let now = LocalTime::fixed();
+        let now = super::super::clock::fixed();
         let cal = Calendar::default().view(now);
         let first = first_cell(2026, 12, Locale::windows().first_day);
         let col = (first % 7) as f32;

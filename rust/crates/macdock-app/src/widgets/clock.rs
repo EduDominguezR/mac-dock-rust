@@ -1,111 +1,37 @@
 use super::box_at;
 use macdock_core::widgets::ClockOptions;
+pub(super) use macdock_native::win32::SystemTime as LocalTime;
 use macdock_render::canvas::{Canvas, FontKind};
 
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub(super) struct LocalTime {
-    pub year: u16,
-    pub month: u16,
-    pub weekday: u16,
-    pub day: u16,
-    hour: u16,
-    minute: u16,
-    second: u16,
-    milliseconds: u16,
+#[cfg(test)]
+pub(super) fn fixed() -> LocalTime {
+    LocalTime {
+        year: 2026,
+        month: 12,
+        day_of_week: 5,
+        day: 18,
+        hour: 15,
+        minute: 30,
+        second: 45,
+        milliseconds: 250,
+    }
 }
 
-#[link(name = "kernel32")]
-extern "system" {
-    fn GetLocalTime(value: *mut LocalTime);
-    fn GetTimeFormatEx(
-        locale: *const u16,
-        flags: u32,
-        time: *const LocalTime,
-        format: *const u16,
-        text: *mut u16,
-        capacity: i32,
-    ) -> i32;
-    fn GetDateFormatEx(
-        locale: *const u16,
-        flags: u32,
-        time: *const LocalTime,
-        format: *const u16,
-        text: *mut u16,
-        capacity: i32,
-        calendar: *const u16,
-    ) -> i32;
+pub(super) fn until_midnight(time: LocalTime) -> u32 {
+    let seconds =
+        u32::from(time.hour) * 3600 + u32::from(time.minute) * 60 + u32::from(time.second);
+    ((86_400 - seconds) * 1000 - u32::from(time.milliseconds)).min(3_600_000)
 }
 
-impl LocalTime {
-    pub fn now() -> Self {
-        let mut time = Self::default();
-        unsafe { GetLocalTime(&mut time) };
-        time
-    }
-
-    #[cfg(test)]
-    pub(super) fn fixed() -> Self {
-        Self {
-            year: 2026,
-            month: 12,
-            weekday: 5,
-            day: 18,
-            hour: 15,
-            minute: 30,
-            second: 45,
-            milliseconds: 250,
-        }
-    }
-
-    pub fn date(self, format: &str) -> Option<String> {
-        let format: Vec<u16> = format.encode_utf16().chain([0]).collect();
-        let mut text = [0; 128];
-        let len = unsafe {
-            GetDateFormatEx(
-                std::ptr::null(),
-                0,
-                &self,
-                format.as_ptr(),
-                text.as_mut_ptr(),
-                text.len() as i32,
-                std::ptr::null(),
-            )
-        };
-        (len > 1).then(|| String::from_utf16_lossy(&text[..len as usize - 1]))
-    }
-
-    pub fn until_midnight(self) -> u32 {
-        let seconds =
-            u32::from(self.hour) * 3600 + u32::from(self.minute) * 60 + u32::from(self.second);
-        ((86_400 - seconds) * 1000 - u32::from(self.milliseconds)).min(3_600_000)
-    }
-
-    fn time(self, options: ClockOptions) -> String {
-        let format = match (options.twelve_hour, options.seconds) {
-            (true, true) => "h:mm:ss tt",
-            (true, false) => "h:mm tt",
-            (false, true) => "HH:mm:ss",
-            (false, false) => "HH:mm",
-        };
-        let format: Vec<u16> = format.encode_utf16().chain([0]).collect();
-        let mut text = [0; 64];
-        let len = unsafe {
-            GetTimeFormatEx(
-                std::ptr::null(),
-                0,
-                &self,
-                format.as_ptr(),
-                text.as_mut_ptr(),
-                text.len() as i32,
-            )
-        };
-        if len > 1 {
-            String::from_utf16_lossy(&text[..len as usize - 1])
-        } else {
-            format!("{:02}:{:02}", self.hour, self.minute)
-        }
-    }
+fn time_text(time: LocalTime, options: ClockOptions) -> String {
+    let format = match (options.twelve_hour, options.seconds) {
+        (true, true) => "h:mm:ss tt",
+        (true, false) => "h:mm tt",
+        (false, true) => "HH:mm:ss",
+        (false, false) => "HH:mm",
+    };
+    time.format_time(format)
+        .unwrap_or_else(|| format!("{:02}:{:02}", time.hour, time.minute))
 }
 
 pub(super) fn next_tick(time: LocalTime, seconds: bool) -> u32 {
@@ -163,7 +89,7 @@ pub(super) fn draw(
         }
         canvas.fill_ellipse_f(accent, cx - 3.0 * s, cy - 3.0 * s, 6.0 * s, 6.0 * s);
         canvas.draw_text(
-            &time.time(options),
+            &time_text(time, options),
             FontKind::Medium,
             14.0 * s,
             box_at(
@@ -177,7 +103,7 @@ pub(super) fn draw(
             true,
         );
     } else {
-        let text = time.time(options);
+        let text = time_text(time, options);
         let text_size = (315.0 / text.chars().count().max(1) as f32).min(51.0);
         canvas.draw_text(
             &text,

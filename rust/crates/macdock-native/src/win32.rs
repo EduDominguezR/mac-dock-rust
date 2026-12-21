@@ -152,7 +152,19 @@ extern "system" {
     fn SendInput(count: u32, inputs: *const Input, size: i32) -> u32;
     fn RegisterHotKey(hwnd: Hwnd, id: i32, modifiers: u32, vk: u32) -> i32;
     fn UnregisterHotKey(hwnd: Hwnd, id: i32) -> i32;
-    fn SetTimer(hwnd: Hwnd, id: usize, interval_ms: u32, callback: isize) -> usize;
+    fn SetTimer(hwnd: Hwnd, id: usize, interval_ms: u32, callback: Option<TimerCallback>) -> usize;
+    fn CreatePopupMenu() -> isize;
+    fn AppendMenuW(menu: isize, flags: u32, id: usize, text: *const u16) -> i32;
+    fn TrackPopupMenu(
+        menu: isize,
+        flags: u32,
+        x: i32,
+        y: i32,
+        reserved: i32,
+        hwnd: Hwnd,
+        rect: *const Rect,
+    ) -> i32;
+    fn DestroyMenu(menu: isize) -> i32;
     fn KillTimer(hwnd: Hwnd, id: usize) -> i32;
     fn SystemParametersInfoW(
         action: u32,
@@ -909,7 +921,33 @@ pub fn unregister_hot_key(hwnd: Hwnd, id: i32) -> bool {
     unsafe { UnregisterHotKey(hwnd, id) != 0 }
 }
 pub fn set_timer(hwnd: Hwnd, id: usize, interval_ms: u32) -> usize {
-    unsafe { SetTimer(hwnd, id, interval_ms, 0) }
+    unsafe { SetTimer(hwnd, id, interval_ms, None) }
+}
+
+pub type TimerCallback = extern "system" fn(Hwnd, u32, usize, u32);
+
+pub fn set_timer_callback(hwnd: Hwnd, id: usize, interval_ms: u32, callback: TimerCallback) {
+    unsafe { SetTimer(hwnd, id, interval_ms, Some(callback)) };
+}
+
+pub fn popup_menu<'a>(
+    hwnd: Hwnd,
+    point: Point,
+    items: impl IntoIterator<Item = (&'a str, usize)>,
+) -> i32 {
+    unsafe {
+        let menu = CreatePopupMenu();
+        if menu == 0 {
+            return 0;
+        }
+        for (label, id) in items {
+            let text: Vec<u16> = label.encode_utf16().chain([0]).collect();
+            AppendMenuW(menu, 0, id, text.as_ptr());
+        }
+        let selected = TrackPopupMenu(menu, 0x0182, point.x, point.y, 0, hwnd, std::ptr::null());
+        DestroyMenu(menu);
+        selected
+    }
 }
 pub fn kill_timer(hwnd: Hwnd, id: usize) -> bool {
     unsafe { KillTimer(hwnd, id) != 0 }
@@ -1339,26 +1377,148 @@ pub fn trim_working_set() {
 /// AttachConsole(ATTACH_PARENT_PROCESS) para el subsistema windows.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct SystemTime {
-    year: u16,
-    month: u16,
-    day_of_week: u16,
-    day: u16,
-    hour: u16,
-    minute: u16,
-    second: u16,
-    milliseconds: u16,
+pub struct SystemTime {
+    pub year: u16,
+    pub month: u16,
+    pub day_of_week: u16,
+    pub day: u16,
+    pub hour: u16,
+    pub minute: u16,
+    pub second: u16,
+    pub milliseconds: u16,
 }
 
+#[link(name = "kernel32")]
 extern "system" {
     fn GetLocalTime(time: *mut SystemTime);
     fn GetSystemTime(time: *mut SystemTime);
+    fn GetTimeFormatEx(
+        locale: *const u16,
+        flags: u32,
+        time: *const SystemTime,
+        format: *const u16,
+        text: *mut u16,
+        capacity: i32,
+    ) -> i32;
+    fn GetDateFormatEx(
+        locale: *const u16,
+        flags: u32,
+        time: *const SystemTime,
+        format: *const u16,
+        text: *mut u16,
+        capacity: i32,
+        calendar: *const u16,
+    ) -> i32;
+    fn GetUserDefaultUILanguage() -> u16;
+    fn LCIDToLocaleName(lcid: u32, locale: *mut u16, capacity: i32, flags: u32) -> i32;
+    fn GetLocaleInfoEx(locale: *const u16, kind: u32, value: *mut u16, capacity: i32) -> i32;
+    fn GetCalendarInfoEx(
+        locale: *const u16,
+        calendar: u32,
+        reserved: *const u16,
+        kind: u32,
+        value: *mut u16,
+        capacity: i32,
+        number: *mut u32,
+    ) -> i32;
+}
+
+impl SystemTime {
+    pub fn now() -> Self {
+        let mut time = Self::default();
+        unsafe { GetLocalTime(&mut time) };
+        time
+    }
+
+    pub fn date(self, format: &str) -> Option<String> {
+        let format = wide(format);
+        let mut text = [0; 128];
+        let len = unsafe {
+            GetDateFormatEx(
+                std::ptr::null(),
+                0,
+                &self,
+                format.as_ptr(),
+                text.as_mut_ptr(),
+                text.len() as i32,
+                std::ptr::null(),
+            )
+        };
+        (len > 1).then(|| String::from_utf16_lossy(&text[..len as usize - 1]))
+    }
+
+    pub fn format_time(self, format: &str) -> Option<String> {
+        let format = wide(format);
+        let mut text = [0; 64];
+        let len = unsafe {
+            GetTimeFormatEx(
+                std::ptr::null(),
+                0,
+                &self,
+                format.as_ptr(),
+                text.as_mut_ptr(),
+                text.len() as i32,
+            )
+        };
+        (len > 1).then(|| String::from_utf16_lossy(&text[..len as usize - 1]))
+    }
+}
+
+pub struct CalendarLocale {
+    name: [u16; 85],
+    pub first_day: u16,
+}
+
+impl CalendarLocale {
+    pub fn windows() -> Self {
+        let mut name = [0; 85];
+        let mut first_day = 0u32;
+        unsafe {
+            LCIDToLocaleName(
+                u32::from(GetUserDefaultUILanguage()),
+                name.as_mut_ptr(),
+                name.len() as i32,
+                0,
+            );
+            // LOCALE_IFIRSTDAYOFWEEK | LOCALE_RETURN_NUMBER, 0 = lunes.
+            GetLocaleInfoEx(
+                std::ptr::null(),
+                0x2000_100C,
+                (&mut first_day as *mut u32).cast(),
+                2,
+            );
+        }
+        Self {
+            name,
+            first_day: (first_day % 7) as u16,
+        }
+    }
+
+    pub fn name(&self, kind: u32) -> Option<String> {
+        let locale = if self.name[0] == 0 {
+            std::ptr::null()
+        } else {
+            self.name.as_ptr()
+        };
+        let mut name = [0; 85];
+        let len = unsafe {
+            GetCalendarInfoEx(
+                locale,
+                1,
+                std::ptr::null(),
+                kind,
+                name.as_mut_ptr(),
+                name.len() as i32,
+                std::ptr::null_mut(),
+            )
+        };
+        (len > 1).then(|| String::from_utf16_lossy(&name[..len as usize - 1]))
+    }
 }
 
 /// (año, mes, día, día_semana(0=domingo), hora, minuto, segundo) locales.
 pub fn local_time() -> (u16, u16, u16, u16, u16, u16, u16) {
-    let mut t = SystemTime::default();
-    unsafe { GetLocalTime(&mut t) };
+    let t = SystemTime::now();
     (
         t.year,
         t.month,
