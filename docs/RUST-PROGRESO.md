@@ -30,19 +30,20 @@
 | Reproductor visible | 0,16836 → 0,07441 % de CPU al repintar solo cuando cambia la pista; quedan ~96 consultas GSMTC por 180 s. |
 | Finder B3/B5 | Iconos por atributos sin abrir contenido (`f30676b`, `8f41ab8`, prueba con proveedor espía); resultados de imagen y directorio acotados hasta su consumo y columnas por lotes con cancelación (`a32ca91`, 178 pruebas). Geometría del pulgar extraída sin cambiar el comportamiento (`8bea9a4`, 178 pruebas). Rueda, AvPág y arrastre llegan al manejador real en el nuevo caso (`d6b34b4`); compilado, ejecución pendiente del lote de escritorio. No se ha comprobado la carrera de cambio de atributos ni un marcador real de OneDrive. |
 | Centro A1 | `centro_window.rs` cuenta `WM_PAINT` e invalidaciones con `Diagnostico=1`. En `error.log`, buscar `centro pintura`, esperar los datos iniciales y comparar el reposo con el puntero quieto fuera y dentro, con Aplicaciones abierto y con Vivo sobre fondo inmóvil. Dividir cada recuento por `ms/1000`: debe acercarse a cero cuando no cambie el contenido; un pico al abrir, redimensionar o mover el fondo no mide reposo. Compilado; tasa y parpadeo **NO VERIFICADOS**: falta ejecutar esos estados en el escritorio. |
-| Barra A2 | `231f831` registra los WinEvent consumidos y la visibilidad observada; `50d9cc7` reconcilia eventos retrasados con esa lectura. Prueba de traza y carreras con backend falso. En `barra-tareas.txt` de la carpeta aislada, comparar `WinEvent` y `barra` al cambiar de ventana o volver de pantalla completa, dejando `HideTaskbar=0`; comprobar que no desaparece la barra. Visibilidad real **NO VERIFICADA**. |
+| Barra A2 | `231f831` registra los WinEvent consumidos y `50d9cc7` reconcilia eventos retrasados. Con `HideTaskbar=0`, la traza podía leer una caché de barras sin inicializar; `21beeba` la prepara antes de leer la visibilidad. El backend falso cubre la lectura pasiva sin modificar auto-ocultar. En `barra-tareas.txt` de la carpeta aislada, comparar `WinEvent` y `barra` al cambiar de ventana o volver de pantalla completa. Visibilidad real **NO VERIFICADA**. |
 | Pendientes | El cristal Vivo aún usa la sonda GDI; no hay garantía de 250 ms sin aviso del sistema. `CoreMessaging.dll (0xE0464645)` sigue **ABIERTO**. Ocurrió con y sin el guardia STA; `0bcefd5` mitiga el fallo solo en el arnés. |
 | Superficies del escritorio | `80d440c` y `6010957`: posición y reaplicación del orden con APIs de ventanas normales; las pruebas con monitores simulados cubren margen, apilado y monitor retirado. Win+D/Peek **NO VERIFICADOS** en el escritorio: el orden inferior no garantiza que Explorer conserve la ventana visible. Sin SetParent, inyección ni ganchos nuevos. `bc935b9` prueba 96/120/144 DPI con mensaje sintético en la ventana del reproductor; transición física entre monitores pendiente. |
-| PCM y letras | `746f507`: arranca PCM al reproducir con visualizador visible; ocultar o cerrar suelta el receptor. `0c2a7fd`: pruebas sintéticas de límites y saltos de letra y parada de picos; la prueba de sesión SMTC/tono WASAPI propios detecta ambos, sin ejercitar el ciclo de vida de PCM. `macdock-media` usa loopback de la salida completa: falta validar el ciclo en una salida aislada para no captar audio ajeno. |
+| PCM y letras | `746f507`: arranca PCM al reproducir con visualizador visible; ocultar o cerrar suelta el receptor. `0c2a7fd`: pruebas sintéticas de límites y saltos de letra y parada de picos; la prueba de sesión SMTC/tono WASAPI propios detecta ambos, sin ejercitar el ciclo de vida de PCM. `macdock-native/src/loopback.rs` captura la salida completa: falta validar el ciclo en una salida aislada para no captar audio ajeno. |
 | Ajustes y cajones | `19bddab`/`b96f057`: opciones discretas y renders de las 18 secciones en dos temas y tres escalas. `6488c7b`: tarjeta compartida de Aplicaciones en Cápsulas y popup Clásico; `dff5fce` acota la espera del trabajador en Cápsulas y habilita Reintentar. Wi-Fi, Bluetooth y Salidas tienen plazo en `centro_drawer.rs`; Periféricos usa la instantánea del Dock. La matriz completa de fallos y el reintento en Aplicaciones Clásico **NO VERIFICADOS**: el popup actual distingue el vacío, pero su proveedor de instantáneas no expone un fallo. |
 | FFI | `e62c84f`: menús, registro del temporizador y formatos del reloj/calendario en `macdock-native::win32`. `widgets.rs` conserva el callback seguro por su acceso al estado del widget; `main.rs` no declara FFI. `crash_stack.rs` conserva el manejador y las estructuras del diagnóstico de excepción, compilados solo con `test-harness`. |
-| Puerta de calidad | `0bcefd5`: formato y Clippy sin avisos; 17 corridas unitarias aisladas (15 paquetes sin arnés y `macdock-native`/`macdock-app` con arnés) en 0 (`puerta-calidad-20261220-2008.log`); `-SoloArnes` superado (`validar-rust-20261220-195649-666`): 60 ciclos, `cierres-0xE0464645=0`. |
+| Puerta de calidad | Formato y Clippy `-D warnings` aprobados. 17 corridas aprobadas: 337 pruebas sin arnés en 15 paquetes y 218 con arnés en los dos paquetes que lo admiten (`%TEMP%\opencode\macdock-v3-puerta.log`). Tras el ajuste de la barra (`21beeba`), la aplicación pasó 179 pruebas por variante (`macdock-v3-app-sin.log` y `macdock-v3-app-con.log`); se excluyó una consulta de hardware. Los 39 SHA-256 de `src/*.cs` coinciden. |
+| Lote de escritorio v3 | **PENDIENTE** por instrucción del usuario. `tools/validar-rust.ps1 -SoloArnes` incluye 60 ciclos y el caso FinderRueda. No se ejecutó el lote. La evidencia `validar-rust-20261220-195649-666` corresponde a `0bcefd5` y no acredita la revisión v3. |
 | Binario de prueba | `prueba\MacDock.exe` reconstruido sin `test-harness` desde `bf38de1` (20/12/2026): 1 905 152 B, SHA-256 `9F0867CD95F03E737C1B3F5C4DCFC12AE6A968667C853537C94F5659F7AF3D1B`; escaneado y no ejecutado. |
 | Validación del usuario | Escritorio y hardware reales, cambios del fondo Vivo, reproducción y marcador real de OneDrive. Publicación pendiente de esta validación. |
 
 Las secciones que siguen conservan el historial de cada ronda.
 
-## Auditoría de cierre: punto de partida `473ff04`
+## Histórico: auditoría de cierre en `473ff04`
 
 El objetivo de 25–35 MB en `CLAUDE.md` corresponde a C#. Para Rust se
 mantiene el objetivo de alrededor de 10 MiB Private en BASE; COMPLETO
@@ -78,7 +79,7 @@ Disco al inicio: 7 031 083 008 B libres en C:. Inventario por carpeta en
 `%TEMP%\opencode\cierre-inventario.txt`. No se encontraron destinos Cargo
 que borrar. Se conservan los ZIP, las cachés Cargo y demás temporales.
 
-## Ronda final: investigación en curso
+## Histórico: investigación del cierre anterior
 
 - **Fase 1: ABIERTA, no reproducida fuera del arnés, sin pila capturada.** El arnés aislado de Ajustes
   reprodujo `0xe0464645` en `CoreMessaging.dll`. Sin activar Ajustes no se
@@ -113,7 +114,7 @@ que borrar. Se conservan los ZIP, las cachés Cargo y demás temporales.
 
 ## Continuación de MacDock 2.0
 
-### Lista de la ronda final
+### Lista de comprobaciones en ese corte
 
 - **3, reproductor:** diseño, disco animado, progreso y transporte
   implementados. El código Rust no tenía un capturador WASAPI loopback

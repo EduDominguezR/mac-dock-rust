@@ -26,7 +26,9 @@ Lote de escritorio, sin release ni mediciones de memoria:
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\validar-rust.ps1 -SoloArnes
 ```
 
-En el escritorio habitual, con datos aislados y `HideTaskbar=0`:
+En el escritorio habitual, usar una carpeta de datos aislada con
+`HideTaskbar=0` explícito. La configuración predeterminada del producto
+activa `HideTaskbar`; una carpeta vacía no basta para esta revisión.
 
 - Con `Diagnostico=1`, abrir el Centro y esperar a que carguen los datos.
   Dejar quieto el puntero fuera y luego sobre un control; repetir con
@@ -54,7 +56,7 @@ En el escritorio habitual, con datos aislados y `HideTaskbar=0`:
 | Centro A1 y barra A2 | PENDIENTE | A1 cuenta pinturas e invalidaciones con `Diagnostico=1`; falta medir quietud y parpadeo. A2 lee visibilidad tras WinEvent y tiene pruebas con backend falso (`231f831`, `50d9cc7`); falta observar la barra real sin cambiar su configuración. |
 | Ajustes | APROBADO | Opciones discretas y renders de las 18 secciones fuera de pantalla, ambos temas y 100/125/150 %. |
 | Cajones del Centro | PENDIENTE | Estado de fallo y reintento del mezclador Cápsulas implementados; tarjeta compartida y renders sintéticos probados. Falta acreditar indisponibilidad en Clásico y todos los cajones con proveedores reales. |
-| Puerta unitaria aislada (B11) | APROBADO | `0bcefd5` pasó 17 corridas; en esta revisión, 179 pruebas de la aplicación con arnés pasaron tras la auditoría FFI (`validar-rust-20261220-204800-008`). La consulta real de hardware del Centro se excluye. |
+| Puerta unitaria aislada (B11) | APROBADO | v3: 337 pruebas sin arnés y 218 con arnés en los paquetes que lo admiten (`%TEMP%\opencode\macdock-v3-puerta.log`). Tras `21beeba`, 179 por variante en la aplicación, con artefactos de Cargo escaneados por ruta. Se excluyó una consulta real de hardware. |
 | B1: cristal Vivo | PENDIENTE | Se conserva sondeo adaptativo GDI; seis de siete superficies quedaron por debajo de 0,1 % en B1. La nueva medición aislada del reproductor dio 0,07441 %. Sin garantía de 250 ms para cambios sin aviso. |
 | B9: perfil COMPLETO en reposo | APROBADO | Medición histórica pos-B1: perfiles equivalentes y CPU ≥180 s; GPU por PID sin muestras. Presupuesto provisional de 23 MiB en `RUST-MEMORIA.md`. |
 | B3: iconos y trabajo pendiente de Finder | APROBADO | Pruebas de asociación sin archivo, proveedor espía y cotas de 32 imágenes, ocho solicitudes de directorio y ocho mensajes por canal. El marcador real y un cambio simultáneo de atributos quedan pendientes. |
