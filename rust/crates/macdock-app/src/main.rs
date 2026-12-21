@@ -641,6 +641,19 @@ fn main() {
             {
                 exit(2);
             }
+            if std::env::var_os("MACDOCK_TEST_FINDER_SCROLL").is_some() {
+                let fixture = std::path::Path::new(&data_dir).join("finder-scroll");
+                if std::fs::create_dir(&fixture).is_err()
+                    || (0..2048)
+                        .any(|i| std::fs::write(fixture.join(format!("{i:04}.txt")), b"").is_err())
+                {
+                    exit(1);
+                }
+                exit(finder_window::run_finder_window_at(
+                    &data_dir,
+                    &fixture.to_string_lossy(),
+                ));
+            }
             exit(finder_window::run_finder_test(&data_dir));
         }
         if std::env::var_os("MACDOCK_TEST_ISLA_WINDOW").is_some() {

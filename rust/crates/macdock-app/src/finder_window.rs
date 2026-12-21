@@ -4869,6 +4869,8 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
     let (width, height) = finder_window_metrics(ww, wh, scale);
     let x = wl + (ww - width) / 2;
     let y = wt + (wh - height) / 2;
+    #[cfg(feature = "test-harness")]
+    let scroll_test = std::env::var_os("MACDOCK_TEST_FINDER_SCROLL").is_some();
     let start_dir = if !start.is_empty() {
         start.to_string()
     } else {
@@ -5659,6 +5661,10 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
         state.borrow_mut().poll_search();
         state.borrow_mut().poll_load();
         state.borrow_mut().poll_columns();
+        #[cfg(feature = "test-harness")]
+        if scroll_test && !state.borrow().loading {
+            return test_runtime_scroll(&state, window.hwnd(), x, y, width, height, scale);
+        }
         if state.borrow_mut().poll_images() {
             let st = state.borrow();
             bitmaps.retain(|k, _| k == "gallery" || st.icons.contains_key(k));
@@ -6068,6 +6074,61 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
     }
     window.destroy();
     0
+}
+
+#[cfg(feature = "test-harness")]
+fn test_runtime_scroll(
+    state: &RefCell<FinderState>,
+    hwnd: macdock_native::Hwnd,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    scale: f32,
+) -> i32 {
+    let point = |x, y| isize::from(x as i16) & 0xffff | ((isize::from(y as i16) & 0xffff) << 16);
+    let post = |msg, w, l| macdock_native::post_message(hwnd, msg, w, l);
+    if state.borrow().view != FinderView::List || state.borrow().visible.len() < 2048 {
+        return 1;
+    }
+    let top = content_top(false, scale).ceil() as i32;
+    post(
+        WM_MOUSEWHEEL,
+        usize::from((-120i16) as u16) << 16,
+        point(x + width / 2, y + top + 1),
+    );
+    pump_for(30, &mut || {});
+    let wheel = state.borrow().content_scroll;
+    let selection = state.borrow().selected;
+    post(WM_KEYDOWN, VK_NEXT, 0);
+    pump_for(30, &mut || {});
+    let (key, track_y, track_h, thumb_mid, max) = {
+        let st = state.borrow();
+        let (track_y, track_h, total, rows) =
+            content_scroll_geometry(&st, height, scale, width as f32 - st.side_width);
+        let Some((ty, th)) = scroll_thumb(
+            track_y,
+            track_h,
+            total,
+            rows,
+            st.content_scroll,
+            24.0 * scale,
+        ) else {
+            return 1;
+        };
+        (st.selected, track_y, track_h, ty + th / 2.0, total - rows)
+    };
+    let sx = width - (4.0 * scale).round() as i32;
+    let end = point(sx, (track_y + track_h).ceil() as i32);
+    post(WM_LBUTTONDOWN, 1, point(sx, thumb_mid.round() as i32));
+    post(WM_MOUSEMOVE, 1, end);
+    post(WM_LBUTTONUP, 0, end);
+    pump_for(30, &mut || {});
+    let dragged = state.borrow().content_scroll;
+    crate::out(&format!(
+        "FINDER_SCROLL rueda={wheel} teclado={selection}->{key} barra={dragged}/{max}"
+    ));
+    i32::from(wheel == 0 || key <= selection || dragged != max)
 }
 
 fn save_named(window: &LayeredWindow, dir: &Path, name: &str) -> String {
