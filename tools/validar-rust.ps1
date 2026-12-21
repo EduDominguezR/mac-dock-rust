@@ -6,7 +6,7 @@ param(
     [string]$OriginalSha256,
     [string]$ConfigCompleto,
     [string[]]$ConfigIncrementos = @(),
-    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual')]
+    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda')]
     [string]$CasoArnes,
     [switch]$SoloArnes,
     [string]$PaqueteUnitario,
@@ -334,11 +334,17 @@ if ($CasoArnes -eq 'FinderVisual') {
         MACDOCK_TEST_FINDER_MATRIZ = '1'
     } @() 30000
 }
+if (($SoloArnes -and !$CasoArnes) -or $CasoArnes -eq 'FinderRueda') {
+    Invoke-ArnesEnv $harness @{
+        MACDOCK_TEST_FINDER_WINDOW = '1'
+        MACDOCK_TEST_FINDER_SCROLL = '1'
+    } @('FinderDefaultView=1') 30000
+}
 if ($CasoArnes) {
     Write-Host "SUPERADA en arnés: $CasoArnes."
     return
 }
-Write-Host 'SUPERADA en arnés si las salidas son 0: 60 ciclos por modal y por superficie de escritorio (widgets y reproductor), cesión/cierre, ticks, WIN_TAP, SETTINGS_TEXT y DOWNLOADS.'
+Write-Host 'SUPERADA en arnés: 60 ciclos, cesión/cierre, ticks, Win, Ajustes y Descargas. Con -SoloArnes se comprueba además el desplazamiento del Finder.'
 if ($soloCasos) { return }
 
 if ($OriginalExe) {
