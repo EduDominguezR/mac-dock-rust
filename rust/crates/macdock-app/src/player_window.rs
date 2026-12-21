@@ -547,8 +547,8 @@ impl PlayerFrame<'_> {
         let muted = if light { 0xff565b60 } else { 0xffa9adb0 };
         let (title, artist) = (track.title.as_str(), track.artist.as_str());
         for (text, size, y, color, bold) in [
-            (title, 18.0, 160.0, ink, true),
-            (artist, 14.0, 187.0, muted, false),
+            (title, 18.0, 156.0, ink, true),
+            (artist, 14.0, 180.0, muted, false),
         ] {
             c.draw_text_named_default(
                 text,
@@ -594,7 +594,7 @@ impl PlayerFrame<'_> {
                 self.lyric,
                 FontKind::Medium,
                 12.0 * s,
-                r(22.0, 136.0, 220.0, 19.0),
+                r(22.0, 204.0, 220.0, 15.0),
                 ink,
                 true,
             );
@@ -604,7 +604,7 @@ impl PlayerFrame<'_> {
                 "Mezcla del sistema",
                 FontKind::Regular,
                 10.0 * s,
-                r(154.0, 111.0, 88.0, 18.0),
+                r(146.0, 119.0, 105.0, 18.0),
                 muted,
                 true,
             );
@@ -833,6 +833,16 @@ mod tests {
                         frame.draw(&canvas, scale, light);
                     }
                     let (_, _, pixels) = capture::bitmap_to_argb(surface.dib_handle()).unwrap();
+                    let radius = 26.0 * scale;
+                    for (i, argb) in pixels.iter().copied().enumerate() {
+                        let x = (i % w as usize) as f32;
+                        let y = (i / w as usize) as f32;
+                        let nearest_x = (radius - x - 1.0).max(x - (w as f32 - radius)).max(0.0);
+                        let nearest_y = (radius - y - 1.0).max(y - (h as f32 - radius)).max(0.0);
+                        if nearest_x.hypot(nearest_y) > radius + 1.0 {
+                            assert_eq!(argb >> 24, 0, "Alfa fuera de la tarjeta en ({x}, {y})");
+                        }
+                    }
                     let pixel = |x: f32, y: f32| {
                         pixels[(y * scale) as usize * w as usize + (x * scale) as usize] & 0xffffff
                     };
