@@ -14,6 +14,7 @@
 | Puerta de calidad | Formato, Clippy y 17 corridas de pruebas unitarias aprobados en la revisión v3. Tras `21beeba`, 179 pruebas de la aplicación aprobadas en cada variante. El lote de 60 ciclos aprobado en `0bcefd5` es histórico; el lote de escritorio de v3 queda pendiente. |
 | Binario de prueba | La entrega v3 es histórica. Tras la alerta sobre `prueba\MacDock.exe`, no se reconstruye ni se usa ese archivo. Véase `RUST-DETECCION-DEFENDER.md`. |
 | COMPLETO v5 | **NO VERIFICADO**: el arnés escaneado no quedó en primer plano; no se inició la medición. Se conserva la medición pos-B1 en la tabla, sin atribuirla a v5. |
+| v6 | Mediciones con primer plano y arnés aislado en el [protocolo v6](#protocolo-v6-selector-cerrado-y-abierto). |
 | Validación del usuario | Escritorio habitual con sus monitores y tema, fondo Vivo con cambios reales, hardware, reproducción, marcador real de OneDrive y validación visual antes de publicar. |
 
 Las secciones siguientes conservan el historial de cada ronda; el estado vigente es la tabla anterior.
@@ -47,6 +48,26 @@ Primer COMPLETO v6 con el selector cerrado (`validar-rust-20261221-223446-739`):
 `00645815576F2EBFFE887F85A90621875FDCE85EEBEF4E744E0A3DFB675D677A`.
 La primera corrida BASE de `69a95ff` terminó antes del muestreo:
 Windows no mantuvo su HWND en primer plano durante la estabilización.
+El segundo intento, con la activación confinada al arnés de `69a95ff`,
+dio **10,86 MiB** Private (10,96 / 10,86 / 8,98 MiB), 36,29 MiB de
+Working Set y 0,00000 % de CPU en 194,84 s
+(`validar-rust-20261221-223929-578`). SHA-256:
+`B10FA5A0D77FBBE7E8150B5B41CE8C65C59A5E264E1E442DB19579DAC5FB8265`.
+
+Con esa misma compilación de `69a95ff`, COMPLETO dio 13,13 MiB Private
+(13,13 / 13,135 / 13,10 MiB) y **0,09408 % del equipo** (0,75268 % de
+un núcleo) en 195,14 s, `validar-rust-20261221-224354-356`. El cambio
+observado con el selector v6 cerrado fue −0,20 MiB y +0,00200 puntos
+porcentuales, dentro del ruido. El selector, su superficie y el
+consumidor de audio se crean bajo demanda.
+
+B2 conserva los valores de inicio: ambas muestras COMPLETO ya quedan
+por debajo del 0,1 % del equipo. BASE quedó 0,86 MiB por encima de
+10 MiB en la mediana y se asentó por debajo en la última ventana;
+esa diferencia entra en el margen de 1–1,5 MiB. No se atribuye un
+ahorro a ninguna optimización sin una diferencia medible. Valores
+por decidir: cristal Vivo por superficie persistente, widgets al
+inicio, reproductor flotante y visualizador, medios de Isla y letras.
 
 ## Evidencia B9 · COMPLETO después de B1
 
