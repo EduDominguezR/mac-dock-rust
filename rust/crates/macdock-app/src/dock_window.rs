@@ -370,6 +370,8 @@ struct DockState {
     mag: f32,
     mag_x: f32,
     motion_allowed: bool,
+    external_animations: bool,
+    window_animations: Option<Box<crate::anim_engine::AnimEngine>>,
     pointer_inside: bool,
     motion_active: bool,
     hover: Option<usize>,
@@ -5949,6 +5951,27 @@ fn burst_loop_inner(
             let events = win32::drain_win_events();
             let mut st = state.borrow_mut();
             let foreground_changed = events.iter().any(|(event, _)| *event == 0x0003);
+            let mut animation_config =
+                macdock_dock::animations::WindowAnimationConfig::from_config(&st.cfg);
+            animation_config.anim_ventanas &= st.motion_allowed;
+            if st.external_animations
+                && (animation_config.abrir_enabled()
+                    || animation_config.genie_enabled()
+                    || animation_config.cerrar_enabled())
+            {
+                let engine = st.window_animations.get_or_insert_with(|| {
+                    Box::new(crate::anim_engine::AnimEngine::new(animation_config))
+                });
+                engine.configure(animation_config);
+                for &(event, hwnd) in &events {
+                    engine.on_event(event, hwnd);
+                }
+                if engine.wake_ms().is_some() {
+                    engine.tick();
+                }
+            } else {
+                st.window_animations = None;
+            }
             if !events.is_empty() {
                 let mut changed = false;
                 for item in st.items.iter_mut().filter(|it| it.kind == ItemKind::App) {
@@ -6260,7 +6283,15 @@ fn burst_loop_inner(
             // (auto-ocultar/esquinas) despertares de 120 ms como el timer.
             let wake = {
                 let st = state.borrow();
-                let mut w = player_wake.into_iter().chain(widget_glass_wake).min();
+                let mut w = player_wake
+                    .into_iter()
+                    .chain(widget_glass_wake)
+                    .chain(
+                        st.window_animations
+                            .as_ref()
+                            .and_then(|engine| engine.wake_ms()),
+                    )
+                    .min();
                 if let Some(ms) = st
                     .system_hud
                     .as_ref()
@@ -6563,6 +6594,8 @@ fn setup_dock(
         mag: 0.0,
         mag_x: -1000.0,
         motion_allowed: crate::anim_engine::motion_allowed(&cfg),
+        external_animations: system_integration,
+        window_animations: None,
         pointer_inside: false,
         motion_active: false,
         hover: None,

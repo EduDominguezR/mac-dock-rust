@@ -3113,6 +3113,17 @@ pub fn run_centro_window(
     use crate::glass_engine::{GlassMode, GlassProfile};
     let mode = crate::glass_engine::mode(cfg, macdock_core::glass::Surface::Center);
     let optics = crate::glass_engine::optics(cfg, macdock_core::glass::Surface::Center);
+    use macdock_dock::animations::{AlphaMotion, CAPSULE_FADE_MS};
+    let hwnd = window.hwnd();
+    let mut animate = false;
+    if capsules && crate::anim_engine::motion_allowed(cfg) {
+        let style = win32::get_window_long_ptr(hwnd, -20);
+        win32::set_window_long_ptr(hwnd, -20, style | 0x0008_0000);
+        animate = win32::set_layered_window_attributes(hwnd, 0, 97, 2);
+        if !animate {
+            win32::set_window_long_ptr(hwnd, -20, style);
+        }
+    }
     let glass_wda = (capsules || optics.mode.is_some())
         && mode != GlassMode::Static
         && win32::set_window_display_affinity(window.hwnd(), 0x11);
@@ -3136,6 +3147,10 @@ pub fn run_centro_window(
     };
     let mut capture = crate::glass_engine::CaptureStream::default();
     window.show_no_activate();
+    let animation_clock = Instant::now();
+    let opening = AlphaMotion::new(if animate { 97 } else { 255 }, 255, 0, CAPSULE_FADE_MS);
+    let mut alpha = opening.value(0);
+    let mut entering = animate;
     let mut glass_rx = glass_wda.then(|| capture.request(window.hwnd(), glass_rect, profile));
     let _ = win32::set_foreground_window(window.hwnd());
     invalidate(window.hwnd());
@@ -3177,6 +3192,19 @@ pub fn run_centro_window(
         )
     };
     loop {
+        if entering {
+            let now = if crate::anim_engine::motion_allowed(cfg) {
+                animation_clock.elapsed().as_millis()
+            } else {
+                CAPSULE_FADE_MS
+            };
+            let next = opening.value(now);
+            if next != alpha {
+                win32::set_layered_window_attributes(hwnd, 0, next, 2);
+                alpha = next;
+            }
+            entering = opening.wake_ms(now).is_some();
+        }
         if let (Some(at), Some(paints), Some(invalidations)) =
             (&mut paint_sample_at, &paints, &invalidations)
         {
@@ -3560,12 +3588,32 @@ pub fn run_centro_window(
             .snip_at
             .map(|t| (180u128.saturating_sub(t.elapsed().as_millis())) as u32)
             .unwrap_or(250);
-        let wake = if pending { wake0.min(50) } else { wake0 };
+        let wake = if entering {
+            16
+        } else if pending {
+            wake0.min(50)
+        } else {
+            wake0
+        };
         if !crate::modal_loop::pump(wake.max(16)) {
             break;
         }
     }
     let changed = shared.borrow().theme_changed;
+    if animate && ui.borrow().closed {
+        let closing_at = Instant::now();
+        let closing = AlphaMotion::new(alpha, 0, 0, CAPSULE_FADE_MS);
+        while !dock_closed() && !other_open() && crate::anim_engine::motion_allowed(cfg) {
+            let elapsed = closing_at.elapsed().as_millis();
+            win32::set_layered_window_attributes(hwnd, 0, closing.value(elapsed), 2);
+            if !closing
+                .wake_ms(elapsed)
+                .is_some_and(crate::modal_loop::pump)
+            {
+                break;
+            }
+        }
+    }
     window.destroy();
     changed
 }

@@ -319,6 +319,7 @@ pub enum AnimCommand {
     ShowClosePreview(isize),
     ScheduleCloseConfirm(isize),
     ConfirmCloseNow(isize),
+    CancelOverlay(isize),
     Omit(&'static str, isize, String),
     StartClose {
         hwnd: isize,
@@ -389,6 +390,32 @@ impl AnimCore {
         self.pending_close.len()
     }
 
+    pub fn wake_ms(&self, now_ms: i64) -> Option<u64> {
+        self.pending_open
+            .values()
+            .map(|p| p.started_ms.saturating_add(OPEN_WAIT_MS + 1))
+            .chain(
+                self.pending_close
+                    .values()
+                    .map(|p| p.at_ms.saturating_add(PENDING_CLOSE_MS)),
+            )
+            .map(|due| due.saturating_sub(now_ms).max(1) as u64)
+            .chain((!self.active.is_empty()).then_some(16))
+            .min()
+    }
+
+    pub fn has_pending_close(&self, hwnd: isize) -> bool {
+        self.pending_close.contains_key(&hwnd)
+    }
+
+    fn reopen(&mut self, hwnd: isize) -> Option<AnimCommand> {
+        let pending = self.pending_close.remove(&hwnd).is_some();
+        let count = self.active.len();
+        self.active
+            .retain(|a| a.hwnd != hwnd || a.kind == AnimKind::Open);
+        (pending || count != self.active.len()).then_some(AnimCommand::CancelOverlay(hwnd))
+    }
+
     fn cancel_pending_close(&mut self, hwnd: isize) {
         self.pending_close.remove(&hwnd);
     }
@@ -430,7 +457,10 @@ impl AnimCore {
         let Some(req) = self.pending_open.get(&snap.hwnd) else {
             return Vec::new();
         };
-        if snap.gen != req.gen || snap.at_ms < req.started_ms {
+        if snap.pid != req.pid
+            || snap.gen != req.gen
+            || !(req.started_ms..=req.started_ms.saturating_add(OPEN_WAIT_MS)).contains(&snap.at_ms)
+        {
             return Vec::new();
         }
         let (pid, gen) = (req.pid, req.gen);
@@ -561,28 +591,16 @@ impl AnimCore {
                 .unwrap_or_default();
         }
         match ev {
-            EVENT_SHOW => {
-                self.cancel_pending_close(hwnd);
+            EVENT_SHOW | EVENT_MINIMIZE_END => {
+                let mut cmds: Vec<_> = self.reopen(hwnd).into_iter().collect();
                 if !facts.iconic {
                     self.minimize_start.remove(&hwnd);
                 }
                 if self.cfg.abrir_enabled() {
-                    // La elegibilidad la evalúa el runtime; aquí se pasa por facts.
                     let meta = evaluate_window(facts);
-                    self.handle_show(hwnd, facts.pid, meta.eligible, now_ms)
-                } else {
-                    Vec::new()
+                    cmds.extend(self.handle_show(hwnd, facts.pid, meta.eligible, now_ms));
                 }
-            }
-            EVENT_MINIMIZE_END => {
-                self.cancel_pending_close(hwnd);
-                self.minimize_start.remove(&hwnd);
-                if self.cfg.abrir_enabled() {
-                    let meta = evaluate_window(facts);
-                    self.handle_show(hwnd, facts.pid, meta.eligible, now_ms)
-                } else {
-                    Vec::new()
-                }
+                cmds
             }
             EVENT_MINIMIZE_START => {
                 if self.cfg.genie_enabled() {
@@ -769,6 +787,33 @@ mod tests {
     }
 
     #[test]
+    fn reopening_cancels_the_old_overlay_and_idle_has_no_deadline() {
+        let hwnd = 100;
+        let facts = facts("Normal");
+        for cycle in 0..60 {
+            let start = cycle * 1_000;
+            let mut core = AnimCore::new(cfg_on());
+            let gen = core.generation(hwnd);
+            core.register_active(ActiveAnim {
+                hwnd,
+                pid: facts.pid,
+                gen,
+                kind: AnimKind::Close,
+                started_ms: start,
+                genie_target: (0, 0),
+                genie_fallback: false,
+                bounds: (0, 0, 100, 100),
+            });
+            assert_eq!(core.wake_ms(start), Some(16));
+            let events = core.on_event(EVENT_SHOW, hwnd, &facts, false, start + 24);
+            assert_eq!(events.first(), Some(&AnimCommand::CancelOverlay(hwnd)));
+            assert_eq!(core.active_count(), 0);
+            core.tick(start + 500, &|_| true);
+            assert_eq!(core.wake_ms(start + 500), None);
+        }
+    }
+
+    #[test]
     fn show_open_flow() {
         let mut core = AnimCore::new(cfg_on());
         let f = facts("Notepad");
@@ -785,6 +830,12 @@ mod tests {
             eligible: true,
             maximized: false,
         };
+        let mut stale = snap.clone();
+        stale.pid += 1;
+        assert!(core.notify_capture(&stale).is_empty());
+        stale.pid = snap.pid;
+        stale.at_ms = 1121;
+        assert!(core.notify_capture(&stale).is_empty());
         let cmds = core.notify_capture(&snap);
         assert_eq!(cmds.len(), 1);
         assert!(matches!(cmds[0], AnimCommand::StartOpen { hwnd: 100, .. }));

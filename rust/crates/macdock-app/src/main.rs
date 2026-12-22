@@ -669,6 +669,14 @@ fn main() {
             exit(test_glass_gpu(&data_dir));
         }
         if std::env::var_os("MACDOCK_TEST_ANIM_WINDOW").is_some() {
+            if raw_args.first().map(String::as_str) != Some("--datos")
+                || isolated_diagnostic_dir(&data_dir).is_none()
+            {
+                exit(2);
+            }
+            if std::env::var("MACDOCK_TEST_ANIM_WINDOW").as_deref() == Ok("fuera") {
+                exit(test_anim_offscreen(&data_dir));
+            }
             exit(test_anim_window(&data_dir));
         }
         if std::env::var_os("MACDOCK_TEST_SPOTLIGHT_WINDOW").is_some() {
@@ -2674,6 +2682,88 @@ fn test_quicklook_window(data_dir: &str) -> i32 {
 
 /// Ola A: ventana de prueba animada (apertura → Genie → cierre) con el
 /// motor real, captura a mitad del Genie y banco de fotogramas.
+#[cfg(feature = "test-harness")]
+fn test_anim_offscreen(data_dir: &str) -> i32 {
+    use macdock_dock::animations::{
+        alpha_at, ease_in_out, genie_segment, launcher_offset, scale_at, scale_rect,
+        timed_progress, AlphaMotion, CAPSULE_FADE_MS, LAUNCHER_FADE_MS, LAUNCHER_SETTLE_MS,
+    };
+    use macdock_native::gdiplus::BitmapImage;
+    let Some(surface) = macdock_native::LayeredSurface::create(0, 160, 100) else {
+        return 1;
+    };
+    let Some(canvas) = macdock_render::canvas::Canvas::from_hdc(surface.dc()) else {
+        return 1;
+    };
+    let Some(image) = BitmapImage::from_argb_pixels(160, 100, &vec![0xff547088; 160 * 100]) else {
+        return 1;
+    };
+    let mut report = String::new();
+    for (effect, duration) in [
+        ("apertura", 200u128),
+        ("restauración", 200),
+        ("genie", 290),
+        ("cierre", 160),
+        ("cápsulas", CAPSULE_FADE_MS),
+        ("lanzador", LAUNCHER_SETTLE_MS),
+    ] {
+        let mut frames = Vec::new();
+        for cycle in 0..60u128 {
+            let start = cycle * 1_000;
+            let motion = AlphaMotion::new(
+                if effect == "cápsulas" { 97 } else { 190 },
+                255,
+                start,
+                if effect == "cápsulas" {
+                    CAPSULE_FADE_MS
+                } else {
+                    LAUNCHER_FADE_MS
+                },
+            );
+            for elapsed in (0..duration).step_by(16).chain(std::iter::once(duration)) {
+                let frame = std::time::Instant::now();
+                let p = timed_progress(elapsed, duration);
+                let alpha = if effect == "cápsulas" || effect == "lanzador" {
+                    motion.value(start + elapsed)
+                } else {
+                    alpha_at(effect != "cierre", p)
+                };
+                canvas.clear(0, 160, 100);
+                if effect == "genie" {
+                    for strip in 0..30 {
+                        let (x, y, w, h) =
+                            genie_segment(160, 100, 80, 99, strip, 30, ease_in_out(p));
+                        canvas.fill_rect_f(u32::from(alpha) << 24 | 0x547088, x, y, w, h);
+                    }
+                } else {
+                    let rect = if effect == "lanzador" {
+                        (0, (8.0 * launcher_offset(elapsed)).round() as i32, 160, 100)
+                    } else if effect == "cápsulas" {
+                        (0, 0, 160, 100)
+                    } else {
+                        scale_rect(160, 100, scale_at(effect != "cierre", p))
+                    };
+                    canvas.graphics().draw_image_full(&image, rect);
+                }
+                frames.push(frame.elapsed().as_secs_f64() * 1000.0);
+            }
+            assert_eq!(motion.wake_ms(start + duration), None);
+        }
+        frames.sort_unstable_by(f64::total_cmp);
+        use std::fmt::Write;
+        let n = frames.len();
+        let _ = writeln!(
+            report,
+            "{effect}: ciclos=60 n={n} p50={:.3} p95={:.3} max={:.3} ms",
+            frames[(n - 1) / 2],
+            frames[(95 * n).div_ceil(100) - 1],
+            frames[n - 1]
+        );
+    }
+    let path = std::path::Path::new(data_dir).join("anim-fuera-frames.txt");
+    i32::from(std::fs::write(path, report).is_err())
+}
+
 #[cfg(feature = "test-harness")]
 fn test_anim_window(data_dir: &str) -> i32 {
     use macdock_dock::animations::WindowAnimationConfig;

@@ -2,7 +2,7 @@
 param(
     [string]$Candidato,
     [string]$Datos,
-    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'Isla', 'AnimVentanas')]
+    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'Isla', 'AnimVentanas', 'AnimFueraPantalla')]
     [string]$CasoArnes,
     [switch]$SoloArnes,
     [string]$PaqueteUnitario,
@@ -388,6 +388,9 @@ if ($CasoArnes -eq 'Isla') {
 }
 if ($CasoArnes -eq 'AnimVentanas') {
     Invoke-ArnesEnv $harness @{ MACDOCK_TEST_ANIM_WINDOW = '1' } @() 30000
+}
+if ($CasoArnes -eq 'AnimFueraPantalla') {
+    Invoke-ArnesEnv $harness @{ MACDOCK_TEST_ANIM_WINDOW = 'fuera' } @() 30000
 }
 if (!$CasoArnes -or $CasoArnes -eq 'Ciclos') { Invoke-Arnes $harness 'MACDOCK_TEST_STABILITY_CYCLES' '60' 300000 }
 if (!$CasoArnes -or $CasoArnes -eq 'Cesion') { Invoke-Arnes $harness 'MACDOCK_TEST_STABILITY_SWITCH' '1' 90000 }

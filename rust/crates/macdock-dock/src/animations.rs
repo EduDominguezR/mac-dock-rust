@@ -72,6 +72,8 @@ pub enum AnimKind {
 pub const OPEN_DURATION_MS: i32 = 200;
 pub const CLOSE_DURATION_MS: i32 = 160;
 pub const LAUNCHER_FADE_MS: u128 = 112;
+pub const LAUNCHER_SETTLE_MS: u128 = 250;
+pub const CAPSULE_FADE_MS: u128 = 160;
 pub const ISLAND_PANEL_FADE_MS: u128 = 240;
 const OPEN_START: f32 = 0.88;
 const CLOSE_END: f32 = 0.92;
@@ -97,6 +99,48 @@ pub fn timed_progress(elapsed_ms: u128, duration_ms: u128) -> f32 {
         1.0
     } else {
         elapsed_ms as f32 / duration_ms as f32
+    }
+}
+
+pub fn launcher_offset(elapsed_ms: u128) -> f32 {
+    let progress = timed_progress(elapsed_ms, LAUNCHER_SETTLE_MS);
+    (1.0 - progress).powi(3) * (progress * std::f32::consts::TAU).cos()
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct AlphaMotion {
+    from: u8,
+    target: u8,
+    started_ms: u128,
+    duration_ms: u128,
+}
+
+impl AlphaMotion {
+    pub fn new(from: u8, target: u8, now_ms: u128, duration_ms: u128) -> Self {
+        Self {
+            from,
+            target,
+            started_ms: now_ms,
+            duration_ms,
+        }
+    }
+
+    pub fn value(self, now_ms: u128) -> u8 {
+        fade_alpha(
+            self.from,
+            self.target,
+            now_ms.saturating_sub(self.started_ms),
+            self.duration_ms,
+        )
+    }
+
+    pub fn retarget(self, target: u8, now_ms: u128, duration_ms: u128) -> Self {
+        Self::new(self.value(now_ms), target, now_ms, duration_ms)
+    }
+
+    pub fn wake_ms(self, now_ms: u128) -> Option<u32> {
+        (self.from != self.target && now_ms.saturating_sub(self.started_ms) < self.duration_ms)
+            .then_some(16)
     }
 }
 
@@ -231,6 +275,26 @@ mod tests {
         assert_eq!(timed_progress(241, ISLAND_PANEL_FADE_MS), 1.0);
         assert_eq!(timed_progress(0, 0), 1.0);
         assert_eq!(fade_alpha(30, 255, 0, 0), 255);
+    }
+
+    #[test]
+    fn alpha_can_reverse_without_jumping_and_releases_its_wake_for_sixty_cycles() {
+        for duration in [LAUNCHER_FADE_MS, CAPSULE_FADE_MS] {
+            for cycle in 0..60 {
+                let start = cycle * 1000;
+                let opening = AlphaMotion::new(97, 255, start, duration);
+                let interrupted = start + duration / 2;
+                let closing = opening.retarget(0, interrupted, duration);
+                assert_eq!(closing.value(interrupted), opening.value(interrupted));
+                assert_eq!(closing.wake_ms(interrupted), Some(16));
+                let finished = interrupted + duration;
+                assert_eq!(closing.value(finished), 0);
+                assert_eq!(closing.wake_ms(finished), None);
+                let reduced = opening.retarget(255, interrupted, 0);
+                assert_eq!(reduced.value(interrupted), 255);
+                assert_eq!(reduced.wake_ms(interrupted), None);
+            }
+        }
     }
 
     #[test]

@@ -15,7 +15,8 @@ use macdock_native::window::LayeredWindow;
 use macdock_native::{capture, dwm, win32, Hwnd, LayeredSurface};
 use macdock_render::canvas::Canvas;
 use std::collections::HashMap;
-use std::time::SystemTime;
+use std::sync::{mpsc, Arc};
+use std::time::{Instant, SystemTime};
 
 const WS_EX_TRANSPARENT: u32 = 0x20;
 const GENIE_SEGMENTS: i32 = 30;
@@ -63,15 +64,30 @@ struct Snapshot {
 }
 
 struct Overlay {
-    window: LayeredWindow,
     canvas: Canvas,
+    window: LayeredWindow,
     image: BitmapImage,
     /// Rect de la ventana overlay (para Genie fallback puede ser la unión).
     canvas_rect: (i32, i32, i32, i32),
 }
 
+struct CapturedPixels {
+    meta: SnapshotMeta,
+    rect: macdock_native::Rect,
+    pixels: Vec<u32>,
+}
+
+struct PendingCapture {
+    hwnd: Hwnd,
+    rx: mpsc::Receiver<Option<CapturedPixels>>,
+    _active: Arc<()>,
+    expires: Instant,
+}
+
 pub struct AnimEngine {
     core: AnimCore,
+    pending: Option<PendingCapture>,
+    last_present: Option<Instant>,
     snapshot: Option<Snapshot>,
     overlays: HashMap<isize, Overlay>,
     previews: HashMap<isize, Overlay>,
@@ -85,6 +101,8 @@ impl AnimEngine {
     pub fn new(cfg: WindowAnimationConfig) -> Self {
         AnimEngine {
             core: AnimCore::new(cfg),
+            pending: None,
+            last_present: None,
             snapshot: None,
             overlays: HashMap::new(),
             previews: HashMap::new(),
@@ -97,6 +115,28 @@ impl AnimEngine {
 
     pub fn active_count(&self) -> usize {
         self.core.active_count()
+    }
+
+    pub fn wake_ms(&self) -> Option<u64> {
+        self.core
+            .wake_ms(now_ms())
+            .into_iter()
+            .chain(self.pending.as_ref().map(|_| 16))
+            .min()
+    }
+
+    pub fn configure(&mut self, cfg: WindowAnimationConfig) {
+        if self.core.cfg != cfg {
+            self.destroy_all();
+            self.snapshot = None;
+            self.core = AnimCore::new(cfg);
+        }
+    }
+
+    pub fn foreground_changed(&mut self, hwnd: Hwnd) {
+        if self.core.needs_foreground_snapshot() {
+            self.request_capture(hwnd);
+        }
     }
 
     fn say(&self, text: &str) {
@@ -203,6 +243,98 @@ impl AnimEngine {
         true
     }
 
+    fn request_capture(&mut self, hwnd: Hwnd) {
+        if hwnd == 0
+            || hwnd != win32::foreground_window()
+            || self.pending.as_ref().is_some_and(|p| p.hwnd == hwnd)
+        {
+            return;
+        }
+        let facts = self.facts_for(hwnd);
+        if !evaluate_window(&facts).eligible {
+            return;
+        }
+        let Some(rect) = win32::get_window_rect(hwnd) else {
+            return;
+        };
+        let (bw, bh) = (rect.right - rect.left, rect.bottom - rect.top);
+        let (width, height) = capture_size(bw, bh);
+        let meta = SnapshotMeta {
+            hwnd,
+            pid: facts.pid,
+            at_ms: now_ms(),
+            gen: self.core.generation(hwnd),
+            width,
+            height,
+            eligible: true,
+            maximized: win32::is_zoomed(hwnd),
+        };
+        let active = Arc::new(());
+        let alive = Arc::downgrade(&active);
+        let expires = Instant::now() + std::time::Duration::from_millis(120);
+        let rx = crate::ui_worker::submit(move || {
+            if alive.strong_count() == 0
+                || Instant::now() >= expires
+                || win32::foreground_window() != hwnd
+            {
+                return None;
+            }
+            let (_, _, pixels) = capture::capture_rect_scaled(rect, width, height)?;
+            if win32::foreground_window() != hwnd
+                || win32::get_window_rect(hwnd) != Some(rect)
+                || looks_blank(&pixels, width, height)
+            {
+                return None;
+            }
+            Some(CapturedPixels { meta, rect, pixels })
+        });
+        self.pending = Some(PendingCapture {
+            hwnd,
+            rx,
+            _active: active,
+            expires,
+        });
+    }
+
+    fn poll_capture(&mut self) {
+        let Some(pending) = self.pending.as_ref() else {
+            return;
+        };
+        if Instant::now() >= pending.expires {
+            self.pending = None;
+            return;
+        }
+        let result = match pending.rx.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => None,
+        };
+        self.pending = None;
+        if let Some(CapturedPixels { meta, rect, pixels }) = result {
+            let m = &meta;
+            if win32::foreground_window() == m.hwnd
+                && win32::window_process_id(m.hwnd) == m.pid
+                && self.core.generation(m.hwnd) == m.gen
+            {
+                let cmds = self.core.notify_capture(m);
+                self.snapshot = Some(Snapshot {
+                    width: meta.width,
+                    height: meta.height,
+                    bounds: (
+                        rect.left,
+                        rect.top,
+                        rect.right - rect.left,
+                        rect.bottom - rect.top,
+                    ),
+                    meta,
+                    pixels,
+                    src_surface: None,
+                });
+                self.process_commands(cmds);
+            }
+        }
+    }
+
     fn make_overlay(&self, hwnd: Hwnd, rect: (i32, i32, i32, i32)) -> Option<Overlay> {
         let snap = self.snapshot.as_ref()?;
         if snap.meta.hwnd != hwnd {
@@ -271,7 +403,10 @@ impl AnimEngine {
         for cmd in cmds {
             match cmd {
                 AnimCommand::RequestCapture(hwnd) => {
-                    self.capture_foreground(hwnd, false);
+                    if self.pending.as_ref().is_some_and(|p| p.hwnd == hwnd) {
+                        self.pending = None;
+                    }
+                    self.request_capture(hwnd);
                 }
                 AnimCommand::ScheduleOpenTimeout(_) | AnimCommand::ScheduleCloseConfirm(_) => {}
                 AnimCommand::StartOpen { hwnd, pid, gen } => {
@@ -318,6 +453,10 @@ impl AnimEngine {
                 }
                 AnimCommand::ConfirmCloseNow(hwnd) => {
                     self.confirm_close(hwnd, true);
+                }
+                AnimCommand::CancelOverlay(hwnd) => {
+                    self.overlays.remove(&hwnd);
+                    self.previews.remove(&hwnd);
                 }
                 AnimCommand::StartClose { hwnd, pid, gen } => {
                     if let Some(snap) = self.snapshot.clone_meta() {
@@ -404,19 +543,57 @@ impl AnimEngine {
         }
     }
 
-    /// Entrada desde WinWatch (hilo de eventos: solo encola vía el pump).
-    /// Lo usará el bucle del Dock (Ola E); la prueba usa los accesos test_*.
-    #[allow(dead_code)]
+    /// Consume WinEvent desde el bucle del Dock.
     pub fn on_event(&mut self, ev: u32, hwnd: Hwnd) {
+        use macdock_dock::window_anims::{
+            EVENT_CREATE, EVENT_DESTROY, EVENT_HIDE, EVENT_MINIMIZE_END, EVENT_MINIMIZE_START,
+            EVENT_SHOW,
+        };
+        if !self.core.cfg.anim_ventanas {
+            return;
+        }
+        if ev == 0x0003 {
+            self.foreground_changed(hwnd);
+            return;
+        }
+        if !matches!(
+            ev,
+            EVENT_CREATE
+                | EVENT_DESTROY
+                | EVENT_HIDE
+                | EVENT_SHOW
+                | EVENT_MINIMIZE_START
+                | EVENT_MINIMIZE_END
+        ) {
+            return;
+        }
+        if win32::window_process_id(hwnd) == std::process::id() {
+            return;
+        }
+        if self.pending.as_ref().is_some_and(|p| p.hwnd == hwnd)
+            && matches!(
+                ev,
+                macdock_dock::window_anims::EVENT_HIDE | macdock_dock::window_anims::EVENT_DESTROY
+            )
+        {
+            self.pending = None;
+        }
         let facts = self.facts_for(hwnd);
         let has_snapshot = self.snapshot.as_ref().is_some_and(|s| s.meta.hwnd == hwnd);
         let cmds = self.core.on_event(ev, hwnd, &facts, has_snapshot, now_ms());
         self.process_commands(cmds);
+        if !self.core.already_animating(hwnd) {
+            self.overlays.remove(&hwnd);
+        }
+        if !self.core.has_pending_close(hwnd) {
+            self.previews.remove(&hwnd);
+        }
     }
 
     /// Tick del motor (llamar desde el bucle de mensajes a ~16 ms mientras
     /// haya animaciones; sin temporizador si no hay ninguna).
     pub fn tick(&mut self) {
+        self.poll_capture();
         let now = now_ms();
         let cmds = self.core.tick(now, &|h| !win32::is_window_visible(h));
         self.process_commands(cmds);
@@ -426,6 +603,20 @@ impl AnimEngine {
                 overlay.window.destroy();
             }
         }
+        self.previews
+            .retain(|&hwnd, _| self.core.has_pending_close(hwnd));
+        if self.overlays.is_empty() {
+            self.last_present = None;
+            return;
+        }
+        let frame_at = Instant::now();
+        if self
+            .last_present
+            .is_some_and(|last| frame_at.duration_since(last).as_millis() < 16)
+        {
+            return;
+        }
+        self.last_present = Some(frame_at);
         // Dibujar fotogramas de las activas.
         let keys: Vec<isize> = self.overlays.keys().copied().collect();
         for hwnd in keys {
@@ -564,6 +755,7 @@ impl AnimEngine {
         self.overlays.keys().copied().collect()
     }
     pub fn destroy_all(&mut self) {
+        self.pending = None;
         self.core.cancel_all();
         for (_, mut overlay) in self.overlays.drain() {
             overlay.window.destroy();

@@ -88,3 +88,39 @@ Siguen pendientes la entrada de ventanas externas con captura cancelable,
 las animaciones de Cápsulas y cajones, el resorte del Lanzador y las
 medidas por efecto fuera de Isla. La revisión de los efectos sin curva
 propia en C# se conserva en la tabla.
+
+## Cambios posteriores al candidato parcial
+
+- Ventanas externas: el Dock consume los WinEvent que ya recibía. Las
+  capturas se solicitan al trabajador existente, con caducidad de 120 ms,
+  comprobación de identidad y recorte a la ventana en primer plano. Al
+  reaparecer una ventana, el motor retira su presentación saliente.
+  Movimiento desactivado libera la presentación y la solicitud pendiente.
+- Cápsulas: apertura y cierre con opacidad sobre su propia ventana.
+  Lanzador: fundido y asentamiento vertical, conservando el tamaño y las
+  zonas de interacción. El cierre explícito parte de la opacidad visible.
+  Las dos superficies dejan de despertar por la animación al asentarse.
+- Pendientes: paridad visual de las ventanas externas reales y de los
+  cajones de Cápsulas, y reversión continua de la geometría externa.
+
+Prueba de dibujo sintético a 160 × 100, 60 repeticiones por efecto y
+reloj inyectado (`AnimFueraPantalla`). No incluye DWM ni captura de una
+ventana externa. Archivo `anim-fuera-frames.txt` en
+`validar-rust-20261221-155613-309`:
+
+| Efecto | Muestras | p50 (ms) | p95 (ms) | Máx. (ms) |
+|---|---:|---:|---:|---:|
+| Apertura | 840 | 1,818 | 1,971 | 3,034 |
+| Restauración | 840 | 1,811 | 1,954 | 2,474 |
+| Genie | 1200 | 0,117 | 0,150 | 0,211 |
+| Cierre | 660 | 1,712 | 1,895 | 2,484 |
+| Cápsulas | 660 | 0,089 | 0,094 | 0,133 |
+| Lanzador | 1020 | 0,089 | 0,095 | 0,164 |
+
+La ventana propia de `AnimVentanas` completó apertura, Genie y cierre
+con p95 de 4,37, 3,44 y 4,10 ms, respectivamente. Los dos casos usaron
+el arnés escaneado `D4472C1920A2F682372E3A35238CF4A6E5955EE66C7CD341E5D10F80F29E48DD`.
+Son resultados del arnés; CPU, Private, handles y GDI de 60
+repeticiones reales por efecto quedan **NO VERIFICADOS**. La sesión no
+concedió el primer plano al arnés de medición y no se volvió a intentar
+COMPLETO. El candidato se compiló antes de estos cambios.

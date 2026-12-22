@@ -2180,12 +2180,20 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         glass_alpha,
     );
     state.borrow_mut().dirty = false;
-    use macdock_dock::animations::{fade_alpha, LAUNCHER_FADE_MS};
-    let animate =
-        cfg.anim_ventanas && cfg.isla_animaciones != 0 && crate::anim_engine::motion_allowed(&cfg);
-    let mut fade_at = animate.then(std::time::Instant::now);
-    let mut alpha = if animate { 190 } else { 255 };
-    window.present(x, y, alpha);
+    use macdock_dock::animations::{
+        launcher_offset, AlphaMotion, LAUNCHER_FADE_MS, LAUNCHER_SETTLE_MS,
+    };
+    let animate = crate::anim_engine::motion_allowed(&cfg);
+    let animation_clock = std::time::Instant::now();
+    let mut entering = animate;
+    let opening = AlphaMotion::new(if animate { 190 } else { 255 }, 255, 0, LAUNCHER_FADE_MS);
+    let mut alpha = opening.value(0);
+    let mut present_y = if animate {
+        y + (8.0 * scale).round() as i32
+    } else {
+        y
+    };
+    window.present(x, present_y, alpha);
     #[cfg(feature = "test-harness")]
     if let Some(probe) = &probe {
         probe.presented(&state.borrow());
@@ -2237,16 +2245,19 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         if other_open() {
             break;
         }
-        if let Some(at) = fade_at {
-            let elapsed = at.elapsed().as_millis();
-            let next = fade_alpha(190, 255, elapsed, LAUNCHER_FADE_MS);
-            if next != alpha {
-                alpha = next;
-                window.present(x, y, alpha);
+        if entering {
+            let elapsed = if crate::anim_engine::motion_allowed(&cfg) {
+                animation_clock.elapsed().as_millis()
+            } else {
+                LAUNCHER_SETTLE_MS
+            };
+            let next_alpha = opening.value(elapsed);
+            let next_y = y + (launcher_offset(elapsed) * 8.0 * scale).round() as i32;
+            if (next_alpha, next_y) != (alpha, present_y) {
+                (alpha, present_y) = (next_alpha, next_y);
+                window.present(x, present_y, alpha);
             }
-            if elapsed >= LAUNCHER_FADE_MS {
-                fade_at = None;
-            }
+            entering = elapsed < LAUNCHER_SETTLE_MS;
         }
         if state.borrow().pending_catalog_retry {
             state.borrow_mut().pending_catalog_retry = false;
@@ -2554,7 +2565,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                     glass_img.as_ref(),
                     glass_alpha,
                 );
-                window.present(x, y, alpha);
+                window.present(x, present_y, alpha);
                 #[cfg(feature = "test-harness")]
                 if let Some(probe) = &probe {
                     probe.presented(&state.borrow());
@@ -2572,7 +2583,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         #[cfg(feature = "test-harness")]
         launcher_probe::mark(|| "bucle modal".into());
         let pending = catalog_rx.is_some() || icons_rx.is_some();
-        if !crate::modal_loop::pump(if fade_at.is_some() {
+        if !crate::modal_loop::pump(if entering {
             16
         } else if pending {
             50
@@ -2585,10 +2596,14 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
     cancel.store(true, std::sync::atomic::Ordering::Relaxed);
     if animate && state.borrow().closed {
         let closing_at = std::time::Instant::now();
+        let closing = AlphaMotion::new(alpha, 0, 0, LAUNCHER_FADE_MS);
         while !other_open() && crate::anim_engine::motion_allowed(&cfg) {
             let elapsed = closing_at.elapsed().as_millis();
-            window.present(x, y, fade_alpha(alpha, 180, elapsed, LAUNCHER_FADE_MS));
-            if elapsed >= LAUNCHER_FADE_MS || !crate::modal_loop::pump(16) {
+            window.present(x, present_y, closing.value(elapsed));
+            if !closing
+                .wake_ms(elapsed)
+                .is_some_and(crate::modal_loop::pump)
+            {
                 break;
             }
         }
