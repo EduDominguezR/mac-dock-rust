@@ -26,3 +26,93 @@ fueron `RtkAudUService64.exe` y `svchost.exe`, respectivamente. El registro
 no identifica qué comportamiento disparó la clasificación. Este
 inventario no verifica la ejecución del binario detectado ni determina
 si la alerta es un falso positivo.
+
+## Incidentes confirmados y auditoría de fuentes, 22/12/2026
+
+Revisión de solo lectura del runtime Rust y los scripts de compilación y
+validación en `6913f04534840a828d5e995a7ea83043594e098d`. Esta revisión no
+ejecutó los binarios detectados y no inspeccionó su cuarentena.
+
+| Binario | Detección (UTC−08:00) | Clasificación | `ProcessName` registrado |
+|---|---|---|---|
+| `prueba\MacDock.exe` | 2026-12-20 22:09:00 | `Trojan:Win32/Bearfoos.A!ml` | `RtkAudUService64.exe` |
+| `prueba\MacDock.exe` | 2026-12-20 22:09:13 | `Trojan:Win32/Bearfoos.A!ml` | `C:\Windows\System32\svchost.exe` |
+| `%TEMP%\opencode\candidato-20261221-231137-642\MacDock.exe` | 2026-12-21 23:17:23 | `Trojan:Win32/Bearfoos.A!ml` | `RtkAudUService64.exe` |
+| `%TEMP%\opencode\candidato-20261221-231137-642\MacDock.exe` | 2026-12-21 23:17:48 | `Trojan:Win32/Bearfoos.A!ml` | `C:\Windows\System32\svchost.exe` |
+
+En ambos casos, Realtek figura bajo
+`C:\Windows\System32\DriverStore\FileRepository\realtekservice.inf_amd64_d4e2f40b8460b254\`.
+Son los procesos que aparecen en el registro, sin atribución causal.
+Para el segundo binario, el recurso de Defender indica PID `10660` e
+inicio a las 23:16:52,326; el usuario informó que lo abrió y la primera
+alerta apareció unos 31 s después. El escaneo estático inicial no
+registró detecciones. El SHA-256 registrado al compilarlo fue
+`B940A6938FBFC5846FAE1C109DE298669783F39410F49E83E1CF47E59833AC9D`.
+El SHA-256 histórico de la copia en `prueba`, según `RUST-RELEASE.md`,
+es `9960671B1765DE762607BE130D5E6C5B5EF66863D690BFCAFDA978F7BDF66F4C`;
+no se volvió a calcular en esa carpeta.
+
+### Dependencias y compilación
+
+Inventario completo de `rust/Cargo.lock` (30 paquetes):
+
+| Origen | Paquetes y versiones |
+|---|---|
+| Workspace, todos `3.7.0` | `macdock-app`, `macdock-battery`, `macdock-control-center`, `macdock-core`, `macdock-dock`, `macdock-finder`, `macdock-installer`, `macdock-island`, `macdock-launcher`, `macdock-media`, `macdock-menubar`, `macdock-native`, `macdock-quicklook`, `macdock-render`, `macdock-spotlight` |
+| crates.io, macros y sintaxis | `proc-macro2 1.0.107`, `quote 1.0.47`, `syn 2.0.119`, `unicode-ident 1.0.27` |
+| crates.io, APIs de Windows | `windows 0.62.2`, `windows-collections 0.3.2`, `windows-core 0.62.2`, `windows-future 0.3.2`, `windows-implement 0.60.2`, `windows-interface 0.59.3`, `windows-link 0.2.1`, `windows-numerics 0.3.1`, `windows-result 0.4.1`, `windows-strings 0.5.1`, `windows-threading 0.2.1` |
+
+Las 15 descargas `.crate` de la caché local coinciden con sus SHA-256 del
+lockfile. Se cotejaron también sus 1 058 archivos extraídos con el
+contenido de esas descargas, sin diferencias. El lockfile no fija
+dependencias Git. Scripts revisados:
+
+| Script | Qué ejecuta o configura |
+|---|---|
+| `rust/crates/macdock-app/build.rs:1–13` | Solo emite el argumento de subsistema Windows al enlazador. |
+| `rust/crates/macdock-native/build.rs:1–14` | Solo indica las bibliotecas del sistema que debe enlazar Rust. |
+| `proc-macro2 1.0.107/build.rs`, `do_compile_probe` y `rustc_minor_version` | Invoca `rustc --version` y compila sondas locales de características en `OUT_DIR`; respeta los wrappers del entorno de Cargo si se definen. |
+| `quote 1.0.47/build.rs`, `rustc_minor_version` | Invoca `rustc --version` para decidir opciones de diagnóstico. Los otros 13 paquetes de registro no tienen script de compilación activo. |
+| `build-rust.ps1:31–61,121–131,169` | Compila recursos con `windres` y Rust con Cargo, ejecuta una prueba del paquete release y empaqueta. No se usó en esta revisión. |
+| `build.ps1:12–51` | Compila y empaqueta la edición C# con `csc.exe`. |
+| `tools/validar-rust.ps1` y `tools/rust-validation-guards.ps1` | Preparan datos aislados, compilan y verifican ejecutables de prueba, escanean por ruta y comprueban SHA-256 antes de ejecutar. |
+
+`rustup 1.29.3` reside en `%USERPROFILE%\.cargo\bin`. El toolchain GNU
+activo para esta revisión se resolvió bajo
+`%USERPROFILE%\.rustup\toolchains\stable-x86_64-pc-windows-gnu`: `rustc
+1.100.0` (`0ef1bc386`), LLVM `23.1.5` y Cargo `1.100.0` (`3acc79c0c`).
+Su manifiesto local apunta a `static.rust-lang.org/dist/2026-11-12/`.
+El registro local de Winget identifica
+`BrechtSanders.WinLibs.POSIX.MSVCRT`, editor Brecht Sanders, paquete
+`16.2.0-14.0.0-r2`: GCC `16.2.0` y `ld`/`windres` `2.47.20260726`.
+Se verificaron las rutas, metadatos y versiones locales; no se cotejaron
+los ejecutables instalados con una distribución independiente.
+
+### Red, procesos y persistencia en Rust
+
+| Ruta en `6913f04` | Comportamiento comprobado en código |
+|---|---|
+| `rust/crates/macdock-media/src/lyrics.rs:38–56`; `weather.rs:58,118,136`; `macdock-app/src/island_window.rs:1489–1540`; `macdock-native/src/winhttp.rs:116–199` | WinHTTP consulta LRCLIB (título y artista) y Open-Meteo (ciudad o coordenadas). Respuestas limitadas y leídas como datos; ambas opciones desactivadas por defecto (`macdock-core/src/config.rs:347,392`). No encontré una vía de descarga y ejecución de actualizaciones en Rust. |
+| `rust/crates/macdock-app/src/launcher_window.rs:29–31,719–727`; `dock_window.rs:2256–2301,2375`; `main.rs:540–548,1912–1927`; `macdock-native/src/lib.rs:305–357` | El Shell abre el destino del icono, el resultado elegido o la búsqueda web en el navegador predeterminado. `--finder` abre Explorer si al pedirle Finder a MacDock no hay una instancia que responda. |
+| `rust/crates/macdock-app/src/finder_window.rs:5852–5872`; `centro_window.rs:3793–3794`; `menubar_window.rs:1085–1099`; `settings_window.rs:2551–2586,2951` | Acciones explícitas: abrir consola en la carpeta, cambiar pantalla, abrir Administrador de tareas o Configuración, y relanzar MacDock con el verbo `runas`. La consola usa `System32\cmd.exe` con la carpeta como directorio de trabajo. |
+| `rust/crates/macdock-app/src/main.rs:260–298,421–478`; `macdock-installer/src/setup_plan.rs:112–225`; `tools/instalar.ps1:13–45` | El ejecutable muestra planes de instalación, incluida la limpieza de la entrada histórica `Run`; el arranque normal no aplica esos planes. La recuperación de iconos es una acción explícita y puede escribir en el registro. El instalador PowerShell es separado: copia, arranca y comprueba el binario instalado. |
+| `rust/crates/macdock-app/src/dock_window.rs:5049–5065`; `macdock-native/src/win32.rs:1268–1304`; `macdock-app/src/taskbar.rs:1119–1172` | Tema automático, cambios del estado de la barra y eficiencia de procesos (AppNap) son rutas separadas. No encontré escritura de memoria remota ni creación de hilos remotos en el código Rust revisado. |
+
+No se ha explicado qué originó las alertas ni qué secuencia realizó el
+binario en ese arranque. La inspección de fuentes y de caché de Cargo no
+demuestra por sí sola el comportamiento de una compilación concreta ni
+permite clasificar las detecciones como falsos positivos.
+
+### Texto para solicitar revisión a Microsoft
+
+> Solicito revisar `Trojan:Win32/Bearfoos.A!ml` sobre MacDock Rust,
+> aplicación de escritorio Windows compilada desde `0105c9193e5009208c5d36279bf0a6433e5630db`
+> con Rust GNU x64 1.100.0. SHA-256:
+> `B940A6938FBFC5846FAE1C109DE298669783F39410F49E83E1CF47E59833AC9D`.
+> El escaneo estático previo no detectó amenazas. El 21/12/2026 a las
+> 23:17:23 (UTC−08:00) Defender registró la detección, unos 31 s después
+> del inicio, y a las 23:17:48 registró un segundo evento sobre el mismo
+> archivo. El programa usa Core Audio para el mezclador, GDI para el
+> fondo de cristal y APIs del Shell para abrir destinos elegidos. No
+> sabemos qué comportamiento activó la clasificación; solicito que se
+> determine si corresponde a un falso positivo.
