@@ -985,3 +985,40 @@ widgets se activan con `WidgetReloj`, `WidgetCalendario` y
 - Corridas definitivas: `mem-base2.txt`, `mem-widgets2.txt` y
   `mem-widgets-live2.txt` en `%TEMP%\opencode\WIDGET3`. Detalle de la
   auditoría y de la fidelidad pendiente en `docs\RUST-WIDGETS.md`.
+## Cristal del Dock durante la lupa
+
+Medición en primer plano con `MACDOCK_TEST_DOCK_WINDOW=1` y
+`MACDOCK_TEST_DOCK_GLASS_BENCH=1`, arnés dev GNU x64, DPI 120, lupa 1,8×.
+Se midieron 120 posiciones por perfil con el mismo barrido y una pausa
+de 16 ms entre pasos, excluida del tiempo indicado. Cada ejecutable se
+escaneó por ruta y se cotejó por SHA-256 antes de utilizarlo.
+
+| Perfil | Antes p50 / p95 / máx. (ms) | Después p50 / p95 / máx. (ms) | Capturas / desenfoques durante el barrido |
+|---|---:|---:|---:|
+| Static | 12,81 / 15,88 / 22,63 | 6,54 / 8,49 / 10,37 | 0 / 0 → 0 / 0 |
+| Frosted | 24,13 / 26,38 / 43,04 | 13,16 / 14,99 / 21,43 | 19 / 16 → 0 / 0 |
+| Live | 24,44 / 34,28 / 44,41 | 13,21 / 14,91 / 16,45 | 18 / 10 → 0 / 0 |
+
+Al cambiar el rectángulo de la barra, `Layer::tick_profile` descartaba
+el fondo y pedía otro. El Dock pintaba una vez por el movimiento y otra
+al invalidarse el cristal: 240 pinturas para 120 pasos en Frosted y Live.
+El trabajador acumuló 212/305 ms de captura y 20/11 ms de desenfoque
+(Frosted/Live); esos tiempos corren en otro hilo y no se suman al tiempo
+por paso. Tras el ajuste hay 120 pinturas por perfil. El Dock conserva
+el fondo mientras la lupa está activa, y al salir solicita uno nuevo:
+Frosted hizo una captura; Live hizo dos sondas y reutilizó el fondo.
+Mientras el fondo está congelado, el Dock comprueba el puntero cada
+50 ms para detectar salidas sin mensaje de ratón. Esa espera deja de
+aplicarse al salir.
+
+La composición del fondo copia solo la banda ocupada y lee de GDI+
+solo las dos tapas. El buffer de la banda se reutiliza; el bitmap
+temporal de las tapas sigue siendo por fotograma. La limpieza y
+presentación de la superficie siguen siendo completas para retirar
+iconos y etiquetas de su posición previa. La pintura completa p95
+quedó en 8,27/14,70/14,70 ms; incluye dibujo de iconos y cristal.
+Las 49 entradas GDI se mantuvieron en los tres perfiles. No se midió
+por separado el tiempo de cada llamada GDI+ ni el asignador.
+
+El arnés falla si hay capturas o desenfoques durante los 120 pasos o
+si al salir no se solicita una actualización de Frosted o Live.

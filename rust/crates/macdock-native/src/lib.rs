@@ -662,20 +662,39 @@ impl LayeredSurface {
     /// Copia ARGB a los bits del DIBSection sin presentar (copia de bytes
     /// del fondo del Dock, como TileColumn del original).
     pub fn write_pixels_argb(&self, pixels: &[u32]) {
-        if pixels.len() < (self.width as usize) * (self.height as usize) {
+        self.write_argb_region(
+            Rect {
+                left: 0,
+                top: 0,
+                right: self.width,
+                bottom: self.height,
+            },
+            pixels,
+        );
+    }
+
+    pub fn write_argb_region(&self, rect: Rect, pixels: &[u32]) {
+        if rect.left < 0
+            || rect.top < 0
+            || rect.right > self.width
+            || rect.bottom > self.height
+            || rect.left >= rect.right
+            || rect.top >= rect.bottom
+        {
             return;
         }
+        let width = (rect.right - rect.left) as usize;
+        let len = width * (rect.bottom - rect.top) as usize;
+        let Some(pixels) = pixels.get(..len) else {
+            return;
+        };
         let stride = self.width as usize * 4;
         unsafe {
-            for row in 0..self.height as usize {
-                let src = &pixels[row * self.width as usize..(row + 1) * self.width as usize];
-                let dst = self.bits.add(row * stride);
-                for (i, &px) in src.iter().enumerate() {
-                    *dst.add(i * 4) = (px & 0xFF) as u8;
-                    *dst.add(i * 4 + 1) = ((px >> 8) & 0xFF) as u8;
-                    *dst.add(i * 4 + 2) = ((px >> 16) & 0xFF) as u8;
-                    *dst.add(i * 4 + 3) = (px >> 24) as u8;
-                }
+            for (y, row) in pixels.chunks_exact(width).enumerate() {
+                let dst = self
+                    .bits
+                    .add((rect.top as usize + y) * stride + rect.left as usize * 4);
+                std::ptr::copy_nonoverlapping(row.as_ptr().cast(), dst, width * 4);
             }
         }
     }

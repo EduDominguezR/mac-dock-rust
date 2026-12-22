@@ -105,6 +105,24 @@ static REUSED: AtomicU64 = AtomicU64::new(0);
 static CHECKS: AtomicU64 = AtomicU64::new(0);
 static CAPTURE_US: AtomicU64 = AtomicU64::new(0);
 static PROCESSED: AtomicU64 = AtomicU64::new(0);
+#[cfg(feature = "test-harness")]
+static BLURS: AtomicU64 = AtomicU64::new(0);
+#[cfg(feature = "test-harness")]
+static BLUR_US: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(feature = "test-harness")]
+pub(crate) fn bench_counters() -> [u64; 7] {
+    [
+        &REQUESTS,
+        &CHECKS,
+        &CAPTURES,
+        &PROCESSED,
+        &CAPTURE_US,
+        &BLURS,
+        &BLUR_US,
+    ]
+    .map(|counter| counter.load(Ordering::Relaxed))
+}
 
 pub fn log_stats(data_dir: &str, final_sample: bool) {
     static LAST: std::sync::Mutex<Option<(Instant, u64)>> = std::sync::Mutex::new(None);
@@ -436,6 +454,8 @@ fn finish_glass(
     profile: &GlassProfile,
 ) -> Option<GlassFrame> {
     if profile.blur_passes > 0 && profile.blur_radius > 0 {
+        #[cfg(feature = "test-harness")]
+        let started = Instant::now();
         small_px = crate::glass_blur(
             &small_px,
             sw,
@@ -443,6 +463,11 @@ fn finish_glass(
             profile.blur_radius,
             profile.blur_passes as usize,
         );
+        #[cfg(feature = "test-harness")]
+        {
+            BLURS.fetch_add(1, Ordering::Relaxed);
+            BLUR_US.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
+        }
     }
     if !profile.upscale {
         // Lanzador: la imagen bajada con desenfoque CPU es el fondo
@@ -614,6 +639,23 @@ impl Layer {
     }
 
     pub fn tick(&mut self, rect: Option<Rect>) -> bool {
+        self.tick_dock(rect, false)
+    }
+
+    pub(crate) fn has_frame(&self) -> bool {
+        self.frame.is_some()
+    }
+
+    pub(crate) fn tick_frozen(&mut self, rect: Rect) -> bool {
+        if self.has_frame() {
+            self.rx = None;
+            false
+        } else {
+            self.tick(self.source.or(Some(rect)))
+        }
+    }
+
+    pub(crate) fn tick_dock(&mut self, rect: Option<Rect>, refresh: bool) -> bool {
         let profile = GlassProfile {
             mode: self.optics.mode.unwrap_or(GlassMode::Static),
             divisor: 6.0,
@@ -623,10 +665,19 @@ impl Layer {
             saturation: 1.0,
             optics: self.optics,
         };
-        self.tick_profile(rect, profile)
+        self.tick_profile_inner(rect, profile, refresh)
     }
 
     pub(crate) fn tick_profile(&mut self, rect: Option<Rect>, profile: GlassProfile) -> bool {
+        self.tick_profile_inner(rect, profile, false)
+    }
+
+    fn tick_profile_inner(
+        &mut self,
+        rect: Option<Rect>,
+        profile: GlassProfile,
+        refresh: bool,
+    ) -> bool {
         let changed_rect = self.source != rect;
         if changed_rect {
             self.source = rect;
@@ -670,8 +721,10 @@ impl Layer {
                 Err(mpsc::TryRecvError::Empty) => return changed,
             }
         }
-        if (Instant::now() >= self.due || profile.mode == GlassMode::Live && self.stream.hinted())
-            && self.needs_capture()
+        if refresh
+            || (Instant::now() >= self.due
+                || profile.mode == GlassMode::Live && self.stream.hinted())
+                && self.needs_capture()
         {
             self.rx = Some(self.stream.request(self.hwnd, rect, profile));
             self.due = Instant::now() + Duration::from_secs(1);

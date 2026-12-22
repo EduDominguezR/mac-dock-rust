@@ -615,8 +615,14 @@ fn main() {
             return;
         }
         if std::env::var_os("MACDOCK_TEST_DOCK_WINDOW").is_some() {
-            if std::env::var_os("MACDOCK_TEST_DOCK_REAL_INPUTS").is_some()
+            if (std::env::var_os("MACDOCK_TEST_DOCK_REAL_INPUTS").is_some()
+                || std::env::var_os("MACDOCK_TEST_DOCK_GLASS_BENCH").is_some())
                 && raw_args.first().map(String::as_str) != Some("--datos")
+            {
+                exit(2);
+            }
+            if std::env::var_os("MACDOCK_TEST_DOCK_GLASS_BENCH").is_some()
+                && isolated_diagnostic_dir(&data_dir).is_none()
             {
                 exit(2);
             }

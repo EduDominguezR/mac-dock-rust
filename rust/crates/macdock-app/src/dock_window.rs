@@ -371,6 +371,7 @@ struct DockState {
     window_animations: Option<Box<crate::anim_engine::AnimEngine>>,
     pointer_inside: bool,
     motion_active: bool,
+    glass_frozen: bool,
     hover: Option<usize>,
     pressed: Option<usize>,
     drag_from: Option<usize>,
@@ -1188,8 +1189,6 @@ fn draw_background_layered(
     let cap = (radius + 8.0 * s).ceil() as i32;
     let x0 = left.floor() as i32 + cap;
     let x1 = right.ceil() as i32 - cap;
-    let mut done = false;
-    let mut caps_done = false;
     if x1 - x0 >= 2 {
         // Columna cacheada por (top, bottom, light, scale), como BgColumn.
         let key = (top.to_bits(), bottom.to_bits(), light, s.to_bits());
@@ -1228,21 +1227,26 @@ fn draw_background_layered(
         };
         if let Some(column) = column {
             if let Some(surface) = surface {
-                // Copia por bytes solo del cuerpo (TileColumn). El clear
-                // del fotograma (SourceCopy) dejó el DIB a cero: no hace
-                // falta releerlo; se reutiliza el buffer entre fotogramas.
-                let mut frame = acquire_frame(frame_scratch, width, height);
-                // TileColumn: la columna central (W/2) replicada en la banda.
-                for row in 0..height as usize {
-                    let px = column[row];
-                    for x in x0.max(0) as usize..x1.min(width) as usize {
-                        frame[row * width as usize + x] = px;
-                    }
-                }
-                // Tapas en bitmap PArgb asignado (como la imagen de
-                // RenderSurface): bytes premultiplicados a la banda.
                 let caps_left = (left - 3.0 * s).floor() as i32 - 2;
                 let caps_right = (right + 3.0 * s).ceil() as i32 + 2;
+                let band_left = caps_left.clamp(0, width);
+                let band_right = caps_right.clamp(band_left, width);
+                let band_top = ((top - 2.0 * s).floor() as i32 - 2).clamp(0, height);
+                let band_width = band_right - band_left;
+                if band_width == 0 || band_top == height {
+                    return;
+                }
+                let mut frame = acquire_frame(frame_scratch, band_width, height - band_top);
+                let stride = band_width as usize;
+                let body_start = (x0.clamp(band_left, band_right) - band_left) as usize;
+                let body_end = (x1.clamp(band_left, band_right) - band_left) as usize;
+                for (row, &px) in frame
+                    .chunks_exact_mut(stride)
+                    .zip(&column[band_top as usize..])
+                {
+                    row[body_start..body_end].fill(px);
+                }
+                let mut caps_done = false;
                 let caps_opt = scratch
                     .take()
                     .filter(|b| b.width == width && b.height == height)
@@ -1267,15 +1271,31 @@ fn draw_background_layered(
                             cg.restore(saved);
                         }
                         drop(cg);
-                        if let Some(cp) = caps.read_pargb_pixels() {
-                            caps_done = true;
-                            for row in 0..height as usize {
-                                for x in caps_left.max(0) as usize..x0.min(width).max(0) as usize {
-                                    frame[row * width as usize + x] = cp[row * width as usize + x];
-                                }
-                                for x in x1.max(0) as usize..caps_right.min(width).max(0) as usize {
-                                    frame[row * width as usize + x] = cp[row * width as usize + x];
-                                }
+                        caps_done = [(0, body_start), (body_end, stride)].into_iter().all(
+                            |(start, end)| {
+                                start == end
+                                    || caps
+                                        .read_pargb_region(macdock_native::Rect {
+                                            left: band_left + start as i32,
+                                            top: band_top,
+                                            right: band_left + end as i32,
+                                            bottom: height,
+                                        })
+                                        .is_some_and(|pixels| {
+                                            for (row, cap) in frame
+                                                .chunks_exact_mut(stride)
+                                                .zip(pixels.chunks_exact(end - start))
+                                            {
+                                                row[start..end].copy_from_slice(cap);
+                                            }
+                                            true
+                                        })
+                            },
+                        );
+                        if !caps_done {
+                            for row in frame.chunks_exact_mut(stride) {
+                                row[..body_start].fill(0);
+                                row[body_end..].fill(0);
                             }
                         }
                     }
@@ -1284,32 +1304,34 @@ fn draw_background_layered(
                 // dejaba ~1 MiB en el pool de GDI+; el frame sí se retiene
                 // en animación por coste de p50, con liberación ociosa).
                 drop(caps_opt);
-                surface.write_pixels_argb(&frame);
+                surface.write_argb_region(
+                    macdock_native::Rect {
+                        left: band_left,
+                        top: band_top,
+                        right: band_right,
+                        bottom: height,
+                    },
+                    &frame,
+                );
                 *frame_scratch = frame;
                 *used_at = Some(std::time::Instant::now());
-                done = true;
+                if caps_done {
+                    return;
+                }
+                // Respaldo: tapas directas sobre la superficie.
+                for (rx, rw) in [(caps_left, x0 - caps_left), (x1, caps_right - x1)] {
+                    if rw > 0 {
+                        let saved = g.save();
+                        g.set_clip_rect(rx, 0, rw, height, false);
+                        draw_background_g(g, canvas, left, top, right, bottom, light, s, ic);
+                        g.restore(saved);
+                    }
+                }
+                return;
             }
         }
     }
-    if !done {
-        draw_background_g(g, canvas, left, top, right, bottom, light, s, ic);
-        return;
-    }
-    if caps_done {
-        return;
-    }
-    // Respaldo: tapas directas sobre la superficie.
-    let caps_left = (left - 3.0 * s).floor() as i32 - 2;
-    let caps_right = (right + 3.0 * s).ceil() as i32 + 2;
-    for (rx, rw) in [(caps_left, x0 - caps_left), (x1, caps_right - x1)] {
-        if rw <= 0 {
-            continue;
-        }
-        let saved = g.save();
-        g.set_clip_rect(rx, 0, rw, height, false);
-        draw_background_g(g, canvas, left, top, right, bottom, light, s, ic);
-        g.restore(saved);
-    }
+    draw_background_g(g, canvas, left, top, right, bottom, light, s, ic);
 }
 
 fn gradient_glyph_back(canvas: &Canvas, r: RectF, c1: u32, c2: u32) {
@@ -5865,7 +5887,15 @@ fn burst_loop_inner(
                         right: x + (last.x + last.w + metrics.pad_x).ceil() as i32,
                         bottom: y + (height as f32 - metrics.bottom_m).ceil() as i32,
                     });
-                if st.glass.as_mut().is_some_and(|glass| glass.tick(bar)) {
+                let frozen = bar.filter(|_| st.pointer_inside && st.cfg.magnify);
+                let was_frozen = std::mem::replace(&mut st.glass_frozen, frozen.is_some());
+                let glass = st.glass.as_mut().unwrap();
+                let changed = if let Some(rect) = frozen {
+                    glass.tick_frozen(rect)
+                } else {
+                    glass.tick_dock(bar, was_frozen)
+                };
+                if changed {
                     draw_dock(canvas, window, &mut st, stats);
                     present(x, y);
                 }
@@ -6295,7 +6325,14 @@ fn burst_loop_inner(
                         .max(1);
                     w = Some(w.map_or(ms, |current| current.min(ms)));
                 }
-                if let Some(gw) = st.glass.as_ref().and_then(|glass| glass.wake()) {
+                if let Some(gw) = st.glass.as_ref().and_then(|glass| {
+                    if st.glass_frozen && glass.has_frame() {
+                        // Al saltar fuera de la ventana, el Dock puede no recibir WM_MOUSEMOVE.
+                        Some(50)
+                    } else {
+                        glass.wake()
+                    }
+                }) {
                     w = Some(w.map_or(gw, |current| current.min(gw)));
                 }
                 if let Some(isl) = &st.island {
@@ -6593,6 +6630,7 @@ fn setup_dock(
         window_animations: None,
         pointer_inside: false,
         motion_active: false,
+        glass_frozen: false,
         hover: None,
         pressed: None,
         drag_from: None,
@@ -7117,11 +7155,116 @@ fn dock_test_post_click(hwnd: Hwnd, point: macdock_native::Point, lp: isize) -> 
 }
 
 #[cfg(feature = "test-harness")]
+fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
+    use crate::glass_engine::{self, GlassMode};
+    use macdock_core::glass::Surface;
+    use macdock_render::FrameStats;
+    use std::time::Instant;
+
+    let DockSetup {
+        state,
+        canvas,
+        window,
+        x,
+        y,
+        width,
+        height,
+        scale,
+    } = setup;
+    let profile = glass_engine::mode(&state.borrow().cfg, Surface::Dock);
+    let hwnd = window.hwnd();
+    {
+        let mut st = state.borrow_mut();
+        let DockState { glass, cfg, .. } = &mut *st;
+        glass_engine::Layer::apply(glass, cfg, Surface::Dock, hwnd);
+        if profile != GlassMode::Static && glass.is_none() {
+            return 2;
+        }
+    }
+    window.show_no_activate();
+    window.activate();
+    if win32::foreground_window() != hwnd {
+        return 3;
+    }
+    let mut painted = FrameStats::new();
+    let mut frames = FrameStats::new();
+    let mut last_draw = Instant::now();
+    let mut last_mag = -1.0;
+    let mut last_mx = f32::MAX;
+    let mut tick = |px, painted: &mut FrameStats| {
+        burst_loop_inner(
+            &state,
+            &canvas,
+            &window,
+            painted,
+            &mut last_draw,
+            &mut last_mag,
+            &mut last_mx,
+            x,
+            y,
+            width,
+            height,
+            None,
+            Some(&mut |_| px),
+            data_dir,
+            true,
+        );
+    };
+    for _ in 0..30 {
+        tick(-1000.0, &mut painted);
+        pump_for(16, &mut || {});
+    }
+    let before = glass_engine::bench_counters();
+    if (profile != GlassMode::Static && before[2] == 0) || win32::foreground_window() != hwnd {
+        return 4;
+    }
+    let warm_gdi = win32::process_gdi_count();
+    painted = FrameStats::new();
+    for i in 0..120 {
+        let t = (i % 60) as f32 / 60.0;
+        let mx = width as f32 * (0.25 + 0.5 * (1.0 - (2.0 * t - 1.0).abs()));
+        let started = Instant::now();
+        tick(mx, &mut painted);
+        frames.push(started.elapsed().as_secs_f64() * 1000.0);
+        pump_for(16, &mut || {});
+    }
+    let after = glass_engine::bench_counters();
+    let hover = std::array::from_fn::<_, 7, _>(|i| after[i] - before[i]);
+    for _ in 0..30 {
+        tick(-1000.0, &mut FrameStats::new());
+        pump_for(16, &mut || {});
+    }
+    let leave = glass_engine::bench_counters();
+    let dpi = (96.0 * scale).round() as u32;
+    let line = format!(
+        "{profile:?} total: {}\npintura: {}\ncalentamiento={before:?} hover={hover:?} salida={:?}\ncampos=solicitudes,sondas,capturas,procesados,captura_us,desenfoques,desenfoque_us\ngdi={warm_gdi}->{}\n",
+        frames.summary_line(f64::from(scale), dpi),
+        painted.summary_line(f64::from(scale), dpi),
+        std::array::from_fn::<_, 7, _>(|i| leave[i] - after[i]),
+        win32::process_gdi_count(),
+    );
+    if std::fs::write(Path::new(data_dir).join("hover-cristal.txt"), line).is_err() {
+        return 5;
+    }
+    let refreshed = profile == GlassMode::Static || leave[0] > after[0];
+    i32::from(
+        win32::foreground_window() != hwnd
+            || painted.len() < 110
+            || hover[2] != 0
+            || hover[5] != 0
+            || !refreshed,
+    )
+}
+
+#[cfg(feature = "test-harness")]
 pub fn run_dock_test(data_dir: &str) -> i32 {
     let real_inputs = std::env::var_os("MACDOCK_TEST_DOCK_REAL_INPUTS").is_some();
     let Some(setup) = setup_dock(data_dir, !real_inputs, false, "MacDockDockTest") else {
         return 1;
     };
+    if std::env::var_os("MACDOCK_TEST_DOCK_GLASS_BENCH").is_some() {
+        return run_glass_bench(setup, data_dir);
+    }
     let DockSetup {
         state,
         canvas,

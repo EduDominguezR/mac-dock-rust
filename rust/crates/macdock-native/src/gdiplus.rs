@@ -708,6 +708,26 @@ impl BitmapImage {
     pub fn read_pargb_pixels(&self) -> Option<Vec<u32>> {
         self.read_pixels_format(FORMAT_32BPP_PARGB)
     }
+    pub fn read_pargb_region(&self, rect: crate::Rect) -> Option<Vec<u32>> {
+        if rect.left < 0
+            || rect.top < 0
+            || rect.right > self.width
+            || rect.bottom > self.height
+            || rect.left >= rect.right
+            || rect.top >= rect.bottom
+        {
+            return None;
+        }
+        self.read_pixels_rect(
+            FORMAT_32BPP_PARGB,
+            RectI {
+                x: rect.left,
+                y: rect.top,
+                width: rect.right - rect.left,
+                height: rect.bottom - rect.top,
+            },
+        )
+    }
     /// Lee una sola columna ARGB con LockBits sin materializar el frame
     /// completo (la columna de fondo del Dock: evita un Vec de 1 MiB
     /// transitorio en el pico de arranque; T0 palanca 6).
@@ -758,13 +778,18 @@ impl BitmapImage {
         }
     }
     fn read_pixels_format(&self, format: i32) -> Option<Vec<u32>> {
-        unsafe {
-            let rect = RectI {
+        self.read_pixels_rect(
+            format,
+            RectI {
                 x: 0,
                 y: 0,
                 width: self.width,
                 height: self.height,
-            };
+            },
+        )
+    }
+    fn read_pixels_rect(&self, format: i32, rect: RectI) -> Option<Vec<u32>> {
+        unsafe {
             let mut locked = BitmapData {
                 width: 0,
                 height: 0,
@@ -783,18 +808,12 @@ impl BitmapImage {
             )) {
                 return None;
             }
-            let stride = locked.stride.unsigned_abs() as usize;
-            let mut out = vec![0u32; (self.width as usize) * (self.height as usize)];
-            for y in 0..self.height as usize {
-                let row = locked.scan0.add(y * stride);
-                for x in 0..self.width as usize {
-                    let p = row.add(x * 4);
-                    let b = *p as u32;
-                    let g = *p.add(1) as u32;
-                    let r = *p.add(2) as u32;
-                    let a = *p.add(3) as u32;
-                    out[y * self.width as usize + x] = (a << 24) | (r << 16) | (g << 8) | b;
-                }
+            let width = rect.width as usize;
+            let mut out = vec![0u32; width * rect.height as usize];
+            for (y, row) in out.chunks_exact_mut(width).enumerate() {
+                let src = locked.scan0.offset(y as isize * locked.stride as isize);
+                // En Windows, los bytes BGRA de LockBits representan un u32 ARGB.
+                std::ptr::copy_nonoverlapping(src, row.as_mut_ptr().cast(), width * 4);
             }
             // GdipBitmapUnlockBits no está en el import-lib de MinGW: dinámico.
             if let Some(proc) = gdiplus_proc("GdipBitmapUnlockBits") {
