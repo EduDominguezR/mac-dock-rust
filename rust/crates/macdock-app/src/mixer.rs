@@ -500,12 +500,18 @@ pub(crate) fn draw_card_for(
             .unwrap_or(row.volume)
             .clamp(0.0, 1.0);
         if value > 0.0 && !row.muted {
+            let span = rail.width * value;
+            let fill_width = if app.is_some() {
+                span.max(rail.height).min(rail.width)
+            } else {
+                span
+            };
             canvas.fill_rounded_rect(
                 pal.fill,
                 RectF {
                     x: rail.x,
                     y: rail.y,
-                    width: (rail.width * value).max(rail.height).min(rail.width),
+                    width: fill_width,
                     height: rail.height,
                 },
                 3.0 * s,

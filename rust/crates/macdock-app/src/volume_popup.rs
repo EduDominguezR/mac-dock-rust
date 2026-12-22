@@ -1,6 +1,4 @@
-//! Popup de volumen por aplicación (Control Center clásico).
-//! Reutiliza la tarjeta de Aplicaciones del Centro (paleta neutra,
-//! iconos reales, seis filas con desplazamiento y foco visible).
+//! Selector de volumen del Dock y lista de aplicaciones del Centro clásico.
 
 use crate::mixer::{self, CardStatus, Hit, Icons};
 use macdock_core::Config;
@@ -409,7 +407,18 @@ impl VolumePopup {
             max_height,
             Box::new(move |_, msg, w, l| {
                 let mut st = handler_state.try_borrow_mut().ok()?;
-                if st.closed {
+                if st.closed
+                    && matches!(
+                        msg,
+                        WM_CLOSE
+                            | WM_KEYDOWN
+                            | WM_MOUSEMOVE
+                            | WM_LBUTTONDOWN
+                            | WM_LBUTTONUP
+                            | WM_MOUSEWHEEL
+                            | macdock_native::audio_service::WM_AUDIO_SNAPSHOT
+                    )
+                {
                     return Some(0);
                 }
                 let px = (l & 0xFFFF) as i16 as i32 as f32;
@@ -594,8 +603,8 @@ impl VolumePopup {
         let mut st = self.state.borrow_mut();
         let now = Instant::now();
         self.inactive_at = now + INACTIVITY;
+        st.closed = false;
         if self.closing {
-            st.closed = false;
             st._lease =
                 (!crate::stability_fixture()).then(macdock_native::audio_service::AudioLease::new);
             self.watch = st
@@ -628,9 +637,12 @@ impl VolumePopup {
         self.levels.clear();
         st.selected = 0;
         st.scroll = 0;
-        let (generation, snapshot) = macdock_native::audio_service::snapshot();
-        st.rows = st.app.as_ref().unwrap().0.rows(&st.cfg, snapshot);
-        st.generation = generation;
+        let latest = st
+            ._lease
+            .as_ref()
+            .map(|_| macdock_native::audio_service::snapshot_current())
+            .filter(|(_, rows)| rows.is_some() || st.status != CardStatus::Loading);
+        poll_rows(&mut st, latest, now);
         st.dirty = true;
     }
 

@@ -332,9 +332,9 @@ if ($PaqueteUnitario) {
     }
     $paths = @(Get-ValidationUnitExecutables $json $env:CARGO_TARGET_DIR | Sort-Object -Unique)
     if (!$paths.Count) { throw 'Cargo no identificó ejecutables de pruebas.' }
-    foreach ($path in $paths) {
-        Assert-ValidationNoMacDock
-        $binary = Test-ValidationBinary $path $started
+    Assert-ValidationNoMacDock
+    $scanned = @(Test-ValidationBinaries $paths $started)
+    foreach ($binary in $scanned) {
         $binary | Format-List | Out-Host
         Assert-ValidationNoMacDock
         if ((Get-FileHash -LiteralPath $binary.Path -Algorithm SHA256).Hash -ne $binary.Hash) {

@@ -1072,3 +1072,34 @@ C: pasó de 40 125 800 448 a 40 131 792 896 bytes libres en ese lote.
 Se conservan las muestras de medición y el informe de los 60 ciclos.
 El único target de Cargo se reutiliza para la puerta final y se elimina
 tras verificar el candidato.
+
+### Puerta final D1
+
+La puerta de escritorio usa `tools/validar-rust.ps1`. Los ejecutables de
+prueba se escanean por su ruta exacta y se vuelve a cotejar su SHA-256
+antes de ejecutarlos. Pasaron `fmt --check` y Clippy con `-D warnings`
+en ambas variantes. Las dos suites unitarias pasaron **364 pruebas en
+15 paquetes cada una** (`validar-rust-20261221-225914-661` sin arnés y
+`validar-rust-20261221-230055-922` con arnés), incluida la lectura de
+100 % sin silencio antes y después del ensayo con el tono propio.
+
+El arnés final (`validar-rust-20261221-230227-413`, SHA-256
+`B2B4BA4D7DEFB28647618E71ED8CDBD9E91925967B80B77B56A901BEDA0E9167`)
+pasó los 60 ciclos, con 120 del Centro, cero fallos y cero cierres
+`0xE0464645`. El selector se mantuvo en 481 handles y 49 objetos GDI;
+Private pasó de 10,19 a 10,38 MiB en los primeros diez ciclos y se
+mantuvo en 10,38 hasta el ciclo 60. Se cotejaron los 39 SHA-256 de
+`src\*.cs`: coinciden todos con la referencia previa a v6.
+
+Quedan sin verificar la interacción manual con apps reales, varios
+monitores físicos con DPI distintos y la GPU por PID. Las pruebas a
+100/125/150/200 % son de geometría y renderizado fuera de pantalla.
+El consumo incremental medido está en `RUST-MEMORIA.md`.
+
+### Candidato D2
+
+El artefacto de entrega se compila aparte desde
+`git archive`, con `test-harness` deshabilitado y con los recursos
+`MacDock.manifest` y `dock.ico`. La revisión indicada en el registro del
+candidato es anterior al commit que fija el hash en el validador;
+ese último commit solo contiene el hash y la documentación de entrega.

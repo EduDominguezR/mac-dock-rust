@@ -16,6 +16,8 @@ struct Inner {
     exited: bool,
     snapshot: Vec<AudioSessionInfo>,
     generation: u64,
+    request: u64,
+    completed_request: u64,
     available: bool,
     listeners: Vec<crate::Hwnd>,
     consumers: usize,
@@ -87,8 +89,16 @@ pub fn release() {
 
 /// Última instantánea publicada por el trabajador (sin llamar a COM).
 pub fn snapshot() -> (u64, Vec<AudioSessionInfo>) {
+    let (generation, rows) = snapshot_current();
+    (generation, rows.unwrap_or_default())
+}
+
+pub fn snapshot_current() -> (u64, Option<Vec<AudioSessionInfo>>) {
     let inner = shared().inner.lock().unwrap_or_else(|e| e.into_inner());
-    (inner.generation, inner.snapshot.clone())
+    (
+        inner.generation,
+        inner.available.then(|| inner.snapshot.clone()),
+    )
 }
 
 pub fn refresh_snapshot() -> u64 {
@@ -129,11 +139,12 @@ impl Drop for SnapshotWatch {
     }
 }
 
-fn publish(shared: &Shared, snapshot: Option<Vec<AudioSessionInfo>>) {
+fn publish(shared: &Shared, request: u64, snapshot: Option<Vec<AudioSessionInfo>>) {
     let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
     inner.available = snapshot.is_some();
     inner.snapshot = snapshot.unwrap_or_default();
     inner.generation = inner.generation.wrapping_add(1);
+    inner.completed_request = request;
     for &hwnd in &inner.listeners {
         crate::post_message(hwnd, WM_AUDIO_SNAPSHOT, 0, 0);
     }
@@ -190,11 +201,15 @@ impl Drop for AudioLease {
 /// instantánea nueva del trabajador y deja el servicio vivo 10 s.
 pub fn query_sessions() -> Vec<AudioSessionInfo> {
     acquire();
-    let base = refresh_snapshot();
     let shared = shared();
     let deadline = Instant::now() + Duration::from_millis(750);
     let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-    while inner.generation == base && Instant::now() < deadline {
+    // Una enumeración en curso pudo leer el nivel anterior a esta solicitud.
+    inner.request += 1;
+    let request = inner.request;
+    inner.dirty = true;
+    shared.wake.notify_all();
+    while inner.completed_request < request && !inner.shutdown {
         let wait = deadline.saturating_duration_since(Instant::now());
         if wait.is_zero() {
             break;
@@ -205,7 +220,11 @@ pub fn query_sessions() -> Vec<AudioSessionInfo> {
             .unwrap_or_else(|e| e.into_inner());
         inner = guard;
     }
-    let snapshot = inner.snapshot.clone();
+    let snapshot = if inner.completed_request >= request {
+        inner.snapshot.clone()
+    } else {
+        Vec::new()
+    };
     drop(inner);
     release();
     snapshot
@@ -491,6 +510,7 @@ mod runtime {
         let mut manager = None;
         while let Some(mut inner) = wait_for_work(&shared) {
             let rebind = std::mem::take(&mut inner.rebind);
+            let request = inner.request;
             drop(inner);
             if rebind {
                 manager = None;
@@ -502,7 +522,7 @@ mod runtime {
             if snapshot.is_none() {
                 manager = None;
             }
-            publish(&shared, snapshot);
+            publish(&shared, request, snapshot);
         }
         drop(manager);
         if com {
@@ -519,8 +539,9 @@ mod runtime {
     /// demanda existente, sin retener COM.
     pub fn run(shared: Arc<Shared>) {
         while let Some(inner) = wait_for_work(&shared) {
+            let request = inner.request;
             drop(inner);
-            publish(&shared, Some(crate::sys::audio_sessions()));
+            publish(&shared, request, Some(crate::sys::audio_sessions()));
         }
     }
 }
@@ -561,6 +582,25 @@ mod tests {
             base + Duration::from_secs(15),
             IDLE_RELEASE
         ));
+    }
+
+    #[test]
+    fn an_in_flight_snapshot_completes_only_the_requests_it_started_with() {
+        let shared = Shared {
+            inner: Mutex::new(Inner {
+                request: 2,
+                dirty: true,
+                ..Inner::default()
+            }),
+            wake: Condvar::new(),
+        };
+        publish(&shared, 1, Some(Vec::new()));
+        let work = wait_for_work(&shared).unwrap();
+        assert_eq!(work.completed_request, 1);
+        assert_eq!(work.request, 2);
+        drop(work);
+        publish(&shared, 2, Some(Vec::new()));
+        assert_eq!(shared.inner.lock().unwrap().completed_request, 2);
     }
 
     #[test]

@@ -69,6 +69,29 @@ ahorro a ninguna optimización sin una diferencia medible. Valores
 por decidir: cristal Vivo por superficie persistente, widgets al
 inicio, reproductor flotante y visualizador, medios de Isla y letras.
 
+| Perfil v6 | Private por ventana (MiB) | Mediana Private | CPU equipo | CPU un núcleo | Duración |
+|---|---|---:|---:|---:|---:|
+| BASE | 9,37 / 9,27 / 9,11 | 9,27 MiB | 0,00000 % | 0,00000 % | 194,95 s |
+| COMPLETO, selector cerrado | 13,03 / 12,93 / 12,89 | 12,93 MiB | 0,09608 % | 0,76863 % | 205,32 s |
+| COMPLETO, selector abierto | 14,19 / 14,71 / 14,65 | 14,65 MiB | 0,56564 % | 4,52516 % | 202,69 s |
+
+La repetición de BASE (`validar-rust-20261221-225453-405`) pasó tras
+una primera corrida v6 invalidada por pérdida de primer plano.
+El selector abierto usó el perfil Vivo de COMPLETO, con MacDock
+seleccionado y sin reproducir. Resultado en `validar-rust-20261221-224813-960`:
++1,72 MiB Private y +0,46956 puntos porcentuales del equipo frente al
+selector cerrado. Es una diferencia entre perfiles completos, sin
+atribución a una función. Working Set mediano: 35,41 MiB en BASE,
+54,95 MiB cerrado y 58,39 MiB abierto. Sin muestras GPU por PID.
+
+SHA-256: arnés BASE
+`B2B4BA4D7DEFB28647618E71ED8CDBD9E91925967B80B77B56A901BEDA0E9167`;
+arnés SELECTOR
+`C92B97AB653A8C1AF2378B43CC5A9D9F308033EA9EB99CBFB245402B9E5108C6`.
+Las diferencias de código entre estos arneses no cambian el perfil de
+reposo cerrado: corrigen el selector en uso y el control de primer plano
+del arnés. No se conservó una optimización adicional en B2.
+
 ## Evidencia B9 · COMPLETO después de B1
 
 Arnés GNU x64 de `49f2840`, Rust 1.100.0, dev sin símbolos ni

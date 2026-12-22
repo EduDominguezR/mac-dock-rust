@@ -8139,11 +8139,13 @@ pub fn run_dock_window(data_dir: &str, system_integration: bool) -> i32 {
     let window = Rc::new(window);
     let canvas = Rc::new(canvas);
     #[cfg(feature = "test-harness")]
-    if !system_integration {
-        match std::env::var("MACDOCK_TEST_REPOSO").as_deref() {
-            Ok("medicion" | "medicion-selector") => window.activate(),
-            _ => {}
-        }
+    if !system_integration
+        && matches!(
+            std::env::var("MACDOCK_TEST_REPOSO").as_deref(),
+            Ok("medicion" | "medicion-selector")
+        )
+    {
+        window.activate();
     }
     {
         let mut st = state.borrow_mut();

@@ -82,6 +82,22 @@ function Assert-ValidationDefender([datetime]$Since, [string[]]$Binaries) {
 }
 
 function Test-ValidationBinary([string]$Path, [datetime]$Since, [string]$ExpectedHash = '') {
+    Test-ValidationBinaries @($Path) $Since $ExpectedHash
+}
+
+function Test-ValidationBinaries([string[]]$Paths, [datetime]$Since, [string]$ExpectedHash = '') {
+    $scanned = @(foreach ($path in $Paths) { Invoke-ValidationScan $path $Since $ExpectedHash })
+    Start-Sleep -Seconds 20
+    Assert-ValidationDefender $Since @($scanned | ForEach-Object { $_.Path })
+    foreach ($binary in $scanned) {
+        if ((Get-FileHash -LiteralPath $binary.Path -Algorithm SHA256).Hash -ne $binary.Hash) {
+            throw "Cambió el SHA-256 durante el escaneo: $($binary.Path)"
+        }
+        $binary
+    }
+}
+
+function Invoke-ValidationScan([string]$Path, [datetime]$Since, [string]$ExpectedHash) {
     $file = Get-Item -LiteralPath $Path -ErrorAction Stop
     $temp = [IO.Path]::GetFullPath((Join-Path $env:TEMP 'opencode')) + [IO.Path]::DirectorySeparatorChar
     if ($file.PSIsContainer -or $file.Extension -ne '.exe' -or
@@ -112,9 +128,7 @@ function Test-ValidationBinary([string]$Path, [datetime]$Since, [string]$Expecte
         Assert-ValidationDefender $Since @($exe)
         if ($scanExit -ne 0) { throw "MpCmdRun devolvió $scanExit para $exe" }
     }
-    Start-Sleep -Seconds 20
     Assert-ValidationDefender $Since @($exe)
-    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $hash) { throw "Cambió el SHA-256 durante el escaneo: $exe" }
     [pscustomobject]@{ Path = $exe; Hash = $hash }
 }
 
