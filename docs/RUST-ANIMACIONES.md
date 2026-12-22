@@ -103,6 +103,17 @@ propia en C# se conserva en la tabla.
 - Pendientes: paridad visual de las ventanas externas reales y de los
   cajones de Cápsulas, y reversión continua de la geometría externa.
 
+Pruebas unitarias de `4807163`: `AlphaMotion` conserva la opacidad al
+cambiar de destino y suelta el plazo tras 60 ciclos, también con
+movimiento reducido; la reapertura cancela la presentación saliente 60
+veces y el estado inactivo no deja plazo; una captura con PID distinto o
+instante fuera de los 120 ms se rechaza. La puerta final ejecutó 359
+pruebas sin arnés y 233 con arnés en los paquetes que lo admiten.
+El caso `Ciclos` volvió a pasar (`validar-rust-20261221-181928-157`):
+60 ventanas por grupo, 120 del Centro, `fallos=0` y
+`cierres-0xE0464645=0`, con el arnés
+`3CF4CF77E47D9DD2ED4101267E733CD65D9C53181D8D3F092805B17B329EEBA3`.
+
 Prueba de dibujo sintético a 160 × 100, 60 repeticiones por efecto y
 reloj inyectado (`AnimFueraPantalla`). No incluye DWM ni captura de una
 ventana externa. Archivo `anim-fuera-frames.txt` en

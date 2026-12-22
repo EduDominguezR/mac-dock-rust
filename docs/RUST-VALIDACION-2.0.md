@@ -55,14 +55,31 @@ activa `HideTaskbar`; una carpeta vacía no basta para esta revisión.
 | Cristal, primer fotograma | APROBADO en prueba aislada | Recorte de la capa compartida con Escarchado y Vivo, cuatro fondos sintéticos y tres escalas. Matriz de superficies y coste pendientes. |
 | Personalización del reproductor y Ajustes | APROBADO en pruebas aisladas | Opciones aditivas, tamaño libre con aspecto fijo, persistencia, etiqueta condicionada a la onda y máscara de píxeles. Una ubicación y búsqueda por etiqueta para cada control editable; matriz de render en ambas paletas y tres escalas. |
 | Finder: Documentos y OneDrive | APROBADO en arnés | 72 renders con filas anónimas y recuentos reales por atributos. Sin lectura de contenidos ni marcadores observados. |
-| Formato, Clippy y unitarias | APROBADO | 357 pruebas sin arnés en 15 paquetes y 233 con arnés en los dos paquetes que lo admiten. La prueba de hardware sigue filtrada. Clippy sin diagnósticos; queda el aviso de Cargo por el punto de entrada compartido. |
-| Caso individual de 60 ciclos | APROBADO | `validar-rust-20261221-153120-747`: cero fallos y cero cierres `0xE0464645`. Los proveedores de catálogo, audio y datos del Centro se sustituyeron por respuestas aisladas. SHA-256 `046AD2347F74A98E9A6E6AA0364AA27E45F7D5D737FF352588B5A008573842A2`. |
+| Formato, Clippy y unitarias | APROBADO | 359 pruebas sin arnés en 15 paquetes y 233 con arnés en los dos paquetes que lo admiten; una consulta de hardware filtrada por corrida. Clippy sin diagnósticos; queda el aviso de Cargo por el punto de entrada compartido. Logs `%TEMP%\opencode\macdock-v5-final-unidades-1.log` y `-2.log`; 39 SHA-256 de `src/*.cs` idénticos. |
+| Animaciones posteriores al candidato | APROBADO en arnés aislado | `4807163`: 60 repeticiones sintéticas por efecto (p95 máximo 1,971 ms), ventana propia `AnimVentanas` (p95 3,44–4,37 ms) y pruebas unitarias de reversión, reapertura y 60 ciclos. Captura visual externa, cajones reales y CPU/Private/handles/GDI en primer plano **NO VERIFICADOS**. |
+| Caso individual de 60 ciclos | APROBADO | `validar-rust-20261221-181928-157`: 60 ventanas por grupo y 120 del Centro, `fallos=0`, `cierres-0xE0464645=0`. Los proveedores de catálogo, audio y datos del Centro se sustituyeron por respuestas aisladas. SHA-256 `3CF4CF77E47D9DD2ED4101267E733CD65D9C53181D8D3F092805B17B329EEBA3`. |
 | Lote de escritorio v5 | PENDIENTE | No se ejecutó el lote completo; el caso de ciclos se ejecutó por separado. |
 | CPU actual de BASE y COMPLETO | NO VERIFICADA | El arnés anterior no obtuvo el primer plano. Quedó preparada la medición interactiva sobre el candidato parcial registrado; no se ejecutó. |
 | Candidato y paquetes | PARCIAL | Candidato aislado escaneado, sin ejecutar. Véase [RUST-RELEASE.md](RUST-RELEASE.md). |
 
 El detalle, las dependencias y las tablas de revisión están en
 [RUST-CONTINUACION-V5.md](RUST-CONTINUACION-V5.md).
+
+### Medición interactiva BASE y COMPLETO
+
+Un solo comando de PowerShell, con MacDock cerrado, escritorio desbloqueado
+y ninguna reproducción activa en las aplicaciones; crea una carpeta vacía
+bajo `%TEMP%\opencode` y usa el SHA-256 fijado del candidato parcial:
+
+```powershell
+$d = "$env:TEMP\opencode\medicion-v5-interactiva"; New-Item -ItemType Directory -Force -Path $d | Out-Null; & .\tools\validar-rust.ps1 -Candidato "$env:TEMP\opencode\candidato-20261221-154036-055\MacDock.exe" -Datos $d
+```
+
+Duración esperada: **7–9 min** (dos perfiles, BASE y COMPLETO, con 10 s de
+primer plano estable y 36 muestras de 5 s por perfil). El comando no se
+ejecutó; solo se revisó su sintaxis. Un candidato posterior a `bf0042d`
+requiere actualizar el hash fijado del script; este candidato no incluye
+los cambios de animación de `4807163`.
 
 ### Histórico: matriz de la revisión v3
 

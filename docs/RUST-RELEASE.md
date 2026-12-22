@@ -11,10 +11,14 @@
 - Sin `MACDOCK_TEST_` ni `PERF_TEST` en ASCII o UTF-16LE.
 - `Start-MpScan` sobre el archivo exacto: sin detecciones observadas.
   El candidato no se ejecutó.
+- Limpieza: target aislado eliminado (809 212 045 B); quedan
+  30 307 188 736 B (28,23 GiB) libres en C:.
 
-**PARCIAL:** el candidato precede a los cambios de animación posteriores
-a ese commit. Quedan pendientes la cobertura del motor de ventanas,
-Cápsulas y Lanzador y su validación de rendimiento. No está publicado.
+**PARCIAL:** el candidato precede a los cambios de animación de
+`4807163` (motor de ventanas externas, Cápsulas y Lanzador), ya probados
+en aislado pero no incorporados a este binario. Siguen pendientes la
+validación visual real y el coste en primer plano. No se volvió a
+compilar, no se ejecutó y no está publicado.
 
 ## Histórico · Prueba manual v3 (20/12/2026)
 
@@ -34,12 +38,10 @@ PE x64 GUI con icono y manifiesto `asInvoker`/`PerMonitorV2`. No contiene
 
 La ruta histórica está fuera de uso tras la alerta de Defender.
 
-## P2 · Preparado, pendiente de validación de escritorio
+## Histórico · Plan P2 (suspendido)
 
-La prueba manual de `prueba\MacDock.exe` se entrega aparte. La
-publicación empieza solo después de recibir los resultados del
-escritorio. Instalación, actualización y desinstalación reales:
-**NO VERIFICADAS**.
+Este plan no se ejecutó en la ronda del candidato parcial v5.
+Instalación, actualización y desinstalación reales: **NO VERIFICADAS**.
 
 1. Exportar `HEAD` limpio con `git archive` a `%TEMP%\opencode` y
    anotar el commit, la versión de Rust y el target de compilación.
@@ -69,12 +71,6 @@ Defender escaneó la salida del compilador y la copia final por sus rutas
 exactas. Sus hashes coinciden y no se encontraron `MACDOCK_TEST_` ni
 `PERF_TEST` en ASCII o UTF-16LE. El ejecutable de entrega no se ejecutó
 y no se actualizó ningún paquete.
-
-Desde la raíz, con MacDock cerrado:
-
-```powershell
-& .\prueba\MacDock.exe --datos "$env:TEMP\opencode\prueba-manual"
-```
 
 Respaldo anterior verificado en
 `%TEMP%\opencode\v2-entrega-20261220-114415\previo.bak`.
