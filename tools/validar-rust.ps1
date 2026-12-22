@@ -14,6 +14,13 @@ $ProgressPreference = 'SilentlyContinue'
 $started = Get-Date
 $root = Split-Path -Parent $PSScriptRoot
 $temp = Join-Path $env:TEMP 'opencode'
+$target = Join-Path $temp 'macdock-rust-target'
+if ($env:CARGO_TARGET_DIR) {
+    $target = [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR)
+    if (!$target.StartsWith($temp.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'CARGO_TARGET_DIR debe estar bajo %TEMP%\opencode.'
+    }
+}
 $run = Join-Path $temp ('validar-rust-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 . (Join-Path $PSScriptRoot 'rust-validation-guards.ps1')
 $incidentCutoff = ([datetimeoffset]::Parse('2026-12-20T22:09:14-08:00')).LocalDateTime
@@ -291,7 +298,7 @@ if ($PaqueteUnitario) {
     if ((Get-PSDrive -Name ([IO.Path]::GetPathRoot($temp).Substring(0, 1))).Free -lt 1.5GB) {
         throw 'La compilación requiere al menos 1,5 GiB libres.'
     }
-    $env:CARGO_TARGET_DIR = Join-Path $temp 'macdock-rust-target'
+    $env:CARGO_TARGET_DIR = $target
     $env:CARGO_PROFILE_DEV_DEBUG = '0'
     $env:CARGO_INCREMENTAL = '0'
     $tc = @()
@@ -326,7 +333,7 @@ if ($PaqueteUnitario) {
         try {
             $env:TEMP = $env:TMP = $run
             # Un ejecutable de subsistema Windows no siempre bloquea al operador &.
-            $info = New-Object Diagnostics.ProcessStartInfo($binary.Path, '--skip load_centro_data_completes_off_ui_thread')
+            $info = New-Object Diagnostics.ProcessStartInfo($binary.Path, '--show-output')
             $info.UseShellExecute = $false
             $info.RedirectStandardOutput = $true
             $info.RedirectStandardError = $true
@@ -355,7 +362,7 @@ if (!$SoloArnes -and !$CasoArnes) { throw 'Indica -SoloArnes o -CasoArnes. Esta 
 if ((Get-PSDrive -Name ([IO.Path]::GetPathRoot($temp).Substring(0, 1))).Free -lt 1.5GB) {
     throw 'La compilación requiere al menos 1,5 GiB libres.'
 }
-$env:CARGO_TARGET_DIR = Join-Path $temp 'macdock-rust-target'
+$env:CARGO_TARGET_DIR = $target
 $env:CARGO_PROFILE_DEV_DEBUG = '0'
 $env:CARGO_INCREMENTAL = '0'
 $tc = @()

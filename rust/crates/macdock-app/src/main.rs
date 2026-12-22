@@ -2247,6 +2247,10 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
             "STABILITY clasico-aplicaciones {i} {ms} ms rc={rc}"
         ));
     }
+    if !crate::volume_popup::stability_cycles(cycles, light, &emit) {
+        failures += 1;
+        emit("STABILITY FAIL selector");
+    }
     let mut worst_widgets = 0u128;
     let mut widget_cfg = cfg.clone();
     widget_cfg.widgets_above = false;

@@ -747,6 +747,7 @@ mod tests {
     #[test]
     fn own_wasapi_tone_and_smtc_session_are_detected() {
         use macdock_media::volume::{group_sessions, RawSession};
+        use macdock_native::audio_service::{self, AudioLease, SnapshotWatch, WM_AUDIO_SNAPSHOT};
         use windows::core::HSTRING;
         use windows::Media::{
             MediaPlaybackStatus, MediaPlaybackType, SystemMediaTransportControls,
@@ -772,7 +773,10 @@ mod tests {
             com || winrt,
             "sin apartamento COM/WinRT para la prueba propia"
         );
+        let endpoint_before = macdock_native::sys::master_volume().expect("leer volumen general");
 
+        let notices = std::rc::Rc::new(std::cell::Cell::new(0));
+        let received = notices.clone();
         let window = macdock_native::window::LayeredWindow::create(
             "MacDockA5Fixture",
             "MacDock prueba de audio",
@@ -780,7 +784,14 @@ mod tests {
             0,
             16,
             16,
-            Box::new(|_, _, _, _| None),
+            Box::new(move |_, msg, _, _| {
+                if msg == WM_AUDIO_SNAPSHOT {
+                    received.set(received.get() + 1);
+                    Some(0)
+                } else {
+                    None
+                }
+            }),
         )
         .expect("ventana oculta para SMTC");
         let interop: ISystemMediaTransportControlsInterop = unsafe {
@@ -819,7 +830,6 @@ mod tests {
         let _ = smtc.SetIsEnabled(false);
         drop(updater);
         drop(smtc);
-        drop(window);
         assert!(found_smtc, "la sesión SMTC propia no llegó a now_playing()");
 
         let enumerator: IMMDeviceEnumerator =
@@ -902,10 +912,40 @@ mod tests {
             assert!(image.width > 0 && image.height > 0);
             assert_eq!(icons.len(), 1);
         }
+        let _lease = AudioLease::new();
+        let _watch = SnapshotWatch::new(window.hwnd());
+        let mut deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while notices.get() == 0 && std::time::Instant::now() < deadline {
+            macdock_native::window::pump_for(20, &mut || {});
+        }
+        assert_ne!(notices.get(), 0, "faltó la instantánea inicial");
+        let initial = notices.get();
+        let own = crate::volume_popup::AppVolumeTarget::Path(exe.to_string_lossy().into_owned());
+        own.apply(&rows[0], 0.25, true);
+        deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            macdock_native::window::pump_for(20, &mut || {});
+            if notices.get() > initial
+                && audio_service::snapshot().1.iter().any(|session| {
+                    session.pid == std::process::id()
+                        && session.muted
+                        && (session.volume - 0.25).abs() < 0.001
+                })
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "faltó el cambio de la sesión propia"
+            );
+        }
         let _ = unsafe { client.Stop() };
         drop(render);
         drop(volume);
         drop(client);
+        let endpoint_after = macdock_native::sys::master_volume().expect("releer volumen general");
+        println!("A7 volumen general antes={endpoint_before:?} después={endpoint_after:?}");
+        assert_eq!(endpoint_before, endpoint_after);
         if com {
             unsafe { CoUninitialize() };
         }

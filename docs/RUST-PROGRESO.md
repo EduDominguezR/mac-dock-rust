@@ -1000,3 +1000,34 @@ El cambio entre revisiones en `dock_window.rs` afecta al soltado, no al
 arranque. No se eliminó ninguna función ni se atribuyó la diferencia a
 un commit. Queda por reconstruir el par con la misma configuración,
 perfil, espera y control de primer plano; depende de una nueva medición.
+
+## v6: volumen por aplicación desde el Dock
+
+El menú «Volumen…» y la rueda abren el mismo selector junto al icono
+ampliado. La ruta completa o el AUMID se cotejan antes de agrupar y se
+vuelven a comprobar antes de escribir en Core Audio. La barra superior
+conserva su ruta por PID y la lista del Centro conserva todas sus apps.
+Si la app del Dock no tiene sesión visible, el selector muestra «Sin
+audio». `VolumenAppDock`, `VolumenAppOSD` y `VolumenAppOSDSeg` conservan
+sus valores y significado. No hay clave nueva.
+
+`dock_window.rs` y `volume_popup.rs` mantienen una sola ventana de
+selector y la reutilizan al cambiar de icono. El Dock permanece visible
+mientras está abierta. La cabecera permite arrastrarla; el pulgar se
+puede arrastrar fuera de la tarjeta. Se abre sin activar y, después de
+clicar dentro, admite Esc, flechas y M. Cierra tras tres segundos sin
+uso fuera de ella. Dock lateral: no aplica al runtime Rust actual.
+
+`mixer.rs` reutiliza las filas, tipografía y paleta del Centro Cápsulas;
+`glass_engine.rs` comparte su perfil Estático, Esmerilado y Vivo con
+exclusión de captura. La tinta neutra del selector mantiene un contraste
+calculado de al menos 5,17:1 para su texto secundario sobre los fondos
+extremos. El volumen no pide capturas. La transición comparte el
+fundido del Centro y respeta `AnimVentanas` y la preferencia de Windows.
+`audio_service.rs` entrega los cambios por mensaje y suelta la suscripción
+al cerrar; conserva los diez segundos de gracia de Core Audio.
+
+Las 198 pruebas de la aplicación sin arnés pasaron, incluidas ruta,
+AUMID, agrupación, desaparición de sesión y dibujos en claro/oscuro a
+100/125/150/200 %. El test de SMTC y WASAPI cambió solo el tono propio:
+el volumen general leído antes y después fue 100 %, sin silencio.

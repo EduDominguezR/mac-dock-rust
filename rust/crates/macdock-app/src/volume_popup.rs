@@ -395,7 +395,11 @@ impl VolumePopup {
         }));
         let handler_state = state.clone();
         let window = LayeredWindow::create(
-            "MacDockVolume",
+            if anchor.is_some() {
+                "MacDockAppVolume"
+            } else {
+                "MacDockVolume"
+            },
             "Volumen por aplicación",
             x,
             y,
@@ -806,6 +810,76 @@ fn mouse_down() -> bool {
         .any(macdock_native::win32::key_down)
 }
 
+#[cfg(feature = "test-harness")]
+pub(crate) fn stability_cycles(cycles: usize, light: bool, emit: &dyn Fn(&str)) -> bool {
+    use macdock_native::win32::{process_gdi_count, process_handle_count, process_private_bytes};
+    let (x, y, w, h, scale) = crate::primary_work();
+    let size = (48.0 * scale) as i32;
+    let icon = Rect {
+        left: x + w / 2,
+        right: x + w / 2 + size,
+        top: y + h - size,
+        bottom: y + h,
+    };
+    let cfg = Config {
+        centro_vidrio: false,
+        ..Config::default()
+    };
+    let sample = || {
+        (
+            process_handle_count(),
+            process_gdi_count(),
+            process_private_bytes(),
+        )
+    };
+    let open = |name: &str| {
+        VolumePopup::open(
+            0,
+            light,
+            &cfg,
+            Some((
+                AppVolumeTarget::Path(format!(r"?:\{name}.exe")),
+                name.to_owned(),
+                icon,
+            )),
+        )
+    };
+    drop(open("Prueba"));
+    let first = sample();
+    emit(&format!(
+        "STABILITY selector 0 handles={} gdi={} private={}",
+        first.0, first.1, first.2
+    ));
+    let mut ok = true;
+    for i in 1..=cycles {
+        let foreground = macdock_native::win32::foreground_window();
+        let Some(mut popup) = open("Primera app") else {
+            return false;
+        };
+        let hwnd = popup.window.hwnd();
+        popup.retarget(
+            AppVolumeTarget::Path(r"?:\Segunda.exe".into()),
+            "Segunda app".into(),
+            icon,
+        );
+        ok &= popup.tick() && popup.window.hwnd() == hwnd;
+        let (visible, nonzero, drawn) = crate::verify_window_surface(hwnd);
+        ok &= visible && nonzero && drawn;
+        ok &= macdock_native::win32::foreground_window() == foreground;
+        popup.close();
+        ok &= !popup.tick();
+        drop(popup);
+        if i % 10 == 0 || i == cycles {
+            let (handles, gdi, private) = sample();
+            emit(&format!(
+                "STABILITY selector {i} handles={handles} gdi={gdi} private={private}"
+            ));
+            ok &= handles <= first.0 + 1 && gdi <= first.1 && private <= first.2 + 3 * 1024 * 1024;
+        }
+    }
+    ok
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1116,5 +1190,77 @@ mod tests {
         let unfocused = pixels(&st, Ready);
         assert_ne!(focused, unfocused, "el foco visible debe notarse");
         assert!(st.rows[7].key == "app7" && st.selected == 8 && st.scroll == 3);
+
+        let target = AppVolumeTarget::Path(r"C:\A.exe".into());
+        st.app = Some((target, "A".into()));
+        let session = AudioSessionInfo {
+            pid: 9,
+            name: "A".into(),
+            exe_path: r"C:\A.exe".into(),
+            aumid: String::new(),
+            volume: 0.4,
+            muted: false,
+            active: true,
+        };
+        poll_rows(&mut st, Some((3, Some(vec![session.clone()]))), deadline);
+        assert_eq!(st.rows[0].pids, [9]);
+        st.drag = Some(0);
+        let mut sibling = session.clone();
+        sibling.exe_path = r"D:\A.exe".into();
+        sibling.pid = 10;
+        poll_rows(&mut st, Some((4, Some(vec![sibling.clone()]))), deadline);
+        assert!(st.rows.is_empty() && st.drag.is_none() && st.status == Ready);
+        st.app = Some((AppVolumeTarget::Path(sibling.exe_path.clone()), "B".into()));
+        poll_rows(&mut st, Some((5, Some(vec![session, sibling]))), deadline);
+        assert_eq!(st.rows[0].pids, [10]);
+    }
+
+    #[test]
+    fn app_card_uses_the_center_controls_at_each_dpi() {
+        for light in [false, true] {
+            for scale in [1.0, 1.25, 1.5, 2.0] {
+                let width = (270.0 * scale) as i32;
+                let card = card_rect(1, width, scale);
+                let height = card.height.ceil() as i32;
+                let surface = macdock_native::LayeredSurface::create(0, width, height).unwrap();
+                let mut data = row("Sin ruta", 42);
+                data.exe_path.clear();
+                data.key = "name:sin ruta".into();
+                data.volume = 0.0;
+                let icons = Icons::new();
+                let render = |app| {
+                    let canvas = Canvas::from_hdc(surface.dc()).unwrap();
+                    canvas.clear(0, width, height);
+                    mixer::draw_card_for(
+                        &canvas,
+                        card,
+                        scale,
+                        light,
+                        std::slice::from_ref(&data),
+                        0,
+                        0,
+                        true,
+                        CardStatus::Ready,
+                        &icons,
+                        app,
+                    );
+                    drop(canvas);
+                    macdock_native::capture::bitmap_to_argb(surface.dib_handle())
+                        .unwrap()
+                        .2
+                };
+                let center = render(None);
+                let flyout = render(Some(mixer::AppCard {
+                    name: "Sin ruta",
+                    path: "",
+                    aumid: "",
+                    glass: None,
+                    levels: &[],
+                }));
+                let controls = (mixer::HEADER_H * scale).ceil() as usize * width as usize;
+                assert_ne!(center[..controls], flyout[..controls]);
+                assert_eq!(center[controls..], flyout[controls..]);
+            }
+        }
     }
 }
