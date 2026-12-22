@@ -5,6 +5,7 @@
 //! mensajes bloqueante cuando nada se mueve (como el timer `fast` del
 //! original al apagarse tras quedarse quieto).
 
+use crate::volume_popup::AppVolumeTarget;
 use macdock_battery::PeripheralEntry;
 use macdock_core::Config;
 use macdock_dock::layout::{
@@ -46,45 +47,17 @@ fn sync_hotkey(hwnd: Hwnd, id: i32, binding: Option<(u32, u32)>, data_dir: &str)
     }
 }
 
-enum AppVolumeTarget {
-    Path(String),
-    Pid(u32),
-}
-
 fn queue_app_volume(st: &mut DockState, target: AppVolumeTarget, delta: i32) {
     if delta == 0 || st.volume_rx.is_some() {
         return;
     }
-    let step = st.cfg.volumen_app_paso;
-    let per_session = st.cfg.volumen_app_agrupar != 0;
-    let system = st.cfg.volumen_app_sistema;
-    let hidden = st.cfg.volumen_app_ocultas.clone();
+    let cfg = st.cfg.clone();
     st.volume_rx = Some(crate::ui_worker::submit(move || {
-        use macdock_media::volume::{group_sessions, wheel_step, RawSession};
-        let sessions: Vec<RawSession> = macdock_native::audio_service::query_sessions()
-            .into_iter()
-            .map(|s| RawSession {
-                pid: s.pid,
-                name: s.name,
-                exe_path: s.exe_path,
-                aumid: s.aumid,
-                volume: s.volume,
-                muted: s.muted,
-                active: s.active,
-            })
-            .collect();
-        let rows = group_sessions(&sessions, per_session, system, &hidden);
-        let row = rows.into_iter().find(|row| match &target {
-            AppVolumeTarget::Path(path) => {
-                row.exe_path.eq_ignore_ascii_case(path) || row.key.eq_ignore_ascii_case(path)
-            }
-            AppVolumeTarget::Pid(pid) => row.pids.contains(pid),
-        })?;
-        let level = wheel_step(row.volume, delta, step);
+        let rows = target.rows(&cfg, macdock_native::audio_service::query_sessions());
+        let row = rows.into_iter().next()?;
+        let level = macdock_media::volume::wheel_step(row.volume, delta, cfg.volumen_app_paso);
         let muted = level == 0.0 && row.muted;
-        for pid in &row.pids {
-            macdock_native::sys::set_audio_session_volume(*pid, level, muted);
-        }
+        target.apply(&row, level, muted);
         Some((row.name, level, muted))
     }));
 }
@@ -226,6 +199,30 @@ struct DockEntry {
     badge: usize,
     launch_at_ms: i64,
     aumid: String,
+}
+
+fn app_volume_target(item: &DockEntry) -> Option<AppVolumeTarget> {
+    if item.kind != ItemKind::App {
+        return None;
+    }
+    let target = item.target.trim();
+    let id = item.aumid.trim();
+    let prefix = macdock_native::shell_com::PACKAGED_PREFIX;
+    if !id.is_empty() {
+        Some(AppVolumeTarget::Aumid(id.to_owned()))
+    } else if target
+        .get(..prefix.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(prefix))
+    {
+        Some(AppVolumeTarget::Aumid(target[prefix.len()..].to_owned()))
+    } else if target
+        .get(target.len().saturating_sub(4)..)
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(".exe"))
+    {
+        Some(AppVolumeTarget::Path(target.to_owned()))
+    } else {
+        None
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -4223,8 +4220,8 @@ enum MenuAction {
     OpenSettings,
     OpenLauncher,
     CloseMacDock,
-    AppVolume,
-    AppToggleMute(usize),
+    AppVolume(AppVolumeTarget, String),
+    AppToggleMute(AppVolumeTarget),
 }
 
 #[derive(Clone)]
@@ -4326,39 +4323,19 @@ fn build_menu_items(state: &DockState, hit: Option<usize>) -> Vec<MenuItem> {
                             MenuAction::KeepInDock(idx),
                         ));
                     }
-                    if item.target.to_ascii_lowercase().ends_with(".exe") {
+                    if let Some(target) = app_volume_target(item) {
                         let (_, snapshot) = macdock_native::audio_service::snapshot();
-                        let raw: Vec<macdock_media::volume::RawSession> = snapshot
-                            .into_iter()
-                            .map(|s| macdock_media::volume::RawSession {
-                                pid: s.pid,
-                                name: s.name,
-                                exe_path: s.exe_path,
-                                aumid: s.aumid,
-                                volume: s.volume,
-                                muted: s.muted,
-                                active: s.active,
-                            })
-                            .collect();
-                        let rows = macdock_media::volume::group_sessions(
-                            &raw,
-                            state.cfg.volumen_app_agrupar != 0,
-                            state.cfg.volumen_app_sistema,
-                            &state.cfg.volumen_app_ocultas,
+                        let rows = target.rows(&state.cfg, snapshot);
+                        let labels = macdock_media::volume::audio_menu_labels(
+                            true,
+                            rows.first().is_some_and(|row| row.muted),
                         );
-                        if let Some(row) = macdock_media::volume::app_session(&rows, &item.target) {
-                            for (i, label) in
-                                macdock_media::volume::audio_menu_labels(true, row.muted)
-                                    .into_iter()
-                                    .enumerate()
-                            {
-                                let action = if i == 0 {
-                                    MenuAction::AppVolume
-                                } else {
-                                    MenuAction::AppToggleMute(idx)
-                                };
-                                items.push(MenuItem::new(label, action));
-                            }
+                        items.push(MenuItem::new(
+                            labels[0],
+                            MenuAction::AppVolume(target.clone(), item.name.clone()),
+                        ));
+                        if !rows.is_empty() {
+                            items.push(MenuItem::new(labels[1], MenuAction::AppToggleMute(target)));
                         }
                     }
                     if item.running && !hwnds.is_empty() {
@@ -4878,54 +4855,29 @@ fn execute_menu_action(
         MenuAction::CloseMacDock => {
             window.post(WM_CLOSE, 0, 0);
         }
-        MenuAction::AppVolume => {
+        MenuAction::AppVolume(target, name) => {
             let (light, cfg) = {
                 let st = state.borrow();
                 (st.light, st.cfg.clone())
             };
-            let (_, _, ww, _) = crate::primary_bounds();
-            crate::volume_popup::run_volume_popup(ww - 8, light, &cfg);
+            let (left, _, width, _) = crate::primary_bounds();
+            crate::volume_popup::run_app_volume_popup(
+                left + width - 8,
+                light,
+                &cfg,
+                target.clone(),
+                name.clone(),
+            );
         }
-        MenuAction::AppToggleMute(idx) => {
-            let (target, cfg) = {
-                let st = state.borrow();
-                (
-                    st.items
-                        .get(*idx)
-                        .map(|it| it.target.clone())
-                        .unwrap_or_default(),
-                    st.cfg.clone(),
-                )
-            };
-            if !target.is_empty() {
-                let _ = crate::ui_worker::submit(move || {
-                    use macdock_media::volume::{app_session, group_sessions, RawSession};
-                    let raw: Vec<RawSession> = macdock_native::audio_service::query_sessions()
-                        .into_iter()
-                        .map(|s| RawSession {
-                            pid: s.pid,
-                            name: s.name,
-                            exe_path: s.exe_path,
-                            aumid: s.aumid,
-                            volume: s.volume,
-                            muted: s.muted,
-                            active: s.active,
-                        })
-                        .collect();
-                    let rows = group_sessions(
-                        &raw,
-                        cfg.volumen_app_agrupar != 0,
-                        cfg.volumen_app_sistema,
-                        &cfg.volumen_app_ocultas,
-                    );
-                    if let Some(row) = app_session(&rows, &target) {
-                        let muted = !row.muted;
-                        for pid in &row.pids {
-                            macdock_native::sys::set_audio_session_volume(*pid, row.volume, muted);
-                        }
-                    }
-                });
-            }
+        MenuAction::AppToggleMute(target) => {
+            let target = target.clone();
+            let cfg = state.borrow().cfg.clone();
+            let _ = crate::ui_worker::submit(move || {
+                let rows = target.rows(&cfg, macdock_native::audio_service::query_sessions());
+                if let Some(row) = rows.first() {
+                    target.apply(row, row.volume, !row.muted);
+                }
+            });
         }
     }
 }
@@ -6915,15 +6867,14 @@ fn setup_dock(
                             let idx = hit as usize;
                             let placed = st.placed[idx];
                             let my = (cursor.y - win_y) as f32;
-                            if st.items[idx].kind == ItemKind::App
-                                && mx >= placed.x
+                            if mx >= placed.x
                                 && mx <= placed.x + placed.w
                                 && my >= top
                                 && my <= bottom
-                                && st.items[idx].target.to_ascii_lowercase().ends_with(".exe")
                             {
-                                let target = AppVolumeTarget::Path(st.items[idx].target.clone());
-                                queue_app_volume(&mut st, target, delta);
+                                if let Some(target) = app_volume_target(&st.items[idx]) {
+                                    queue_app_volume(&mut st, target, delta);
+                                }
                             }
                         }
                     }

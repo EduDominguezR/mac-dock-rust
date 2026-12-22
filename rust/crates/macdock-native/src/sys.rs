@@ -3496,6 +3496,16 @@ pub fn audio_sessions() -> Vec<AudioSessionInfo> {
 /// Fija nivel/silencio de todas las sesiones de un proceso
 /// (volumen por app). Devuelve true si alguna se aplicó.
 pub fn set_audio_session_volume(pid: u32, level: f32, muted: bool) -> bool {
+    set_matching_audio_volume(vec![pid], None, None, level, muted)
+}
+
+pub fn set_matching_audio_volume(
+    pids: Vec<u32>,
+    path: Option<String>,
+    aumid: Option<String>,
+    level: f32,
+    muted: bool,
+) -> bool {
     radio_thread(move || {
         use windows::core::Interface;
         use windows::Win32::Media::Audio::{IAudioSessionControl2, ISimpleAudioVolume};
@@ -3510,8 +3520,25 @@ pub fn set_audio_session_volume(pid: u32, level: f32, muted: bool) -> bool {
             let Ok(s2) = s.cast::<IAudioSessionControl2>() else {
                 continue;
             };
-            if unsafe { s2.GetProcessId() } != Ok(pid) {
+            let Ok(pid) = (unsafe { s2.GetProcessId() }) else {
                 continue;
+            };
+            if !pids.contains(&pid) {
+                continue;
+            }
+            if path.is_some() || aumid.is_some() {
+                let actual_path = crate::win32::process_path(pid).unwrap_or_default();
+                if path
+                    .as_ref()
+                    .is_some_and(|p| !actual_path.trim().eq_ignore_ascii_case(p))
+                    || aumid.as_ref().is_some_and(|id| {
+                        !session_aumid(&s2, pid, &actual_path)
+                            .trim()
+                            .eq_ignore_ascii_case(id)
+                    })
+                {
+                    continue;
+                }
             }
             if let Ok(sv) = s2.cast::<ISimpleAudioVolume>() {
                 let _ = unsafe { sv.SetMasterVolume(level.clamp(0.0, 1.0), std::ptr::null()) };

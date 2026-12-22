@@ -287,17 +287,64 @@ pub(crate) fn draw_card(
     status: CardStatus,
     icons: &Icons,
 ) {
+    draw_card_for(
+        canvas,
+        card,
+        s,
+        light,
+        rows,
+        selected,
+        scroll,
+        focus_visible,
+        status,
+        icons,
+        None,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_card_for(
+    canvas: &Canvas,
+    card: RectF,
+    s: f32,
+    light: bool,
+    rows: &[AudioRow],
+    selected: usize,
+    scroll: usize,
+    focus_visible: bool,
+    status: CardStatus,
+    icons: &Icons,
+    app: Option<&str>,
+) {
     let pal = palette(light);
     canvas.fill_rounded_rect(pal.bg, card, RADIUS * s);
     canvas.stroke_rounded_rect(pal.border, (s * 0.8).max(1.0), card, RADIUS * s);
-    canvas.draw_text_named_point(
-        "Aplicaciones",
-        BOLD,
-        13.0 * s,
-        card.x + 12.0 * s,
-        card.y + 9.0 * s,
-        pal.ink,
-    );
+    if let Some(name) = app {
+        canvas.draw_text_named_default(
+            name,
+            BOLD,
+            13.0 * s,
+            RectF {
+                x: card.x + 12.0 * s,
+                y: card.y + 9.0 * s,
+                width: (card.width - if rows.len() > VISIBLE { 136.0 } else { 48.0 } * s).max(1.0),
+                height: 20.0 * s,
+            },
+            pal.ink,
+            false,
+            false,
+            true,
+        );
+    } else {
+        canvas.draw_text_named_point(
+            "Aplicaciones",
+            BOLD,
+            13.0 * s,
+            card.x + 12.0 * s,
+            card.y + 9.0 * s,
+            pal.ink,
+        );
+    }
     if rows.len() > VISIBLE {
         let end = (scroll + VISIBLE).min(rows.len());
         let progress = format!("{}–{} de {}", scroll + 1, end, rows.len());
@@ -341,7 +388,11 @@ pub(crate) fn draw_card(
     }
     if rows.is_empty() {
         canvas.draw_text_named_point(
-            "Ninguna app está reproduciendo sonido",
+            if app.is_some() {
+                "Sin audio"
+            } else {
+                "Ninguna app está reproduciendo sonido"
+            },
             REG,
             11.0 * s,
             card.x + 12.0 * s,

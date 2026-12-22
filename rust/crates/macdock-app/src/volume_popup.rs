@@ -6,6 +6,7 @@ use crate::mixer::{self, CardStatus, Hit, Icons};
 use macdock_core::Config;
 use macdock_media::volume::{group_sessions, AudioRow, RawSession};
 use macdock_native::gdiplus::RectF;
+use macdock_native::sys::AudioSessionInfo;
 use macdock_native::window::{activate_window, LayeredWindow};
 use macdock_render::canvas::Canvas;
 use std::cell::RefCell;
@@ -19,7 +20,44 @@ const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONUP: u32 = 0x0202;
 const WM_MOUSEWHEEL: u32 = 0x020A;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum AppVolumeTarget {
+    Path(String),
+    Aumid(String),
+    Pid(u32),
+}
+
+impl AppVolumeTarget {
+    pub(crate) fn rows(&self, cfg: &Config, mut snapshot: Vec<AudioSessionInfo>) -> Vec<AudioRow> {
+        if matches!(self, Self::Pid(_)) {
+            let mut rows = config_rows(cfg, raw_from_snapshot(snapshot));
+            if let Self::Pid(pid) = self {
+                rows.retain(|row| row.pids.contains(pid));
+            }
+            return rows;
+        }
+        snapshot.retain(|session| match self {
+            Self::Path(path) => {
+                !path.is_empty() && session.exe_path.trim().eq_ignore_ascii_case(path)
+            }
+            Self::Aumid(id) => !id.is_empty() && session.aumid.trim().eq_ignore_ascii_case(id),
+            Self::Pid(_) => unreachable!(),
+        });
+        config_rows(cfg, raw_from_snapshot(snapshot))
+    }
+
+    pub(crate) fn apply(&self, row: &AudioRow, level: f32, muted: bool) {
+        let (path, aumid) = match self {
+            Self::Path(path) => (Some(path.clone()), None),
+            Self::Aumid(id) => (None, Some(id.clone())),
+            Self::Pid(_) => (None, None),
+        };
+        macdock_native::sys::set_matching_audio_volume(row.pids.clone(), path, aumid, level, muted);
+    }
+}
+
 struct VolState {
+    app: Option<(AppVolumeTarget, String)>,
     rows: Vec<AudioRow>,
     generation: u64,
     status: CardStatus,
@@ -36,9 +74,14 @@ struct VolState {
     _lease: Option<macdock_native::audio_service::AudioLease>,
 }
 
-fn apply_row(row: &AudioRow, volume: f32, muted: bool) {
-    for pid in row.pids.clone() {
-        macdock_native::sys::set_audio_session_volume(pid, volume, muted);
+fn apply_row(st: &VolState, row: AudioRow, volume: f32, muted: bool) {
+    if let Some((target, _)) = &st.app {
+        let target = target.clone();
+        let _ = crate::ui_worker::submit(move || target.apply(&row, volume, muted));
+    } else {
+        for pid in row.pids {
+            macdock_native::sys::set_audio_session_volume(pid, volume, muted);
+        }
     }
 }
 
@@ -85,7 +128,11 @@ fn poll_rows(
         } else {
             CardStatus::Unavailable
         };
-        st.rows = config_rows(&st.cfg, raw_from_snapshot(rows.unwrap_or_default()));
+        let rows = rows.unwrap_or_default();
+        st.rows = match &st.app {
+            Some((target, _)) => target.rows(&st.cfg, rows),
+            None => config_rows(&st.cfg, raw_from_snapshot(rows)),
+        };
         st.selected = st.selected.min(st.rows.len().saturating_sub(1));
         ensure_visible(st);
         st.dirty = true;
@@ -152,7 +199,7 @@ fn card_rect(rows: usize, width: i32, s: f32) -> RectF {
 fn draw_popups(canvas: &Canvas, st: &VolState, width: i32, max_height: i32, s: f32) {
     canvas.clear(0, width, max_height);
     let card = card_rect(st.rows.len(), width, s);
-    mixer::draw_card(
+    mixer::draw_card_for(
         canvas,
         card,
         s,
@@ -163,11 +210,31 @@ fn draw_popups(canvas: &Canvas, st: &VolState, width: i32, max_height: i32, s: f
         st.focus,
         st.status,
         &st.icons,
+        st.app.as_ref().map(|(_, name)| name.as_str()),
     );
 }
 
 /// Popup del Centro clásico, anclado bajo la barra o junto al Centro.
 pub fn run_volume_popup(anchor_x: i32, light: bool, cfg: &Config) -> i32 {
+    run_popup(anchor_x, light, cfg, None)
+}
+
+pub(crate) fn run_app_volume_popup(
+    anchor_x: i32,
+    light: bool,
+    cfg: &Config,
+    target: AppVolumeTarget,
+    name: String,
+) -> i32 {
+    run_popup(anchor_x, light, cfg, Some((target, name)))
+}
+
+fn run_popup(
+    anchor_x: i32,
+    light: bool,
+    cfg: &Config,
+    app: Option<(AppVolumeTarget, String)>,
+) -> i32 {
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let (wl, wt, ww, _wh, scale) = crate::primary_work();
     let lease = (!crate::stability_fixture()).then(macdock_native::audio_service::AudioLease::new);
@@ -193,6 +260,7 @@ pub fn run_volume_popup(anchor_x: i32, light: bool, cfg: &Config) -> i32 {
         x = wl + ww - width - 4;
     }
     let state = Rc::new(RefCell::new(VolState {
+        app,
         rows: Vec::new(),
         generation,
         status,
@@ -248,7 +316,7 @@ pub fn run_volume_popup(anchor_x: i32, light: bool, cfg: &Config) -> i32 {
                             let row = &mut st.rows[idx];
                             row.muted = !row.muted;
                             let (row, v, m) = (row.clone(), row.volume, row.muted);
-                            apply_row(&row, v, m);
+                            apply_row(&st, row, v, m);
                         }
                         Some(Hit::Volume(idx, v)) => {
                             st.selected = idx;
@@ -257,7 +325,7 @@ pub fn run_volume_popup(anchor_x: i32, light: bool, cfg: &Config) -> i32 {
                             row.volume = v;
                             row.muted = false;
                             let row = row.clone();
-                            apply_row(&row, v, false);
+                            apply_row(&st, row, v, false);
                         }
                         Some(Hit::Row(idx)) => st.selected = idx,
                         None => {}
@@ -279,7 +347,7 @@ pub fn run_volume_popup(anchor_x: i32, light: bool, cfg: &Config) -> i32 {
                             row.volume = v;
                             row.muted = false;
                             let row = row.clone();
-                            apply_row(&row, v, false);
+                            apply_row(&st, row, v, false);
                             st.dirty = true;
                         }
                     }
@@ -308,7 +376,7 @@ pub fn run_volume_popup(anchor_x: i32, light: bool, cfg: &Config) -> i32 {
                     } else if w == 0x0D && st.status == CardStatus::Unavailable {
                         request_rows(&mut st);
                     } else if let Some((row, v, m)) = handle_key(&mut st, w) {
-                        apply_row(&row, v, m);
+                        apply_row(&st, row, v, m);
                     }
                     Some(0)
                 }
@@ -367,6 +435,35 @@ pub fn run_volume_popup(anchor_x: i32, light: bool, cfg: &Config) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_identity_filters_before_grouping() {
+        let session = |pid, path: &str, aumid: &str| AudioSessionInfo {
+            pid,
+            name: "Mismo nombre".into(),
+            exe_path: path.into(),
+            aumid: aumid.into(),
+            volume: 0.4,
+            muted: false,
+            active: true,
+        };
+        let sessions = vec![
+            session(10, r"C:\Host.exe", "Demo!App"),
+            session(11, r"C:\Host.exe", "Demo!App"),
+            session(12, r"C:\Host.exe", "Other!App"),
+            session(13, r"D:\Host.exe", ""),
+        ];
+        let target = AppVolumeTarget::Aumid("demo!app".into());
+        let mut cfg = Config::default();
+        let rows = target.rows(&cfg, sessions.clone());
+        assert_eq!(rows[0].pids, [10, 11]);
+        assert_eq!(rows.len(), 1);
+        cfg.volumen_app_agrupar = 1;
+        assert_eq!(target.rows(&cfg, sessions.clone()).len(), 2);
+        let sibling = AppVolumeTarget::Path(r"D:\Host.exe".into());
+        assert_eq!(sibling.rows(&cfg, sessions.clone())[0].pids, [13]);
+        assert!(target.rows(&cfg, sessions[2..].to_vec()).is_empty());
+    }
 
     fn row(key: &str, pid: u32) -> AudioRow {
         AudioRow {
@@ -438,6 +535,7 @@ mod tests {
         let cfg = Config::default();
         let lease = None;
         let mut st = VolState {
+            app: None,
             rows: (0..8)
                 .map(|i| row(&format!("app{i}"), i as u32 + 1))
                 .collect(),
@@ -498,6 +596,7 @@ mod tests {
                     })
                     .collect();
                 let st = VolState {
+                    app: None,
                     rows,
                     generation: 0,
                     status: CardStatus::Ready,
@@ -549,6 +648,7 @@ mod tests {
         let max_height = (mixer::card_height(mixer::VISIBLE, s).ceil() as i32).max(1);
         let surface = macdock_native::LayeredSurface::create(0, width, max_height).unwrap();
         let mut st = VolState {
+            app: None,
             rows: Vec::new(),
             generation: 0,
             status: CardStatus::Loading,
