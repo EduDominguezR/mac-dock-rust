@@ -1031,3 +1031,44 @@ Las 198 pruebas de la aplicación sin arnés pasaron, incluidas ruta,
 AUMID, agrupación, desaparición de sesión y dibujos en claro/oscuro a
 100/125/150/200 %. El test de SMTC y WASAPI cambió solo el tono propio:
 el volumen general leído antes y después fue 100 %, sin silencio.
+
+El arnés `validar-rust-20261221-222758-970` pasó los 60 ciclos por
+superficie, con 120 del Centro y cero cierres `0xE0464645`. El selector
+mantuvo 487 handles y 49 objetos GDI. Private pasó de 11,48 a 11,65 MiB
+en los primeros diez ciclos y se mantuvo en 11,65 MiB hasta el 60. En
+cada ciclo probó dos identidades sobre el mismo HWND, sin activar la
+ventana. La prueba de recursos usa la tarjeta estática con «Sin audio»;
+Core Audio se comprueba por separado con el tono propio.
+
+### Inventario C1
+
+Punto de partida en C: 40 614 510 592 bytes libres. Antes de retirar
+los intermedios propios se identificaron estos archivos y carpetas de
+rondas anteriores. Se conservan para decisión del usuario:
+
+| Ruta | Bytes |
+|---|---:|
+| `%USERPROFILE%\.cargo\registry` | 1 263 650 347 |
+| `%TEMP%\opencode\diagcap` | 298 564 367 |
+| `%TEMP%\opencode\validar-rust-20261219-222753-914` | 150 929 904 |
+| `%TEMP%\opencode\validar-rust-20261219-223053-007` | 150 814 316 |
+| `%TEMP%\opencode\validar-rust-20261219-223537-987` | 150 412 103 |
+| `%TEMP%\opencode\validar-rust-20261221-144450-394` | 150 127 693 |
+| `%TEMP%\opencode\validar-rust-20261220-184357-643` | 150 127 374 |
+| `%TEMP%\opencode\candidato-20261221-154036-055` | 1 917 955 |
+| `%TEMP%\opencode\candidato-20261221-190737-127` | 1 956 806 |
+| `Releases\MacDock-Portable.zip` | 678 362 |
+| `Releases-rust\MacDock-Portable.zip` | 784 997 |
+| `Releases-rust\anteriores\MacDock-Portable-417E7823.zip` | 811 617 |
+| `Releases-rust\anteriores\MacDock-Portable-5CB3CA3F.zip` | 782 029 |
+| `Releases-rust\anteriores\MacDock-Portable-DD41D5D6.zip` | 831 850 |
+
+Se retiraron solamente intermedios de v6 bajo
+`C:\Users\reyes\AppData\Local\Temp\opencode\`:
+`macdock-v6-baseline`, `validar-rust-20261221-223158-500`,
+`validar-rust-20261221-223245-294` y `validar-rust-20261221-222520-514`.
+El primer lote de fuente y pruebas con datos tenía 5 725 229 bytes.
+C: pasó de 40 125 800 448 a 40 131 792 896 bytes libres en ese lote.
+Se conservan las muestras de medición y el informe de los 60 ciclos.
+El único target de Cargo se reutiliza para la puerta final y se elimina
+tras verificar el candidato.
