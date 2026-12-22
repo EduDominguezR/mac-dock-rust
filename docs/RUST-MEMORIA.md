@@ -1088,3 +1088,37 @@ Defender no registró alertas nuevas durante esta validación.
 Carpetas: `hover-Unitarias-20261222-090949-921`,
 `hover-UnitariasArnes-20261222-091111-399` y
 `hover-Ciclos-20261222-091223-530`.
+
+### Diferencias visuales entre perfiles
+
+Static conserva el fondo propio de cada superficie y no pide capturas.
+Frosted suaviza más los detalles y reduce la saturación de la captura.
+Live conserva más detalle, usa menos tinte en las superficies dibujadas
+por el motor común y sigue los cambios del fondo. La vista previa de
+Ajustes usa ese mismo tratamiento sobre un fondo de muestra.
+
+Los dos selectores de perfil del Centro y el Lanzador comparten ahora
+el mismo ajuste efectivo. Antes, un valor explícito de `Vidrio.*` podía
+ignorar lo que se elegía en la sección propia del panel. Al cambiar
+cualquiera de los dos selectores, se actualiza el otro y la elección
+persiste al volver a abrir Ajustes.
+
+El Lanzador y el Centro vuelven a intentar la captura inicial en
+Frosted si falla, y conservan el último fondo válido si falla una
+actualización. En Live, una sonda no disponible permite una captura
+completa con intervalo de un segundo. El Dock sigue actualizando Live
+al pasar el ratón si la lupa está a 1×.
+
+Validación en Windows 11 (DPI 120): los tres perfiles produjeron
+píxeles distintos en la vista previa, en claro y oscuro. El Dock dio
+8,50 / 15,83 / 15,62 ms de p95 para Static / Frosted / Live, con cero
+capturas durante 120 pasos de lupa. El mismo ejecutable de escritorio
+completó el barrido de los tres paneles y 60 ciclos sin fallos. Pasaron
+`fmt`, Clippy `-D warnings` y 366 unitarias por variante. La segunda
+ejecución de ciclos fue interrumpida por el límite del proceso de
+validación; el SHA-256 coincidía con el ejecutable de la corrida completa.
+
+El registro de Windows conserva fallos históricos `0xc0000409` y
+`0xe0464645`; no registró uno nuevo de MacDock durante esta ronda.
+Defender tampoco registró nuevas detecciones. Se retiró el target
+temporal de compilación: 466,6 MiB recuperados en C:.

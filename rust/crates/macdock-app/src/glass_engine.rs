@@ -10,6 +10,7 @@
 //! +0,3-1,2 MiB de esta vía con fidelidad equivalente para paneles.
 
 pub use macdock_core::glass::GlassMode;
+pub(crate) const CAPTURE_RETRY: Duration = Duration::from_secs(5);
 use macdock_core::{
     glass::{Optics, Surface},
     Config,
@@ -280,8 +281,7 @@ fn capture_worker(
                     .as_ref()
                     .and_then(|_| probes.next().flatten());
                 if request.previous.is_some() && probe.is_none() {
-                    let _ = request.reply.send(None);
-                    return None;
+                    request.interval_ms.store(1000, Ordering::Relaxed);
                 }
                 if let (Some(previous), Some(probe)) = (&request.previous, &probe) {
                     let mut previous = previous.lock().unwrap();
@@ -453,26 +453,27 @@ fn finish_glass(
     height: i32,
     profile: &GlassProfile,
 ) -> Option<GlassFrame> {
-    if profile.blur_passes > 0 && profile.blur_radius > 0 {
+    let (radius, passes, saturation) = if profile.mode == GlassMode::Frosted {
+        (
+            profile.blur_radius.max(1) + 2,
+            profile.blur_passes.max(2),
+            profile.saturation * 0.65,
+        )
+    } else {
+        (profile.blur_radius, profile.blur_passes, profile.saturation)
+    };
+    if passes > 0 && radius > 0 {
         #[cfg(feature = "test-harness")]
         let started = Instant::now();
-        small_px = crate::glass_blur(
-            &small_px,
-            sw,
-            sh,
-            profile.blur_radius,
-            profile.blur_passes as usize,
-        );
+        small_px = crate::glass_blur(&small_px, sw, sh, radius, passes as usize);
         #[cfg(feature = "test-harness")]
         {
             BLURS.fetch_add(1, Ordering::Relaxed);
             BLUR_US.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
         }
     }
+    adjust_saturation(&mut small_px, saturation);
     if !profile.upscale {
-        // Lanzador: la imagen bajada con desenfoque CPU es el fondo
-        // (sin vibración, como hasta K2).
-        adjust_saturation(&mut small_px, profile.saturation);
         apply_optics(&mut small_px, sw as usize, sh as usize, profile.optics);
         return Some(GlassFrame {
             w: sw,
@@ -709,14 +710,14 @@ impl Layer {
                             self.pixels = Some(frame);
                             changed = true;
                         } else {
-                            self.due = Instant::now() + Duration::from_secs(5);
+                            self.due = Instant::now() + CAPTURE_RETRY;
                         }
                     }
                     self.rx = None;
                 }
                 Ok(None) | Err(mpsc::TryRecvError::Disconnected) => {
                     self.rx = None;
-                    self.due = Instant::now() + Duration::from_secs(5);
+                    self.due = Instant::now() + CAPTURE_RETRY;
                 }
                 Err(mpsc::TryRecvError::Empty) => return changed,
             }
@@ -761,7 +762,12 @@ impl Layer {
     }
 
     pub fn draw(&self, canvas: &Canvas, rect: RectF, corners: f32, tint: u32) {
-        let opacity = 230 - u32::from(self.optics.intensity);
+        let tint_base = if self.optics.mode == Some(GlassMode::Live) {
+            205
+        } else {
+            230
+        };
+        let opacity = tint_base - u32::from(self.optics.intensity);
         self.draw_tinted(
             canvas,
             rect,
@@ -974,6 +980,47 @@ mod tests {
     }
 
     #[test]
+    fn settings_preview_distinguishes_all_profiles_in_both_themes() {
+        let surface = macdock_native::LayeredSurface::create(0, 120, 80).unwrap();
+        let canvas = Canvas::from_hdc(surface.dc()).unwrap();
+        for light in [true, false] {
+            let images = [1, 2, 3].map(|mode| {
+                canvas.clear(0, 120, 80);
+                let cfg = Config::parse(&format!("Vidrio.Dock={mode},50,50,0\n"));
+                draw_preview(
+                    &canvas,
+                    RectF {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 120.0,
+                        height: 80.0,
+                    },
+                    10.0,
+                    &cfg,
+                    Surface::Dock,
+                    light,
+                );
+                macdock_native::capture::bitmap_to_argb(surface.dib_handle())
+                    .unwrap()
+                    .2
+            });
+            for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+                let difference: u32 = images[a]
+                    .iter()
+                    .zip(&images[b])
+                    .map(|(&p, &q)| {
+                        [0, 8, 16]
+                            .into_iter()
+                            .map(|shift| ((p >> shift) & 255).abs_diff((q >> shift) & 255))
+                            .sum::<u32>()
+                    })
+                    .sum();
+                assert!(difference > 3 * 120 * 80, "light={light}, perfiles={a}/{b}");
+            }
+        }
+    }
+
+    #[test]
     fn static_profile_never_captures() {
         let profile = GlassProfile {
             mode: GlassMode::Static,
@@ -1118,7 +1165,7 @@ mod tests {
     }
 
     #[test]
-    fn static_probes_back_off_and_only_changed_probe_captures() {
+    fn unchanged_probes_back_off_and_changed_or_missing_probes_capture() {
         let surface = macdock_native::LayeredSurface::create(0, 16, 16).unwrap();
         let _canvas = Canvas::from_hdc(surface.dc()).unwrap();
         let rect = Rect {
@@ -1141,7 +1188,7 @@ mod tests {
         history.lock().unwrap().as_mut().unwrap().probe = Some((rect, vec![0]));
         let (tx, queue) = mpsc::channel();
         let mut pending = Vec::new();
-        for _ in 0..9 {
+        for _ in 0..10 {
             let (reply, rx) = mpsc::channel();
             let active = Arc::new(());
             let interval_ms = Arc::new(AtomicU64::new(250));
@@ -1172,14 +1219,14 @@ mod tests {
                 Some((16, 16, vec![255; 256]))
             },
             |rects| {
-                assert_eq!(rects.len(), 9);
+                assert_eq!(rects.len(), 10);
                 checks.set(rects.len());
                 (0..rects.len())
-                    .map(|i| Some(vec![u32::from(i == 8)]))
+                    .map(|i| (i < 9).then(|| vec![u32::from(i == 8)]))
                     .collect()
             },
         );
-        assert_eq!(checks.get(), 9);
+        assert_eq!(checks.get(), 10);
         assert_eq!(captures.get(), 1);
         let idle: Duration = pending[..8].iter().map(PendingCapture::interval).sum();
         assert_eq!(idle, Duration::from_millis(9_750));
@@ -1191,6 +1238,8 @@ mod tests {
             &original,
             &pending[8].try_recv().unwrap().unwrap()
         ));
+        assert!(pending[9].try_recv().unwrap().is_some());
+        assert_eq!(pending[9].interval(), Duration::from_secs(1));
     }
 
     #[test]

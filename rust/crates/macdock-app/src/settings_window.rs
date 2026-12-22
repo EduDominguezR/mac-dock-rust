@@ -62,8 +62,14 @@ fn widget_field(field: &str) -> Option<(usize, &str)> {
 }
 
 fn glass_field(field: &str) -> Option<(macdock_core::glass::Surface, &str)> {
+    use macdock_core::glass::Surface;
+    match field {
+        "centro_perfil_vidrio" => return Some((Surface::Center, "modo")),
+        "lanzador_perfil_vidrio" => return Some((Surface::Launcher, "modo")),
+        _ => {}
+    }
     let (key, property) = field.strip_prefix("vidrio.")?.split_once('.')?;
-    macdock_core::glass::Surface::ALL
+    Surface::ALL
         .into_iter()
         .find(|surface| surface.key() == key)
         .map(|surface| (surface, property))
@@ -428,8 +434,6 @@ fn cfg_int(cfg: &Config, field: &str) -> i32 {
         "isla_umbral_bateria" => (cfg.isla_umbral_bateria - 5) / 5,
         "centro_estilo" => cfg.centro_estilo,
         "volumen_app_agrupar" => cfg.volumen_app_agrupar,
-        "centro_perfil_vidrio" => cfg.centro_perfil_vidrio.map_or(0, |mode| mode as i32),
-        "lanzador_perfil_vidrio" => cfg.lanzador_perfil_vidrio.map_or(0, |mode| mode as i32),
         _ => 0,
     }
 }
@@ -490,12 +494,6 @@ fn set_cfg_int(cfg: &mut Config, field: &str, v: i32) {
         "isla_umbral_bateria" => cfg.isla_umbral_bateria = 5 + v.clamp(0, 9) * 5,
         "centro_estilo" => cfg.centro_estilo = v.clamp(0, 1),
         "volumen_app_agrupar" => cfg.volumen_app_agrupar = v.clamp(0, 1),
-        "centro_perfil_vidrio" => {
-            cfg.centro_perfil_vidrio = macdock_core::glass::GlassMode::from_setting(v);
-        }
-        "lanzador_perfil_vidrio" => {
-            cfg.lanzador_perfil_vidrio = macdock_core::glass::GlassMode::from_setting(v);
-        }
         _ => {}
     }
 }
@@ -3363,6 +3361,37 @@ pub fn run_settings_window(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_profile_selectors_edit_the_same_setting() {
+        use macdock_core::glass::{GlassMode, Surface};
+        let mut cfg = Config::parse("CentroPerfilVidrio=2\nLanzadorPerfilVidrio=2\n");
+        for (surface, legacy, current) in [
+            (
+                Surface::Center,
+                "centro_perfil_vidrio",
+                "vidrio.centro.modo",
+            ),
+            (
+                Surface::Launcher,
+                "lanzador_perfil_vidrio",
+                "vidrio.lanzador.modo",
+            ),
+        ] {
+            assert_eq!(cfg_int(&cfg, current), 2);
+            set_cfg_int(&mut cfg, current, 3);
+            assert_eq!(cfg_int(&cfg, legacy), 3);
+            set_cfg_int(&mut cfg, legacy, 1);
+            assert_eq!(cfg_int(&cfg, current), 1);
+            let saved = Config::parse(&cfg.to_ini_text());
+            assert_eq!(
+                crate::glass_engine::mode(&saved, surface),
+                GlassMode::Static
+            );
+            set_cfg_int(&mut cfg, legacy, 0);
+            assert_eq!(cfg_int(&cfg, current), 0);
+        }
+    }
 
     fn test_state() -> SettingsState {
         SettingsState {

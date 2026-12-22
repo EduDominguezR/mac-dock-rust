@@ -2327,22 +2327,32 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                         })
                         .unwrap_or(true);
                     if changed {
-                        glass_img = BitmapImage::from_argb_pixels(frame.w, frame.h, &frame.px);
-                        glass_seen = Some(frame);
-                        state.borrow_mut().dirty = true;
+                        if let Some(image) =
+                            BitmapImage::from_argb_pixels(frame.w, frame.h, &frame.px)
+                        {
+                            glass_img = Some(image);
+                            glass_seen = Some(frame);
+                            state.borrow_mut().dirty = true;
+                        } else {
+                            glass_at = Some(
+                                std::time::Instant::now() + crate::glass_engine::CAPTURE_RETRY,
+                            );
+                        }
                     }
                     glass_rx = None;
                 }
-                Ok(None) => glass_rx = None,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => glass_rx = None,
+                Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    glass_rx = None;
+                    glass_at = Some(std::time::Instant::now() + crate::glass_engine::CAPTURE_RETRY);
+                }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
-        if mode == GlassMode::Live
-            && glass_wda
+        if glass_wda
+            && (mode == GlassMode::Live || glass_img.is_none())
             && macdock_native::win32::is_window_visible(window.hwnd())
             && glass_rx.is_none()
-            && (glass_capture.hinted()
+            && (mode == GlassMode::Live && glass_capture.hinted()
                 || glass_at
                     .map(|t| std::time::Instant::now() >= t)
                     .unwrap_or(true))

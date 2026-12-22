@@ -3336,27 +3336,31 @@ pub fn run_centro_window(
                         })
                         .unwrap_or(true);
                     if changed {
-                        st.glass_bg = macdock_native::gdiplus::BitmapImage::from_argb_pixels(
+                        if let Some(image) = macdock_native::gdiplus::BitmapImage::from_argb_pixels(
                             frame.w, frame.h, &frame.px,
-                        );
-                        st.glass_small = Some(frame);
+                        ) {
+                            st.glass_bg = Some(image);
+                            st.glass_small = Some(frame);
+                            drop(st);
+                            invalidate(window.hwnd());
+                        } else {
+                            glass_at = Instant::now() + crate::glass_engine::CAPTURE_RETRY;
+                        }
                     }
                     glass_rx = None;
-                    drop(st);
-                    if changed {
-                        invalidate(window.hwnd());
-                    }
                 }
-                Ok(None) => glass_rx = None,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => glass_rx = None,
+                Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    glass_rx = None;
+                    glass_at = Instant::now() + crate::glass_engine::CAPTURE_RETRY;
+                }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
-        let glass_due = mode == GlassMode::Live
-            && glass_wda
+        let glass_due = glass_wda
+            && (mode == GlassMode::Live || shared.borrow().glass_bg.is_none())
             && win32::is_window_visible(window.hwnd())
             && glass_rx.is_none()
-            && (capture.hinted() || Instant::now() >= glass_at);
+            && (mode == GlassMode::Live && capture.hinted() || Instant::now() >= glass_at);
         if glass_due {
             glass_rx = Some(capture.request(window.hwnd(), glass_rect, profile));
             glass_at = Instant::now() + std::time::Duration::from_secs(1);

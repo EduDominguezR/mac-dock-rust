@@ -5914,7 +5914,8 @@ fn burst_loop_inner(
                         right: x + (last.x + last.w + metrics.pad_x).ceil() as i32,
                         bottom: y + (height as f32 - metrics.bottom_m).ceil() as i32,
                     });
-                let frozen = bar.filter(|_| st.pointer_inside && st.cfg.magnify);
+                let frozen = bar
+                    .filter(|_| st.pointer_inside && st.cfg.magnify && st.cfg.magnification > 1.0);
                 let was_frozen = std::mem::replace(&mut st.glass_frozen, frozen.is_some());
                 let glass = st.glass.as_mut().unwrap();
                 let changed = if let Some(rect) = frozen {
