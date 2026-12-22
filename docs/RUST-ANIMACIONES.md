@@ -89,7 +89,7 @@ las animaciones de Cápsulas y cajones, el resorte del Lanzador y las
 medidas por efecto fuera de Isla. La revisión de los efectos sin curva
 propia en C# se conserva en la tabla.
 
-## Cambios posteriores al candidato parcial
+## Cambios incorporados tras el candidato parcial
 
 - Ventanas externas: el Dock consume los WinEvent que ya recibía. Las
   capturas se solicitan al trabajador existente, con caducidad de 120 ms,
@@ -134,4 +134,5 @@ el arnés escaneado `D4472C1920A2F682372E3A35238CF4A6E5955EE66C7CD341E5D10F80F29
 Son resultados del arnés; CPU, Private, handles y GDI de 60
 repeticiones reales por efecto quedan **NO VERIFICADOS**. La sesión no
 concedió el primer plano al arnés de medición y no se volvió a intentar
-COMPLETO. El candidato se compiló antes de estos cambios.
+COMPLETO. El candidato aislado `candidato-20261221-190737-127` ya incluye
+estos cambios; no ejecutó ni midió en primer plano.

@@ -268,7 +268,7 @@ if ($Candidato -or $Datos) {
         }
     }
     Assert-ValidationDataArguments @('--datos', $Datos)
-    $expected = '1ACC031099760FB45C6A5D25371FB0C3B5D34C7B7E402C7AA5B089DFE785908B'
+    $expected = '2EF12567C935EECEE43567F6564FD630BDFBCADC41C40ED6B524D9439770945A'
     $candidate = Test-ValidationBinary $Candidato $incidentCutoff $expected
     $checkMedia = New-MediaCheck
     & $checkMedia

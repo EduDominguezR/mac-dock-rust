@@ -1,24 +1,29 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
-## Candidato parcial v5 (21/12/2026)
+## Candidato aislado v5 (21/12/2026)
 
-- Árbol exportado: `bf0042d196d31fa65555d444a26fbc7ffda3b5f3`.
-- Ruta: `%TEMP%\opencode\candidato-20261221-154036-055\MacDock.exe`.
-- SHA-256: `1ACC031099760FB45C6A5D25371FB0C3B5D34C7B7E402C7AA5B089DFE785908B`.
-- 1 916 416 B, GNU x64 (PE32+), compilación release sin `test-harness`.
-- Manifiesto 3.7.0.0, `amd64`, `asInvoker`, `uiAccess=false`,
-  `PerMonitorV2, PerMonitor`, con marca de compatibilidad de Windows 10.
+Sustituye al candidato parcial anterior (`bf0042d`, SHA-256
+`1ACC031099760FB45C6A5D25371FB0C3B5D34C7B7E402C7AA5B089DFE785908B`), que no
+incluía las animaciones; no se publicó.
+
+- Árbol exportado con `git archive`: `f6c4ccabc38a00ae62b410ffbf6f08896ccd3246`
+  (código en `4807163`, documentación en `f6c4cca`).
+- Ruta: `%TEMP%\opencode\candidato-20261221-190737-127\MacDock.exe`.
+- SHA-256: `2EF12567C935EECEE43567F6564FD630BDFBCADC41C40ED6B524D9439770945A`.
+- 1 956 352 B, GNU x64 (PE32+), compilación release sin `test-harness`,
+  Rust 1.100.0 `x86_64-pc-windows-gnu`; recursos incrustados con `windres`.
+- Manifiesto `MacDock` 3.7.0.0, `amd64`, `asInvoker`, `PerMonitorV2`,
+  con `dock.ico`.
 - Sin `MACDOCK_TEST_` ni `PERF_TEST` en ASCII o UTF-16LE.
 - `Start-MpScan` sobre el archivo exacto: sin detecciones observadas.
-  El candidato no se ejecutó.
-- Limpieza: target aislado eliminado (809 212 045 B); quedan
-  30 307 188 736 B (28,23 GiB) libres en C:.
+  El candidato no se ejecutó y no está publicado.
+- Limpieza: exportación fuente (39,3 MB) y target aislado (190,8 MB)
+  eliminados; quedan 40 500 408 320 B (37,72 GiB) libres en C:.
 
-**PARCIAL:** el candidato precede a los cambios de animación de
-`4807163` (motor de ventanas externas, Cápsulas y Lanzador), ya probados
-en aislado pero no incorporados a este binario. Siguen pendientes la
-validación visual real y el coste en primer plano. No se volvió a
-compilar, no se ejecutó y no está publicado.
+**Incluye** las animaciones de `4807163` (motor de ventanas externas,
+Cápsulas y Lanzador), aprobadas en arnés aislado. La paridad visual real,
+los cajones reales y el coste en primer plano (CPU/Private/handles/GDI)
+siguen **NO VERIFICADOS**, igual que BASE y COMPLETO interactivos.
 
 ## Histórico · Prueba manual v3 (20/12/2026)
 
@@ -40,7 +45,7 @@ La ruta histórica está fuera de uso tras la alerta de Defender.
 
 ## Histórico · Plan P2 (suspendido)
 
-Este plan no se ejecutó en la ronda del candidato parcial v5.
+Este plan no se ejecutó en la ronda de candidatos v5.
 Instalación, actualización y desinstalación reales: **NO VERIFICADAS**.
 
 1. Exportar `HEAD` limpio con `git archive` a `%TEMP%\opencode` y
