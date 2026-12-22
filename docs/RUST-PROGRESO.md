@@ -1098,8 +1098,29 @@ El consumo incremental medido está en `RUST-MEMORIA.md`.
 
 ### Candidato D2
 
-El artefacto de entrega se compila aparte desde
-`git archive`, con `test-harness` deshabilitado y con los recursos
-`MacDock.manifest` y `dock.ico`. La revisión indicada en el registro del
-candidato es anterior al commit que fija el hash en el validador;
-ese último commit solo contiene el hash y la documentación de entrega.
+El candidato se compiló desde `0105c9193e5009208c5d36279bf0a6433e5630db`
+con `git archive`, GNU x64 GUI y `test-harness` deshabilitado.
+
+- Ruta: `%TEMP%\opencode\candidato-20261221-231137-642\MacDock.exe`
+  (1 968 128 bytes).
+- SHA-256: `B940A6938FBFC5846FAE1C109DE298669783F39410F49E83E1CF47E59833AC9D`.
+  Registrado en `verificacion.json` junto al binario y fijado en
+  `tools\validar-rust.ps1`.
+- El PE contiene un único manifiesto `RT_MANIFEST` #1, idéntico a
+  `src\MacDock.manifest`, y el icono de `src\dock.ico`. Se comprobó
+  `asInvoker`, `PerMonitorV2`, `3.7.0.0` en el manifiesto y la ausencia
+  de cadenas del arnés en ASCII y UTF-16LE.
+- El primer enlace incluía dos manifiestos con el mismo identificador.
+  Se retiró `default-manifest.o` mediante una especificación local de GCC,
+  se relincó y se descartó ese primer binario.
+- Defender escaneó el candidato final por su ruta exacta sin
+  detecciones. No se ejecutó, instaló, empaquetó ni publicó. Esta
+  revisión posterior solo fija el hash y documenta la entrega.
+
+Se eliminaron los intermedios propios `macdock-v6-target` (756 030 159 B),
+`macdock-v6-fuente-candidato`, `candidato-20261221-230636-284`,
+`macdock-v6-candidato.ps1`, `macdock-v6-recursos.py`,
+`macdock-v6-unitarias.ps1` y `validar-rust-20261221-225317-559` de
+`%TEMP%\opencode`. C: tenía **39 781 523 456 B** libres antes de la
+limpieza final y **40 526 282 752 B** después. El SHA-256 del candidato
+volvió a coincidir tras la limpieza.
