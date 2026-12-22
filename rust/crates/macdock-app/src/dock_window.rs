@@ -6330,8 +6330,9 @@ fn burst_loop_inner(
                         w = Some(w.map_or(remain, |x| x.min(remain)));
                     }
                 }
-                if st.volume_popup.is_some() {
-                    w = Some(w.map_or(100, |x| x.min(100)));
+                if let Some(popup) = &st.volume_popup {
+                    let soon = popup.wake();
+                    w = Some(w.map_or(soon, |x| x.min(soon)));
                 }
                 if let Some(osd) = &st.volume_osd {
                     if !osd.shown.elapsed().ge(&osd.duration) {

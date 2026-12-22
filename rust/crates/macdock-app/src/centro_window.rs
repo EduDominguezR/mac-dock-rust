@@ -3110,9 +3110,10 @@ pub fn run_centro_window(
         }
         return false;
     };
-    use crate::glass_engine::{GlassMode, GlassProfile};
-    let mode = crate::glass_engine::mode(cfg, macdock_core::glass::Surface::Center);
-    let optics = crate::glass_engine::optics(cfg, macdock_core::glass::Surface::Center);
+    use crate::glass_engine::GlassMode;
+    let profile = crate::glass_engine::center_profile(cfg);
+    let mode = profile.mode;
+    let optics = profile.optics;
     use macdock_dock::animations::{AlphaMotion, CAPSULE_FADE_MS};
     let hwnd = window.hwnd();
     let mut animate = false;
@@ -3132,18 +3133,6 @@ pub fn run_centro_window(
         top: y,
         right: x + width,
         bottom: y + height,
-    };
-    let amount = (f64::from(cfg.centro_vidrio_desenfoque.clamp(0, 100)) / 100.0
-        * (0.5 + f64::from(optics.intensity) / 100.0))
-        .min(1.0);
-    let profile = GlassProfile {
-        mode,
-        divisor: 1.0 + 7.0 * amount * amount,
-        blur_radius: 0,
-        blur_passes: 0,
-        upscale: true,
-        saturation: 1.0,
-        optics,
     };
     let mut capture = crate::glass_engine::CaptureStream::default();
     window.show_no_activate();

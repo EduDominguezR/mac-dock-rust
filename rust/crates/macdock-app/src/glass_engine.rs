@@ -510,6 +510,22 @@ pub fn mode(cfg: &Config, surface: Surface) -> GlassMode {
     }
 }
 
+pub(crate) fn center_profile(cfg: &Config) -> GlassProfile {
+    let optics = optics(cfg, Surface::Center);
+    let amount = (f64::from(cfg.centro_vidrio_desenfoque.clamp(0, 100)) / 100.0
+        * (0.5 + f64::from(optics.intensity) / 100.0))
+        .min(1.0);
+    GlassProfile {
+        mode: mode(cfg, Surface::Center),
+        divisor: 1.0 + 7.0 * amount * amount,
+        blur_radius: 0,
+        blur_passes: 0,
+        upscale: true,
+        saturation: 1.0,
+        optics,
+    }
+}
+
 pub struct Layer {
     hwnd: Hwnd,
     optics: Optics,
@@ -598,6 +614,19 @@ impl Layer {
     }
 
     pub fn tick(&mut self, rect: Option<Rect>) -> bool {
+        let profile = GlassProfile {
+            mode: self.optics.mode.unwrap_or(GlassMode::Static),
+            divisor: 6.0,
+            blur_radius: i32::from(self.optics.intensity) / 15,
+            blur_passes: 2,
+            upscale: false,
+            saturation: 1.0,
+            optics: self.optics,
+        };
+        self.tick_profile(rect, profile)
+    }
+
+    pub(crate) fn tick_profile(&mut self, rect: Option<Rect>, profile: GlassProfile) -> bool {
         let changed_rect = self.source != rect;
         if changed_rect {
             self.source = rect;
@@ -641,23 +670,10 @@ impl Layer {
                 Err(mpsc::TryRecvError::Empty) => return changed,
             }
         }
-        let mode = self.optics.mode.unwrap_or(GlassMode::Static);
-        if (Instant::now() >= self.due || mode == GlassMode::Live && self.stream.hinted())
+        if (Instant::now() >= self.due || profile.mode == GlassMode::Live && self.stream.hinted())
             && self.needs_capture()
         {
-            self.rx = Some(self.stream.request(
-                self.hwnd,
-                rect,
-                GlassProfile {
-                    mode,
-                    divisor: 6.0,
-                    blur_radius: i32::from(self.optics.intensity) / 15,
-                    blur_passes: 2,
-                    upscale: false,
-                    saturation: 1.0,
-                    optics: self.optics,
-                },
-            ));
+            self.rx = Some(self.stream.request(self.hwnd, rect, profile));
             self.due = Instant::now() + Duration::from_secs(1);
         }
         changed
@@ -692,19 +708,22 @@ impl Layer {
     }
 
     pub fn draw(&self, canvas: &Canvas, rect: RectF, corners: f32, tint: u32) {
+        let opacity = 230 - u32::from(self.optics.intensity);
+        self.draw_tinted(
+            canvas,
+            rect,
+            corners,
+            (tint & 0x00FF_FFFF) | (opacity << 24),
+        );
+    }
+
+    pub(crate) fn draw_tinted(&self, canvas: &Canvas, rect: RectF, corners: f32, tint: u32) {
         let Some(frame) = &self.frame else { return };
         let clip = canvas.save();
         if let Some(path) = canvas.rounded_rect_path(rect, corners) {
             canvas.clip_path_intersect(&path);
             canvas.draw_image_rect_f(frame, rect);
-            let opacity = 230 - u32::from(self.optics.intensity);
-            canvas.fill_rect_f(
-                (tint & 0x00FF_FFFF) | (opacity << 24),
-                rect.x,
-                rect.y,
-                rect.width,
-                rect.height,
-            );
+            canvas.fill_rect_f(tint, rect.x, rect.y, rect.width, rect.height);
         }
         canvas.restore(clip);
     }

@@ -75,19 +75,23 @@ impl Icons {
     }
 
     pub(crate) fn get(&self, row: &AudioRow) -> Option<Arc<BitmapImage>> {
-        let key = if !row.aumid.trim().is_empty() {
-            row.aumid.trim().to_string()
-        } else if !row.exe_path.trim().is_empty() {
-            row.exe_path.trim().to_string()
+        self.get_identity(&row.exe_path, &row.aumid, &row.key)
+    }
+
+    fn get_identity(&self, path: &str, aumid: &str, fallback: &str) -> Option<Arc<BitmapImage>> {
+        let key = if !aumid.trim().is_empty() {
+            aumid.trim()
+        } else if !path.trim().is_empty() {
+            path.trim()
         } else {
-            row.key.clone()
+            fallback
         };
         let mut map = self.map.borrow_mut();
-        if let Some(entry) = map.get(&key) {
+        if let Some(entry) = map.get(key) {
             return entry.clone();
         }
-        let image = resolve_icon(&row.exe_path, &row.aumid, &row.key).map(Arc::new);
-        map.insert(key, image.clone());
+        let image = resolve_icon(path, aumid, fallback).map(Arc::new);
+        map.insert(key.to_owned(), image.clone());
         image
     }
 }
@@ -302,6 +306,13 @@ pub(crate) fn draw_card(
     );
 }
 
+pub(crate) struct AppCard<'a> {
+    pub name: &'a str,
+    pub path: &'a str,
+    pub aumid: &'a str,
+    pub glass: Option<&'a crate::glass_engine::Layer>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_card_for(
     canvas: &Canvas,
@@ -314,20 +325,35 @@ pub(crate) fn draw_card_for(
     focus_visible: bool,
     status: CardStatus,
     icons: &Icons,
-    app: Option<&str>,
+    app: Option<AppCard<'_>>,
 ) {
     let pal = palette(light);
     canvas.fill_rounded_rect(pal.bg, card, RADIUS * s);
+    if let Some(glass) = app.as_ref().and_then(|app| app.glass) {
+        let tint = (pal.bg & 0x00FF_FFFF) | 0xF500_0000;
+        glass.draw_tinted(canvas, card, RADIUS * s, tint);
+    }
     canvas.stroke_rounded_rect(pal.border, (s * 0.8).max(1.0), card, RADIUS * s);
-    if let Some(name) = app {
+    if let Some(app) = &app {
+        if let Some(image) = icons.get_identity(app.path, app.aumid, "") {
+            canvas.draw_image_rect_f(
+                &image,
+                RectF {
+                    x: card.x + 12.0 * s,
+                    y: card.y + 7.0 * s,
+                    width: 22.0 * s,
+                    height: 22.0 * s,
+                },
+            );
+        }
         canvas.draw_text_named_default(
-            name,
+            app.name,
             BOLD,
             13.0 * s,
             RectF {
-                x: card.x + 12.0 * s,
+                x: card.x + 40.0 * s,
                 y: card.y + 9.0 * s,
-                width: (card.width - if rows.len() > VISIBLE { 136.0 } else { 48.0 } * s).max(1.0),
+                width: (card.width - if rows.len() > VISIBLE { 164.0 } else { 76.0 } * s).max(1.0),
                 height: 20.0 * s,
             },
             pal.ink,
@@ -474,7 +500,7 @@ pub(crate) fn draw_card_for(
                 RectF {
                     x: rail.x,
                     y: rail.y,
-                    width: (rail.width * value).max(rail.height.min(rail.width * value)),
+                    width: (rail.width * value).max(rail.height).min(rail.width),
                     height: rail.height,
                 },
                 3.0 * s,

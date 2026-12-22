@@ -195,7 +195,14 @@ fn card_rect(rows: usize, width: i32, s: f32) -> RectF {
     }
 }
 
-fn draw_popups(canvas: &Canvas, st: &VolState, width: i32, max_height: i32, s: f32) {
+fn draw_popups(
+    canvas: &Canvas,
+    st: &VolState,
+    width: i32,
+    max_height: i32,
+    s: f32,
+    glass: Option<&crate::glass_engine::Layer>,
+) {
     canvas.clear(0, width, max_height);
     let card = card_rect(st.rows.len(), width, s);
     mixer::draw_card_for(
@@ -209,7 +216,19 @@ fn draw_popups(canvas: &Canvas, st: &VolState, width: i32, max_height: i32, s: f
         st.focus,
         st.status,
         &st.icons,
-        st.app.as_ref().map(|(_, name)| name.as_str()),
+        st.app.as_ref().map(|(target, name)| {
+            let (path, aumid) = match target {
+                AppVolumeTarget::Path(path) => (path.as_str(), ""),
+                AppVolumeTarget::Aumid(id) => ("", id.as_str()),
+                AppVolumeTarget::Pid(_) => ("", ""),
+            };
+            mixer::AppCard {
+                name,
+                path,
+                aumid,
+                glass,
+            }
+        }),
     );
 }
 
@@ -234,6 +253,8 @@ pub(crate) struct VolumePopup {
     scale: f32,
     anchor: Option<Rect>,
     work: Rect,
+    glass: Option<Box<crate::glass_engine::Layer>>,
+    profile: crate::glass_engine::GlassProfile,
 }
 
 fn app_position(icon: Rect, work: Rect, width: i32, height: i32, scale: f32) -> (i32, i32) {
@@ -283,6 +304,7 @@ impl VolumePopup {
         let (work, scale) = monitor.map_or((fallback, fallback_scale), |m| (m.work, m.scale()));
         let lease =
             (!crate::stability_fixture()).then(macdock_native::audio_service::AudioLease::new);
+        let profile = crate::glass_engine::center_profile(cfg);
         let cfg = cfg.clone();
         let generation = if lease.is_some() {
             macdock_native::audio_service::refresh_snapshot()
@@ -302,12 +324,16 @@ impl VolumePopup {
         };
         let max_height = (mixer::card_height(mixer::VISIBLE, scale).ceil() as i32).max(1);
         let mut x = anchor_x - width;
-        let y = wt + 8;
+        let mut y = wt + 8;
         if x < wl + 4 {
             x = wl + 4;
         }
         if x + width > wl + ww - 4 {
             x = wl + ww - width - 4;
+        }
+        if let Some(icon) = anchor {
+            let height = mixer::card_height(1, scale).ceil() as i32;
+            (x, y) = app_position(icon, work, width, height, scale);
         }
         let state = Rc::new(RefCell::new(VolState {
             app: app.map(|(target, name, _)| (target, name)),
@@ -437,7 +463,18 @@ impl VolumePopup {
             }),
         )?;
         let canvas = Canvas::from_hdc(window.dc()?)?;
-        let classic = state.borrow().app.is_none();
+        let st = state.borrow();
+        let classic = st.app.is_none();
+        let mut glass = None;
+        if !classic {
+            crate::glass_engine::Layer::apply(
+                &mut glass,
+                &st.cfg,
+                macdock_core::glass::Surface::Center,
+                window.hwnd(),
+            );
+        }
+        drop(st);
         window.show_no_activate();
         if classic {
             window.activate();
@@ -453,6 +490,8 @@ impl VolumePopup {
             scale,
             anchor,
             work,
+            glass,
+            profile,
         };
         popup.tick();
         Some(popup)
@@ -490,15 +529,35 @@ impl VolumePopup {
             .as_ref()
             .and_then(|_| macdock_native::audio_service::snapshot_since(st.generation));
         poll_rows(&mut st, reply, Instant::now());
+        let height = (card_rect(st.rows.len(), self.width, self.scale)
+            .height
+            .ceil() as i32)
+            .min(self.work.bottom - self.work.top);
+        if let Some(anchor) = self.anchor {
+            let (x, y) = app_position(anchor, self.work, self.width, height, self.scale);
+            st.dirty |= (self.x, self.y) != (x, y);
+            (self.x, self.y) = (x, y);
+            if let Some(glass) = &mut self.glass {
+                let rect = Rect {
+                    left: x,
+                    top: y,
+                    right: x + self.width,
+                    bottom: y + height,
+                };
+                st.dirty |= glass.tick_profile(Some(rect), self.profile);
+            }
+        }
         if std::mem::take(&mut st.dirty) {
-            let height = card_rect(st.rows.len(), self.width, self.scale)
-                .height
-                .ceil() as i32;
-            draw_popups(&self.canvas, &st, self.width, self.max_height, self.scale);
+            draw_popups(
+                &self.canvas,
+                &st,
+                self.width,
+                self.max_height,
+                self.scale,
+                self.glass.as_deref(),
+            );
             drop(st);
-            if let Some(anchor) = self.anchor {
-                let height = height.min(self.work.bottom - self.work.top);
-                (self.x, self.y) = app_position(anchor, self.work, self.width, height, self.scale);
+            if self.anchor.is_some() {
                 if let Some(surface) = &self.window.surface {
                     surface.present_height(self.x, self.y, height, 255);
                 }
@@ -507,6 +566,14 @@ impl VolumePopup {
             }
         }
         true
+    }
+
+    pub(crate) fn wake(&self) -> u64 {
+        self.glass
+            .as_ref()
+            .and_then(|glass| glass.wake())
+            .unwrap_or(100)
+            .min(100)
     }
 }
 
@@ -720,7 +787,7 @@ mod tests {
                 };
                 {
                     let canvas = Canvas::from_hdc(surface.dc()).unwrap();
-                    draw_popups(&canvas, &st, width, max_height, s);
+                    draw_popups(&canvas, &st, width, max_height, s, None);
                 }
                 let (_, _, px) =
                     macdock_native::capture::bitmap_to_argb(surface.dib_handle()).unwrap();
