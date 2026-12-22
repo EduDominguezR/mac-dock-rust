@@ -8,6 +8,7 @@ use macdock_media::volume::{group_sessions, AudioRow, RawSession};
 use macdock_native::gdiplus::RectF;
 use macdock_native::sys::AudioSessionInfo;
 use macdock_native::window::{activate_window, LayeredWindow};
+use macdock_native::Rect;
 use macdock_render::canvas::Canvas;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -231,6 +232,30 @@ pub(crate) struct VolumePopup {
     width: i32,
     max_height: i32,
     scale: f32,
+    anchor: Option<Rect>,
+    work: Rect,
+}
+
+fn app_position(icon: Rect, work: Rect, width: i32, height: i32, scale: f32) -> (i32, i32) {
+    let gap = (8.0 * scale).round_ties_even() as i32;
+    let max_x = (work.right - width).max(work.left);
+    let max_y = (work.bottom - height).max(work.top);
+    let x = (icon.left + (icon.right - icon.left - width) / 2).clamp(work.left, max_x);
+    let above = icon.top - gap - height;
+    let below = icon.bottom + gap;
+    if above >= work.top {
+        (x, above.min(max_y))
+    } else if below <= max_y {
+        (x, below.max(work.top))
+    } else {
+        let left = icon.left - gap - width;
+        let right = icon.right + gap;
+        let side = if left >= work.left { left } else { right };
+        (
+            side.clamp(work.left, max_x),
+            icon.top.clamp(work.top, max_y),
+        )
+    }
 }
 
 impl VolumePopup {
@@ -238,9 +263,24 @@ impl VolumePopup {
         anchor_x: i32,
         light: bool,
         cfg: &Config,
-        app: Option<(AppVolumeTarget, String)>,
+        app: Option<(AppVolumeTarget, String, Rect)>,
     ) -> Option<Self> {
-        let (wl, wt, ww, _wh, scale) = crate::primary_work();
+        let (wl, wt, ww, wh, fallback_scale) = crate::primary_work();
+        let fallback = Rect {
+            left: wl,
+            top: wt,
+            right: wl + ww,
+            bottom: wt + wh,
+        };
+        let anchor = app.as_ref().map(|(_, _, anchor)| *anchor);
+        let monitor = anchor.and_then(|icon| {
+            let x = icon.left + (icon.right - icon.left) / 2;
+            let y = icon.top + (icon.bottom - icon.top) / 2;
+            macdock_native::monitors().into_iter().find(|m| {
+                x >= m.bounds.left && x < m.bounds.right && y >= m.bounds.top && y < m.bounds.bottom
+            })
+        });
+        let (work, scale) = monitor.map_or((fallback, fallback_scale), |m| (m.work, m.scale()));
         let lease =
             (!crate::stability_fixture()).then(macdock_native::audio_service::AudioLease::new);
         let cfg = cfg.clone();
@@ -255,6 +295,11 @@ impl VolumePopup {
             CardStatus::Ready
         };
         let width = (if app.is_some() { 270.0 } else { 380.0 } * scale) as i32;
+        let width = if app.is_some() {
+            width.min(work.right - work.left)
+        } else {
+            width
+        };
         let max_height = (mixer::card_height(mixer::VISIBLE, scale).ceil() as i32).max(1);
         let mut x = anchor_x - width;
         let y = wt + 8;
@@ -265,7 +310,7 @@ impl VolumePopup {
             x = wl + ww - width - 4;
         }
         let state = Rc::new(RefCell::new(VolState {
-            app,
+            app: app.map(|(target, name, _)| (target, name)),
             rows: Vec::new(),
             generation,
             status,
@@ -406,13 +451,17 @@ impl VolumePopup {
             width,
             max_height,
             scale,
+            anchor,
+            work,
         };
         popup.tick();
         Some(popup)
     }
 
-    pub(crate) fn retarget(&mut self, target: AppVolumeTarget, name: String) {
+    pub(crate) fn retarget(&mut self, target: AppVolumeTarget, name: String, anchor: Rect) {
         let mut st = self.state.borrow_mut();
+        st.dirty |= self.anchor != Some(anchor);
+        self.anchor = Some(anchor);
         if st
             .app
             .as_ref()
@@ -442,9 +491,20 @@ impl VolumePopup {
             .and_then(|_| macdock_native::audio_service::snapshot_since(st.generation));
         poll_rows(&mut st, reply, Instant::now());
         if std::mem::take(&mut st.dirty) {
+            let height = card_rect(st.rows.len(), self.width, self.scale)
+                .height
+                .ceil() as i32;
             draw_popups(&self.canvas, &st, self.width, self.max_height, self.scale);
             drop(st);
-            self.window.present(self.x, self.y, 255);
+            if let Some(anchor) = self.anchor {
+                let height = height.min(self.work.bottom - self.work.top);
+                (self.x, self.y) = app_position(anchor, self.work, self.width, height, self.scale);
+                if let Some(surface) = &self.window.surface {
+                    surface.present_height(self.x, self.y, height, 255);
+                }
+            } else {
+                self.window.present(self.x, self.y, 255);
+            }
         }
         true
     }
@@ -453,6 +513,34 @@ impl VolumePopup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_card_stays_inside_work_area_and_outside_icon() {
+        let work = Rect {
+            left: -1600,
+            top: -80,
+            right: -40,
+            bottom: 820,
+        };
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let width = (270.0 * scale) as i32;
+            let height = (mixer::card_height(1, scale).ceil()) as i32;
+            for left in [work.left, work.right - 64] {
+                for top in [work.top, work.bottom - 64] {
+                    let icon = Rect {
+                        left,
+                        top,
+                        right: left + 64,
+                        bottom: top + 64,
+                    };
+                    let (x, y) = app_position(icon, work, width, height, scale);
+                    assert!(x >= work.left && x + width <= work.right);
+                    assert!(y >= work.top && y + height <= work.bottom);
+                    assert!(y + height < icon.top || y > icon.bottom);
+                }
+            }
+        }
+    }
 
     #[test]
     fn app_identity_filters_before_grouping() {

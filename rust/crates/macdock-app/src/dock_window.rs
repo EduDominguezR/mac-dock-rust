@@ -446,7 +446,7 @@ struct DockState {
     last_taskbar_poll: Option<std::time::Instant>,
     volume_osd: Option<VolumeOsd>,
     volume_rx: Option<std::sync::mpsc::Receiver<Option<(String, f32, bool)>>>,
-    open_volume: Option<(AppVolumeTarget, String)>,
+    open_volume: Option<(AppVolumeTarget, String, Rect)>,
     volume_popup: Option<Box<crate::volume_popup::VolumePopup>>,
     osd_painted: bool,
 }
@@ -2516,6 +2516,17 @@ fn preview_icon_rect(state: &DockState, idx: usize, x: i32, y: i32) -> Option<(i
     ))
 }
 
+fn volume_icon_rect(state: &DockState, idx: usize, hwnd: Hwnd) -> Option<Rect> {
+    let dock = win32::get_window_rect(hwnd)?;
+    let (left, top, size) = preview_icon_rect(state, idx, dock.left, dock.top)?;
+    Some(Rect {
+        left,
+        top,
+        right: left + size,
+        bottom: top + size,
+    })
+}
+
 /// ¿Puede abrirse la vista previa para este item? (PreviewHit/PreviewBlocked
 /// en su subconjunto con cursor real o guionizado.)
 fn preview_target(
@@ -4186,6 +4197,8 @@ fn hide_dock(state: &Rc<RefCell<DockState>>) {
 fn hide_fullscreen(state: &Rc<RefCell<DockState>>, window: &LayeredWindow) {
     let mut st = state.borrow_mut();
     st.preview = None;
+    st.volume_popup = None;
+    st.open_volume = None;
     st.slide = 0.0;
     st.slide_target = 0.0;
     st.mag = 0.0;
@@ -4222,7 +4235,7 @@ enum MenuAction {
     OpenSettings,
     OpenLauncher,
     CloseMacDock,
-    AppVolume(AppVolumeTarget, String),
+    AppVolume(usize, AppVolumeTarget),
     AppToggleMute(AppVolumeTarget),
 }
 
@@ -4334,7 +4347,7 @@ fn build_menu_items(state: &DockState, hit: Option<usize>) -> Vec<MenuItem> {
                         );
                         items.push(MenuItem::new(
                             labels[0],
-                            MenuAction::AppVolume(target.clone(), item.name.clone()),
+                            MenuAction::AppVolume(idx, target.clone()),
                         ));
                         if !rows.is_empty() {
                             items.push(MenuItem::new(labels[1], MenuAction::AppToggleMute(target)));
@@ -4857,8 +4870,15 @@ fn execute_menu_action(
         MenuAction::CloseMacDock => {
             window.post(WM_CLOSE, 0, 0);
         }
-        MenuAction::AppVolume(target, name) => {
-            state.borrow_mut().open_volume = Some((target.clone(), name.clone()));
+        MenuAction::AppVolume(index, target) => {
+            let mut st = state.borrow_mut();
+            let item = st
+                .items
+                .get(*index)
+                .filter(|item| app_volume_target(item).as_ref() == Some(target));
+            if let (Some(item), Some(rect)) = (item, volume_icon_rect(&st, *index, window.hwnd())) {
+                st.open_volume = Some((target.clone(), item.name.clone(), rect));
+            }
         }
         MenuAction::AppToggleMute(target) => {
             let target = target.clone();
@@ -5017,18 +5037,21 @@ fn burst_loop_inner(
             st.volume_popup = None;
             st.open_volume = None;
         }
-        if let Some((target, name)) = st.open_volume.take() {
+        if let Some((target, name, rect)) = st.open_volume.take() {
             if let Some(popup) = &mut st.volume_popup {
-                popup.retarget(target, name);
+                popup.retarget(target, name, rect);
             } else {
-                let (left, _, width, _) = crate::primary_bounds();
                 st.volume_popup = crate::volume_popup::VolumePopup::open(
-                    left + width - 8,
+                    0,
                     st.light,
                     &st.cfg,
-                    Some((target, name)),
+                    Some((target, name, rect)),
                 )
                 .map(Box::new);
+            }
+            if st.volume_popup.is_some() {
+                st.slide_target = 0.0;
+                st.leave_since = None;
             }
         }
         if st.volume_popup.as_mut().is_some_and(|popup| !popup.tick()) {
@@ -5549,6 +5572,7 @@ fn burst_loop_inner(
                         st.dragging
                             || st.pressed.is_some()
                             || st.stack.is_some()
+                            || st.volume_popup.is_some()
                             || st
                                 .preview
                                 .as_ref()
@@ -6874,25 +6898,23 @@ fn setup_dock(
                     let delta = ((w >> 16) as i16) as i32;
                     if delta != 0 && st.cfg.volumen_app_dock {
                         let cursor = macdock_native::cursor_pos();
-                        let mx = (cursor.x - win_x) as f32;
+                        let left = win32::get_window_rect(hwnd).map_or(win_x, |r| r.left);
+                        let mx = (cursor.x - left) as f32;
                         let kinds: Vec<DockItemKind> =
                             st.items.iter().map(|it| layout_kind(&it.kind)).collect();
                         let hit = hit_index(&st.placed, &kinds, mx);
-                        let metrics = dock_metrics(st.cfg.icon_size as f32, st.scale);
-                        let top = st.window_h as f32 - metrics.bottom_m - metrics.bar_h;
-                        let bottom = st.window_h as f32 - metrics.bottom_m;
                         if hit >= 0 {
                             let idx = hit as usize;
-                            let placed = st.placed[idx];
-                            let my = (cursor.y - win_y) as f32;
-                            if mx >= placed.x
-                                && mx <= placed.x + placed.w
-                                && my >= top
-                                && my <= bottom
-                            {
+                            let rect = volume_icon_rect(&st, idx, hwnd).filter(|r| {
+                                cursor.x >= r.left
+                                    && cursor.x < r.right
+                                    && cursor.y >= r.top
+                                    && cursor.y < r.bottom
+                            });
+                            if let Some(rect) = rect {
                                 if let Some(target) = app_volume_target(&st.items[idx]) {
                                     st.open_volume =
-                                        Some((target.clone(), st.items[idx].name.clone()));
+                                        Some((target.clone(), st.items[idx].name.clone(), rect));
                                     queue_app_volume(&mut st, target, delta);
                                 }
                             }

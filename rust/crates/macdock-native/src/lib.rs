@@ -715,10 +715,14 @@ impl LayeredSurface {
 
     /// Presenta el contenido ya dibujado en el DIBSection sin copiar.
     pub fn present_existing(&self, x: i32, y: i32, alpha: u8) -> bool {
+        self.present_height(x, y, self.height, alpha)
+    }
+
+    pub fn present_height(&self, x: i32, y: i32, height: i32, alpha: u8) -> bool {
         unsafe {
             let size = Size {
                 cx: self.width,
-                cy: self.height,
+                cy: height.clamp(1, self.height),
             };
             let point_zero = Point { x: 0, y: 0 };
             let dst = Point { x, y };
