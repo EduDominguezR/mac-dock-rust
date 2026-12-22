@@ -825,6 +825,15 @@ pub fn release_capture() {
     }
 }
 
+pub fn release_capture_for(hwnd: Hwnd) {
+    extern "system" {
+        fn GetCapture() -> Hwnd;
+    }
+    if unsafe { GetCapture() } == hwnd {
+        release_capture();
+    }
+}
+
 pub fn monitor_from_point(point: Point, flags: u32) -> isize {
     unsafe { MonitorFromPoint(point, flags) }
 }

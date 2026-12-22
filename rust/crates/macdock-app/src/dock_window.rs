@@ -6750,6 +6750,9 @@ fn setup_dock(
                     Some(0)
                 }
                 WM_LBUTTONDOWN => {
+                    if let Some(popup) = &st.volume_popup {
+                        popup.close();
+                    }
                     st.mouse_x = px;
                     let kinds: Vec<DockItemKind> =
                         st.items.iter().map(|it| layout_kind(&it.kind)).collect();

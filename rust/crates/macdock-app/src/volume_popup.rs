@@ -20,6 +20,8 @@ const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONUP: u32 = 0x0202;
 const WM_MOUSEWHEEL: u32 = 0x020A;
+const WM_CAPTURECHANGED: u32 = 0x0215;
+const INACTIVITY: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum AppVolumeTarget {
@@ -55,6 +57,14 @@ impl AppVolumeTarget {
     }
 }
 
+#[derive(Default)]
+struct Interaction {
+    move_from: Option<(i32, i32)>,
+    manual_pos: Option<(i32, i32)>,
+    activate: bool,
+    capture: Option<bool>,
+}
+
 struct VolState {
     app: Option<(AppVolumeTarget, String)>,
     rows: Vec<AudioRow>,
@@ -68,6 +78,7 @@ struct VolState {
     closed: bool,
     dirty: bool,
     drag: Option<usize>,
+    input: Interaction,
     icons: Icons,
     cfg: Config,
     _lease: Option<macdock_native::audio_service::AudioLease>,
@@ -128,10 +139,22 @@ fn poll_rows(
             CardStatus::Unavailable
         };
         let rows = rows.unwrap_or_default();
-        st.rows = match &st.app {
+        let next = match &st.app {
             Some((target, _)) => target.rows(&st.cfg, rows),
             None => config_rows(&st.cfg, raw_from_snapshot(rows)),
         };
+        if let Some(index) = st.drag.filter(|_| st.app.is_some()) {
+            let still_same = st
+                .rows
+                .get(index)
+                .zip(next.get(index))
+                .is_some_and(|(old, new)| old.key == new.key && old.pids == new.pids);
+            if !still_same {
+                st.drag = None;
+                st.input.capture = Some(false);
+            }
+        }
+        st.rows = next;
         st.selected = st.selected.min(st.rows.len().saturating_sub(1));
         ensure_visible(st);
         st.dirty = true;
@@ -255,6 +278,10 @@ pub(crate) struct VolumePopup {
     work: Rect,
     glass: Option<Box<crate::glass_engine::Layer>>,
     profile: crate::glass_engine::GlassProfile,
+    inactive_at: Instant,
+    was_down: bool,
+    foreground: macdock_native::Hwnd,
+    captured: bool,
 }
 
 fn app_position(icon: Rect, work: Rect, width: i32, height: i32, scale: f32) -> (i32, i32) {
@@ -348,6 +375,7 @@ impl VolumePopup {
             closed: false,
             dirty: true,
             drag: None,
+            input: Interaction::default(),
             icons: Icons::new(),
             cfg,
             _lease: lease,
@@ -360,7 +388,7 @@ impl VolumePopup {
             y,
             width,
             max_height,
-            Box::new(move |hwnd, msg, w, l| {
+            Box::new(move |_, msg, w, l| {
                 let Ok(mut st) = handler_state.try_borrow_mut() else {
                     return None;
                 };
@@ -373,13 +401,13 @@ impl VolumePopup {
                     }
                     WM_LBUTTONDOWN => {
                         st.dirty = true;
-                        activate_window(hwnd);
-                        st.focus = true;
                         let card = card_rect(st.rows.len(), width, scale);
                         if !mixer::inside(card, px, py) {
                             st.closed = true;
                             return Some(0);
                         }
+                        st.input.activate = true;
+                        st.focus = true;
                         if st.status == CardStatus::Unavailable
                             && mixer::inside(mixer::retry_rect(card, scale), px, py)
                         {
@@ -399,6 +427,9 @@ impl VolumePopup {
                             Some(Hit::Volume(idx, v)) => {
                                 st.selected = idx;
                                 st.drag = Some(idx);
+                                if st.app.is_some() {
+                                    st.input.capture = Some(true);
+                                }
                                 let row = &mut st.rows[idx];
                                 row.volume = v;
                                 row.muted = false;
@@ -406,12 +437,21 @@ impl VolumePopup {
                                 apply_row(&st, row, v, false);
                             }
                             Some(Hit::Row(idx)) => st.selected = idx,
+                            None if st.app.is_some() && py < mixer::HEADER_H * scale => {
+                                st.input.move_from = Some((px as i32, py as i32));
+                                st.input.capture = Some(true);
+                            }
                             None => {}
                         }
                         ensure_visible(&mut st);
                         Some(0)
                     }
                     WM_MOUSEMOVE => {
+                        if let Some((dx, dy)) = st.input.move_from {
+                            let cursor = macdock_native::cursor_pos();
+                            st.input.manual_pos = Some((cursor.x - dx, cursor.y - dy));
+                            st.dirty = true;
+                        }
                         if let Some(idx) = st.drag {
                             if idx >= st.scroll
                                 && idx < st.scroll + mixer::VISIBLE
@@ -432,7 +472,16 @@ impl VolumePopup {
                         Some(0)
                     }
                     WM_LBUTTONUP => {
+                        let slider = st.drag.take().is_some();
+                        let card = st.input.move_from.take().is_some();
+                        if (slider || card) && st.app.is_some() {
+                            st.input.capture = Some(false);
+                        }
+                        Some(0)
+                    }
+                    WM_CAPTURECHANGED if st.app.is_some() => {
                         st.drag = None;
+                        st.input.move_from = None;
                         Some(0)
                     }
                     WM_MOUSEWHEEL => {
@@ -492,6 +541,10 @@ impl VolumePopup {
             work,
             glass,
             profile,
+            inactive_at: Instant::now() + INACTIVITY,
+            was_down: mouse_down(),
+            foreground: macdock_native::win32::foreground_window(),
+            captured: false,
         };
         popup.tick();
         Some(popup)
@@ -499,6 +552,7 @@ impl VolumePopup {
 
     pub(crate) fn retarget(&mut self, target: AppVolumeTarget, name: String, anchor: Rect) {
         let mut st = self.state.borrow_mut();
+        self.inactive_at = Instant::now() + INACTIVITY;
         st.dirty |= self.anchor != Some(anchor);
         self.anchor = Some(anchor);
         if st
@@ -511,6 +565,10 @@ impl VolumePopup {
         st.app = Some((target, name));
         st.rows.clear();
         st.drag = None;
+        st.input = Interaction {
+            capture: Some(false),
+            ..Interaction::default()
+        };
         st.selected = 0;
         st.scroll = 0;
         let (generation, snapshot) = macdock_native::audio_service::snapshot();
@@ -520,21 +578,69 @@ impl VolumePopup {
     }
 
     pub(crate) fn tick(&mut self) -> bool {
-        let mut st = self.state.borrow_mut();
-        if st.closed {
-            return false;
+        use macdock_native::win32;
+        let now = Instant::now();
+        let (activate, capture) = {
+            let mut st = self.state.borrow_mut();
+            if st.closed {
+                return false;
+            }
+            (
+                std::mem::take(&mut st.input.activate),
+                st.input.capture.take(),
+            )
+        };
+        if activate {
+            activate_window(self.window.hwnd());
+            self.foreground = win32::foreground_window();
         }
+        match capture {
+            Some(true) if win32::key_down(0x01) => {
+                win32::set_capture(self.window.hwnd());
+                self.captured = true;
+            }
+            Some(false) if self.captured => {
+                self.captured = false;
+                win32::release_capture_for(self.window.hwnd());
+            }
+            _ => {}
+        }
+        let mut st = self.state.borrow_mut();
         let reply = st
             ._lease
             .as_ref()
             .and_then(|_| macdock_native::audio_service::snapshot_since(st.generation));
-        poll_rows(&mut st, reply, Instant::now());
+        poll_rows(&mut st, reply, now);
         let height = (card_rect(st.rows.len(), self.width, self.scale)
             .height
             .ceil() as i32)
             .min(self.work.bottom - self.work.top);
         if let Some(anchor) = self.anchor {
-            let (x, y) = app_position(anchor, self.work, self.width, height, self.scale);
+            let cursor = macdock_native::cursor_pos();
+            let hovering = win32::window_from_point(cursor) == self.window.hwnd();
+            if !win32::key_down(0x01) {
+                st.drag = None;
+                st.input.move_from = None;
+            }
+            let dragging = st.drag.is_some() || st.input.move_from.is_some();
+            let down = mouse_down();
+            let outside = down && !self.was_down && !hovering && !dragging;
+            self.was_down = down;
+            if hovering || dragging || activate {
+                self.inactive_at = now + INACTIVITY;
+            }
+            if outside || now >= self.inactive_at || win32::foreground_window() != self.foreground {
+                return false;
+            }
+            let (x, y) = st.input.manual_pos.map_or_else(
+                || app_position(anchor, self.work, self.width, height, self.scale),
+                |(x, y)| {
+                    (
+                        x.clamp(self.work.left, self.work.right - self.width),
+                        y.clamp(self.work.top, self.work.bottom - height),
+                    )
+                },
+            );
             st.dirty |= (self.x, self.y) != (x, y);
             (self.x, self.y) = (x, y);
             if let Some(glass) = &mut self.glass {
@@ -572,9 +678,28 @@ impl VolumePopup {
         self.glass
             .as_ref()
             .and_then(|glass| glass.wake())
-            .unwrap_or(100)
-            .min(100)
+            .unwrap_or(40)
+            .min(40)
     }
+
+    pub(crate) fn close(&self) {
+        self.state.borrow_mut().closed = true;
+    }
+}
+
+impl Drop for VolumePopup {
+    fn drop(&mut self) {
+        self.glass = None;
+        if self.captured {
+            macdock_native::win32::release_capture_for(self.window.hwnd());
+        }
+    }
+}
+
+fn mouse_down() -> bool {
+    [0x01, 0x02, 0x04, 0x05, 0x06]
+        .into_iter()
+        .any(macdock_native::win32::key_down)
 }
 
 #[cfg(test)]
@@ -722,6 +847,7 @@ mod tests {
             closed: false,
             dirty: true,
             drag: None,
+            input: Interaction::default(),
             icons: Icons::new(),
             cfg,
             _lease: lease,
@@ -781,6 +907,7 @@ mod tests {
                     closed: false,
                     dirty: false,
                     drag: None,
+                    input: Interaction::default(),
                     icons: Icons::new(),
                     cfg: Config::default(),
                     _lease: None,
@@ -833,6 +960,7 @@ mod tests {
             closed: false,
             dirty: false,
             drag: None,
+            input: Interaction::default(),
             icons: Icons::new(),
             cfg: Config::default(),
             _lease: None,
