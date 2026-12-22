@@ -311,6 +311,7 @@ pub(crate) struct AppCard<'a> {
     pub path: &'a str,
     pub aumid: &'a str,
     pub glass: Option<&'a crate::glass_engine::Layer>,
+    pub levels: &'a [f32],
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -493,7 +494,11 @@ pub(crate) fn draw_card_for(
         );
         let rail = slider;
         canvas.fill_rounded_rect(pal.track, rail, 3.0 * s);
-        let value = row.volume.clamp(0.0, 1.0);
+        let value = app
+            .as_ref()
+            .and_then(|app| app.levels.get(idx).copied())
+            .unwrap_or(row.volume)
+            .clamp(0.0, 1.0);
         if value > 0.0 && !row.muted {
             canvas.fill_rounded_rect(
                 pal.fill,

@@ -4,11 +4,11 @@
 //! consumidor se libera COM y el hilo tras 10 s sin uso.
 
 use crate::sys::AudioSessionInfo;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const IDLE_RELEASE: Duration = Duration::from_secs(10);
+pub const WM_AUDIO_SNAPSHOT: u32 = 0x8000 + 0x5A;
 
 #[derive(Default)]
 struct Inner {
@@ -17,14 +17,17 @@ struct Inner {
     snapshot: Vec<AudioSessionInfo>,
     generation: u64,
     available: bool,
+    listeners: Vec<crate::Hwnd>,
+    consumers: usize,
+    release_at: Option<Instant>,
+    shutdown: bool,
+    #[cfg(feature = "native-audio-runtime")]
+    rebind: bool,
 }
 
 struct Shared {
     inner: Mutex<Inner>,
     wake: Condvar,
-    consumers: Mutex<usize>,
-    release_at: Mutex<Option<Instant>>,
-    shutdown: AtomicBool,
 }
 
 fn shared() -> &'static Arc<Shared> {
@@ -33,9 +36,6 @@ fn shared() -> &'static Arc<Shared> {
         Arc::new(Shared {
             inner: Mutex::new(Inner::default()),
             wake: Condvar::new(),
-            consumers: Mutex::new(0),
-            release_at: Mutex::new(None),
-            shutdown: AtomicBool::new(false),
         })
     })
 }
@@ -50,28 +50,21 @@ pub fn idle_expired(last_consumer: Option<Instant>, now: Instant, grace: Duratio
 /// marcado para salir, reanuda el mismo hilo con COM todavía inicializado.
 pub fn acquire() {
     let shared = shared();
-    let mut consumers = shared.consumers.lock().unwrap_or_else(|e| e.into_inner());
-    *consumers += 1;
-    *shared.release_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    shared.wake.notify_all();
-    if *consumers > 1 {
-        return;
-    }
     let slot = SERVICE.get_or_init(|| Mutex::new(None));
     let mut thread = slot.lock().unwrap_or_else(|e| e.into_inner());
-    let running = thread.as_ref().is_some_and(|_handle| {
-        !shared
-            .inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .exited
-    });
+    let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+    let running = thread.is_some() && !inner.exited;
+    inner.dirty |= inner.consumers == 0 || !running;
+    inner.consumers += 1;
+    inner.release_at = None;
+    inner.exited = false;
+    inner.shutdown = false;
+    drop(inner);
+    shared.wake.notify_all();
     if !running {
         if let Some(handle) = thread.take() {
             let _ = handle.join();
         }
-        shared.inner.lock().unwrap_or_else(|e| e.into_inner()).dirty = true;
-        shared.shutdown.store(false, Ordering::Release);
         let shared2 = shared.clone();
         *thread = Some(
             std::thread::Builder::new()
@@ -79,18 +72,15 @@ pub fn acquire() {
                 .spawn(move || worker(shared2))
                 .expect("hilo de audio"),
         );
-    } else {
-        shared.inner.lock().unwrap_or_else(|e| e.into_inner()).dirty = true;
-        shared.wake.notify_all();
     }
 }
 
 pub fn release() {
     let shared = shared();
-    let mut consumers = shared.consumers.lock().unwrap_or_else(|e| e.into_inner());
-    *consumers = consumers.saturating_sub(1);
-    if *consumers == 0 {
-        *shared.release_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+    inner.consumers = inner.consumers.saturating_sub(1);
+    if inner.consumers == 0 {
+        inner.release_at = Some(Instant::now());
         shared.wake.notify_all();
     }
 }
@@ -117,6 +107,62 @@ pub fn snapshot_since(previous: u64) -> Option<(u64, Option<Vec<AudioSessionInfo
             inner.available.then(|| inner.snapshot.clone()),
         )
     })
+}
+
+pub struct SnapshotWatch(crate::Hwnd);
+
+impl SnapshotWatch {
+    pub fn new(hwnd: crate::Hwnd) -> Self {
+        let shared = shared();
+        let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.listeners.push(hwnd);
+        inner.dirty = true;
+        shared.wake.notify_all();
+        Self(hwnd)
+    }
+}
+
+impl Drop for SnapshotWatch {
+    fn drop(&mut self) {
+        let mut inner = shared().inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.listeners.retain(|hwnd| *hwnd != self.0);
+    }
+}
+
+fn publish(shared: &Shared, snapshot: Option<Vec<AudioSessionInfo>>) {
+    let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+    inner.available = snapshot.is_some();
+    inner.snapshot = snapshot.unwrap_or_default();
+    inner.generation = inner.generation.wrapping_add(1);
+    for &hwnd in &inner.listeners {
+        crate::post_message(hwnd, WM_AUDIO_SNAPSHOT, 0, 0);
+    }
+    shared.wake.notify_all();
+}
+
+fn wait_for_work(shared: &Shared) -> Option<std::sync::MutexGuard<'_, Inner>> {
+    let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        if inner.shutdown || idle_expired(inner.release_at, Instant::now(), IDLE_RELEASE) {
+            inner.exited = true;
+            inner.available = false;
+            inner.snapshot = Vec::new();
+            return None;
+        }
+        if std::mem::take(&mut inner.dirty) {
+            return Some(inner);
+        }
+        inner = if let Some(at) = inner.release_at {
+            let wait = IDLE_RELEASE.saturating_sub(at.elapsed());
+            shared
+                .wake
+                .wait_timeout(inner, wait)
+                .unwrap_or_else(|e| e.into_inner())
+                .0
+        } else {
+            shared.wake.wait(inner).unwrap_or_else(|e| e.into_inner())
+        };
+    }
 }
 
 pub struct AudioLease;
@@ -168,16 +214,21 @@ pub fn query_sessions() -> Vec<AudioSessionInfo> {
 /// Libera el hilo inmediatamente en la salida de la aplicación.
 pub fn shutdown() {
     let shared = shared();
-    shared.shutdown.store(true, Ordering::Release);
-    shared.wake.notify_all();
     if let Some(slot) = SERVICE.get() {
         let mut thread = slot.lock().unwrap_or_else(|e| e.into_inner());
+        shared
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .shutdown = true;
+        shared.wake.notify_all();
         if let Some(handle) = thread.take() {
             let _ = handle.join();
         }
     }
 }
 
+#[cfg(feature = "native-audio-runtime")]
 fn mark_dirty(shared: &Arc<Shared>) {
     shared.inner.lock().unwrap_or_else(|e| e.into_inner()).dirty = true;
     shared.wake.notify_all();
@@ -195,7 +246,8 @@ mod runtime {
         MMDeviceEnumerator,
     };
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED,
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+        COINIT_MULTITHREADED,
     };
 
     #[implement(IAudioSessionNotification)]
@@ -290,7 +342,10 @@ mod runtime {
             _id: &PCWSTR,
         ) -> windows::core::Result<()> {
             if flow == eRender {
-                mark_dirty(&self.0);
+                let mut inner = self.0.inner.lock().unwrap_or_else(|e| e.into_inner());
+                inner.rebind = true;
+                inner.dirty = true;
+                self.0.wake.notify_all();
             }
             Ok(())
         }
@@ -314,9 +369,6 @@ mod runtime {
 
     impl Manager {
         fn create() -> Option<Self> {
-            unsafe {
-                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            }
             let enumerator: IMMDeviceEnumerator =
                 unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.ok()?;
             let device = unsafe {
@@ -341,12 +393,9 @@ mod runtime {
         }
 
         fn refresh(&mut self) -> Option<Vec<AudioSessionInfo>> {
-            for (control, events) in self.sessions.iter().zip(self.events.iter()) {
-                let _ = unsafe { control.UnregisterAudioSessionNotification(events) };
-            }
-            self.sessions.clear();
-            self.events.clear();
             let mut out = Vec::new();
+            let mut next_controls = Vec::new();
+            let mut next_events = Vec::new();
             let sessions = unsafe { self.manager.GetSessionEnumerator() }.ok()?;
             let count = unsafe { sessions.GetCount() }.ok()?;
             for i in 0..count {
@@ -386,6 +435,8 @@ mod runtime {
                         .trim_end_matches(".exe")
                         .to_string();
                 }
+                let events: IAudioSessionEvents = Events(shared().clone()).into();
+                let _ = unsafe { control2.RegisterAudioSessionNotification(&events) };
                 let (mut volume, mut muted) = (1.0f32, false);
                 if let Ok(sv) = control2.cast::<ISimpleAudioVolume>() {
                     if let Ok(v) = unsafe { sv.GetMasterVolume() } {
@@ -395,11 +446,9 @@ mod runtime {
                         muted = m.as_bool();
                     }
                 }
-                let events: IAudioSessionEvents = Events(shared().clone()).into();
-                let _ = unsafe { control2.RegisterAudioSessionNotification(&events) };
                 let aumid = crate::sys::session_aumid(&control2, pid, &path);
-                self.sessions.push(control2);
-                self.events.push(events);
+                next_controls.push(control2);
+                next_events.push(events);
                 out.push(AudioSessionInfo {
                     pid,
                     name,
@@ -410,62 +459,55 @@ mod runtime {
                     muted,
                 });
             }
+            self.unregister_sessions();
+            self.sessions = next_controls;
+            self.events = next_events;
             Some(out)
+        }
+
+        fn unregister_sessions(&self) {
+            for (control, events) in self.sessions.iter().zip(&self.events) {
+                let _ = unsafe { control.UnregisterAudioSessionNotification(events) };
+            }
+        }
+    }
+
+    impl Drop for Manager {
+        fn drop(&mut self) {
+            self.unregister_sessions();
+            let _ = unsafe {
+                self.manager
+                    .UnregisterSessionNotification(&self._notification)
+            };
+            let _ = unsafe {
+                self._enumerator
+                    .UnregisterEndpointNotificationCallback(&self._device_events)
+            };
         }
     }
 
     pub fn run(shared: Arc<Shared>) {
-        let mut manager = Manager::create();
-        loop {
-            let consumers = *shared.consumers.lock().unwrap_or_else(|e| e.into_inner());
-            let release_at = *shared.release_at.lock().unwrap_or_else(|e| e.into_inner());
-            let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if shared.shutdown.load(Ordering::Acquire) {
-                inner.exited = true;
-                drop(inner);
-                break;
+        let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+        let mut manager = None;
+        while let Some(mut inner) = wait_for_work(&shared) {
+            let rebind = std::mem::take(&mut inner.rebind);
+            drop(inner);
+            if rebind {
+                manager = None;
             }
-            if inner.dirty {
-                inner.dirty = false;
-                drop(inner);
-                if manager.is_none() {
-                    manager = Manager::create();
-                }
-                let snapshot = manager.as_mut().and_then(Manager::refresh);
-                if snapshot.is_none() {
-                    manager = None;
-                }
-                let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-                inner.available = snapshot.is_some();
-                inner.snapshot = snapshot.unwrap_or_default();
-                inner.generation = inner.generation.wrapping_add(1);
-                shared.wake.notify_all();
-                continue;
+            if manager.is_none() && com {
+                manager = Manager::create();
             }
-            if consumers == 0 && idle_expired(release_at, Instant::now(), IDLE_RELEASE) {
-                inner.exited = true;
-                drop(inner);
-                break;
+            let snapshot = manager.as_mut().and_then(Manager::refresh);
+            if snapshot.is_none() {
+                manager = None;
             }
-            let wait = if consumers == 0 {
-                release_at
-                    .map(|at| {
-                        IDLE_RELEASE
-                            .saturating_sub(Instant::now().saturating_duration_since(at))
-                            .max(Duration::from_millis(10))
-                    })
-                    .unwrap_or(Duration::from_secs(1))
-            } else {
-                Duration::from_secs(1)
-            };
-            let _ = shared.wake.wait_timeout(inner, wait);
+            publish(&shared, snapshot);
         }
         drop(manager);
-        shared
-            .inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .exited = true;
+        if com {
+            unsafe { CoUninitialize() };
+        }
     }
 }
 
@@ -476,40 +518,9 @@ mod runtime {
     /// En compilaciones sin el servicio nativo se conserva el sondeo bajo
     /// demanda existente, sin retener COM.
     pub fn run(shared: Arc<Shared>) {
-        loop {
-            let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if shared.shutdown.load(Ordering::Acquire) {
-                inner.exited = true;
-                return;
-            }
-            if inner.dirty {
-                inner.dirty = false;
-                drop(inner);
-                let snapshot = crate::sys::audio_sessions();
-                let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-                inner.snapshot = snapshot;
-                inner.available = true;
-                inner.generation = inner.generation.wrapping_add(1);
-                continue;
-            }
-            let consumers = *shared.consumers.lock().unwrap_or_else(|e| e.into_inner());
-            let release_at = *shared.release_at.lock().unwrap_or_else(|e| e.into_inner());
-            if consumers == 0 && idle_expired(release_at, Instant::now(), IDLE_RELEASE) {
-                inner.exited = true;
-                return;
-            }
-            let wait = if consumers == 0 {
-                release_at
-                    .map(|at| {
-                        IDLE_RELEASE
-                            .saturating_sub(Instant::now().saturating_duration_since(at))
-                            .max(Duration::from_millis(10))
-                    })
-                    .unwrap_or(Duration::from_secs(1))
-            } else {
-                Duration::from_secs(1)
-            };
-            let _ = shared.wake.wait_timeout(inner, wait);
+        while let Some(inner) = wait_for_work(&shared) {
+            drop(inner);
+            publish(&shared, Some(crate::sys::audio_sessions()));
         }
     }
 }
@@ -559,9 +570,9 @@ mod tests {
         let first = snapshot().0;
         acquire();
         release();
-        assert!(shared().release_at.lock().unwrap().is_none());
+        assert!(shared().inner.lock().unwrap().release_at.is_none());
         release();
-        assert!(shared().release_at.lock().unwrap().is_some());
+        assert!(shared().inner.lock().unwrap().release_at.is_some());
         let _ = first;
         shutdown();
     }
@@ -574,8 +585,8 @@ mod tests {
         release();
         shutdown();
         let sessions = query_sessions();
-        assert!(*shared().consumers.lock().unwrap() == 0);
-        assert!(shared().release_at.lock().unwrap().is_some());
+        assert_eq!(shared().inner.lock().unwrap().consumers, 0);
+        assert!(shared().inner.lock().unwrap().release_at.is_some());
         let _ = (before, sessions);
         shutdown();
     }
