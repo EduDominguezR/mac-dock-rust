@@ -2751,6 +2751,8 @@ pub fn run_centro_window(
         height.max(1),
         Box::new(move |hwnd, msg, w, l| {
             if msg == macdock_native::window::WM_PAINT {
+                #[cfg(feature = "test-harness")]
+                let paint_started = Instant::now();
                 if let Some(count) = &paints_h {
                     count.set(count.get().saturating_add(1));
                 }
@@ -2769,6 +2771,8 @@ pub fn run_centro_window(
                     }
                     end_paint(hwnd, &ps);
                 }
+                #[cfg(feature = "test-harness")]
+                crate::glass_panel_probe::painted(paint_started);
                 return Some(0);
             }
             if msg == 0x0014 {
@@ -3142,6 +3146,10 @@ pub fn run_centro_window(
     let mut entering = animate;
     let mut glass_rx = glass_wda.then(|| capture.request(window.hwnd(), glass_rect, profile));
     let _ = win32::set_foreground_window(window.hwnd());
+    #[cfg(feature = "test-harness")]
+    if std::env::var_os("MACDOCK_TEST_GLASS_PANELS").is_some() {
+        window.activate();
+    }
     invalidate(window.hwnd());
     if cfg.diagnostico {
         crate::log_error(

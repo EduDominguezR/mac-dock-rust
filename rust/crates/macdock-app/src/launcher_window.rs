@@ -2556,6 +2556,8 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                 drop(st);
                 #[cfg(feature = "test-harness")]
                 launcher_probe::mark(|| "dibujar y presentar resultados".into());
+                #[cfg(feature = "test-harness")]
+                let paint_started = std::time::Instant::now();
                 draw_launcher(
                     &canvas,
                     &mut state.borrow_mut(),
@@ -2566,6 +2568,8 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                     glass_alpha,
                 );
                 window.present(x, present_y, alpha);
+                #[cfg(feature = "test-harness")]
+                crate::glass_panel_probe::painted(paint_started);
                 #[cfg(feature = "test-harness")]
                 if let Some(probe) = &probe {
                     probe.presented(&state.borrow());

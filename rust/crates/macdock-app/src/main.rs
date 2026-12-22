@@ -671,6 +671,14 @@ fn main() {
         if std::env::var_os("MACDOCK_TEST_GLASS_LIGHT").is_some() {
             exit(test_glass_light(&data_dir));
         }
+        if std::env::var_os("MACDOCK_TEST_GLASS_PANELS").is_some() {
+            if raw_args.first().map(String::as_str) != Some("--datos")
+                || isolated_diagnostic_dir(&data_dir).is_none()
+            {
+                exit(2);
+            }
+            exit(glass_panel_probe::run(&data_dir));
+        }
         if std::env::var_os("MACDOCK_TEST_GLASS_GPU").is_some() {
             exit(test_glass_gpu(&data_dir));
         }
@@ -800,7 +808,8 @@ fn main() {
 
 fn stability_fixture() -> bool {
     #[cfg(feature = "test-harness")]
-    return std::env::var_os("MACDOCK_TEST_STABILITY_CYCLES").is_some();
+    return std::env::var_os("MACDOCK_TEST_STABILITY_CYCLES").is_some()
+        || std::env::var_os("MACDOCK_TEST_GLASS_PANELS").is_some();
     #[cfg(not(feature = "test-harness"))]
     false
 }
@@ -1996,6 +2005,9 @@ fn verify_window_surface(hwnd: macdock_native::Hwnd) -> (bool, bool, bool) {
     };
     (visible, nonzero, drawn)
 }
+
+#[cfg(feature = "test-harness")]
+mod glass_panel_probe;
 
 #[cfg(feature = "test-harness")]
 fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {

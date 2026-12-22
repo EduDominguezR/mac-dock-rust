@@ -1022,3 +1022,24 @@ por separado el tiempo de cada llamada GDI+ ni el asignador.
 
 El arnés falla si hay capturas o desenfoques durante los 120 pasos o
 si al salir no se solicita una actualización de Frosted o Live.
+
+### Lanzador, Centro y selector de volumen
+
+`MACDOCK_TEST_GLASS_PANELS=1` abre las tres ventanas en el arnés aislado.
+Compara 120 intervalos de 16 ms sin entrada con 120 movimientos de
+ratón por ventana, sin clics ni cambios de volumen. El selector es el
+anclado al icono, con una aplicación de prueba sin sesión de audio.
+
+| Ventana | Static | Frosted | Live |
+|---|---:|---:|---:|
+| Lanzador | Sin repintado | Sin repintado | Sin repintado |
+| Centro (Cápsulas) | 7,14 / 8,85 / 8,89 ms | 7,66 / 8,83 / 8,85 ms | 6,89 / 8,48 / 8,58 ms |
+| Selector | Sin repintado | Sin repintado | Sin repintado |
+
+El Centro hizo 23 pinturas por perfil (p50/p95/máximo en la tabla).
+Ninguna ventana capturó ni desenfocó durante el barrido. Frosted
+capturó al abrir; Live hizo dos sondas por ventana en el barrido,
+frente a 3/4/3 en reposo. El rectángulo de captura se mantiene fijo
+durante el hover en las tres ventanas. El Lanzador y el selector
+anclado tampoco invalidan su pintura por mover el cursor sin arrastrar.
+No se requirieron cambios de comportamiento en esos paneles.

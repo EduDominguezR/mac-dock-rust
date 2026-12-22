@@ -773,6 +773,8 @@ impl VolumePopup {
             self.frame_at = now;
         }
         if std::mem::take(&mut st.dirty) {
+            #[cfg(feature = "test-harness")]
+            let paint_started = Instant::now();
             draw_popups(
                 &self.canvas,
                 &st,
@@ -790,6 +792,8 @@ impl VolumePopup {
             } else {
                 self.window.present(self.x, self.y, 255);
             }
+            #[cfg(feature = "test-harness")]
+            crate::glass_panel_probe::painted(paint_started);
         }
         true
     }
@@ -829,6 +833,33 @@ fn mouse_down() -> bool {
     [0x01, 0x02, 0x04, 0x05, 0x06]
         .into_iter()
         .any(macdock_native::win32::key_down)
+}
+
+#[cfg(feature = "test-harness")]
+pub(crate) fn run_glass_hover(cfg: &Config, light: bool, done: &std::sync::atomic::AtomicBool) {
+    let (x, y, w, h, _) = crate::primary_work();
+    let icon = Rect {
+        left: x + w / 2,
+        right: x + w / 2 + 48,
+        top: y + h - 48,
+        bottom: y + h,
+    };
+    let Some(mut popup) = VolumePopup::open(
+        0,
+        light,
+        cfg,
+        Some((
+            AppVolumeTarget::Path(r"?:\Prueba.exe".into()),
+            "Prueba".into(),
+            icon,
+        )),
+    ) else {
+        return;
+    };
+    popup.hold_for_measurement = true;
+    while !done.load(std::sync::atomic::Ordering::Relaxed) && popup.tick() {
+        macdock_native::window::pump_for(16, &mut || {});
+    }
 }
 
 #[cfg(feature = "test-harness")]
