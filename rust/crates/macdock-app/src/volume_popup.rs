@@ -29,11 +29,9 @@ pub(crate) enum AppVolumeTarget {
 
 impl AppVolumeTarget {
     pub(crate) fn rows(&self, cfg: &Config, mut snapshot: Vec<AudioSessionInfo>) -> Vec<AudioRow> {
-        if matches!(self, Self::Pid(_)) {
+        if let Self::Pid(pid) = self {
             let mut rows = config_rows(cfg, raw_from_snapshot(snapshot));
-            if let Self::Pid(pid) = self {
-                rows.retain(|row| row.pids.contains(pid));
-            }
+            rows.retain(|row| row.pids.contains(pid));
             return rows;
         }
         snapshot.retain(|session| match self {
@@ -216,220 +214,240 @@ fn draw_popups(canvas: &Canvas, st: &VolState, width: i32, max_height: i32, s: f
 
 /// Popup del Centro clásico, anclado bajo la barra o junto al Centro.
 pub fn run_volume_popup(anchor_x: i32, light: bool, cfg: &Config) -> i32 {
-    run_popup(anchor_x, light, cfg, None)
-}
-
-pub(crate) fn run_app_volume_popup(
-    anchor_x: i32,
-    light: bool,
-    cfg: &Config,
-    target: AppVolumeTarget,
-    name: String,
-) -> i32 {
-    run_popup(anchor_x, light, cfg, Some((target, name)))
-}
-
-fn run_popup(
-    anchor_x: i32,
-    light: bool,
-    cfg: &Config,
-    app: Option<(AppVolumeTarget, String)>,
-) -> i32 {
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
-    let (wl, wt, ww, _wh, scale) = crate::primary_work();
-    let lease = (!crate::stability_fixture()).then(macdock_native::audio_service::AudioLease::new);
-    let cfg = cfg.clone();
-    let generation = if lease.is_some() {
-        macdock_native::audio_service::refresh_snapshot()
-    } else {
-        0
+    let Some(mut popup) = VolumePopup::open(anchor_x, light, cfg, None) else {
+        return 1;
     };
-    let status = if lease.is_some() {
-        CardStatus::Loading
-    } else {
-        CardStatus::Ready
-    };
-    let width = (380.0 * scale) as i32;
-    let max_height = (mixer::card_height(mixer::VISIBLE, scale).ceil() as i32).max(1);
-    let mut x = anchor_x - width;
-    let y = wt + 8;
-    if x < wl + 4 {
-        x = wl + 4;
-    }
-    if x + width > wl + ww - 4 {
-        x = wl + ww - width - 4;
-    }
-    let state = Rc::new(RefCell::new(VolState {
-        app,
-        rows: Vec::new(),
-        generation,
-        status,
-        deadline: Instant::now() + Duration::from_secs(3),
-        selected: 0,
-        scroll: 0,
-        light,
-        focus: false,
-        closed: false,
-        dirty: true,
-        drag: None,
-        icons: Icons::new(),
-        cfg,
-        _lease: lease,
-    }));
-    let handler_state = state.clone();
-    let Some(mut window) = LayeredWindow::create(
-        "MacDockVolume",
-        "Volumen por aplicación",
-        x,
-        y,
-        width,
-        max_height,
-        Box::new(move |hwnd, msg, w, l| {
-            let mut st = handler_state.borrow_mut();
-            let px = (l & 0xFFFF) as i16 as i32 as f32;
-            let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
-            match msg {
-                WM_CLOSE => {
-                    st.closed = true;
-                    Some(0)
-                }
-                WM_LBUTTONDOWN => {
-                    st.dirty = true;
-                    activate_window(hwnd);
-                    st.focus = true;
-                    let card = card_rect(st.rows.len(), width, scale);
-                    if !mixer::inside(card, px, py) {
+    while popup.tick() && crate::modal_loop::pump(100) {}
+    0
+}
+
+pub(crate) struct VolumePopup {
+    canvas: Canvas,
+    window: LayeredWindow,
+    state: Rc<RefCell<VolState>>,
+    x: i32,
+    y: i32,
+    width: i32,
+    max_height: i32,
+    scale: f32,
+}
+
+impl VolumePopup {
+    pub(crate) fn open(
+        anchor_x: i32,
+        light: bool,
+        cfg: &Config,
+        app: Option<(AppVolumeTarget, String)>,
+    ) -> Option<Self> {
+        let (wl, wt, ww, _wh, scale) = crate::primary_work();
+        let lease =
+            (!crate::stability_fixture()).then(macdock_native::audio_service::AudioLease::new);
+        let cfg = cfg.clone();
+        let generation = if lease.is_some() {
+            macdock_native::audio_service::refresh_snapshot()
+        } else {
+            0
+        };
+        let status = if lease.is_some() {
+            CardStatus::Loading
+        } else {
+            CardStatus::Ready
+        };
+        let width = (if app.is_some() { 270.0 } else { 380.0 } * scale) as i32;
+        let max_height = (mixer::card_height(mixer::VISIBLE, scale).ceil() as i32).max(1);
+        let mut x = anchor_x - width;
+        let y = wt + 8;
+        if x < wl + 4 {
+            x = wl + 4;
+        }
+        if x + width > wl + ww - 4 {
+            x = wl + ww - width - 4;
+        }
+        let state = Rc::new(RefCell::new(VolState {
+            app,
+            rows: Vec::new(),
+            generation,
+            status,
+            deadline: Instant::now() + Duration::from_secs(3),
+            selected: 0,
+            scroll: 0,
+            light,
+            focus: false,
+            closed: false,
+            dirty: true,
+            drag: None,
+            icons: Icons::new(),
+            cfg,
+            _lease: lease,
+        }));
+        let handler_state = state.clone();
+        let window = LayeredWindow::create(
+            "MacDockVolume",
+            "Volumen por aplicación",
+            x,
+            y,
+            width,
+            max_height,
+            Box::new(move |hwnd, msg, w, l| {
+                let Ok(mut st) = handler_state.try_borrow_mut() else {
+                    return None;
+                };
+                let px = (l & 0xFFFF) as i16 as i32 as f32;
+                let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
+                match msg {
+                    WM_CLOSE => {
                         st.closed = true;
-                        return Some(0);
+                        Some(0)
                     }
-                    if st.status == CardStatus::Unavailable
-                        && mixer::inside(mixer::retry_rect(card, scale), px, py)
-                    {
-                        request_rows(&mut st);
-                        return Some(0);
+                    WM_LBUTTONDOWN => {
+                        st.dirty = true;
+                        activate_window(hwnd);
+                        st.focus = true;
+                        let card = card_rect(st.rows.len(), width, scale);
+                        if !mixer::inside(card, px, py) {
+                            st.closed = true;
+                            return Some(0);
+                        }
+                        if st.status == CardStatus::Unavailable
+                            && mixer::inside(mixer::retry_rect(card, scale), px, py)
+                        {
+                            request_rows(&mut st);
+                            return Some(0);
+                        }
+                        let hit = mixer::hit(card, px, py, scale, st.rows.len(), st.scroll);
+                        match hit {
+                            Some(Hit::Close) => st.closed = true,
+                            Some(Hit::Mute(idx)) => {
+                                st.selected = idx;
+                                let row = &mut st.rows[idx];
+                                row.muted = !row.muted;
+                                let (row, v, m) = (row.clone(), row.volume, row.muted);
+                                apply_row(&st, row, v, m);
+                            }
+                            Some(Hit::Volume(idx, v)) => {
+                                st.selected = idx;
+                                st.drag = Some(idx);
+                                let row = &mut st.rows[idx];
+                                row.volume = v;
+                                row.muted = false;
+                                let row = row.clone();
+                                apply_row(&st, row, v, false);
+                            }
+                            Some(Hit::Row(idx)) => st.selected = idx,
+                            None => {}
+                        }
+                        ensure_visible(&mut st);
+                        Some(0)
                     }
-                    let hit = mixer::hit(card, px, py, scale, st.rows.len(), st.scroll);
-                    match hit {
-                        Some(Hit::Close) => st.closed = true,
-                        Some(Hit::Mute(idx)) => {
-                            st.selected = idx;
-                            let row = &mut st.rows[idx];
-                            row.muted = !row.muted;
-                            let (row, v, m) = (row.clone(), row.volume, row.muted);
+                    WM_MOUSEMOVE => {
+                        if let Some(idx) = st.drag {
+                            if idx >= st.scroll
+                                && idx < st.scroll + mixer::VISIBLE
+                                && idx < st.rows.len()
+                            {
+                                let card = card_rect(st.rows.len(), width, scale);
+                                let slot = idx - st.scroll;
+                                let v = mixer::slider_value(card, slot, px, scale);
+                                st.selected = idx;
+                                let row = &mut st.rows[idx];
+                                row.volume = v;
+                                row.muted = false;
+                                let row = row.clone();
+                                apply_row(&st, row, v, false);
+                                st.dirty = true;
+                            }
+                        }
+                        Some(0)
+                    }
+                    WM_LBUTTONUP => {
+                        st.drag = None;
+                        Some(0)
+                    }
+                    WM_MOUSEWHEEL => {
+                        let delta = ((w >> 16) as i16) as i32;
+                        st.focus = true;
+                        if delta > 0 {
+                            st.selected = st.selected.saturating_sub(1);
+                        } else if delta < 0 && st.selected + 1 < st.rows.len() {
+                            st.selected += 1;
+                        }
+                        ensure_visible(&mut st);
+                        st.dirty = true;
+                        Some(0)
+                    }
+                    WM_KEYDOWN => {
+                        st.dirty = true;
+                        if w == 0x1B {
+                            st.closed = true;
+                        } else if w == 0x0D && st.status == CardStatus::Unavailable {
+                            request_rows(&mut st);
+                        } else if let Some((row, v, m)) = handle_key(&mut st, w) {
                             apply_row(&st, row, v, m);
                         }
-                        Some(Hit::Volume(idx, v)) => {
-                            st.selected = idx;
-                            st.drag = Some(idx);
-                            let row = &mut st.rows[idx];
-                            row.volume = v;
-                            row.muted = false;
-                            let row = row.clone();
-                            apply_row(&st, row, v, false);
-                        }
-                        Some(Hit::Row(idx)) => st.selected = idx,
-                        None => {}
+                        Some(0)
                     }
-                    ensure_visible(&mut st);
-                    Some(0)
+                    _ => None,
                 }
-                WM_MOUSEMOVE => {
-                    if let Some(idx) = st.drag {
-                        if idx >= st.scroll
-                            && idx < st.scroll + mixer::VISIBLE
-                            && idx < st.rows.len()
-                        {
-                            let card = card_rect(st.rows.len(), width, scale);
-                            let slot = idx - st.scroll;
-                            let v = mixer::slider_value(card, slot, px, scale);
-                            st.selected = idx;
-                            let row = &mut st.rows[idx];
-                            row.volume = v;
-                            row.muted = false;
-                            let row = row.clone();
-                            apply_row(&st, row, v, false);
-                            st.dirty = true;
-                        }
-                    }
-                    Some(0)
-                }
-                WM_LBUTTONUP => {
-                    st.drag = None;
-                    Some(0)
-                }
-                WM_MOUSEWHEEL => {
-                    let delta = ((w >> 16) as i16) as i32;
-                    st.focus = true;
-                    if delta > 0 {
-                        st.selected = st.selected.saturating_sub(1);
-                    } else if delta < 0 && st.selected + 1 < st.rows.len() {
-                        st.selected += 1;
-                    }
-                    ensure_visible(&mut st);
-                    st.dirty = true;
-                    Some(0)
-                }
-                WM_KEYDOWN => {
-                    st.dirty = true;
-                    if w == 0x1B {
-                        st.closed = true;
-                    } else if w == 0x0D && st.status == CardStatus::Unavailable {
-                        request_rows(&mut st);
-                    } else if let Some((row, v, m)) = handle_key(&mut st, w) {
-                        apply_row(&st, row, v, m);
-                    }
-                    Some(0)
-                }
-                _ => None,
-            }
-        }),
-    ) else {
-        return 1;
-    };
-    let Some(dc) = window.dc() else {
-        window.destroy();
-        return 1;
-    };
-    let Some(canvas) = Canvas::from_hdc(dc) else {
-        window.destroy();
-        return 1;
-    };
-    window.show_no_activate();
-    window.activate();
-    draw_popups(&canvas, &state.borrow(), width, max_height, scale);
-    state.borrow_mut().dirty = false;
-    window.present(x, y, 255);
-    loop {
-        {
-            let st = state.borrow();
-            if st.closed {
-                break;
-            }
-            if st.dirty {
-                drop(st);
-                draw_popups(&canvas, &state.borrow(), width, max_height, scale);
-                window.present(x, y, 255);
-                state.borrow_mut().dirty = false;
-                continue;
-            }
+            }),
+        )?;
+        let canvas = Canvas::from_hdc(window.dc()?)?;
+        let classic = state.borrow().app.is_none();
+        window.show_no_activate();
+        if classic {
+            window.activate();
         }
-        {
-            let mut st = state.borrow_mut();
-            let reply = st
-                ._lease
-                .as_ref()
-                .and_then(|_| macdock_native::audio_service::snapshot_since(st.generation));
-            poll_rows(&mut st, reply, Instant::now());
-            if st.dirty {
-                continue;
-            }
-        }
-        if !crate::modal_loop::pump(100) {
-            break;
-        }
+        let mut popup = Self {
+            canvas,
+            window,
+            state,
+            x,
+            y,
+            width,
+            max_height,
+            scale,
+        };
+        popup.tick();
+        Some(popup)
     }
-    window.destroy();
-    0
+
+    pub(crate) fn retarget(&mut self, target: AppVolumeTarget, name: String) {
+        let mut st = self.state.borrow_mut();
+        if st
+            .app
+            .as_ref()
+            .is_some_and(|(current, label)| *current == target && *label == name)
+        {
+            return;
+        }
+        st.app = Some((target, name));
+        st.rows.clear();
+        st.drag = None;
+        st.selected = 0;
+        st.scroll = 0;
+        let (generation, snapshot) = macdock_native::audio_service::snapshot();
+        st.rows = st.app.as_ref().unwrap().0.rows(&st.cfg, snapshot);
+        st.generation = generation;
+        st.dirty = true;
+    }
+
+    pub(crate) fn tick(&mut self) -> bool {
+        let mut st = self.state.borrow_mut();
+        if st.closed {
+            return false;
+        }
+        let reply = st
+            ._lease
+            .as_ref()
+            .and_then(|_| macdock_native::audio_service::snapshot_since(st.generation));
+        poll_rows(&mut st, reply, Instant::now());
+        if std::mem::take(&mut st.dirty) {
+            draw_popups(&self.canvas, &st, self.width, self.max_height, self.scale);
+            drop(st);
+            self.window.present(self.x, self.y, 255);
+        }
+        true
+    }
 }
 
 #[cfg(test)]

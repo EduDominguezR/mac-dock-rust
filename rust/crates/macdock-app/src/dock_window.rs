@@ -48,7 +48,7 @@ fn sync_hotkey(hwnd: Hwnd, id: i32, binding: Option<(u32, u32)>, data_dir: &str)
 }
 
 fn queue_app_volume(st: &mut DockState, target: AppVolumeTarget, delta: i32) {
-    if delta == 0 || st.volume_rx.is_some() {
+    if delta == 0 {
         return;
     }
     let cfg = st.cfg.clone();
@@ -446,6 +446,8 @@ struct DockState {
     last_taskbar_poll: Option<std::time::Instant>,
     volume_osd: Option<VolumeOsd>,
     volume_rx: Option<std::sync::mpsc::Receiver<Option<(String, f32, bool)>>>,
+    open_volume: Option<(AppVolumeTarget, String)>,
+    volume_popup: Option<Box<crate::volume_popup::VolumePopup>>,
     osd_painted: bool,
 }
 
@@ -4856,18 +4858,7 @@ fn execute_menu_action(
             window.post(WM_CLOSE, 0, 0);
         }
         MenuAction::AppVolume(target, name) => {
-            let (light, cfg) = {
-                let st = state.borrow();
-                (st.light, st.cfg.clone())
-            };
-            let (left, _, width, _) = crate::primary_bounds();
-            crate::volume_popup::run_app_volume_popup(
-                left + width - 8,
-                light,
-                &cfg,
-                target.clone(),
-                name.clone(),
-            );
+            state.borrow_mut().open_volume = Some((target.clone(), name.clone()));
         }
         MenuAction::AppToggleMute(target) => {
             let target = target.clone();
@@ -5023,6 +5014,25 @@ fn burst_loop_inner(
             st.menu = None;
             st.stack = None;
             st.preview = None;
+            st.volume_popup = None;
+            st.open_volume = None;
+        }
+        if let Some((target, name)) = st.open_volume.take() {
+            if let Some(popup) = &mut st.volume_popup {
+                popup.retarget(target, name);
+            } else {
+                let (left, _, width, _) = crate::primary_bounds();
+                st.volume_popup = crate::volume_popup::VolumePopup::open(
+                    left + width - 8,
+                    st.light,
+                    &st.cfg,
+                    Some((target, name)),
+                )
+                .map(Box::new);
+            }
+        }
+        if st.volume_popup.as_mut().is_some_and(|popup| !popup.tick()) {
+            st.volume_popup = None;
         }
         if !modal && !st.pending_drops.is_empty() {
             let drops = std::mem::take(&mut st.pending_drops);
@@ -5694,6 +5704,9 @@ fn burst_loop_inner(
                 }
             }
             state.borrow_mut().menu = mw_opt;
+            if state.borrow().open_volume.is_some() {
+                continue;
+            }
         }
         // Pila abierta: toggle por bandera (`activate` en Descargas/
         // Escritorio) y cierre/dibujo por dirty de su ventana.
@@ -5870,7 +5883,7 @@ fn burst_loop_inner(
                 } else {
                     (false, false, false, None, None, (0, 0))
                 };
-            if st.cfg.volumen_app_menu && volume_wheel.0 != 0 {
+            if st.cfg.volumen_app_menu && volume_wheel.0 != 0 && st.volume_rx.is_none() {
                 queue_app_volume(
                     &mut st,
                     AppVolumeTarget::Pid(volume_wheel.0),
@@ -6293,6 +6306,9 @@ fn burst_loop_inner(
                         w = Some(w.map_or(remain, |x| x.min(remain)));
                     }
                 }
+                if st.volume_popup.is_some() {
+                    w = Some(w.map_or(100, |x| x.min(100)));
+                }
                 if let Some(osd) = &st.volume_osd {
                     if !osd.shown.elapsed().ge(&osd.duration) {
                         w = Some(w.map_or(33, |x| x.min(33)));
@@ -6538,6 +6554,8 @@ fn setup_dock(
         last_taskbar_poll: None,
         volume_osd: None,
         volume_rx: None,
+        open_volume: None,
+        volume_popup: None,
         osd_painted: false,
         scale,
         items,
@@ -6854,7 +6872,7 @@ fn setup_dock(
                 }
                 0x020A => {
                     let delta = ((w >> 16) as i16) as i32;
-                    if delta != 0 && st.cfg.volumen_app_dock && st.volume_rx.is_none() {
+                    if delta != 0 && st.cfg.volumen_app_dock {
                         let cursor = macdock_native::cursor_pos();
                         let mx = (cursor.x - win_x) as f32;
                         let kinds: Vec<DockItemKind> =
@@ -6873,6 +6891,8 @@ fn setup_dock(
                                 && my <= bottom
                             {
                                 if let Some(target) = app_volume_target(&st.items[idx]) {
+                                    st.open_volume =
+                                        Some((target.clone(), st.items[idx].name.clone()));
                                     queue_app_volume(&mut st, target, delta);
                                 }
                             }

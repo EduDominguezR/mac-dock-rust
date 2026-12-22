@@ -143,8 +143,8 @@ impl Drop for AudioLease {
 /// Consulta bajo demanda con un consumidor temporal. Devuelve la
 /// instantánea nueva del trabajador y deja el servicio vivo 10 s.
 pub fn query_sessions() -> Vec<AudioSessionInfo> {
-    let base = snapshot().0;
     acquire();
+    let base = refresh_snapshot();
     let shared = shared();
     let deadline = Instant::now() + Duration::from_millis(750);
     let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
