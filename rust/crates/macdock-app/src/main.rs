@@ -563,7 +563,7 @@ fn main() {
                 || isolated_diagnostic_dir(&data_dir).is_none()
                 || !matches!(
                     surface.as_str(),
-                    "dock" | "centro" | "lanzador" | "memoria" | "medicion"
+                    "dock" | "centro" | "lanzador" | "memoria" | "medicion" | "medicion-selector"
                 )
             {
                 exit(2);

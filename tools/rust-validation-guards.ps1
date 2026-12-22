@@ -33,7 +33,8 @@ public static class MacDockValidationInput {
                 if (name.ToString() != "MacDockWindow") return true;
             } else {
                 GetClassNameW(hwnd, name, name.Capacity);
-                if (name.ToString() != windowClass) return true;
+                var actual = name.ToString();
+                if (actual != windowClass && !actual.StartsWith(windowClass + "_", StringComparison.Ordinal)) return true;
             }
             result = hwnd;
             return false;

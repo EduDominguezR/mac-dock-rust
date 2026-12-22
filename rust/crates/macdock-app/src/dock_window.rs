@@ -6679,6 +6679,12 @@ fn setup_dock(
     #[cfg(feature = "test-harness")]
     let memory_test =
         !system_integration && std::env::var("MACDOCK_TEST_REPOSO").as_deref() == Ok("memoria");
+    #[cfg(feature = "test-harness")]
+    let measure_test = !system_integration
+        && matches!(
+            std::env::var("MACDOCK_TEST_REPOSO").as_deref(),
+            Ok("medicion" | "medicion-selector")
+        );
     let Some(window) = LayeredWindow::create(
         class_name,
         "MacDockWindow",
@@ -6712,6 +6718,8 @@ fn setup_dock(
             let px = (l & 0xFFFF) as i16 as i32 as f32;
             let py = (l >> 16) as i16 as f32;
             match msg {
+                #[cfg(feature = "test-harness")]
+                WM_LBUTTONDOWN | WM_LBUTTONUP if measure_test => Some(0),
                 #[cfg(feature = "test-harness")]
                 0x8057 if memory_test => {
                     match w {
@@ -8131,12 +8139,11 @@ pub fn run_dock_window(data_dir: &str, system_integration: bool) -> i32 {
     let window = Rc::new(window);
     let canvas = Rc::new(canvas);
     #[cfg(feature = "test-harness")]
-    if !system_integration && std::env::var("MACDOCK_TEST_REPOSO").as_deref() == Ok("medicion") {
-        let hwnd = window.hwnd();
-        let style = win32::get_window_long_ptr(hwnd, -20);
-        win32::set_window_long_ptr(hwnd, -20, style & !0x0800_0000);
-        win32::show_window(hwnd, 5);
-        let _ = win32::set_foreground_window(hwnd);
+    if !system_integration {
+        match std::env::var("MACDOCK_TEST_REPOSO").as_deref() {
+            Ok("medicion" | "medicion-selector") => window.activate(),
+            _ => {}
+        }
     }
     {
         let mut st = state.borrow_mut();
@@ -8147,6 +8154,21 @@ pub fn run_dock_window(data_dir: &str, system_integration: bool) -> i32 {
             match std::env::var("MACDOCK_TEST_REPOSO").as_deref() {
                 Ok("centro") => st.open_centro = true,
                 Ok("lanzador") => st.open_launcher = true,
+                Ok("medicion-selector") => {
+                    let size = (48.0 * st.scale) as i32;
+                    let left = x + width / 2 - size / 2;
+                    let bottom = y + height;
+                    if let Ok(path) = std::env::current_exe() {
+                        let target = AppVolumeTarget::Path(path.to_string_lossy().into_owned());
+                        let icon = Rect {
+                            left,
+                            top: bottom - size,
+                            right: left + size,
+                            bottom,
+                        };
+                        st.open_volume = Some((target, "MacDock".into(), icon));
+                    }
+                }
                 _ => {}
             }
         }

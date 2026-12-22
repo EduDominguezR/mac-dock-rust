@@ -295,6 +295,8 @@ pub(crate) struct VolumePopup {
     closing: bool,
     levels: Vec<f32>,
     smoothing: bool,
+    #[cfg(feature = "test-harness")]
+    hold_for_measurement: bool,
 }
 
 fn app_position(icon: Rect, work: Rect, width: i32, height: i32, scale: f32) -> (i32, i32) {
@@ -580,6 +582,9 @@ impl VolumePopup {
             closing: false,
             levels: Vec::new(),
             smoothing: false,
+            #[cfg(feature = "test-harness")]
+            hold_for_measurement: anchor.is_some()
+                && std::env::var("MACDOCK_TEST_REPOSO").as_deref() == Ok("medicion-selector"),
         };
         popup.tick();
         Some(popup)
@@ -689,6 +694,10 @@ impl VolumePopup {
             let outside = down && !self.was_down && !hovering && !dragging;
             self.was_down = down;
             if hovering || dragging || activate {
+                self.inactive_at = now + INACTIVITY;
+            }
+            #[cfg(feature = "test-harness")]
+            if self.hold_for_measurement {
                 self.inactive_at = now + INACTIVITY;
             }
             if st.closed

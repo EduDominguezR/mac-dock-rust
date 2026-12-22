@@ -2,10 +2,10 @@
 param(
     [string]$Candidato,
     [string]$Datos,
-    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'Isla', 'AnimVentanas', 'AnimFueraPantalla')]
+    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'Isla', 'AnimVentanas', 'AnimFueraPantalla', 'MedirBase', 'MedirCompleto', 'MedirSelector')]
     [string]$CasoArnes,
     [switch]$SoloArnes,
-    [string]$PaqueteUnitario,
+    [string[]]$PaqueteUnitario,
     [switch]$UnitariasConArnes
 )
 
@@ -201,7 +201,11 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
     $proc = Start-ValidationMacDock $Binary @('--datos', $data) $started
     $hwnd = [IntPtr]::Zero
     try {
-        Write-Host "${Label}: deja MacDock en primer plano; se esperan 10 s estables (hasta 60 s)."
+        if ($env:MACDOCK_TEST_REPOSO -in 'medicion', 'medicion-selector') {
+            Write-Host "${Label}: deja el Dock del arnés en primer plano."
+        } else {
+            Write-Host "${Label}: deja MacDock en primer plano."
+        }
         $foreground = Wait-StableForeground $proc $Binary 60 $CheckMedia
         $hwnd = [MacDockValidationInput]::OwnedWindow($proc.Id, '')
         if ($proc.HasExited -or $hwnd -eq [IntPtr]::Zero) { throw "FALLIDA: no apareció el Dock en $Label." }
@@ -217,8 +221,12 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
             if ([MacDockValidationInput]::GetForegroundWindow() -ne $foreground) {
                 throw 'NO VERIFICADA: cambió la ventana en primer plano durante el muestreo.'
             }
+            if ($Label -eq 'SELECTOR' -and
+                [MacDockValidationInput]::OwnedWindow($proc.Id, 'MacDockAppVolume') -eq [IntPtr]::Zero) {
+                throw 'NO VERIFICADA: el selector dejó de estar visible.'
+            }
         }
-        $measure = @(& (Join-Path $PSScriptRoot 'medir.ps1') -Proceso $proc.ProcessName -PidAislado $proc.Id -Muestras 36 -IntervaloSeg 5 -PrimerPlano -ComprobarMuestra $check)
+        $measure = @(& (Join-Path $PSScriptRoot 'medir.ps1') -Proceso $proc.ProcessName -PidAislado $proc.Id -Muestras 36 -IntervaloSeg 5 -PrimerPlano -GPU -ComprobarMuestra $check)
         $seconds = $clock.Elapsed.TotalSeconds
         $proc.Refresh()
         $cpuPct = 100 * ($proc.TotalProcessorTime.TotalSeconds - $cpu) / $seconds
@@ -305,15 +313,18 @@ if ($PaqueteUnitario) {
     if (!(Get-Command link.exe -ErrorAction SilentlyContinue)) { $tc += '+stable-x86_64-pc-windows-gnu' }
     $features = @()
     if ($UnitariasConArnes) {
-        if ('macdock-app' -like $PaqueteUnitario) {
-            $features += @('--features', 'macdock-app/test-harness')
-        } elseif ('macdock-native' -like $PaqueteUnitario) {
-            $features += @('--features', 'macdock-native/test-harness')
+        foreach ($package in $PaqueteUnitario) {
+            foreach ($harnessPackage in @('macdock-app', 'macdock-native')) {
+                if ($harnessPackage -like $package) {
+                    $features += @('--features', "$harnessPackage/test-harness")
+                }
+            }
         }
     }
+    $packages = @(foreach ($package in $PaqueteUnitario) { '-p'; $package })
     Push-Location (Join-Path $root 'rust')
     try {
-        $json = @(& cargo @tc test --locked -p $PaqueteUnitario @features --no-run --message-format=json)
+        $json = @(& cargo @tc test --locked @packages @features --no-run --message-format=json)
         if ($LASTEXITCODE -ne 0) { throw 'FALLIDA: compilación de pruebas unitarias.' }
     } finally {
         Pop-Location
@@ -386,6 +397,21 @@ Write-Host "Arnés: $($harness.Path) SHA-256=$($harness.Hash)"
 $byteView = [Text.Encoding]::GetEncoding(28591)
 if (!$byteView.GetString([IO.File]::ReadAllBytes($harness.Path)).Contains('MACDOCK_TEST_STABILITY_CYCLES')) {
     throw 'Se requiere un arnés con test-harness; el lote no admite el release.'
+}
+if ($CasoArnes -in 'MedirBase', 'MedirCompleto', 'MedirSelector') {
+    $label = $CasoArnes.Substring(5).ToUpperInvariant()
+    $checkMedia = New-MediaCheck
+    $configPath = if ($label -ne 'BASE') { New-CompleteConfig } else { '' }
+    $saved = $env:MACDOCK_TEST_REPOSO
+    try {
+        $env:MACDOCK_TEST_REPOSO = if ($label -eq 'SELECTOR') { 'medicion-selector' } else { 'medicion' }
+        $result = Measure-Profile $harness $label $configPath $checkMedia
+        $result | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $run 'memoria.json')
+        $result | Format-List
+    } finally {
+        $env:MACDOCK_TEST_REPOSO = $saved
+    }
+    return
 }
 if ($CasoArnes -eq 'Isla') {
     Invoke-ArnesEnv $harness @{ MACDOCK_TEST_ISLA_WINDOW = '1' } @(

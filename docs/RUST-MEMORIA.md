@@ -18,6 +18,36 @@
 
 Las secciones siguientes conservan el historial de cada ronda; el estado vigente es la tabla anterior.
 
+## Protocolo v6: selector cerrado y abierto
+
+Desde un escritorio desbloqueado y sin MacDock en ejecución, ejecutar
+cada caso por separado. El script compila y escanea el arnés GNU; no
+necesita el candidato release.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\validar-rust.ps1 -CasoArnes MedirBase
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\validar-rust.ps1 -CasoArnes MedirCompleto
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\validar-rust.ps1 -CasoArnes MedirSelector
+```
+
+Dejar el Dock del arnés en primer plano. Para darle foco se puede clicar
+en él: este modo del arnés no abre aplicaciones con ese clic. El selector
+se abre sobre MacDock sin cambiar el volumen y permanece visible durante
+`MedirSelector`. La prueba cancela la muestra si cambia el HWND en
+primer plano, comienza la reproducción GSMTC o se cierra el selector en
+ese perfil. `memoria.json` conserva el SHA-256, la mediana de tres
+ventanas de 60 s de Private y la CPU agregada en dos escalas: un núcleo
+y todo el equipo. `medir.txt` registra Working Set y GPU por PID cuando
+el contador GPU está disponible.
+
+Primer COMPLETO v6 con el selector cerrado (`validar-rust-20261221-223446-739`):
+13,03 / 12,93 / 12,89 MiB Private; mediana **12,93 MiB**, Working Set
+54,95 MiB y CPU **0,09608 % del equipo** (0,76863 % de un núcleo), en
+205,32 s. GPU: 0 de 36 muestras disponibles. SHA-256 del arnés:
+`00645815576F2EBFFE887F85A90621875FDCE85EEBEF4E744E0A3DFB675D677A`.
+La primera corrida BASE de `69a95ff` terminó antes del muestreo:
+Windows no mantuvo su HWND en primer plano durante la estabilización.
+
 ## Evidencia B9 · COMPLETO después de B1
 
 Arnés GNU x64 de `49f2840`, Rust 1.100.0, dev sin símbolos ni
