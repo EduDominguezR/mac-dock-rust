@@ -985,13 +985,16 @@ widgets se activan con `WidgetReloj`, `WidgetCalendario` y
 - Corridas definitivas: `mem-base2.txt`, `mem-widgets2.txt` y
   `mem-widgets-live2.txt` en `%TEMP%\opencode\WIDGET3`. Detalle de la
   auditoría y de la fidelidad pendiente en `docs\RUST-WIDGETS.md`.
+
 ## Cristal del Dock durante la lupa
 
 Medición en primer plano con `MACDOCK_TEST_DOCK_WINDOW=1` y
 `MACDOCK_TEST_DOCK_GLASS_BENCH=1`, arnés dev GNU x64, DPI 120, lupa 1,8×.
-Se midieron 120 posiciones por perfil con el mismo barrido y una pausa
-de 16 ms entre pasos, excluida del tiempo indicado. Cada ejecutable se
-escaneó por ruta y se cotejó por SHA-256 antes de utilizarlo.
+Los ensayos usaron `Vidrio.Dock=1,65,50,0` para Static y el primer campo
+`2` o `3` para Frosted o Live. Se midieron 120 posiciones por perfil
+con el mismo barrido y una pausa de 16 ms entre pasos, excluida del
+tiempo indicado. Antes de usar cada ejecutable, se escaneó su ruta
+exacta y se comprobó su SHA-256.
 
 | Perfil | Antes p50 / p95 / máx. (ms) | Después p50 / p95 / máx. (ms) | Capturas / desenfoques durante el barrido |
 |---|---:|---:|---:|
@@ -1017,11 +1020,31 @@ temporal de las tapas sigue siendo por fotograma. La limpieza y
 presentación de la superficie siguen siendo completas para retirar
 iconos y etiquetas de su posición previa. La pintura completa p95
 quedó en 8,27/14,70/14,70 ms; incluye dibujo de iconos y cristal.
-Las 49 entradas GDI se mantuvieron en los tres perfiles. No se midió
-por separado el tiempo de cada llamada GDI+ ni el asignador.
+Las 49 entradas GDI se mantuvieron en los tres perfiles.
 
-El arnés falla si hay capturas o desenfoques durante los 120 pasos o
-si al salir no se solicita una actualización de Frosted o Live.
+La repetición instrumentada dio p95 de 8,68/14,60/14,51 ms para el
+paso completo. Desglose p50/p95 en ms, por pintura:
+
+| Tramo | Static | Frosted | Live |
+|---|---:|---:|---:|
+| Recomponer banda y tapas (incluye asignación) | 1,50 / 2,43 | 1,48 / 1,59 | 1,48 / 1,63 |
+| Crear el bitmap de tapas, una vez por pintura | 0,19 / 0,27 | 0,20 / 0,22 | 0,20 / 0,21 |
+| Dibujar cristal y tinte con GDI+ | — | 6,73 / 7,11 | 6,73 / 6,99 |
+
+El resto de la pintura incluye la limpieza, el layout, iconos y texto;
+la tabla no suma percentiles ni separa cada asignación interna de GDI+.
+
+El arnés exige una pintura por paso y cero solicitudes, capturas o
+desenfoques durante los 120 pasos. También comprueba que al salir
+Frosted y Live vuelvan a solicitar una actualización.
+
+En reposo Live, con el puntero fuera y el Dock en primer plano,
+`tools/medir.ps1` tomó tres ventanas de 60 s por versión. CPU agregada
+sobre todo el equipo: 0,005370 % antes y 0,005378 % después. Mediana de
+Private: 11,21 → 8,98 MiB. Mediana de handles: 387 en ambas; GDI: 49.
+La prueba A/B del fondo Static a 100 % obtuvo los mismos hashes de
+píxeles en las dos versiones: `18cb566dde1646ca` en claro y
+`e0dadd0760b76f81` en oscuro.
 
 ### Lanzador, Centro y selector de volumen
 
@@ -1043,3 +1066,25 @@ frente a 3/4/3 en reposo. El rectángulo de captura se mantiene fijo
 durante el hover en las tres ventanas. El Lanzador y el selector
 anclado tampoco invalidan su pintura por mover el cursor sin arrastrar.
 No se requirieron cambios de comportamiento en esos paneles.
+
+Resultados del arnés en `%TEMP%\opencode`:
+
+| Caso | Carpeta |
+|---|---|
+| Dock antes, después y repetición instrumentada | `hover-Hover-20261222-084544-102`, `hover-Hover-20261222-084958-676`, `hover-Hover-20261222-090839-207` |
+| Tres paneles | `hover-Paneles-20261222-085635-195` |
+| Reposo Live A/B | `macdock-cristal-ab\medicion-20261222-090036-196` |
+
+### Validación dev
+
+`cargo fmt --all --check` y Clippy (`--workspace --all-targets
+--all-features -- -D warnings`) aprobados. Pasaron 364 pruebas
+unitarias sin arnés y 364 con `test-harness` (15 binarios por variante),
+y 60 ciclos de escritorio con cero fallos. La prueba de audio leyó
+volumen general al 100 %, sin silenciar, antes y después.
+
+Los 39 SHA-256 de `src\*.cs` coinciden con el inventario previo.
+Defender no registró alertas nuevas durante esta validación.
+Carpetas: `hover-Unitarias-20261222-090949-921`,
+`hover-UnitariasArnes-20261222-091111-399` y
+`hover-Ciclos-20261222-091223-530`.

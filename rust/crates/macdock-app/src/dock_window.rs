@@ -1163,6 +1163,21 @@ fn release_frame_idle(scratch: &mut Vec<u32>) {
     scratch.shrink_to_fit();
 }
 
+#[cfg(feature = "test-harness")]
+thread_local! {
+    static GLASS_BENCH_PAINT: RefCell<Option<[macdock_render::FrameStats; 3]>> =
+        const { RefCell::new(None) };
+}
+
+#[cfg(feature = "test-harness")]
+fn record_glass_bench_paint(index: usize, elapsed: std::time::Duration) {
+    GLASS_BENCH_PAINT.with_borrow_mut(|stats| {
+        if let Some(stats) = stats {
+            stats[index].push(elapsed.as_secs_f64() * 1000.0);
+        }
+    });
+}
+
 /// Fondo en capas del original (DrawDockBackgroundLayered): el cuerpo se
 /// pinta en un bitmap Argb y se copia por columnas (bytes), las tapas se
 /// redibujan directas sobre la superficie recortadas a sus regiones.
@@ -1247,10 +1262,14 @@ fn draw_background_layered(
                     row[body_start..body_end].fill(px);
                 }
                 let mut caps_done = false;
+                #[cfg(feature = "test-harness")]
+                let allocation_started = std::time::Instant::now();
                 let caps_opt = scratch
                     .take()
                     .filter(|b| b.width == width && b.height == height)
                     .or_else(|| BitmapImage::new_pargb_allocated(width, height));
+                #[cfg(feature = "test-harness")]
+                record_glass_bench_paint(2, allocation_started.elapsed());
                 if let Some(caps) = caps_opt.as_ref() {
                     if let Some(cg) = macdock_native::gdiplus::Graphics::from_image(caps) {
                         cg.set_smoothing_antialias();
@@ -1382,6 +1401,8 @@ fn draw_dock(
     let left = state.placed.first().unwrap().x - metrics.pad_x;
     let right = state.placed.last().unwrap().x + state.placed.last().unwrap().w + metrics.pad_x;
 
+    #[cfg(feature = "test-harness")]
+    let background_started = std::time::Instant::now();
     draw_background_layered(
         canvas,
         state
@@ -1403,7 +1424,11 @@ fn draw_dock(
         w,
         h,
     );
+    #[cfg(feature = "test-harness")]
+    record_glass_bench_paint(0, background_started.elapsed());
     if let Some(glass) = &state.glass {
+        #[cfg(feature = "test-harness")]
+        let glass_started = std::time::Instant::now();
         let tint = if light { 0xFFF4F4F6 } else { 0xFF232326 };
         glass.draw(
             canvas,
@@ -1416,6 +1441,8 @@ fn draw_dock(
             18.0 * s,
             tint,
         );
+        #[cfg(feature = "test-harness")]
+        record_glass_bench_paint(1, glass_started.elapsed());
     }
 
     let hover_idx = state.hover;
@@ -7220,6 +7247,7 @@ fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
     }
     let warm_gdi = win32::process_gdi_count();
     painted = FrameStats::new();
+    GLASS_BENCH_PAINT.with_borrow_mut(|stats| *stats = Some(Default::default()));
     for i in 0..120 {
         let t = (i % 60) as f32 / 60.0;
         let mx = width as f32 * (0.25 + 0.5 * (1.0 - (2.0 * t - 1.0).abs()));
@@ -7229,6 +7257,7 @@ fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
         pump_for(16, &mut || {});
     }
     let after = glass_engine::bench_counters();
+    let phases = GLASS_BENCH_PAINT.with_borrow_mut(|stats| stats.take().unwrap());
     let hover = std::array::from_fn::<_, 7, _>(|i| after[i] - before[i]);
     for _ in 0..30 {
         tick(-1000.0, &mut FrameStats::new());
@@ -7236,20 +7265,32 @@ fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
     }
     let leave = glass_engine::bench_counters();
     let dpi = (96.0 * scale).round() as u32;
-    let line = format!(
+    let mut line = format!(
         "{profile:?} total: {}\npintura: {}\ncalentamiento={before:?} hover={hover:?} salida={:?}\ncampos=solicitudes,sondas,capturas,procesados,captura_us,desenfoques,desenfoque_us\ngdi={warm_gdi}->{}\n",
         frames.summary_line(f64::from(scale), dpi),
         painted.summary_line(f64::from(scale), dpi),
         std::array::from_fn::<_, 7, _>(|i| leave[i] - after[i]),
         win32::process_gdi_count(),
     );
+    for (name, timing) in ["banda y tapas", "cristal GDI+", "asignar bitmap de tapas"]
+        .into_iter()
+        .zip(phases)
+    {
+        use std::fmt::Write as _;
+        let _ = writeln!(
+            line,
+            "{name}: {}",
+            timing.summary_line(f64::from(scale), dpi)
+        );
+    }
     if std::fs::write(Path::new(data_dir).join("hover-cristal.txt"), line).is_err() {
         return 5;
     }
     let refreshed = profile == GlassMode::Static || leave[0] > after[0];
     i32::from(
         win32::foreground_window() != hwnd
-            || painted.len() < 110
+            || painted.len() != 120
+            || hover[0] != 0
             || hover[2] != 0
             || hover[5] != 0
             || !refreshed,
