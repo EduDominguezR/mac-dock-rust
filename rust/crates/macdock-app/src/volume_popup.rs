@@ -293,6 +293,7 @@ pub(crate) struct VolumePopup {
     closing: bool,
     levels: Vec<f32>,
     smoothing: bool,
+    active: bool,
     #[cfg(feature = "test-harness")]
     hold_for_measurement: bool,
 }
@@ -591,6 +592,7 @@ impl VolumePopup {
             closing: false,
             levels: Vec::new(),
             smoothing: false,
+            active: false,
             #[cfg(feature = "test-harness")]
             hold_for_measurement: anchor.is_some()
                 && std::env::var("MACDOCK_TEST_REPOSO").as_deref() == Ok("medicion-selector"),
@@ -702,6 +704,7 @@ impl VolumePopup {
                 st.input.move_from = None;
             }
             let dragging = st.drag.is_some() || st.input.move_from.is_some();
+            self.active = hovering || dragging || activate || self.captured;
             let down = mouse_down();
             let outside = down && !self.was_down && !hovering && !dragging;
             self.was_down = down;
@@ -799,19 +802,19 @@ impl VolumePopup {
     }
 
     pub(crate) fn wake(&self) -> u64 {
-        if self.smoothing
-            || self
-                .alpha
-                .wake_ms(self.clock.elapsed().as_millis())
-                .is_some()
-        {
-            return 16;
-        }
-        self.glass
-            .as_ref()
-            .and_then(|glass| glass.wake())
-            .unwrap_or(40)
-            .min(40)
+        let alpha = self.alpha.wake_ms(self.clock.elapsed().as_millis());
+        let glass = self.glass.as_ref().and_then(|glass| glass.wake());
+        let deadline = self
+            .inactive_at
+            .saturating_duration_since(Instant::now())
+            .as_millis() as u64;
+        wake_delay(
+            self.active,
+            self.smoothing,
+            alpha.map(u64::from),
+            glass,
+            deadline,
+        )
     }
 
     pub(crate) fn close(&self) {
@@ -833,6 +836,22 @@ fn mouse_down() -> bool {
     [0x01, 0x02, 0x04, 0x05, 0x06]
         .into_iter()
         .any(macdock_native::win32::key_down)
+}
+
+fn wake_delay(
+    active: bool,
+    smoothing: bool,
+    alpha: Option<u64>,
+    glass: Option<u64>,
+    deadline_ms: u64,
+) -> u64 {
+    if smoothing || alpha.is_some() {
+        return 16;
+    }
+    let poll = if active { 40 } else { 1000 };
+    glass
+        .map_or(poll, |ms| ms.min(poll))
+        .min(deadline_ms.max(1))
 }
 
 #[cfg(feature = "test-harness")]
@@ -935,6 +954,18 @@ pub(crate) fn stability_cycles(cycles: usize, light: bool, emit: &dyn Fn(&str)) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_wake_keeps_glass_deadline_and_caps_idle_poll() {
+        assert_eq!(wake_delay(false, false, None, None, 3000), 1000);
+        assert_eq!(wake_delay(false, false, None, Some(5000), 3000), 1000);
+        assert_eq!(wake_delay(false, false, None, Some(250), 3000), 250);
+        assert_eq!(wake_delay(true, false, None, Some(5000), 3000), 40);
+        assert_eq!(wake_delay(false, true, None, None, 3000), 16);
+        assert_eq!(wake_delay(false, false, Some(12), None, 3000), 16);
+        assert_eq!(wake_delay(false, false, None, None, 30), 30);
+        assert_eq!(wake_delay(false, false, None, None, 0), 1);
+    }
 
     #[test]
     fn app_card_stays_inside_work_area_and_outside_icon() {
