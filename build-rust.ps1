@@ -43,12 +43,34 @@ if ($windres) {
     $icon = (Join-Path $srcDir "dock.ico") -replace '\\', '/'
     Set-Content -Encoding ASCII -LiteralPath $rc -Value @(
         "1 RT_MANIFEST `"$manifest`"",
-        "1 ICON `"$icon`""
+        "1 ICON `"$icon`"",
+        '1 VERSIONINFO',
+        'FILEVERSION 3,7,0,0',
+        'PRODUCTVERSION 3,7,0,0',
+        'FILEOS 0x40004',
+        'FILETYPE 1',
+        'BEGIN',
+        '  BLOCK "StringFileInfo"',
+        '  BEGIN',
+        '    BLOCK "0C0A04B0"',
+        '    BEGIN',
+        '      VALUE "FileDescription", "MacDock"',
+        '      VALUE "FileVersion", "3.7.0.0"',
+        '      VALUE "OriginalFilename", "MacDock.exe"',
+        '      VALUE "ProductName", "MacDock"',
+        '      VALUE "ProductVersion", "3.7.0.0"',
+        '    END',
+        '  END',
+        '  BLOCK "VarFileInfo"',
+        '  BEGIN',
+        '    VALUE "Translation", 0x0c0a, 1200',
+        '  END',
+        'END'
     )
     $resObj = Join-Path $resDir "macdock.res.o"
     & $windres.Source -O coff -i $rc -o $resObj
     if ($LASTEXITCODE -ne 0) { throw "windres fallo." }
-    Write-Host "Recursos incrustados: manifiesto PerMonitorV2 + dock.ico."
+    Write-Host "Recursos incrustados: manifiesto PerMonitorV2, dock.ico y VERSIONINFO."
 } else {
     Write-Warning "windres no encontrado: el exe no llevara manifiesto/icono incrustados (se copian junto al exe)."
 }

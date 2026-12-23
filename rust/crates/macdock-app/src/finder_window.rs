@@ -5,6 +5,7 @@
 //! pendientes (ver REPORT.md).
 
 use macdock_finder::model::*;
+use macdock_native::fileops::{FO_COPY, FO_DELETE, FO_MOVE};
 use macdock_native::gdiplus::{BitmapImage, RectF};
 #[cfg(feature = "test-harness")]
 use macdock_native::window::pump_for;
@@ -60,9 +61,6 @@ const VK_CONTROL: i32 = 0x11;
 const VK_SHIFT: i32 = 0x10;
 const VK_MENU: i32 = 0x12;
 // SHFileOperation (FileOps.Run del juez).
-const FO_COPY: u32 = 1;
-const FO_MOVE: u32 = 2;
-const FO_DELETE: u32 = 3;
 const FOF_RENAMEONCOLLISION: u16 = 0x0008;
 const FOF_NOCONFIRMATION: u16 = 0x0010;
 const FOF_ALLOWUNDO: u16 = 0x0040;
@@ -4316,6 +4314,63 @@ fn capture_finder_matrix(state: &mut FinderState, dir: &Path, demo: &Path) -> st
         }
     }
     std::fs::write(output.join("matriz.txt"), summary)
+}
+
+#[cfg(feature = "test-harness")]
+pub fn run_finder_operations_test(data_dir: &Path) -> std::io::Result<()> {
+    let root = data_dir.join("finder-operaciones");
+    std::fs::create_dir(&root)?;
+    let src = root.join("origen");
+    let dst = root.join("destino");
+    std::fs::create_dir(&src)?;
+    std::fs::create_dir(&dst)?;
+    let original = src.join("prueba.txt");
+    let copied = dst.join("prueba.txt");
+    let moved = dst.join("para-mover.txt");
+    let renamed = dst.join("renombrado.txt");
+    let content = b"MacDock Finder";
+    std::fs::write(&original, content)?;
+    let check = |ok: bool, operation: &str| {
+        if ok {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(operation.to_owned()))
+        }
+    };
+    let shell = |operation, file: &Path, target: Option<&Path>| {
+        let name = file.to_string_lossy().into_owned();
+        let target = target.map(Path::to_string_lossy);
+        macdock_native::fileops::run_file_operation(
+            0,
+            operation,
+            &[name],
+            target.as_deref(),
+            FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR,
+        )
+    };
+    check(
+        shell(FO_COPY, &original, Some(&dst))
+            && std::fs::read(&original)? == content
+            && std::fs::read(&copied)? == content,
+        "copia",
+    )?;
+    let source_move = src.join("para-mover.txt");
+    std::fs::write(&source_move, content)?;
+    check(
+        shell(FO_MOVE, &source_move, Some(&dst))
+            && !source_move.exists()
+            && std::fs::read(&moved)? == content,
+        "movimiento",
+    )?;
+    std::fs::rename(&moved, &renamed)?;
+    check(
+        !moved.exists() && std::fs::read(&renamed)? == content,
+        "renombrado",
+    )?;
+    check(
+        shell(FO_DELETE, &renamed, None) && !renamed.exists() && copied.is_file(),
+        "borrado",
+    )
 }
 
 #[cfg(feature = "test-harness")]

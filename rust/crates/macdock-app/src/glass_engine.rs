@@ -561,6 +561,85 @@ pub struct Layer {
     stream: CaptureStream,
     rx: Option<PendingCapture>,
     due: Instant,
+    dock_band: Option<DockBand>,
+}
+
+struct DockBand {
+    tint: u32,
+    width: usize,
+    height: usize,
+    pixels: Vec<u32>,
+    row: Vec<u32>,
+}
+
+impl DockBand {
+    fn compose(frame: &BitmapImage, source: Rect, tint: u32) -> Option<Self> {
+        let width = source.right - source.left;
+        let height = source.bottom - source.top;
+        let bitmap = BitmapImage::new_pargb_allocated(width, height)?;
+        let view = Canvas::from_image(&bitmap)?;
+        view.set_interpolation_bilinear();
+        view.graphics()
+            .draw_image_full(frame, (0, 0, width, height));
+        drop(view);
+        let mut pixels = bitmap.read_pargb_pixels()?;
+        let opacity = tint >> 24;
+        for pixel in &mut pixels {
+            let channel = |shift: u32| {
+                let old = (*pixel >> shift) & 255;
+                let tone = (tint >> shift) & 255;
+                ((old * (255 - opacity) + tone * opacity + 127) / 255) << shift
+            };
+            *pixel = 0xff00_0000 | channel(16) | channel(8) | channel(0);
+        }
+        Some(Self {
+            tint,
+            width: width as usize,
+            height: height as usize,
+            pixels,
+            row: Vec::new(),
+        })
+    }
+
+    fn paint(&mut self, surface: &macdock_native::LayeredSurface, rect: RectF, radius: f32) {
+        let top = (rect.y - 0.5).ceil() as i32;
+        let bottom = (rect.y + rect.height - 0.5).ceil() as i32;
+        let radius = radius.min(rect.width * 0.5).min(rect.height * 0.5);
+        // El fondo congelado queda fijo; al crecer la barra se prolongan sus bordes.
+        let origin = (surface.width() - self.width as i32) / 2;
+        self.row.resize(surface.width() as usize, 0);
+        for y in top.max(0)..bottom.min(surface.height()) {
+            let offset = y as f32 + 0.5 - rect.y;
+            let curve = (radius - offset.min(rect.height - offset)).max(0.0);
+            let inset = radius - (radius * radius - curve * curve).max(0.0).sqrt();
+            let left = ((rect.x + inset - 0.5).ceil() as i32).clamp(0, surface.width());
+            let right =
+                ((rect.x + rect.width - inset - 0.5).ceil() as i32).clamp(left, surface.width());
+            if left == right {
+                continue;
+            }
+            let source_y = ((y - top) as usize).min(self.height - 1);
+            let source = &self.pixels[source_y * self.width..][..self.width];
+            let begin = (left - origin).clamp(0, self.width as i32) as usize;
+            let end = (right - origin).clamp(0, self.width as i32) as usize;
+            let pad = (origin - left).clamp(0, right - left) as usize;
+            let row = &mut self.row[..(right - left) as usize];
+            let (before, rest) = row.split_at_mut(pad);
+            let (middle, after) = rest.split_at_mut(end - begin);
+            before.fill(source[0]);
+            middle.copy_from_slice(&source[begin..end]);
+            after.fill(source[self.width - 1]);
+            surface.write_argb_region(
+                Rect {
+                    left,
+                    top: y,
+                    right,
+                    bottom: y + 1,
+                },
+                row,
+            );
+        }
+    }
 }
 
 impl Layer {
@@ -600,6 +679,7 @@ impl Layer {
             stream: CaptureStream::default(),
             rx: None,
             due: Instant::now(),
+            dock_band: None,
         })
     }
 
@@ -633,6 +713,7 @@ impl Layer {
                 stream: CaptureStream::default(),
                 rx: None,
                 due: Instant::now(),
+                dock_band: None,
             }));
         } else {
             *slot = None;
@@ -684,6 +765,7 @@ impl Layer {
             self.source = rect;
             self.frame = None;
             self.pixels = None;
+            self.dock_band = None;
             self.rx = None;
             self.due = Instant::now();
         }
@@ -708,6 +790,7 @@ impl Layer {
                         {
                             self.frame = Some(bitmap);
                             self.pixels = Some(frame);
+                            self.dock_band = None;
                             changed = true;
                         } else {
                             self.due = Instant::now() + CAPTURE_RETRY;
@@ -762,18 +845,42 @@ impl Layer {
     }
 
     pub fn draw(&self, canvas: &Canvas, rect: RectF, corners: f32, tint: u32) {
+        self.draw_tinted(canvas, rect, corners, self.tinted_color(tint));
+    }
+
+    fn tinted_color(&self, tint: u32) -> u32 {
         let tint_base = if self.optics.mode == Some(GlassMode::Live) {
             205
         } else {
             230
         };
         let opacity = tint_base - u32::from(self.optics.intensity);
-        self.draw_tinted(
-            canvas,
-            rect,
-            corners,
-            (tint & 0x00FF_FFFF) | (opacity << 24),
-        );
+        (tint & 0x00FF_FFFF) | (opacity << 24)
+    }
+
+    pub(crate) fn draw_frozen_dock(
+        &mut self,
+        surface: &macdock_native::LayeredSurface,
+        rect: RectF,
+        corners: f32,
+        tint: u32,
+    ) -> bool {
+        let tint = self.tinted_color(tint);
+        if self.dock_band.as_ref().is_none_or(|band| band.tint != tint) {
+            self.dock_band = self
+                .source
+                .zip(self.frame.as_ref())
+                .and_then(|(source, frame)| DockBand::compose(frame, source, tint));
+        }
+        let Some(band) = self.dock_band.as_mut() else {
+            return false;
+        };
+        band.paint(surface, rect, corners);
+        true
+    }
+
+    pub(crate) fn release_dock_band(&mut self) {
+        self.dock_band = None;
     }
 
     pub(crate) fn draw_tinted(&self, canvas: &Canvas, rect: RectF, corners: f32, tint: u32) {
@@ -810,6 +917,35 @@ pub(crate) fn draw_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frozen_dock_band_keeps_rounded_corners_and_reuses_the_row() {
+        let surface = macdock_native::LayeredSurface::create(0, 16, 8).unwrap();
+        let pixels = [0xff22_2222, 0xff44_4444, 0xff66_6666, 0xff88_8888];
+        let mut band = DockBand {
+            tint: 0,
+            width: pixels.len(),
+            height: 1,
+            pixels: pixels.to_vec(),
+            row: Vec::new(),
+        };
+        let rect = RectF {
+            x: 2.0,
+            y: 1.0,
+            width: 12.0,
+            height: 6.0,
+        };
+        band.paint(&surface, rect, 3.0);
+        let row = band.row.as_ptr();
+        band.paint(&surface, rect, 3.0);
+        assert_eq!(row, band.row.as_ptr());
+        let (_, _, dib) = macdock_native::capture::bitmap_to_argb(surface.dib_handle()).unwrap();
+        assert_eq!(&dib[..16], &[0; 16]);
+        assert_eq!(dib[16 + 2], 0);
+        assert_eq!(&dib[3 * 16 + 6..3 * 16 + 10], &pixels);
+        assert_eq!(dib[3 * 16 + 2], pixels[0]);
+        assert_eq!(dib[3 * 16 + 13], pixels[3]);
+    }
 
     #[test]
     fn glass_keeps_the_fallback_until_the_first_frame_and_respects_rounded_bounds() {
@@ -865,6 +1001,7 @@ mod tests {
                             interval_ms: Arc::new(AtomicU64::new(250)),
                         }),
                         due: Instant::now(),
+                        dock_band: None,
                     };
                     let render = |layer: &Layer| {
                         canvas.clear(0, width, height);
@@ -925,6 +1062,7 @@ mod tests {
                 interval_ms: Arc::new(AtomicU64::new(250)),
             }),
             due: Instant::now(),
+            dock_band: None,
         };
         assert!(!layer.tick(Some(rect)));
         assert!(layer.wake().is_some_and(|ms| ms > 1_000));
@@ -958,6 +1096,7 @@ mod tests {
                 interval_ms: Arc::new(AtomicU64::new(250)),
             }),
             due: Instant::now(),
+            dock_band: None,
         };
         assert!(!layer.tick(Some(rect)));
         assert!(layer.wake().is_some_and(|delay| delay > 1000));

@@ -2,11 +2,13 @@
 param(
     [string]$Candidato,
     [string]$Datos,
-    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'Isla', 'AnimVentanas', 'AnimFueraPantalla', 'VistaPreviaDock', 'LupaDpi', 'CristalPaneles', 'MedirBase', 'MedirCompleto', 'MedirSelector')]
+    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'FinderOperaciones', 'Isla', 'IslaCiclos', 'AnimVentanas', 'AnimFueraPantalla', 'VistaPreviaDock', 'ReordenarDock', 'LupaDpi', 'CristalPaneles', 'MedirBase', 'MedirCompleto', 'MedirSelector', 'ModulosCaptura')]
     [string]$CasoArnes,
     [switch]$SoloArnes,
     [string[]]$PaqueteUnitario,
-    [switch]$UnitariasConArnes
+    [switch]$UnitariasConArnes,
+    [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$SHA256,
+    [switch]$RastrearModulos
 )
 
 $ErrorActionPreference = 'Stop'
@@ -271,6 +273,9 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
 Assert-ValidationDefender $started @()
 Assert-ValidationSession
 Assert-ValidationNoMacDock
+if ($RastrearModulos -and $CasoArnes -notin 'MedirBase', 'MedirCompleto') {
+    throw '-RastrearModulos requiere -CasoArnes MedirBase o MedirCompleto.'
+}
 if ($Candidato -or $Datos) {
     if (!$Candidato -or !$Datos -or $PaqueteUnitario -or $CasoArnes -or $SoloArnes -or $UnitariasConArnes) {
         throw 'La medición requiere exclusivamente -Candidato y -Datos.'
@@ -283,11 +288,11 @@ if ($Candidato -or $Datos) {
         }
     }
     Assert-ValidationDataArguments @('--datos', $Datos)
-    $expected = 'B940A6938FBFC5846FAE1C109DE298669783F39410F49E83E1CF47E59833AC9D'
+    $expected = if ($SHA256) { $SHA256 } else { 'B940A6938FBFC5846FAE1C109DE298669783F39410F49E83E1CF47E59833AC9D' }
     $candidate = Test-ValidationBinary $Candidato $incidentCutoff $expected
     $checkMedia = New-MediaCheck
     & $checkMedia
-    $run = Join-Path $Datos ('medicion-v5-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+    $run = Join-Path $Datos ('medicion-release-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
     New-Item -ItemType Directory -Path $run | Out-Null
     Write-Host "Resultados: $run"
     $results = @()
@@ -300,6 +305,7 @@ if ($Candidato -or $Datos) {
     $results | Format-List
     return
 }
+if ($SHA256) { throw '-SHA256 requiere -Candidato y -Datos.' }
 New-Item -ItemType Directory -Path $run | Out-Null
 Write-Host "Resultados: $run"
 if ($PaqueteUnitario) {
@@ -403,24 +409,39 @@ if ($CasoArnes -in 'MedirBase', 'MedirCompleto', 'MedirSelector') {
     $checkMedia = New-MediaCheck
     $configPath = if ($label -ne 'BASE') { New-CompleteConfig } else { '' }
     $saved = $env:MACDOCK_TEST_REPOSO
+    $savedTrace = $env:MACDOCK_TEST_MODULE_TRACE
     try {
         $env:MACDOCK_TEST_REPOSO = if ($label -eq 'SELECTOR') { 'medicion-selector' } else { 'medicion' }
+        if ($RastrearModulos) { $env:MACDOCK_TEST_MODULE_TRACE = '1' }
         $result = Measure-Profile $harness $label $configPath $checkMedia
         $result | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $run 'memoria.json')
         $result | Format-List
     } finally {
         $env:MACDOCK_TEST_REPOSO = $saved
+        $env:MACDOCK_TEST_MODULE_TRACE = $savedTrace
     }
     return
 }
-if ($CasoArnes -eq 'Isla') {
-    Invoke-ArnesEnv $harness @{ MACDOCK_TEST_ISLA_WINDOW = '1' } @(
+if ($CasoArnes -in 'Isla', 'IslaCiclos') {
+    $cycles = $CasoArnes -eq 'IslaCiclos'
+    $mode = if ($cycles) { 'ciclos' } else { '1' }
+    $timeout = if ($cycles) { 1200000 } else { 30000 }
+    Invoke-ArnesEnv $harness @{ MACDOCK_TEST_ISLA_WINDOW = $mode; RUST_BACKTRACE = '1' } @(
         'IslaParpadeo=1', 'IslaReposo=0', 'IslaAnimaciones=1',
         'IslaExpandirHover=0', 'IslaClima=0', 'IslaLetras=0'
-    ) 30000
+    ) $timeout
 }
 if ($CasoArnes -eq 'VistaPreviaDock') {
     Invoke-ArnesEnv $harness @{ MACDOCK_TEST_DOCK_WINDOW = '1'; MACDOCK_TEST_DOCK_PREVIEW_TARGET = '1' } @('VistaPrevia=1') 30000
+}
+if ($CasoArnes -eq 'ReordenarDock') {
+    Invoke-ArnesEnv $harness @{ MACDOCK_TEST_DOCK_WINDOW = '1'; MACDOCK_TEST_DOCK_REORDER = '1' } @('AutoRefresh=0') 30000
+}
+if ($CasoArnes -eq 'FinderOperaciones') {
+    Invoke-ArnesEnv $harness @{ MACDOCK_TEST_FINDER_OPERATIONS = '1' } @() 30000
+}
+if ($CasoArnes -eq 'ModulosCaptura') {
+    Invoke-ArnesEnv $harness @{ MACDOCK_TEST_MODULE_TRACE = 'sonda' } @() 30000
 }
 if ($CasoArnes -eq 'LupaDpi') {
     foreach ($scale in 100, 125, 150, 200) {

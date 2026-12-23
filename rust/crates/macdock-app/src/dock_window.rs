@@ -383,6 +383,7 @@ struct DockState {
     last_pnp_scan: Option<std::time::Instant>,
     battery_reconnect_at: Option<std::time::Instant>,
     icon_bitmaps: IconCache,
+    icon_key: String,
     bg_column: Option<BgColumnCache>,
     glass: Option<Box<crate::glass_engine::Layer>>,
     reflow: Option<Rc<DockRender>>,
@@ -1165,7 +1166,7 @@ fn release_frame_idle(scratch: &mut Vec<u32>) {
 
 #[cfg(feature = "test-harness")]
 thread_local! {
-    static GLASS_BENCH_PAINT: RefCell<Option<[macdock_render::FrameStats; 3]>> =
+    static GLASS_BENCH_PAINT: RefCell<Option<[macdock_render::FrameStats; 8]>> =
         const { RefCell::new(None) };
 }
 
@@ -1207,40 +1208,27 @@ fn draw_background_layered(
     if x1 - x0 >= 2 {
         // Columna cacheada por (top, bottom, light, scale), como BgColumn.
         let key = (top.to_bits(), bottom.to_bits(), light, s.to_bits());
-        let column: Option<Vec<u32>> = match cache {
-            Some(c)
-                if (c.top, c.bottom, c.light, c.scale) == key
-                    && c.column.len() == height as usize =>
-            {
-                Some(c.column.clone())
-            }
-            _ => {
-                let computed: Option<Vec<u32>> = (|| {
-                    let bg = BitmapImage::new_pargb_allocated(width, height)?;
-                    let bg_g = macdock_native::gdiplus::Graphics::from_image(&bg)?;
-                    bg_g.set_smoothing_antialias();
-                    bg_g.set_pixel_offset_high_quality();
-                    bg_g.set_compositing_high_quality();
-                    draw_background_g(&bg_g, canvas, 0.0, top, width as f32, bottom, light, s, ic);
-                    drop(bg_g);
-                    // Solo la columna central (TileColumn): sin leer el
-                    // frame completo (1 MiB transitorio menos en el pico).
-                    let mid = (width / 2).max(0);
-                    bg.read_pargb_column(mid)
-                })();
-                if let Some(col) = &computed {
-                    *cache = Some(BgColumnCache {
-                        top: key.0,
-                        bottom: key.1,
-                        light: key.2,
-                        scale: key.3,
-                        column: col.clone(),
-                    });
-                }
-                computed
-            }
-        };
-        if let Some(column) = column {
+        if !cache.as_ref().is_some_and(|c| {
+            (c.top, c.bottom, c.light, c.scale) == key && c.column.len() == height as usize
+        }) {
+            *cache = (|| {
+                let bg = BitmapImage::new_pargb_allocated(width, height)?;
+                let bg_g = macdock_native::gdiplus::Graphics::from_image(&bg)?;
+                bg_g.set_smoothing_antialias();
+                bg_g.set_pixel_offset_high_quality();
+                bg_g.set_compositing_high_quality();
+                draw_background_g(&bg_g, canvas, 0.0, top, width as f32, bottom, light, s, ic);
+                drop(bg_g);
+                Some(BgColumnCache {
+                    top: key.0,
+                    bottom: key.1,
+                    light: key.2,
+                    scale: key.3,
+                    column: bg.read_pargb_column((width / 2).max(0))?,
+                })
+            })();
+        }
+        if let Some(BgColumnCache { column, .. }) = cache.as_ref() {
             if let Some(surface) = surface {
                 let caps_left = (left - 3.0 * s).floor() as i32 - 2;
                 let caps_right = (right + 3.0 * s).ceil() as i32 + 2;
@@ -1319,10 +1307,9 @@ fn draw_background_layered(
                         }
                     }
                 }
-                // Tapas: crear/liberar por fotograma (retener el bitmap
-                // dejaba ~1 MiB en el pool de GDI+; el frame sí se retiene
-                // en animación por coste de p50, con liberación ociosa).
-                drop(caps_opt);
+                *scratch = caps_opt;
+                #[cfg(feature = "test-harness")]
+                let copy_started = std::time::Instant::now();
                 surface.write_argb_region(
                     macdock_native::Rect {
                         left: band_left,
@@ -1332,6 +1319,8 @@ fn draw_background_layered(
                     },
                     &frame,
                 );
+                #[cfg(feature = "test-harness")]
+                record_glass_bench_paint(3, copy_started.elapsed());
                 *frame_scratch = frame;
                 *used_at = Some(std::time::Instant::now());
                 if caps_done {
@@ -1393,6 +1382,8 @@ fn draw_dock(
     canvas.graphics().set_pixel_offset_high_quality();
     canvas.graphics().set_compositing_high_quality();
     relayout(state);
+    #[cfg(feature = "test-harness")]
+    record_glass_bench_paint(4, started.elapsed());
     let top = h as f32 - metrics.bottom_m - metrics.bar_h;
     let bottom = h as f32 - metrics.bottom_m;
     if state.placed.is_empty() {
@@ -1426,21 +1417,27 @@ fn draw_dock(
     );
     #[cfg(feature = "test-harness")]
     record_glass_bench_paint(0, background_started.elapsed());
-    if let Some(glass) = &state.glass {
+    if let Some(glass) = &mut state.glass {
         #[cfg(feature = "test-harness")]
         let glass_started = std::time::Instant::now();
         let tint = if light { 0xFFF4F4F6 } else { 0xFF232326 };
-        glass.draw(
-            canvas,
-            RectF {
-                x: left,
-                y: top,
-                width: right - left,
-                height: bottom - top,
-            },
-            18.0 * s,
-            tint,
-        );
+        let rect = RectF {
+            x: left,
+            y: top,
+            width: right - left,
+            height: bottom - top,
+        };
+        let radius = 18.0 * s;
+        let surface = state
+            .reflow
+            .as_ref()
+            .map(|view| &view.surface)
+            .or(window.surface.as_ref());
+        let copied = state.glass_frozen
+            && surface.is_some_and(|target| glass.draw_frozen_dock(target, rect, radius, tint));
+        if !copied {
+            glass.draw(canvas, rect, radius, tint);
+        }
         #[cfg(feature = "test-harness")]
         record_glass_bench_paint(1, glass_started.elapsed());
     }
@@ -1448,6 +1445,10 @@ fn draw_dock(
     let hover_idx = state.hover;
     let now = crate::anim_engine::now_ms();
     let mut hover_top = 0.0f32;
+    #[cfg(feature = "test-harness")]
+    let icons_started = std::time::Instant::now();
+    #[cfg(feature = "test-harness")]
+    let mut icon_rescale = std::time::Duration::ZERO;
     for i in 0..state.items.len() {
         let placed = state.placed[i];
         let kind = state.items[i].kind.clone();
@@ -1775,13 +1776,17 @@ fn draw_dock(
             }
             _ => {
                 // Icono preescalado por pasos de 4 px (DrawIcon).
-                let icon_data = state.items[i].icon.clone();
-                if let Some((iw, ih, pixels)) = icon_data {
+                if let Some((iw, ih, pixels)) = &state.items[i].icon {
+                    use std::fmt::Write as _;
                     let step = (((size / 4.0).round_ties_even()) as i32 * 4).max(4);
-                    let key = format!("{}|{step}", state.items[i].target);
-                    if !state.icon_bitmaps.contains(&key) {
+                    let key = &mut state.icon_key;
+                    key.clear();
+                    let _ = write!(key, "{}|{step}", state.items[i].target);
+                    if !state.icon_bitmaps.contains(key) {
+                        #[cfg(feature = "test-harness")]
+                        let scale_started = std::time::Instant::now();
                         // `pixels` son bytes premultiplicados del DIB (Native.cs:462).
-                        if let Some(src) = BitmapImage::from_pargb_pixels(iw, ih, &pixels) {
+                        if let Some(src) = BitmapImage::from_pargb_pixels(*iw, *ih, pixels) {
                             // Como DrawIcon: bitmap Argb asignado, bicÃºbico de alta calidad.
                             if let Some(dest) = BitmapImage::new_argb_allocated(step, step) {
                                 if let Some(gi) =
@@ -1802,9 +1807,13 @@ fn draw_dock(
                                 }
                             }
                         }
+                        #[cfg(feature = "test-harness")]
+                        {
+                            icon_rescale += scale_started.elapsed();
+                        }
                     }
 
-                    if let Some(bmp) = state.icon_bitmaps.get(&key) {
+                    if let Some(bmp) = state.icon_bitmaps.get(key) {
                         canvas.set_interpolation_bilinear();
                         canvas.set_pixel_offset_half();
                         canvas.graphics().set_compositing_default();
@@ -1812,7 +1821,7 @@ fn draw_dock(
                         canvas.set_interpolation_high_quality_bilinear();
                         canvas.set_pixel_offset_high_quality();
                         canvas.graphics().set_compositing_high_quality();
-                    } else if let Some(src) = BitmapImage::from_pargb_pixels(iw, ih, &pixels) {
+                    } else if let Some(src) = BitmapImage::from_pargb_pixels(*iw, *ih, pixels) {
                         canvas.graphics().draw_image_full(
                             &src,
                             (ix as i32, iy as i32, size as i32, size as i32),
@@ -1859,6 +1868,11 @@ fn draw_dock(
                 dr * 2.0,
             );
         }
+    }
+    #[cfg(feature = "test-harness")]
+    {
+        record_glass_bench_paint(5, icons_started.elapsed());
+        record_glass_bench_paint(6, icon_rescale);
     }
     // Tooltip exacto (Render:3989-3998).
     if let Some(hi) = hover_idx {
@@ -5007,9 +5021,16 @@ fn burst_loop_inner(
             .as_ref()
             .map_or((x, y, width, height), |view| view.bounds);
         let canvas = reflow.as_ref().map_or(canvas, |view| &view.canvas);
-        let present = |x, y| match &reflow {
-            Some(view) => view.surface.present_existing(x, y, 255),
-            None => window.present(x, y, 255),
+        let present = |x, y| {
+            #[cfg(feature = "test-harness")]
+            let started = std::time::Instant::now();
+            let presented = match &reflow {
+                Some(view) => view.surface.present_existing(x, y, 255),
+                None => window.present(x, y, 255),
+            };
+            #[cfg(feature = "test-harness")]
+            record_glass_bench_paint(7, started.elapsed());
+            presented
         };
         let mut st = state.borrow_mut();
         if st.closed {
@@ -5921,6 +5942,9 @@ fn burst_loop_inner(
                 let changed = if let Some(rect) = frozen {
                     glass.tick_frozen(rect)
                 } else {
+                    if was_frozen {
+                        glass.release_dock_band();
+                    }
                     glass.tick_dock(bar, was_frozen)
                 };
                 if changed {
@@ -6678,6 +6702,7 @@ fn setup_dock(
         last_pnp_scan: Some(std::time::Instant::now()),
         battery_reconnect_at: None,
         icon_bitmaps: IconCache::new(),
+        icon_key: String::new(),
         bg_column: None,
         glass: None,
         reflow: None,
@@ -7282,9 +7307,18 @@ fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
         std::array::from_fn::<_, 7, _>(|i| leave[i] - after[i]),
         win32::process_gdi_count(),
     );
-    for (name, timing) in ["banda y tapas", "cristal GDI+", "asignar bitmap de tapas"]
-        .into_iter()
-        .zip(phases)
+    for (name, timing) in [
+        "banda y tapas",
+        "cristal (composición y copia)",
+        "asignar bitmap de tapas",
+        "copia al DIB",
+        "limpieza y geometría",
+        "iconos e indicadores",
+        "reescalado de iconos (incluido arriba)",
+        "UpdateLayeredWindow",
+    ]
+    .into_iter()
+    .zip(phases)
     {
         use std::fmt::Write as _;
         let _ = writeln!(
@@ -7311,6 +7345,52 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
     let Some(setup) = setup_dock(data_dir, !real_inputs, false, "MacDockDockTest") else {
         return 1;
     };
+    if std::env::var_os("MACDOCK_TEST_DOCK_REORDER").is_some() {
+        let hwnd = setup.window.hwnd();
+        let (from, to, mut expected) = {
+            let mut st = setup.state.borrow_mut();
+            relayout(&mut st);
+            let pins: Vec<_> = st
+                .items
+                .iter()
+                .enumerate()
+                .filter_map(|(i, item)| Some((i, item.lnk_name.as_ref()?.clone())))
+                .collect();
+            let [(first, _), (second, _), ..] = pins.as_slice() else {
+                return 2;
+            };
+            let (Some(from), Some(to)) = (
+                dock_test_tile_point(&st, *first),
+                dock_test_tile_point(&st, *second),
+            ) else {
+                return 2;
+            };
+            (
+                from,
+                to,
+                pins.into_iter().map(|(_, name)| name).collect::<Vec<_>>(),
+            )
+        };
+        let lp = |(x, y): (i32, i32)| ((y as u32) << 16 | (x as u32 & 0xffff)) as isize;
+        let order = Path::new(data_dir).join("order.txt");
+        if !std::fs::read_to_string(&order)
+            .is_ok_and(|text| text.lines().eq(expected.iter().map(String::as_str)))
+        {
+            return 2;
+        }
+        setup.window.show_no_activate();
+        win32::send_message(hwnd, WM_LBUTTONDOWN, 1, lp(from));
+        win32::send_message(hwnd, WM_MOUSEMOVE, 1, lp(to));
+        if !setup.state.borrow().dragging {
+            return 3;
+        }
+        win32::send_message(hwnd, WM_LBUTTONUP, 0, lp(to));
+        expected.swap(0, 1);
+        let ok = std::fs::read_to_string(&order)
+            .is_ok_and(|text| text.lines().eq(expected.iter().map(String::as_str)));
+        crate::out(&format!("DOCK_REORDER persistido={ok} orden={expected:?}"));
+        return i32::from(!ok);
+    }
     if std::env::var_os("MACDOCK_TEST_DOCK_PREVIEW_TARGET").is_some() {
         let mut st = setup.state.borrow_mut();
         relayout(&mut st);

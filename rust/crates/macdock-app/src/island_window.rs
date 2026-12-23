@@ -1236,25 +1236,12 @@ impl IslandRuntime {
             return;
         }
         // CPU por delta de GetSystemTimes, RAM por GlobalMemoryStatusEx.
-        let cpu = if let Some((idle, kernel, user)) = win32::system_times() {
-            let total = kernel + user;
-            let txt = if let Some((pi, pt, _)) = self.cpu_prev {
-                let dt = (total - pt) as f64;
-                let di = (idle - pi) as f64;
-                if dt > 0.0 {
-                    format!("{:.0}%", ((dt - di) / dt * 100.0).clamp(0.0, 100.0))
-                } else {
-                    "—".into()
-                }
-            } else {
-                "—".into()
-            };
-            self.cpu_prev = Some((idle, total, kernel));
-            txt
-        } else {
-            "—".into()
-        };
-        self.cpu_text = cpu;
+        let sample = win32::system_times();
+        let previous = std::mem::replace(&mut self.cpu_prev, sample);
+        self.cpu_text = previous
+            .zip(sample)
+            .and_then(|(before, after)| cpu_percent(before, after))
+            .map_or_else(|| "—".into(), |percent| format!("{percent:.0}%"));
         let ram = win32::memory_status()
             .map(|m| {
                 if m.total_phys() > 0 {
@@ -2693,7 +2680,7 @@ fn synthetic_peripherals(now: i64) -> Vec<PeripheralEntry> {
 
 /// Ola B: secuencia compacta → parpadeo → expansión → paneles → contracción.
 #[cfg(feature = "test-harness")]
-pub fn run_island_test(data_dir: &str) -> i32 {
+pub fn run_island_test(data_dir: &str, cycles: usize) -> i32 {
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let _ = std::fs::create_dir_all(data_dir);
     let cfg: Config = crate::load_or_create_config(data_dir);
@@ -2893,6 +2880,35 @@ pub fn run_island_test(data_dir: &str) -> i32 {
         }
     }
     let expanded_settled = rt.settled();
+    if cycles != 0 {
+        if !expanded_settled {
+            crate::out("ISLA_FAIL expansión inicial");
+            return 1;
+        }
+        for cycle in 1..=cycles {
+            for (target, direction) in [
+                (IslandPanel::System, 1),
+                (IslandPanel::Devices, -1),
+                (IslandPanel::Music, -1),
+            ] {
+                rt.begin_fade_to(target, direction);
+                let started = Instant::now();
+                while (rt.nav.fading || rt.fade_img.is_some())
+                    && started.elapsed() < std::time::Duration::from_millis(1200)
+                {
+                    pump_for(2, &mut || rt.tick());
+                }
+                if rt.nav.current != target || rt.nav.fading || rt.fade_img.is_some() {
+                    crate::out(&format!("ISLA_FAIL ciclo {cycle}, dirección {direction}"));
+                    return 1;
+                }
+            }
+            if cycle % 25 == 0 || cycle == cycles {
+                crate::out(&format!("ISLA ciclos {cycle}/{cycles}"));
+            }
+        }
+        return i32::from(!fallback_ok || closures != 2);
+    }
     record("expansion", &mut rt);
     rt.snap();
     rt.draw(now_ms());
@@ -3052,9 +3068,28 @@ fn wake_from_parts(
         .map(|ms| ms.max(1))
 }
 
+fn cpu_percent(before: (u64, u64, u64), after: (u64, u64, u64)) -> Option<f64> {
+    let idle = after.0.checked_sub(before.0)?;
+    let kernel = after.1.checked_sub(before.1)?;
+    let user = after.2.checked_sub(before.2)?;
+    let total = kernel.checked_add(user)?;
+    let busy = total.checked_sub(idle)?;
+    (total != 0).then(|| busy as f64 / total as f64 * 100.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cpu_rejects_backwards_or_inconsistent_system_times() {
+        let first = (100, 200, 300);
+        assert_eq!(cpu_percent(first, (101, 199, 299)), None);
+        assert_eq!(cpu_percent(first, (99, 201, 301)), None);
+        assert_eq!(cpu_percent(first, (111, 205, 305)), None);
+        assert_eq!(cpu_percent(first, first), None);
+        assert_eq!(cpu_percent(first, (105, 205, 305)), Some(50.0));
+    }
 
     #[test]
     fn minute_alignment() {

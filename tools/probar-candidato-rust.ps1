@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)][string]$Candidato,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$SHA256,
     [Parameter(Mandatory)][string]$Datos,
-    [ValidateRange(0, 1800)][int]$Segundos = 0
+    [ValidateRange(0, 1800)][int]$Segundos = 0,
+    [ValidateRange(0, 1000)][int]$Ciclos = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -66,8 +67,9 @@ try {
     [void](Wait-OwnedWindow '' $true)
     Write-Sample 'Reposo inicial'
     $interaction = [Diagnostics.Stopwatch]::StartNew()
+    $completed = 0
     do {
-        $sequence = if ($Segundos) { $panels | Sort-Object { Get-Random } } else { $panels }
+        $sequence = if ($Segundos -or $Ciclos) { $panels | Sort-Object { Get-Random } } else { $panels }
         foreach ($panel in $sequence) {
             Assert-ValidationSession
             Assert-ValidationDefender $started @($binary.Path)
@@ -89,7 +91,8 @@ try {
             Write-Sample $panel.Class
             if ($Segundos) { Start-Sleep -Seconds 5 }
         }
-    } while ($interaction.Elapsed.TotalSeconds -lt $Segundos)
+        $completed++
+    } while ($completed -lt $Ciclos -or $interaction.Elapsed.TotalSeconds -lt $Segundos)
 } finally {
     Assert-ValidationDefender $started @($binary.Path)
     if (!$proc.HasExited) {

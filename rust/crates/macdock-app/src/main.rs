@@ -558,9 +558,23 @@ fn main() {
 
     #[cfg(feature = "test-harness")]
     {
+        if std::env::var("MACDOCK_TEST_MODULE_TRACE").as_deref() == Ok("sonda") {
+            if raw_args.first().map(String::as_str) != Some("--datos") {
+                exit(2);
+            }
+            let Some(isolated) = isolated_diagnostic_dir(&data_dir) else {
+                exit(2);
+            };
+            exit(crash_stack::trace_graphics_loads(
+                || i32::from(macdock_native::deskdup::DeskDup::create().is_none()),
+                &isolated.join("carga-dll.txt"),
+            ));
+        }
         if let Ok(surface) = std::env::var("MACDOCK_TEST_REPOSO") {
+            let Some(isolated) = isolated_diagnostic_dir(&data_dir) else {
+                exit(2);
+            };
             if raw_args.first().map(String::as_str) != Some("--datos")
-                || isolated_diagnostic_dir(&data_dir).is_none()
                 || !matches!(
                     surface.as_str(),
                     "dock" | "centro" | "lanzador" | "memoria" | "medicion" | "medicion-selector"
@@ -568,8 +582,17 @@ fn main() {
             {
                 exit(2);
             }
-            macdock_native::set_process_dpi_awareness_per_monitor_v2();
-            exit(dock_window::run_dock_window(&data_dir, false));
+            let run = || {
+                macdock_native::set_process_dpi_awareness_per_monitor_v2();
+                dock_window::run_dock_window(&data_dir, false)
+            };
+            if std::env::var_os("MACDOCK_TEST_MODULE_TRACE").is_some() {
+                exit(crash_stack::trace_graphics_loads(
+                    run,
+                    &isolated.join("carga-dll.txt"),
+                ));
+            }
+            exit(run());
         }
         // Captura de un rectángulo de pantalla (puerta visual, tools/visual-diff.ps1).
         if let Ok(spec) = std::env::var("MACDOCK_TEST_CAPTURE_RECT") {
@@ -615,13 +638,16 @@ fn main() {
             return;
         }
         if std::env::var_os("MACDOCK_TEST_DOCK_WINDOW").is_some() {
-            if (std::env::var_os("MACDOCK_TEST_DOCK_REAL_INPUTS").is_some()
+            let reorder = std::env::var_os("MACDOCK_TEST_DOCK_REORDER").is_some();
+            if (reorder
+                || std::env::var_os("MACDOCK_TEST_DOCK_REAL_INPUTS").is_some()
                 || std::env::var_os("MACDOCK_TEST_DOCK_GLASS_BENCH").is_some())
                 && raw_args.first().map(String::as_str) != Some("--datos")
             {
                 exit(2);
             }
-            if (std::env::var_os("MACDOCK_TEST_DOCK_GLASS_BENCH").is_some()
+            if (reorder
+                || std::env::var_os("MACDOCK_TEST_DOCK_GLASS_BENCH").is_some()
                 || std::env::var_os("MACDOCK_TEST_DOCK_PREVIEW_TARGET").is_some())
                 && isolated_diagnostic_dir(&data_dir).is_none()
             {
@@ -666,8 +692,40 @@ fn main() {
             }
             exit(finder_window::run_finder_test(&data_dir));
         }
+        if std::env::var_os("MACDOCK_TEST_FINDER_OPERATIONS").is_some() {
+            if raw_args.first().map(String::as_str) != Some("--datos")
+                || isolated_diagnostic_dir(&data_dir).is_none()
+            {
+                exit(2);
+            }
+            match finder_window::run_finder_operations_test(std::path::Path::new(&data_dir)) {
+                Ok(()) => out("FINDER_OPERACIONES copia/movimiento/renombrado/borrado: OK"),
+                Err(error) => {
+                    out(&format!("FINDER_OPERACIONES fallo: {error}"));
+                    exit(1);
+                }
+            }
+            exit(0);
+        }
         if std::env::var_os("MACDOCK_TEST_ISLA_WINDOW").is_some() {
-            exit(island_window::run_island_test(&data_dir));
+            if raw_args.first().map(String::as_str) != Some("--datos") {
+                exit(2);
+            }
+            let Some(isolated) = isolated_diagnostic_dir(&data_dir) else {
+                exit(2);
+            };
+            let panic_path = isolated.join("isla-panic.txt");
+            let previous = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                let trace = std::backtrace::Backtrace::force_capture();
+                let _ = std::fs::write(&panic_path, format!("{info}\n{trace}\n"));
+                previous(info);
+            }));
+            let cycles = match std::env::var("MACDOCK_TEST_ISLA_WINDOW").as_deref() {
+                Ok("ciclos") => 300,
+                _ => 0,
+            };
+            exit(island_window::run_island_test(&data_dir, cycles));
         }
         if std::env::var_os("MACDOCK_TEST_GLASS_LIGHT").is_some() {
             exit(test_glass_light(&data_dir));
