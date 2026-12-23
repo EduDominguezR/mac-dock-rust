@@ -62,20 +62,34 @@ function Assert-ValidationSession {
     }
 }
 
-function Assert-ValidationDefender([datetime]$Since, [string[]]$Binaries) {
-    $detections = @(Get-MpThreatDetection -ErrorAction Stop | Where-Object {
-        if ($_.InitialDetectionTime -ge $Since) { return $true }
-        foreach ($binary in $Binaries) {
-            foreach ($resource in $_.Resources) {
-                if ($resource.IndexOf($binary, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
-            }
-        }
-        return $false
+$script:KnownDefenderDetectionIds = @(
+    '{D58AF946-6C05-4EC3-B1C9-6A20B1B1C458}',
+    '{8054F2C7-FCFB-4F6C-913B-4E25DB98644D}',
+    '{1AB1877A-5BB1-4ED6-A8B4-E5EE7F8C51FA}',
+    '{15228462-AEDA-4FD3-9068-784E88D6A9C4}',
+    '{D35D7689-B40A-4573-A17D-CCF70BE64C87}',
+    '{2C9AB703-23D8-4089-B40C-EB897FA6939B}',
+    '{0E96EBA7-8520-4462-881C-F32448458594}',
+    '{82C3C693-0084-4F85-BABD-E11DBE3F97AC}',
+    '{65908C10-908A-40AE-ABDD-03AF37DB4B9D}',
+    '{3D9867D7-3816-4161-AC5A-276E2D9CBDBA}',
+    '{6CD31911-0361-4A03-A086-CE5C18C84DFE}',
+    '{BD0EC4BF-4988-4F09-8FE7-C997704614A9}'
+)
+
+function Get-UnknownDefenderDetections($Detections) {
+    @($Detections | Where-Object {
+        $id = [string]$_.DetectionID
+        [string]::IsNullOrWhiteSpace($id) -or $script:KnownDefenderDetectionIds -notcontains $id
     })
+}
+
+function Assert-ValidationDefender([datetime]$Since, [string[]]$Binaries) {
+    $detections = @(Get-UnknownDefenderDetections @(Get-MpThreatDetection -ErrorAction Stop))
     if (!$detections.Count) { return }
     $names = @{}
     Get-MpThreat -ErrorAction Stop | ForEach-Object { $names[[string]$_.ThreatID] = $_.ThreatName }
-    $report = $detections | Select-Object @{n='ThreatName';e={$names[[string]$_.ThreatID]}},
+    $report = $detections | Select-Object DetectionID,@{n='ThreatName';e={$names[[string]$_.ThreatID]}},
         ThreatID,ProcessName,@{n='FechaHora';e={$_.InitialDetectionTime.ToString('yyyy-MM-dd HH:mm:ss K')}},Resources |
         Format-List | Out-String
     throw ("DEFENDER: parada obligatoria.`n" + $report.Trim())

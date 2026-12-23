@@ -116,3 +116,32 @@ permite clasificar las detecciones como falsos positivos.
 > fondo de cristal y APIs del Shell para abrir destinos elegidos. No
 > sabemos qué comportamiento activó la clasificación; solicito que se
 > determine si corresponde a un falso positivo.
+
+## Instantánea de detecciones aceptadas (22/12/2026)
+
+Lectura de solo lectura de `Get-MpThreatDetection` y `Get-MpThreat` antes
+de modificar la guarda. Las tres amenazas registradas tenían
+`IsActive = False` (`Bearfoos.A!ml`, `DefenseEvasion.A!ml` y
+`MaleficAms.B`). La guarda de `tools/rust-validation-guards.ps1` acepta
+solo los siguientes `DetectionID` exactos; cualquier otro detiene la
+validación aunque repita archivo, ruta, nombre o fecha. No se filtró por
+nombre, carpeta ni intervalo de fechas.
+
+| DetectionID | Fecha y hora (UTC−08:00) | Amenaza | Ruta o recurso registrado |
+|---|---|---|---|
+| `{D58AF946-6C05-4EC3-B1C9-6A20B1B1C458}` | 2026-12-07 16:34:30 | `Behavior:Win32/MaleficAms.B` | Sin ruta de archivo; `powershell.exe` (PID 6880), recurso de comportamiento |
+| `{8054F2C7-FCFB-4F6C-913B-4E25DB98644D}` | 2026-12-08 23:49:46 | `Trojan:Win32/Bearfoos.A!ml` | `C:\Users\reyes\AppData\Local\MacDock\MacDock.exe`; accesos del menú Inicio y claves `Run`/`Uninstall` |
+| `{1AB1877A-5BB1-4ED6-A8B4-E5EE7F8C51FA}` | 2026-12-08 23:49:57 | `Trojan:Win32/Bearfoos.A!ml` | `C:\Users\reyes\AppData\Local\MacDock\MacDock.exe` |
+| `{15228462-AEDA-4FD3-9068-784E88D6A9C4}` | 2026-12-09 10:17:31 | `Trojan:Win32/Bearfoos.A!ml` | `C:\Users\reyes\AppData\Local\Temp\1d9c4159-6142-40bb-85b4-415414a2547c_MacDock-Instalador.zip.47c\Instalar MacDock.exe` |
+| `{D35D7689-B40A-4573-A17D-CCF70BE64C87}` | 2026-12-09 10:31:23 | `Trojan:Win32/Bearfoos.A!ml` | `C:\Users\reyes\OneDrive\Documentos\Proyecto predeterminado\mac-os-main\dist\Instalar MacDock.exe` |
+| `{2C9AB703-23D8-4089-B40C-EB897FA6939B}` | 2026-12-16 18:54:16 | `Behavior:Win32/DefenseEvasion.A!ml` | `C:\Users\reyes\AppData\Local\Temp\a0733879-a918-4de1-8131-76aedf743b0c_MacDock-Portable.zip.b0c\MacDock.exe` |
+| `{0E96EBA7-8520-4462-881C-F32448458594}` | 2026-12-16 18:54:55 | `Behavior:Win32/DefenseEvasion.A!ml` | `C:\Users\reyes\OneDrive\Documentos\Proyecto predeterminado\mac-os-rust\dist\MacDock.exe` |
+| `{82C3C693-0084-4F85-BABD-E11DBE3F97AC}` | 2026-12-16 18:55:04 | `Behavior:Win32/DefenseEvasion.A!ml` | `C:\Users\reyes\OneDrive\Documentos\Proyecto predeterminado\mac-os-rust\dist\MacDock.exe` |
+| `{65908C10-908A-40AE-ABDD-03AF37DB4B9D}` | 2026-12-20 22:09:00 | `Trojan:Win32/Bearfoos.A!ml` | `C:\Users\reyes\OneDrive\Documentos\Proyecto predeterminado\mac-os-rust\prueba\MacDock.exe` |
+| `{3D9867D7-3816-4161-AC5A-276E2D9CBDBA}` | 2026-12-20 22:09:13 | `Trojan:Win32/Bearfoos.A!ml` | `C:\Users\reyes\OneDrive\Documentos\Proyecto predeterminado\mac-os-rust\prueba\MacDock.exe` |
+| `{6CD31911-0361-4A03-A086-CE5C18C84DFE}` | 2026-12-21 23:17:23 | `Trojan:Win32/Bearfoos.A!ml` | `C:\Users\reyes\AppData\Local\Temp\opencode\candidato-20261221-231137-642\MacDock.exe` |
+| `{BD0EC4BF-4988-4F09-8FE7-C997704614A9}` | 2026-12-21 23:17:48 | `Trojan:Win32/Bearfoos.A!ml` | `C:\Users\reyes\AppData\Local\Temp\opencode\candidato-20261221-231137-642\MacDock.exe` |
+
+La prueba `tools/probar-guardas-defender.ps1` usa registros falsos: un
+`DetectionID` conocido pasa y uno nuevo detiene la guarda. Los archivos
+detectados siguen sin ejecutarse, restaurarse ni reconstruirse.
