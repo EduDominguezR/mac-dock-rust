@@ -2,6 +2,12 @@
 
 ## Estado actual
 
+La ronda v10 parte de `77d9207`. Reprodujo el código 101 de la Isla
+con traza del panel Sistema, y comprobó el arrastre sintético del
+Dock con persistencia. El desglose inicial de lupa está en
+[RUST-MEMORIA.md](RUST-MEMORIA.md); los resultados de cierre de v10
+se registran en [RUST-PRUEBAS-FINAL.md](RUST-PRUEBAS-FINAL.md).
+
 La [ronda v9](RUST-PRUEBAS-FINAL.md) separa las pruebas ejecutadas en
 esta máquina de las puertas de escritorio y hardware pendientes. El
 Dock corrige el alfa de la columna cacheada (`347b773`); los tres

@@ -12,6 +12,12 @@ una sesión de prueba propia queda sin verificar. Consultar la matriz
 actual en `RUST-PROGRESO.md`.
 Un modelo puro o una ventana de prueba NO cuentan como integrados.
 
+**v10:** el arrastre de dos anclas de prueba pasa por `WM_LBUTTONDOWN`,
+`WM_MOUSEMOVE` y `WM_LBUTTONUP` del Dock aislado y deja el orden esperado
+en `order.txt`. No hay orientación lateral en el Dock C# de referencia.
+La comprobación real de monitor/DPI, `TaskbarCreated` y OneDrive queda
+**NO VERIFICADA**; existen rutas de código para esos tres casos.
+
 | Archivo C# | Comportamiento | Crate / módulo Rust | Estado | Prueba de paridad | Limitaciones |
 |---|---|---|---|---|---|
 | `Dock.cs` (`Program`, CLI) | `--datos`, `--exit`, `--trim`, `--finder`, `--spotlight`, singleton, DPI | `app/main.rs` | MIGRADO (Ola 0) | `--datos` rechaza real/relativo (exit 2); smoke: arranque vivo 10 s, `--exit` salida 0 | Instalador por bandera sigue en seco (Ola I) |

@@ -1,5 +1,73 @@
 # RUST-MEMORIA — Presupuesto y desglose de memoria (MacDock Rust)
 
+## Diagnóstico inicial de lupa v10
+
+120 fotogramas por celda, con arnés instrumentado y escalas
+simuladas. p95 total en ms:
+
+| Escala | Static | Frosted | Live |
+|---:|---:|---:|---:|
+| 100 % | 7,37 | 13,11 | 13,69 |
+| 125 % | 9,54 | 17,96 | 16,51 |
+| 150 % | 10,65 | 28,41 | 24,07 |
+| 200 % | 17,96 | 41,08 | 37,92 |
+
+Desglose p95 al 200 %. Las subfases están incluidas en la fase
+superior; los percentiles se calculan por separado y no se suman.
+
+| Fase (ms) | Static | Frosted | Live |
+|---|---:|---:|---:|
+| Limpieza y geometría | 0,27 | 0,44 | 0,32 |
+| Banda y tapas | 3,74 | 3,95 | 4,06 |
+| ↳ Preparar bitmap de tapas | 0,47 | 0,44 | 0,47 |
+| ↳ Copia al DIB | 0,11 | 0,15 | 0,15 |
+| Cristal GDI+ (escala, recorte y tinte) | — | 22,00 | 19,29 |
+| Iconos e indicadores | 12,88 | 14,00 | 13,85 |
+| ↳ Reconstruir escalas de iconos | 4,84 | 5,14 | 5,14 |
+| Presentación (`UpdateLayeredWindow`) | 0,40 | 0,47 | 0,45 |
+
+La columna premultiplicada pertenece a la banda, común a los tres
+modos. Los tintes neutros de Cápsulas no se ejecutan en este banco
+del Dock. Estas mediciones identifican dónde se gasta el tiempo en
+v10; no aíslan por sí solas una diferencia causal entre v8 y v9.
+Ninguna celda alcanzó 6,9 ms. Evidencia:
+`%TEMP%\opencode\validar-rust-20261223-101014-678\*\hover-cristal.txt`.
+
+### Lupa con la franja congelada
+
+La banda Frosted/Live se compone una vez al tamaño de la captura. En
+la lupa se copian solo las filas redondeadas de la banda, con un
+búfer reutilizado. Static conserva el camino anterior. La columna
+PArgb deja de clonarse, se reutiliza el bitmap de tapas y el dibujo
+ya no clona los píxeles de cada icono.
+La copia parcial corresponde a la banda de cristal. El Dock
+continúa limpiando y presentando la superficie completa, y puede
+crear bitmaps al encontrar tamaños de icono aún no cacheados.
+
+| Escala | Static p95 (ms) | Frosted p95 (ms) | Live p95 (ms) |
+|---:|---:|---:|---:|
+| 100 % | 6,88 | 6,09 | 6,37 |
+| 125 % | 8,43 | 10,09 | 8,54 |
+| 150 % | 11,91 | 10,44 | 13,78 |
+| 200 % | 17,59 | 17,87 | 18,00 |
+
+| Fase a 200 % (p95, ms) | Static | Frosted | Live |
+|---|---:|---:|---:|
+| Limpieza y geometría | 0,26 | 0,27 | 0,31 |
+| Banda y tapas | 3,24 | 3,31 | 3,47 |
+| ↳ Copia al DIB | 0,09 | 0,09 | 0,10 |
+| Cristal (composición y copia) | — | 0,12 | 0,11 |
+| Iconos e indicadores | 12,88 | 13,01 | 13,03 |
+| ↳ Reconstruir escalas de iconos | 4,84 | 4,89 | 4,91 |
+| Presentación | 0,41 | 0,43 | 0,44 |
+
+El objetivo de 16,7 ms se cumple en esta corrida hasta el 150 %. A
+200 % los iconos dominan lo medido y los tres modos superan la meta.
+Las tres variantes quedan por debajo de 6,9 ms solo en la corrida
+del 100 %; no se acredita un resultado repetible a 144 Hz.
+No hubo captura ni desenfoque durante el paso de lupa.
+Evidencia: `%TEMP%\opencode\validar-rust-20261223-103108-897`.
+
 ## Estado actual
 
 | Área | Última medición válida o estado |

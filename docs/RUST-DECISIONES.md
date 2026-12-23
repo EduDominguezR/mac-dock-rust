@@ -2,6 +2,31 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v10
+
+- Los artefactos públicos de v9 se conservan por SHA-256. Las
+  compilaciones, las trazas y cualquier candidato de v10 quedan en
+  `%TEMP%\opencode`.
+- No se añade posición lateral: `Dock.cs` de `mac-os-main` reserva
+  espacio con `uEdge = 3` (borde inferior) y no expone un ajuste lateral.
+- Finder comprueba el borrado de un archivo creado por el arnés
+  dentro de su árbol temporal, sin enviar archivos a la papelera real.
+  Quick Look y las miniaturas ya bloquean `OFFLINE`, `RECALL_ON_OPEN`
+  y `RECALL_ON_DATA_ACCESS`; queda pendiente la prueba con OneDrive real.
+- La ausencia de un identificador de `05387d2` en el historial no se
+  trata como detección nueva.
+- La franja de cristal congelada conserva su contenido centrado durante
+  la lupa. Cuando la barra crece, prolonga los píxeles de los extremos y
+  actualiza únicamente las filas redondeadas del cristal en el DIB.
+  Fuera de la lupa sigue el dibujo original.
+- El valor histórico de 49 módulos no tiene un inventario exacto
+  conservado. La recompilación de `0c5e2b3` que consta en
+  `RUST-MEMORIA.md` dio 61; ambos números se registran por separado.
+- `mac-os-main/src/Setup.cs` registra la desinstalación por usuario y
+  conserva su propio EXE si se desinstala desde él. Rust aún no tiene
+  un ejecutor de instalación con registro inyectable. Los planes en
+  seco no se distribuyen como instalador.
+
 ## Ronda v9
 
 - Se conservan el DPI y el escritorio reales según `CLAUDE.md`. Las

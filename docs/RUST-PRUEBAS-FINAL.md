@@ -278,3 +278,117 @@ a **38 673 928 192 bytes libres**, medidos justo antes y después del
 borrado, con el ZIP histórico ya creado: **1247,66 MiB recuperados**.
 Inventario exacto: `v9-limpieza.csv`; medición:
 `v9-limpieza-resultado.json`, ambos bajo `%TEMP%\opencode`.
+
+## Ronda v10
+
+Base `77d9207`, con el candidato v9 `30DC8DBF…9388`. Resultados de
+lupa por escala y fase: [RUST-MEMORIA.md](RUST-MEMORIA.md).
+
+- **PASS, arrastre aislado:** el procedimiento real del Dock recibió
+  los tres mensajes de ratón. `order.txt` quedó en orden Bloc de notas,
+  Explorador, Calculadora. No se ejecutaron los destinos de los enlaces.
+  Corrida `validar-rust-20261223-101413-768`.
+- **FAIL reproducida, Isla v9:** la primera ejecución v10 de
+  `IslaCiclos` salió con 101. `isla-panic.txt` y `arnes-stderr.txt`
+  muestran `attempt to subtract with overflow` en `draw_status`,
+  `island_window.rs:1242`, al restar el total anterior de CPU.
+  El nuevo cálculo descarta deltas inválidos y usa la última muestra
+  como base de la siguiente. Corrida `validar-rust-20261223-101451-202`.
+- **PASS tras el cambio, Isla:** `IslaCiclos` terminó con código 0
+  tras los 300 ciclos Sistema → Dispositivos → Música (900
+  fundidos), sin archivo de pánico. Corrida
+  `validar-rust-20261223-101618-683`.
+- **PASS, archivos de Finder aislados:** el primer caso encontró
+  `destino\prueba.txt` y el origen vacío después de copiar. Los
+  identificadores locales `FO_COPY` y `FO_MOVE` estaban invertidos;
+  pegar y soltar comparten ahora las constantes Win32 del módulo nativo.
+  La repetición conservó el original al copiar, retiró el origen al
+  mover, preservó el contenido al renombrar y borró solo el último
+  archivo de prueba.
+- **PASS, carga diferida de la sonda gráfica:** `objdump -p` mostró
+  `d3d11.dll` y `dxgi.dll` como importaciones directas del arnés antes del
+  cambio; no aparecían en el EXE release. El arnés corregido no
+  contiene ninguna de las dos importaciones. La sonda
+  `ModulosCaptura` inició sin ambas DLL y las cargó al crear el
+  dispositivo; la pila pasa por el cargador `ntdll.dll`,
+  `KERNELBASE.dll` y el propio arnés. `dxgi.dll` también es una
+  dependencia de `d3d11.dll`. Traza:
+  `validar-rust-20261223-103043-869\MACDOCK_TEST_MODULE_TRACE\carga-dll.txt`.
+- **Defender:** al inicio de v10 seguían los mismos 11 identificadores
+  conocidos del cierre v9; faltaba `{D58AF946-6C05-4EC3-B1C9-6A20B1B1C458}`.
+  El registro operativo conserva la detección `5996` del 07/12 a
+  las 16:34:30 (`Behavior:Win32/MaleficAms.B`, `powershell.exe`,
+  PID 6880). El evento `9883`, registrado el 23/12 a las 09:59:49,
+  informa de una limpieza de historial por `NT AUTHORITY\SYSTEM`;
+  no nombra el ID eliminado. La desaparición está documentada;
+  la causa exacta de esa baja individual no es verificable.
+  Hora local de Windows. Consulta de solo lectura.
+
+| Área pendiente de confirmación física | Ruta disponible | Alcance de v10 |
+|---|---|---|
+| Orientación lateral | `mac-os-main/src/Dock.cs`, `SetAppBarPos`, borde inferior | No aplica a paridad: el original no ofrece izquierda/derecha. |
+| Cambio de DPI y pantalla | `WM_DPICHANGED` / `WM_DISPLAYCHANGE` en `dock_window.rs` | La escala del banco se simula. Cambio físico y multimonitor **NO VERIFICADOS**. |
+| Explorer y bandeja con un modal | `TaskbarCreated` en `dock_window.rs` y `taskbar.rs` | Reinicio y bandeja real **NO VERIFICADOS**. |
+| OneDrive a demanda | `finder_window/images.rs`: los atributos de recuperación evitan abrir el contenido | Los archivos de la prueba de operaciones son locales; proveedor real **NO VERIFICADO**. |
+| Instalación / inicio | `setup_plan.rs`, planes en seco | Alta, baja y acceso Startup reales **NO VERIFICADOS**; el paquete no incluye instalador. |
+
+La sesión quedó bloqueada después de `LupaDpi`: la comprobación
+de primer plano devolvió HWND 0 y Windows mostraba `LockApp`. La
+guarda detuvo las pruebas de escritorio posteriores. La ejecución
+anterior de `Ciclos` había terminado con `fallos=0` y cero cierres
+`0xE0464645` (`validar-rust-20261223-102414-187`).
+El reposo BASE y COMPLETO del release, el inventario de módulos
+en esos perfiles y la pendiente tras 200 + 60 ciclos por ventana
+quedan **NO VERIFICADOS** en v10. Los datos de reposo y calentamiento de
+v9 se conservan en las secciones anteriores.
+
+### Ajustes: controles corregidos
+
+El caso `all_controls_are_wired_and_no_numeric_slider_for_choices`
+cambia los controles de las secciones de Ajustes y vuelve a cargar su
+representación INI. Detectó estos cinco desajustes con el consumidor
+Rust o con los valores admitidos por la referencia:
+
+| Opción | Estado de configuración | Resultado observable en la prueba |
+|---|---|---|
+| Retardo de expansión | `IslaExpandirHoverMs` | Conserva 150–1500 ms, en pasos de 50, tras guardar y cargar. |
+| Duración del aviso | `IslaAvisoSeg` | El intervalo de 2–10 s coincide con el que acepta el cargador. |
+| Animar al abrir | `AnimAbrirScale` | Cambia el valor persistente que lee el motor; `AnimApertura` queda para migración. |
+| Velocidad de Genie | `AnimGenieVel` | Selector de cuatro velocidades con valores `-1`, `0`, `1`, `2`. |
+| Duración del indicador de volumen | `VolumeHudDurationMs` | Selector de 1000, 1500 y 2500 ms; evita guardar una duración que luego se descarta. |
+
+El caso comprueba estado y persistencia de los controles editables
+enumerados. No simula el efecto final de cada opción en el sistema;
+los botones que aplican cambios al PC, las sesiones ajenas y el
+hardware siguen **NO VERIFICADOS**.
+
+La auditoría de persistencia y el paso de 50 ms por teclado
+pasaron en la última ejecución aislada. También pasaron la
+regresión del contador de CPU y las dos unitarias del DIB:
+18 combinaciones de alfa sin píxeles PArgb inválidos ni blancos
+fuera del borde, y una prueba de esquinas y reutilización del
+búfer para la franja congelada. Los cuatro informes están en
+`%TEMP%\opencode\v10\unitarias-aisladas`. Las suites completas con
+y sin arnés quedaron **NO VERIFICADAS** al bloquearse la sesión.
+`cargo fmt --check` y Clippy `-D warnings` superados.
+
+### Candidato y controles de cierre
+
+- `%TEMP%\opencode\v10\candidato-final\MacDock.exe`, **1 974 784 bytes**,
+  SHA-256 `27934458AEDF94D5AAA0AE9E8E9174339048F054556592C4442CF8B5BBC3A959`.
+  PE x64, `VERSIONINFO` 3.7.0.0, manifiesto `asInvoker`/`PerMonitorV2`,
+  sin importaciones estáticas DXGI/D3D11 ni marcadores de prueba en
+  ASCII o UTF-16LE en ninguna alineación. El archivo exacto superó
+  el escaneo estático. No se ejecutó el release.
+- Los 39 archivos C# coinciden por SHA-256 con `mac-os-main` al inicio
+  y al cierre. Los dos EXE publicados y el ZIP portable de v9 conservan
+  sus hashes. `dist-rust` y `Releases-rust` no se actualizaron.
+- `defender-inicio.json` y `defender-fin.json`, bajo `%TEMP%\opencode\v10`,
+  contienen las mismas 11 detecciones conocidas por ID, amenaza, fecha
+  y recurso. **0 detecciones nuevas**.
+- Se retiraron 199 rutas propias inventariadas en `v10\limpieza.csv`,
+  incluido el `target`, la copia intermedia del EXE y los datos de
+  pruebas seleccionados. Se conservaron el candidato, la caché Cargo
+  y los informes. En C: había **38 908 534 784** bytes libres antes y
+  **39 850 307 584** después: **941 772 800 bytes (898,14 MiB)**.
+  Medición en `v10\limpieza-resultado.json`.
