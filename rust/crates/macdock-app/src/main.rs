@@ -2191,10 +2191,6 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         worst_finder = worst_finder.max(ms);
         emit(&format!("STABILITY finder {i} {ms} ms rc={rc}"));
     }
-    if std::fs::remove_dir_all(&finder_fixture).is_err() {
-        emit("STABILITY FAIL Finder no pudo retirar su carpeta de prueba");
-        return 1;
-    }
     let mut worst_spot = 0u128;
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
@@ -2337,6 +2333,12 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     ));
     done.store(true, Ordering::Relaxed);
     let _ = closer.join();
+    if let Err(error) = std::fs::remove_dir_all(&finder_fixture) {
+        failures += 1;
+        emit(&format!(
+            "STABILITY FAIL Finder no pudo retirar su carpeta de prueba: {error}"
+        ));
+    }
     emit(&format!(
         "STABILITY ciclos={cycles} peor-lanzador={worst_l} ms peor-centro={worst_c} ms peor-ajustes={worst_settings} ms peor-finder={worst_finder} ms peor-spotlight={worst_spot} ms peor-quicklook={worst_quick} ms peor-perifericos={worst_battery} ms fallos={failures} verificadas={:?}",
         verified
