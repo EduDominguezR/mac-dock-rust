@@ -1137,3 +1137,134 @@ sin lanzar la aplicación ni mover el puntero. Falló antes del cambio
 (`validar-rust-20261222-175926-834`, salida 1) y pasó después
 (`validar-rust-20261222-180012-404`). Se escanearon ambos arneses por su
 ruta exacta antes de ejecutarlos.
+
+- Antes: `490CB9C703328D1CCB5C9C23462B5700C125B5018BF052EA9A13A91C1C90FD30`.
+- Después: `387E7EA26C99B3CA705B0CEB3786F66AFA175779D5013438F21D6706B1CE22BB`.
+
+### Auditoría funcional
+
+Se compararon las rutas de `src/Dock.cs` con `rust/crates/macdock-app/src/dock_window.rs`.
+Las pruebas citadas acreditan los casos que ejercitan; las acciones sobre
+el escritorio del usuario quedan fuera de la validación.
+
+| Función en C# | Ruta en Rust | Evidencia y diferencia pendiente |
+|---|---|---|
+| `OnMouseDown` / `OnMouseUp` / `Activate` | `WM_LBUTTONDOWN/UP`, `activate` | Conserva el icono de la pulsación aunque se mueva con la lupa y limita la distancia al soltar. El arnés existente `CLOCK_SLIP` cubre el caso del reloj; no se repitió. Abrir o enfocar aplicaciones reales y cerrar la vista previa en la pulsación quedan sin verificar. |
+| `OnMouseMove` / `SaveOrder` / `OnDragDrop` | `move_pin`, `save_order`, `plan_dock_drop` | `dock_drag_reorders_only_pinned_entries` comprueba el reordenado entre anclas y `dock_drop_pins_only_application_files` los tipos admitidos. El arrastre físico y la persistencia después de soltar fuera del Dock quedan sin comprobar. |
+| `TrackPreview` / `PreviewHit` / `PreviewBlocked` | `preview_target`, `open_preview`, `burst_loop_inner` | Corregida la elegibilidad de aplicaciones sin ventanas. La geometría de una y más de cuatro miniaturas tiene pruebas. Rust conserva 400 ms también al cambiar de icono; C# usa 120 ms si ya hay una vista. El corredor al panel, el foco, la bandeja y el cierre al pulsar no tienen la misma cobertura de condiciones que el original. |
+| `BuildDockMenu` / `ShowMenu` | `build_menu_items`, `open_menu_window` | Rust lista las ventanas y acciones en el mismo plano. C# agrupa «Ventanas abiertas» y «Opciones». El menú real y su navegación quedan sin verificar. |
+| `ToggleStack` / `TogglePeripherals` / `OpenLauncher` | `activate`, `open_stack_window`, bucle de ventanas propias | Pruebas existentes de grupos, menú de pila y rueda del Finder; `WinTap` prueba la ruta aislada al Lanzador. Quedan pendientes el foco de la pila, hardware de periféricos y los accesos reales. |
+| `FastTick` / `EdgeTick` / `RefreshDisplay` | `burst_loop_inner`, `show_dock`, `hide_dock`, `hide_fullscreen`, `WM_DPICHANGED` | `Ticks` registró 60 ciclos, con 30 actualizaciones de reloj y 30 de hover. La escala del banco se simula; no prueba la transición DPI real, las esquinas ni la convivencia con la barra de tareas. |
+| Volumen por aplicación | `WM_MOUSEWHEEL`, `app_volume_target`, `queue_app_volume`, `VolumePopup` | Rueda acotada al rectángulo del icono y al destino identificado; menú y rueda usan el mismo selector. `0105c91` prueba aislamiento con sesiones propias. Se midió el reposo con el selector abierto; no se alteró el volumen general. |
+
+### Pendientes de v5 y del tramo de cristal v7
+
+| Punto | Estado en v8 |
+|---|---|
+| Carpetas conocidas, Explorer y Finder (v5 1, 2 y 11) | Conservadas las pruebas de rutas redirigidas y de 0/1/2 ventanas (`2f8e9fe`, `3a6dfe6`), la rueda aislada de Finder y la prueba por atributos (`bd48b4c`). Indicador real y archivos a demanda de OneDrive: **NO VERIFICADOS**. |
+| Medios, animaciones, Isla, ojos y reproductor (v5 3–7 y 13) | `b7e7667`, `44d07ec`, `4807163`, `13d40f4`, `92bfc42`, `eed4ec1`, `2332d33` y `bc935b9` ya contienen las correcciones y pruebas aisladas. Quedan la cadencia y los recursos de las animaciones en escritorio, GSMTC y PCM reales, Win+D/Peek y DPI físico. |
+| Cristal (v5 8, v7) | `e0a8068` cubre el primer fotograma; `7278e3a` corrige perfiles, sincronización de Ajustes y recuperación de captura. Los resultados de Lanzador, Centro y selector ya están en este documento. La meta de tiempo del Dock se revisa con el banco por escala. La fidelidad con fondo real sigue **NO VERIFICADA**. |
+| Ajustes, Centro y barra (v5 9–11) | `67c3f87`, `21beeba` y `52e960e`: pruebas de ajustes, lectura pasiva de barra y estados del mezclador. La continuación v5 ya midió cero pinturas e invalidaciones del Centro en reposo. Parpadeo, visibilidad real de la barra y proveedor real de audio quedan abiertos. |
+| CPU de COMPLETO, documentación y calidad (v5 12 y 14–16) | Se conservan las series históricas de COMPLETO. La medición del selector corresponde a su perfil aislado y no sustituye esas cifras. La auditoría de esta ronda usa solo arneses dev. |
+| Arranque de BASE, anotado en `RUST-PROGRESO.md` | `setup_dock` aún hace el barrido inicial PnP. No hay un A/B de Private en el perfil BASE que permita atribuirle una mejora; se conserva el comportamiento. |
+
+### Selector de volumen abierto en reposo
+
+`9be2d52` aumenta a un segundo el sondeo sin interacción y respeta los
+plazos del cristal. Conserva 40 ms durante el uso y 16 ms durante una
+transición o el suavizado. Dos arneses aislados en primer plano,
+36 muestras cada 5 s agrupadas en tres ventanas de 60 s:
+
+| Estado | CPU del equipo | CPU de un núcleo | Private mediana | Handles / GDI medianos |
+|---|---:|---:|---:|---:|
+| Cerrado, referencia previa | 0,0961 % | 0,769 % | — | — |
+| Abierto, antes (206,13 s) | 0,5941 % | 4,753 % | 14,62 MiB | 458 / 63 |
+| Abierto, después (202,92 s) | 0,1261 % | 1,009 % | 14,15 MiB | 457 / 63 |
+
+El selector abierto consume un 79 % menos CPU en esta comparación.
+Aún queda 0,0300 pp por encima de la referencia cerrada; la diferencia
+de 0,47 MiB en Private queda dentro del ruido. Informes conservados en
+`%TEMP%\opencode\v8-medir-selector-{antes,1000}.log`.
+
+### Lupa por escala
+
+`tools\validar-rust.ps1 -CasoArnes LupaDpi` usa un arnés dev escaneado
+por ruta exacta y 120 pasos de lupa a 1,8× por perfil. La escala se aplica al
+Dock de prueba; el DPI de Windows sigue en 120. Cada fila muestra el
+p95 del paso completo en milisegundos y la meta es ≤6,9 ms.
+
+| Escala (DPI simulado) | Static | Frosted | Live |
+|---|---:|---:|---:|
+| 100 % (96) | **6,77** | 11,62 | 10,98 |
+| 125 % (120) | 10,36 | 16,43 | 15,68 |
+| 150 % (144) | 10,53 | 21,79 | 20,29 |
+| 200 % (192) | 19,53 | 44,28 | 38,63 |
+
+Solo Static al 100 % cumple en esta corrida. Referencia previa al
+125 %: 8,50 / 15,83 / 15,62 ms; esta matriz amplía la medición y
+no cambia el dibujado del producto. En las 12 combinaciones hubo
+exactamente una pintura por paso, cero solicitudes, sondas, capturas y
+desenfoques durante la lupa y 49 → 49 objetos GDI. Frosted capturó al
+salir; Live hizo dos sondas y reutilizó el fondo.
+
+A 200 %, dibujar el cristal en GDI+ da 23,67 ms de p95 en Frosted
+y 18,58 ms en Live. Crear el bitmap de las tapas solo da 0,42–0,46 ms.
+Eliminar esa asignación no cerraría la diferencia; no se cambió la
+composición. La meta y el DPI físico a las demás escalas siguen sin
+acreditarse. Informes `hover-cristal.txt` en
+`%TEMP%\opencode\validar-rust-20261222-180128-951`.
+
+### Puerta de calidad dev
+
+| Comprobación | Evidencia |
+|---|---|
+| Formato y Clippy | `cargo fmt --all --check` y `cargo clippy --workspace --all-targets --all-features -- -D warnings`: aprobados. Cargo avisa de que `main.rs` se comparte entre aplicación y arnés. |
+| Unitarias | 367 aprobadas en cada variante final, con y sin `test-harness`, en 15 binarios escaneados por variante. Incluyen `idle_wake_keeps_glass_deadline_and_caps_idle_poll`. Informes `v8-unitarias-final-normal.log` y `v8-unitarias-final-arnes.log` bajo `%TEMP%\opencode`. |
+| C# y entregas | 39 de 39 SHA-256 de `src\*.cs` coinciden con el inventario de entrada; sin cambios de Git desde `05387d2` en C# ni en directorios de paquetes. |
+| Detecciones admitidas | `05387d2`: la guarda compara los `DetectionID` con los doce exactos del [inventario](RUST-DETECCION-DEFENDER.md). El test de la guarda acepta el conocido y detiene el nuevo. Verificación final: 12 eventos conocidos, 0 desconocidos y 3 registros de amenaza inactivos. |
+
+El primer `-SoloArnes` (`validar-rust-20261222-180759-677`) verificó
+las 60 ventanas del Finder y falló al borrar su carpeta de prueba
+inmediatamente después. `6073eb1` lleva ese borrado al final del arnés
+y registra el error del sistema si persiste. El segundo lote
+(`validar-rust-20261222-181055-171`) completó 60 ciclos por grupo
+(120 del Centro), con cero fallos y cero cierres `0xE0464645`. También
+pasaron Cesión, Ticks (`60/30/30`) y WinTap.
+
+Ese lote se detuvo después en Ajustes: la ciudad quedaba fuera de
+las filas que el arnés buscaba a 125 %. `a86cd3b` localiza la ciudad
+en los resultados de búsqueda y envía los mensajes directamente a su
+propia ventana. El caso aislado pasó en
+`validar-rust-20261222-181630-501`: guardó `Madrid`, comprobó el alias
+`Nuevo` y luego ocultó el periférico, que se representa con un alias vacío.
+También pasaron por separado Descargas (`validar-rust-20261222-181714-018`)
+y FinderRueda (`validar-rust-20261222-181742-672`). Los tres usaron el
+mismo arnés escaneado: `54B4BAF145D9A496FA9FA708711354DC27C5E3B6737036C13AF2EFD2F3C822FF`.
+
+**NO VERIFICADA:** paridad visual contra C# en el escritorio;
+interacción real con menús, miniaturas, aplicaciones y barra de tareas;
+Win+D/Peek; Windows 10, varios monitores, DPI físico y 144 Hz; Bluetooth
+y otros periféricos reales; GSMTC, PCM y volumen en sesiones ajenas;
+archivos a demanda de OneDrive; energía, arranque e instalación reales.
+Los límites visuales anteriores están en
+[PUERTAS-PENDIENTES.md](PUERTAS-PENDIENTES.md).
+
+### Espacio
+
+Se retiraron 76 rutas propias inventariadas antes de borrar: `v8-target`
+y datos de los arneses. El inventario exacto y la medición se conservan
+en `%TEMP%\opencode\v8-limpieza.csv` y `v8-limpieza-resultado.json`, junto
+con los informes de prueba. El volumen C: pasó de **39 119 142 912** a
+**39 736 856 576 bytes libres**: **617 713 664 bytes recuperados**
+(589,1 MiB).
+
+Datos ajenos a v8 que se conservaron (tamaños lógicos):
+
+| Ruta | Bytes |
+|---|---:|
+| `%USERPROFILE%\.cargo\registry` | 1 263 650 347 |
+| `%TEMP%\opencode\diagcap` | 298 564 367 |
+| `%TEMP%\opencode\validar-rust-20261219-222753-914` | 150 929 904 |
+| `%TEMP%\opencode\validar-rust-20261219-223053-007` | 150 814 316 |
+| `%TEMP%\opencode\validar-rust-20261219-223537-987` | 150 412 103 |
+| `%TEMP%\opencode\validar-rust-20261221-144450-394` | 150 127 693 |
