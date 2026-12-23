@@ -8,6 +8,7 @@ public static class MacDockValidationInput {
     [DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr desktop);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr process, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -24,6 +25,10 @@ public static class MacDockValidationInput {
     [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; public Point(int x, int y) { X = x; Y = y; } }
 
     public static uint Owner(IntPtr hwnd) { uint pid; GetWindowThreadProcessId(hwnd, out pid); return pid; }
+    public static bool Responds(IntPtr hwnd) {
+        IntPtr result;
+        return SendMessageTimeoutW(hwnd, 0, IntPtr.Zero, IntPtr.Zero, 3, 1000, out result) != IntPtr.Zero;
+    }
     public static IntPtr OwnedWindow(uint pid, string windowClass) {
         IntPtr result = IntPtr.Zero;
         EnumWindows((hwnd, unused) => {
@@ -170,7 +175,7 @@ function Assert-ValidationDataArguments([string[]]$Arguments) {
     }
 }
 
-function Start-ValidationMacDock($Binary, [string[]]$Arguments, [datetime]$Since) {
+function Start-ValidationMacDock($Binary, [string[]]$Arguments, [datetime]$Since, [switch]$GuardarError) {
     Assert-ValidationDataArguments $Arguments
     Assert-ValidationNoMacDock
     if (!$Binary.Path -or !$Binary.Hash) { throw 'Se requiere un ejecutable escaneado con SHA-256.' }
@@ -180,7 +185,11 @@ function Start-ValidationMacDock($Binary, [string[]]$Arguments, [datetime]$Since
     }
     $argsForProcess = @('--datos', ('"' + $Arguments[1] + '"'))
     if ($Arguments.Count -gt 2) { $argsForProcess += $Arguments[2..($Arguments.Count-1)] }
-    Start-Process -FilePath $Binary.Path -ArgumentList $argsForProcess -PassThru
+    $options = @{}
+    if ($GuardarError) { $options.RedirectStandardError = Join-Path $Arguments[1] 'arnes-stderr.txt' }
+    $process = Start-Process -FilePath $Binary.Path -ArgumentList $argsForProcess -PassThru @options
+    [void]$process.Handle
+    $process
 }
 
 function Get-ValidationUnitExecutables([string[]]$CargoJson, [string]$Target) {

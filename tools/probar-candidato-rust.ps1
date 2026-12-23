@@ -76,6 +76,9 @@ try {
                 throw "No se pudo pedir $($panel.Class)."
             }
             $window = Wait-OwnedWindow $panel.Class $true
+            if (![MacDockValidationInput]::Responds($dock)) {
+                throw "El Dock no respondió con $($panel.Class) abierto."
+            }
             if (![MacDockValidationInput]::PostMessageW($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)) {
                 throw "No se pudo cerrar $($panel.Class)."
             }

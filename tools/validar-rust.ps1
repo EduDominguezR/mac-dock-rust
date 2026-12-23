@@ -93,7 +93,7 @@ function Invoke-ArnesEnv($Binary, [hashtable]$Vars, [string[]]$ExtraConfig, [int
             $saved[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
             [Environment]::SetEnvironmentVariable($key, [string]$Vars[$key], 'Process')
         }
-        $proc = Start-ValidationMacDock $Binary @('--datos', $data) $started
+        $proc = Start-ValidationMacDock $Binary @('--datos', $data) $started -GuardarError
         if (!(Wait-ScannedTest $proc $Binary $TimeoutMs)) {
             throw "FALLIDA: $name no terminó; PID de prueba $($proc.Id)."
         }
