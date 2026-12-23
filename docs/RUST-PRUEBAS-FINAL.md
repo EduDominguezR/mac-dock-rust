@@ -257,8 +257,9 @@ brillo, ajustes nativos de Windows, inicio de sesión e instalación.
 
 Formato y Clippy con `-D warnings` superados. Los 39 SHA-256 de
 `src\*.cs` coinciden con `mac-os-main` al inicio y al cierre. La
-comparación final de Defender dio 12 eventos conocidos y 0 nuevos;
-el escaneo estático no sustituye la prueba de ejecución.
+comparación final de Defender dio 11 de los 12 eventos conocidos y
+0 nuevos. Al inicio y después del humo estaban presentes los 12.
+El escaneo estático no sustituye la prueba de ejecución.
 
 Se retiraron 217 rutas inventariadas en `%TEMP%\opencode`, incluido
 el target v9, los intermedios, el respaldo sustituido y estas cuatro
