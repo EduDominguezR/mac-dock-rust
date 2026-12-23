@@ -2,7 +2,7 @@
 param(
     [string]$Candidato,
     [string]$Datos,
-    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'Isla', 'AnimVentanas', 'AnimFueraPantalla', 'MedirBase', 'MedirCompleto', 'MedirSelector')]
+    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'Isla', 'AnimVentanas', 'AnimFueraPantalla', 'VistaPreviaDock', 'MedirBase', 'MedirCompleto', 'MedirSelector')]
     [string]$CasoArnes,
     [switch]$SoloArnes,
     [string[]]$PaqueteUnitario,
@@ -418,6 +418,9 @@ if ($CasoArnes -eq 'Isla') {
         'IslaParpadeo=1', 'IslaReposo=0', 'IslaAnimaciones=1',
         'IslaExpandirHover=0', 'IslaClima=0', 'IslaLetras=0'
     ) 30000
+}
+if ($CasoArnes -eq 'VistaPreviaDock') {
+    Invoke-ArnesEnv $harness @{ MACDOCK_TEST_DOCK_WINDOW = '1'; MACDOCK_TEST_DOCK_PREVIEW_TARGET = '1' } @('VistaPrevia=1') 30000
 }
 if ($CasoArnes -eq 'AnimVentanas') {
     Invoke-ArnesEnv $harness @{ MACDOCK_TEST_ANIM_WINDOW = '1' } @() 30000

@@ -621,7 +621,8 @@ fn main() {
             {
                 exit(2);
             }
-            if std::env::var_os("MACDOCK_TEST_DOCK_GLASS_BENCH").is_some()
+            if (std::env::var_os("MACDOCK_TEST_DOCK_GLASS_BENCH").is_some()
+                || std::env::var_os("MACDOCK_TEST_DOCK_PREVIEW_TARGET").is_some())
                 && isolated_diagnostic_dir(&data_dir).is_none()
             {
                 exit(2);

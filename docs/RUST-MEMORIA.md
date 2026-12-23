@@ -1122,3 +1122,18 @@ El registro de Windows conserva fallos históricos `0xc0000409` y
 `0xe0464645`; no registró uno nuevo de MacDock durante esta ronda.
 Defender tampoco registró nuevas detecciones. Se retiró el target
 temporal de compilación: 466,6 MiB recuperados en C:.
+
+## Ronda v8
+
+### Vista previa del Dock
+
+`PreviewHit` en `src/Dock.cs` exige que la aplicación esté en ejecución.
+Rust armaba la espera de 400 ms también para iconos sin ventanas. Ahora
+`preview_target` comprueba `running`, el mismo estado que alimenta el
+indicador del Dock.
+
+El caso `VistaPreviaDock` usa el mismo punto del icono en ambos estados,
+sin lanzar la aplicación ni mover el puntero. Falló antes del cambio
+(`validar-rust-20261222-175926-834`, salida 1) y pasó después
+(`validar-rust-20261222-180012-404`). Se escanearon ambos arneses por su
+ruta exacta antes de ejecutarlos.

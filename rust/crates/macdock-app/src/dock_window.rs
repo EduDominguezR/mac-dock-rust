@@ -2598,7 +2598,7 @@ fn preview_target(
     let Some(item) = state.items.get(idx) else {
         return false;
     };
-    if item.kind != ItemKind::App {
+    if item.kind != ItemKind::App || !item.running {
         return false;
     }
     let Some((rx, ry, rs)) = preview_icon_rect(state, idx, x, y) else {
@@ -7304,6 +7304,27 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
     let Some(setup) = setup_dock(data_dir, !real_inputs, false, "MacDockDockTest") else {
         return 1;
     };
+    if std::env::var_os("MACDOCK_TEST_DOCK_PREVIEW_TARGET").is_some() {
+        let mut st = setup.state.borrow_mut();
+        relayout(&mut st);
+        let Some(idx) = st.items.iter().position(|item| item.kind == ItemKind::App) else {
+            return 2;
+        };
+        let Some((mx, my)) = dock_test_tile_point(&st, idx) else {
+            return 2;
+        };
+        st.items[idx].running = false;
+        let eligible = |st: &DockState| {
+            preview_target(st, idx, setup.x, setup.y, mx as f32, setup.y + my, true)
+        };
+        let stopped = eligible(&st);
+        st.items[idx].running = true;
+        let running = eligible(&st);
+        crate::out(&format!(
+            "PREVIEW_TARGET stopped={stopped} running={running}"
+        ));
+        return i32::from(stopped || !running);
+    }
     if std::env::var_os("MACDOCK_TEST_DOCK_GLASS_BENCH").is_some() {
         return run_glass_bench(setup, data_dir);
     }
