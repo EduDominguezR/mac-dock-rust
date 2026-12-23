@@ -1787,16 +1787,17 @@ fn capsule_tint(light: bool, material: u32, intensity: i32) -> (u32, u32) {
     } else {
         (199 + intensity * 32 / 100 + 8).clamp(0, 255) as u8
     };
-    match (material, light) {
-        (0, true) => (argb(a, 255, 255, 255), argb(a, 241, 241, 244)),
-        (1, true) => (argb(a, 252, 252, 253), argb(a, 236, 236, 239)),
-        (2, true) => (argb(a, 248, 248, 250), argb(a, 238, 238, 241)),
-        (_, true) => (argb(a, 247, 247, 249), argb(a, 234, 234, 237)),
-        (0, false) => (argb(a, 26, 26, 28), argb(a, 14, 14, 16)),
-        (1, false) => (argb(a, 36, 36, 39), argb(a, 24, 24, 27)),
-        (2, false) => (argb(a, 34, 34, 37), argb(a, 28, 28, 31)),
-        _ => (argb(a, 32, 32, 35), argb(a, 21, 21, 24)),
-    }
+    let (top, bottom) = match (material, light) {
+        (0, true) => (255, 241),
+        (1, true) => (252, 236),
+        (2, true) => (248, 238),
+        (_, true) => (247, 234),
+        (0, false) => (26, 14),
+        (1, false) => (36, 24),
+        (2, false) => (34, 28),
+        _ => (32, 21),
+    };
+    (argb(a, top, top, top), argb(a, bottom, bottom, bottom))
 }
 
 fn draw_glass_rect(
@@ -2011,9 +2012,9 @@ fn draw_capsules(canvas: &Canvas, st: &CentroState) {
     let _ = pal;
     canvas.clear(0, st.width, st.height);
     let bg = if st.light {
-        argb(255, 236, 236, 242)
+        argb(255, 236, 236, 236)
     } else {
-        argb(255, 30, 30, 36)
+        argb(255, 30, 30, 30)
     };
     canvas.fill_rect(bg, 0, 0, st.width, st.height);
     for (i, piece) in l.pieces.iter().enumerate() {
@@ -2036,7 +2037,7 @@ fn draw_capsules(canvas: &Canvas, st: &CentroState) {
             capsule_tint(st.light, material, st.glass_intensity)
         };
         let border = if st.light {
-            argb(40, 44, 44, 48)
+            argb(40, 44, 44, 44)
         } else {
             argb(53, 255, 255, 255)
         };
@@ -4110,6 +4111,14 @@ mod tests {
                 }
                 let (_, _, px) =
                     macdock_native::capture::bitmap_to_argb(surface.dib_handle()).unwrap();
+                assert_eq!(px[0], if light { 0xffec_ecec } else { 0xff1e_1e1e });
+                for material in 0..=3 {
+                    let (top, bottom) = capsule_tint(light, material, st.glass_intensity);
+                    for pixel in [top, bottom] {
+                        let [_, r, g, b] = pixel.to_be_bytes();
+                        assert_eq!([r, g, b], [r; 3]);
+                    }
+                }
                 let mut colored = 0usize;
                 for y in card.y as i32..(card.y + card.h) as i32 {
                     for x in card.x as i32..(card.x + card.w) as i32 {
