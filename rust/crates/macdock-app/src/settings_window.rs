@@ -3176,34 +3176,32 @@ pub fn run_settings_window(
     window.present(x, y, 255);
     #[cfg(feature = "test-harness")]
     if std::env::var_os("MACDOCK_TEST_SETTINGS_TEXT").is_some() {
-        let (sw, row_y) = {
+        let send = |msg, w, l| macdock_native::win32::send_message(window.hwnd(), msg, w, l);
+        let click_row = |y: f32| {
+            let x = (SIDE_W * scale + 30.0) as u32;
+            let point = (((y as u32) << 16) | x) as isize;
+            send(WM_LBUTTONDOWN, 1, point);
+            send(WM_LBUTTONUP, 0, point);
+        };
+        let enter_text = |text: &str| {
+            for c in text.chars() {
+                send(WM_CHAR, c as usize, 1);
+            }
+            send(WM_KEYDOWN, 0x0D, 1);
+        };
+        let row_y = {
             let mut st = state.borrow_mut();
-            let index = st
-                .sections
-                .iter()
-                .position(|(name, _)| name == "Isla dinámica")
-                .unwrap_or(0);
-            st.section = index;
-            st.scroll = 0.0;
-            st.query.clear();
+            st.query = "Ciudad del clima".into();
             let display = st.display_rows();
-            let row_y = layout_rows(&display, 0.0, height, scale)
+            layout_rows(&display, 0.0, height, scale)
                 .into_iter()
                 .find(|(_, row, _, _)| matches!(row, Row::Text(_, field) if field == "isla_ciudad"))
-                .map(|(_, _, y, h)| y + h / 2.0);
-            (SIDE_W * scale, row_y)
+                .map(|(_, _, y, h)| y + h / 2.0)
         };
         let mut ok = false;
         if let Some(row_y) = row_y {
-            let lp = (((row_y as u32) << 16) | ((sw + 30.0) as u32 & 0xFFFF)) as isize;
-            macdock_native::post_message(window.hwnd(), WM_LBUTTONDOWN, 1, lp);
-            macdock_native::post_message(window.hwnd(), 0x0202, 0, lp);
-            macdock_native::window::pump_for(0, &mut || {});
-            for c in "Madrid".chars() {
-                macdock_native::post_message(window.hwnd(), WM_CHAR, c as usize, 0);
-            }
-            macdock_native::post_message(window.hwnd(), WM_KEYDOWN, 0x0D, 0);
-            macdock_native::window::pump_for(0, &mut || {});
+            click_row(row_y);
+            enter_text("Madrid");
             let st = state.borrow();
             ok = st.cfg.isla_ciudad == "Madrid" && st.text_field.is_none();
         }
@@ -3218,19 +3216,17 @@ pub fn run_settings_window(
             };
             st.section = index;
             st.scroll = 0.0;
+            st.query.clear();
             let display = st.display_rows();
             layout_rows(&display, 0.0, height, scale)
                 .into_iter()
                 .find(|(_, row, _, _)| {
-                    matches!(row, Row::Text(_, field) if field.starts_with("battery_alias:"))
+                    matches!(row, Row::Text(_, field) if field == "battery_alias:mouse-1")
                 })
                 .map(|(_, _, y, h)| y + h / 2.0)
         };
         if let Some(alias_y) = alias_y {
-            let lp = (((alias_y as u32) << 16) | ((sw + 30.0) as u32 & 0xFFFF)) as isize;
-            macdock_native::post_message(window.hwnd(), WM_LBUTTONDOWN, 1, lp);
-            macdock_native::post_message(window.hwnd(), 0x0202, 0, lp);
-            macdock_native::window::pump_for(0, &mut || {});
+            click_row(alias_y);
             let old_len = state
                 .borrow()
                 .cfg
@@ -3239,13 +3235,9 @@ pub fn run_settings_window(
                 .chars()
                 .count();
             for _ in 0..old_len {
-                macdock_native::post_message(window.hwnd(), WM_KEYDOWN, 0x08, 0);
+                send(WM_KEYDOWN, 0x08, 1);
             }
-            for c in "Nuevo".chars() {
-                macdock_native::post_message(window.hwnd(), WM_CHAR, c as usize, 0);
-            }
-            macdock_native::post_message(window.hwnd(), WM_KEYDOWN, 0x0D, 0);
-            macdock_native::window::pump_for(0, &mut || {});
+            enter_text("Nuevo");
             ok &= state.borrow().cfg.battery_name("mouse-1") == Some("Nuevo");
             let hide_y = {
                 let st = state.borrow();
@@ -3258,12 +3250,13 @@ pub fn run_settings_window(
                     .map(|(_, _, y, h)| y + h / 2.0)
             };
             if let Some(hide_y) = hide_y {
-                let lp = (((hide_y as u32) << 16) | ((sw + 30.0) as u32 & 0xFFFF)) as isize;
-                macdock_native::post_message(window.hwnd(), WM_LBUTTONDOWN, 1, lp);
-                macdock_native::post_message(window.hwnd(), 0x0202, 0, lp);
-                macdock_native::window::pump_for(0, &mut || {});
+                click_row(hide_y);
                 ok &= state.borrow().cfg.battery_hidden("mouse-1");
+            } else {
+                ok = false;
             }
+        } else {
+            ok = false;
         }
         let line = format!(
             "SETTINGS_TEXT ok={} ciudad={:?} alias={:?}",
