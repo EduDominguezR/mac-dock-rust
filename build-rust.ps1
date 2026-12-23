@@ -1,6 +1,7 @@
 # Compila MacDock (Rust) y deja el paquete en dist-rust\ y Releases-rust\ con SHA-256 verificado
 # (smoke test Ola 0 previo a publicar: escaneo Defender, arranque real con --datos, ventana y --exit).
 # Uso:  .\build-rust.ps1
+# -SoloCompilar deja el ejecutable en el target, sin ejecutar ni empaquetar.
 # Toolchain: usa MSVC si existe link.exe; si no, el GNU instalado
 # (+stable-x86_64-pc-windows-gnu), igual que el resto de este puerto.
 # El destino de compilación va a %TEMP%\opencode\macdock-rust-target
@@ -8,6 +9,8 @@
 # Si hay windres, incrusta MacDock.manifest y dock.ico como recursos;
 # si no, copia ambos junto al exe y avisa. No genera instalador: la
 # instalación/desinstalación Rust está pendiente (solo en seco).
+
+param([switch]$SoloCompilar)
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
@@ -20,7 +23,7 @@ $srcDir = Join-Path $root "src"
 if (-not $env:CARGO_TARGET_DIR) {
     $env:CARGO_TARGET_DIR = Join-Path $env:TEMP "opencode\macdock-rust-target"
 }
-New-Item -ItemType Directory -Force $env:CARGO_TARGET_DIR, $dist, $releases | Out-Null
+New-Item -ItemType Directory -Force $env:CARGO_TARGET_DIR | Out-Null
 
 $toolchainArgs = @()
 if (-not (Get-Command link.exe -ErrorAction SilentlyContinue)) {
@@ -54,9 +57,9 @@ Push-Location $rust
 try {
     if ($resObj) {
         # link-arg solo para el binario final (cargo rustc), no para el resto.
-        & cargo @toolchainArgs rustc --release -p macdock-app -- "-C" "link-arg=$resObj"
+        & cargo @toolchainArgs rustc --locked --release -p macdock-app -- "-C" "link-arg=$resObj"
     } else {
-        & cargo @toolchainArgs build --release -p macdock-app
+        & cargo @toolchainArgs build --locked --release -p macdock-app
     }
     if ($LASTEXITCODE -ne 0) { throw "cargo build/rustc --release fallo." }
 } finally { Pop-Location }
@@ -64,6 +67,12 @@ try {
 $exe = Join-Path $env:CARGO_TARGET_DIR "release\MacDock.exe"
 if (-not (Test-Path $exe)) { throw "No se encontro el exe compilado: $exe" }
 $hashExe = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash
+if ($SoloCompilar) {
+    Get-Item -LiteralPath $exe | Select-Object FullName, Length
+    Write-Host "SHA-256 MacDock.exe = $hashExe"
+    return
+}
+New-Item -ItemType Directory -Force $dist, $releases | Out-Null
 
 # Rollback: conservar el paquete anterior en Releases-rust\anteriores antes de sobrescribir.
 $prevExe = Join-Path $dist "MacDock.exe"
