@@ -1,5 +1,20 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
+## v9: candidato de la ronda final
+
+- El Dock escribe la columna de fondo con alfa premultiplicado. La
+  prueba aislada eliminó los píxeles casi blancos del borde que se
+  reproducían en Static, Frosted y Live.
+- Cápsulas usa grises neutros en el fondo y en los tintes fijos.
+  El color del fondo capturado sigue dependiendo del escritorio.
+- GNU x64, 1 970 176 bytes, SHA-256
+  `30DC8DBF54F58FCE9F12E49A345A9A9FFEB10A8D32E5E8A182076F41034E9388`.
+  El ZIP portable tiene 998 306 bytes y SHA-256
+  `FE710E67829F0DD7FA2BEE8D5B1917B41C4DFC12BFCAAF08E6BB8920A7D4E911`.
+  No incluye un instalador Rust real.
+- La cobertura, las limitaciones y los resultados medidos se
+  registran en [RUST-PRUEBAS-FINAL.md](RUST-PRUEBAS-FINAL.md).
+
 ## Candidato aislado v5 (21/12/2026)
 
 Sustituye al candidato parcial anterior (`bf0042d`, SHA-256

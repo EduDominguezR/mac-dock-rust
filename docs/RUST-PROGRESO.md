@@ -2,6 +2,11 @@
 
 ## Estado actual
 
+La [ronda v9](RUST-PRUEBAS-FINAL.md) separa las pruebas ejecutadas en
+esta máquina de las puertas de escritorio y hardware pendientes. El
+Dock corrige el alfa de la columna cacheada (`347b773`); los tres
+perfiles superaron la comprobación aislada de píxeles del borde.
+
 | Área | Estado y evidencia |
 |---|---|
 | BASE (`f76b3be`) | 181,01 s; Private 9,61 / 10,38 / 10,34 MiB (mediana **10,34**); WS 32,60 MiB; CPU 0,01295 %; GDI/USER 50/11; 376 handles; 7 hilos; GPU sin dato. Meta ≤10 MiB no acreditada; 11,46 MiB no reproducidos. |

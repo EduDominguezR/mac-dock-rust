@@ -1268,3 +1268,32 @@ Datos ajenos a v8 que se conservaron (tamaños lógicos):
 | `%TEMP%\opencode\validar-rust-20261219-223053-007` | 150 814 316 |
 | `%TEMP%\opencode\validar-rust-20261219-223537-987` | 150 412 103 |
 | `%TEMP%\opencode\validar-rust-20261221-144450-394` | 150 127 693 |
+
+## Ronda v9: fondo del Dock
+
+El DIB de `UpdateLayeredWindow` exige alfa premultiplicado. La
+columna cacheada de la barra se copiaba en ARGB directo; las tapas
+ya usaban PArgb. En el DIB oscuro a 100 %, los tres perfiles
+entregaban `0x1AFEFEFE` en `(37,29)`, por encima de `y=30`, y 246
+píxeles casi blancos en ese borde. A 150 % eran 370 por perfil.
+`347b773` pinta y lee la columna en PArgb. La misma prueba dejó cero
+píxeles inválidos y cero casi blancos arriba de la barra en las 18
+combinaciones de perfil, tema y escala.
+
+El primer barrido v9 al 100 % dio p95 de 6,89 / 11,88 / 11,57 ms
+(Static / Frosted / Live; v8: 6,77 / 11,62 / 10,98). No se generaron
+solicitudes, sondas, capturas ni desenfoques durante la lupa. Al
+150 % Static, la banda y tapas dieron 2,68 ms frente a 2,64 ms en v8,
+pero el paso completo subió de 10,53 a 13,00 ms en esta corrida.
+La repetición dio 11,35 ms para el paso y 2,52 ms en la banda y
+tapas. A 100 % repitió 7,07 / 11,94 / 11,68 ms: sin regresión
+repetida fuera del margen establecido; el objetivo de 6,9 ms no
+se sostuvo. El detalle y la evidencia están en
+[RUST-PRUEBAS-FINAL.md](RUST-PRUEBAS-FINAL.md).
+
+Reposo del arnés v9 en primer plano (`tools\medir.ps1`, 3 × 60 s):
+BASE, **9,19 MiB** de Private, **0,0000 %** de CPU del equipo en
+204,78 s y 66 módulos; COMPLETO, **12,97 MiB**, **0,0831 %** en
+194,99 s y 72 módulos. No se observaron marcas de CPU en la serie
+BASE. Ambos procesos del arnés cargaron `dxgi.dll` y `d3d11.dll`;
+el inventario no permite atribuir esas cargas a la captura.

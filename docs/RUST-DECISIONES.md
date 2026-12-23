@@ -2,6 +2,24 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v9
+
+- Se conservan el DPI y el escritorio reales según `CLAUDE.md`. Las
+  variantes de escala, fondo y tema se prueban en ventanas o superficies
+  aisladas; Win+D, reinicio de Explorer y ajustes del sistema que
+  afectan al usuario quedan como pruebas reales no verificadas.
+- `build-rust.ps1 -SoloCompilar` permite escanear el candidato exacto
+  antes del arranque y de reemplazar paquetes. El flujo antiguo de
+  publicación usa una ventana temporal de detecciones; v9 aplica el
+  inventario de identificadores exactos.
+- El puerto tiene planes de instalación en seco, no un instalador
+  ejecutable. El ZIP portable y el ejecutable Rust se identifican por
+  separado; no se presenta un ZIP portable como instalador.
+- Las cuatro carpetas antiguas corresponden a matrices generadas de
+  Finder. Dos están citadas en `RUST-VALIDACION-2.0.md`; antes de
+  retirar sus carpetas se conservan los informes y capturas en un ZIP
+  verificable bajo `%TEMP%\opencode`.
+
 ## Cierre del 18/12/2026
 
 - Live conserva el último fotograma válido tras un fallo de captura y

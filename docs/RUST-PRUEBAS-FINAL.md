@@ -1,0 +1,220 @@
+# Pruebas finales de MacDock Rust · v9
+
+Base: `5f5ea94`. Control de entrada: 12 detecciones conocidas, ninguna
+nueva y ningún proceso MacDock abierto. Los 39 archivos C# coinciden
+por SHA-256 con `mac-os-main`.
+
+## Lista de trabajo
+
+- [x] 1. Reproducir el halo aislado, corregirlo y repetir el banco de lupa.
+- [x] 2. Revisar Q1, Q2, K3, L2, M2, N2, O2 y lo pendiente de v5/v7.
+- [ ] 3. Ejecutar los casos aislados y registrar los límites de cobertura.
+- [x] 4. Corregir los defectos reproducidos y repetir las pruebas afectadas.
+- [ ] 5. Validar, construir, probar y actualizar la entrega Rust.
+- [ ] 6. Inventariar y retirar los intermedios propios.
+
+## Protocolo
+
+Pruebas con datos temporales y ejecutables comprobados por ruta y
+SHA-256. Los eventos de Defender se comparan por los identificadores
+exactos documentados en `05387d2`. Un caso sintético acredita solo lo que
+ejercita; el comportamiento en el escritorio real se registra aparte.
+
+## Fondo blanco: reproducción aislada
+
+El DIB del Dock recibe píxeles PArgb para `UpdateLayeredWindow`, pero
+la columna central cacheada se extraía como ARGB de alfa directo y se
+copiaba sin conversión. Las tapas se obtenían ya en PArgb. En tema
+oscuro al 100 %, los tres modos dieron `0x1AFEFEFE` en `(37,29)`, justo
+encima de la barra (`y=30`): alfa 26 y RGB 254. Hubo 246 píxeles casi
+blancos sobre ese borde en cada modo. Al 150 % hubo 370 por modo.
+El tema claro en Static dio `0xD2F1F1F2` en `(37,30)` al 100 %,
+también con canales mayores que el alfa.
+
+La prueba `dock_glass_background_keeps_premultiplied_edges` falló en
+la primera corrida. Recorre las tres escalas y ambos temas, lee el
+DIB y comprueba tanto el contrato PArgb global como el borde por
+encima del cristal. Frosted y Live dibujan un fotograma sintético.
+El DIB se lee antes del compositor: no es una captura de pantalla
+del escritorio. La columna se pinta y se lee ahora en PArgb, sin
+añadir una conversión por fotograma.
+
+Informe inicial: `%TEMP%\opencode\v9-alpha-antes.log`. El rastreo de
+las escrituras directas de píxeles al DIB en `macdock-app` encontró
+esta ruta del Dock; la lectura de código no acredita ausencia de
+halos en otras ventanas.
+
+**PASS aislado**, `347b773`: las 18 combinaciones terminaron con 0
+píxeles PArgb inválidos y 0 casi blancos sobre el borde superior.
+`v9-unitarias-arnes.log` conserva los recuentos. También aprobaron
+las suites completas de 368 pruebas cada una con y sin arnés, 15
+binarios escaneados por variante (`v9-unitarias-normal.log`).
+
+### Lupa y paneles
+
+P95 total (ms), 120 pasos por perfil. En cada fila se muestra v8 → v9
+en la primera corrida. El arnés solo cambia su escala interna.
+
+| Escala | Static | Frosted | Live |
+|---|---:|---:|---:|
+| 100 % | 6,77 → 6,89 | 11,62 → 11,88 | 10,98 → 11,57 |
+| 125 % | 10,36 → 8,95 | 16,43 → 19,12 | 15,68 → 16,78 |
+| 150 % | 10,53 → 13,00 | 21,79 → 22,85 | 20,29 → 21,79 |
+| 200 % | 19,53 → 19,56 | 44,28 → 37,68 | 38,63 → 36,07 |
+
+**PASS** en contadores: cero solicitudes, sondas, capturas y desenfoques
+durante cada barrido. La segunda pasada dio estos p95:
+
+| Escala | Static | Frosted | Live |
+|---|---:|---:|---:|
+| 100 % | 7,07 | 11,94 | 11,68 |
+| 125 % | 9,01 | 18,58 | 18,23 |
+| 150 % | 11,35 | 22,59 | 21,15 |
+| 200 % | 19,18 | 40,39 | 35,14 |
+
+La diferencia del 23,5 % en Static al 150 % no se reprodujo:
+11,35 frente a 10,53 ms en v8 (+7,8 %). La banda y tapas dieron
+2,64 / 2,68 / 2,52 ms en v8 y ambas corridas v9. La meta de 6,9 ms
+solo se alcanzó una vez (Static al 100 %); su cumplimiento estable
+queda **NO VERIFICADO**. Informes `hover-cristal.txt`:
+`validar-rust-20261222-183903-532` y `validar-rust-20261222-185410-890`
+bajo `%TEMP%\opencode`.
+
+**PASS** en Lanzador, Centro Cápsulas y selector de volumen con los
+tres perfiles al 125 %: sin capturas ni desenfoques durante el hover;
+Live hizo dos sondas por ventana. Lanzador y selector no repintaron;
+el Centro hizo 29 pinturas por perfil con p95 9,27 / 9,02 / 8,60 ms.
+Son tiempos de pintado, no CPU ni Private por modo. Datos
+`hover-paneles.txt` en `validar-rust-20261222-184107-828`. La repetición
+tras neutralizar Cápsulas también pasó (`validar-rust-20261222-185603-628`).
+
+**PASS** en la matriz aislada de seis casos del Lanzador (foco,
+escritura y catálogo, 100/125/150 % y dos temas,
+`validar-rust-20261222-184221-874`) y en la elegibilidad de vista previa
+con y sin ventanas (`validar-rust-20261222-184302-138`). La prueba de
+elegibilidad no abre una aplicación ajena ni acredita miniaturas DWM
+en el escritorio real.
+
+### Fondo de Cápsulas
+
+`d8da84d` corrige el matiz azul del fondo (`0xFFECECF2` en claro y
+`0xFF1E1E24` en oscuro) y de los tintes fijos de Cápsulas. El fondo
+usa ahora `0xFFECECEC` y `0xFF1E1E1E`; los cuatro materiales estáticos
+usan canales RGB iguales. El cristal captura el fondo como antes:
+el cambio afecta al color que añade el Centro, no a los colores
+presentes en el escritorio.
+
+**PASS aislado:** la prueba de render del mezclador mide el fondo
+dentro del borde suavizado y comprueba los tintes en dos temas y
+tres escalas. `ba2911b` ajusta solo el punto de muestreo de esa
+prueba. Ambas variantes finales pasaron de nuevo las 368 unitarias
+en 15 binarios por variante (`v9-validacion-final-arnes.log` y
+`v9-validacion-final-normal.log`).
+
+## Pendientes revisados
+
+| Punto | Alcance de v9 |
+|---|---|
+| Q1 | Se repite BASE y COMPLETO antes de atribuir un cambio a memoria o módulos. La comparación anterior entre `0c5e2b3` y HEAD no reprodujo la diferencia de 7,67 MiB. |
+| Q2 | Cesión de ventanas y ticks se comprueban por separado. Tick sintético y apertura de ventana no acreditan la bandeja real ni la animación con todos los modales abiertos. |
+| K3 | `glass_engine::mode` usa Static por defecto en Dock, barra e Isla y conserva la selección por superficie. DXGI/D3D11 no está en el camino de captura normal. |
+| L2 y M2 | Se prueban el motor y las ventanas con fuentes propias o dobles. No se controla una sesión ajena ni se escribe el volumen general. |
+| N2 | Reloj, calendario y batería tienen casos de representación y ciclos. El comportamiento con Win+D/Peek requiere escritorio físico. |
+| O2 | Ajustes y persistencia se prueban en carpetas de datos aisladas. Accesos de arranque, recuperación real de Explorer y acciones nativas que alteran la sesión quedan fuera del arnés. |
+| v5/v7 | Se conserva la distinción del cierre v8 entre rutas probadas y puertas pendientes: hardware, archivos a demanda, capturas externas y tiempos en escritorio no se deducen de una prueba sintética. |
+
+### Límites funcionales del candidato
+
+- El Dock se posiciona abajo. No hay ajuste a izquierda/derecha en
+  este puerto; no se añadieron orientaciones sin equivalente en el
+  Dock de referencia.
+- La rama Rust del instalador ofrece planes en seco y un clasificador
+  del estado de inicio. No hay instalador real ni alta de Inicio
+  que se pueda acreditar en esta entrega. No se escribió `Run`.
+- Se conservan los dobles para auto-ocultación de la barra de tareas,
+  eventos retrasados y recuperación de Explorer. Matar Explorer o
+  enviar Win+D alteraría el escritorio del usuario; no se infiere su
+  resultado real de los dobles.
+- La suite comprueba los enlaces y los controles de Configuración de
+  Windows con `windows_ui_click_editors_apply_restore_and_links`,
+  y las acciones de energía con `power::tests::en1_cases`. No se
+  aplicaron cambios al PC.
+- `own_wasapi_tone_and_smtc_session_are_detected` comprobó una fuente
+  propia; no acredita transporte de un reproductor ajeno. PnP/Bluetooth
+  reales, volumen general, brillo, energía y archivos a demanda quedan
+  **NO VERIFICADOS** como acciones reales.
+
+## Ventanas y ciclos aislados
+
+| Área | Estado y evidencia |
+|---|---|
+| Dock y anclas | **PASS parcial**: elegibilidad de vista previa y `WinTap` en arnés; orden de anclas, rebote, contador de miniaturas y separación de sesiones en unitarias. No se abrieron aplicaciones del usuario, ni se arrastraron anclas de su Dock. |
+| Lanzador | **PASS parcial**: seis combinaciones de búsqueda y foco; 60 ciclos dibujados. Instalación, ejecución de aplicaciones y arrastre físico no verificados. |
+| Centro y selector | **PASS parcial**: 120 ciclos del Centro y 60 ventanas de volumen por aplicación; se observaron tanto el mezclador clásico como el de Cápsulas. Ajustar Wi-Fi, Bluetooth, volumen general y brillo reales queda fuera. |
+| Finder, Spotlight y Quick Look | **PASS parcial**: 60 ciclos de cada uno. Finder abre una carpeta temporal con 2048 archivos; el caso separado de rueda también pasa. No se abrió la carpeta de usuario como prueba del paquete. |
+| Ajustes | **PASS parcial**: 60 ventanas y `Ajustes` por separado. Guardó el texto y se ejercitaron el alias y el estado oculto del periférico de prueba; no se ejecutó cada opción real. |
+| Widgets, reproductor y periféricos | **PASS parcial**: se verificaron ventanas dibujadas en ciclos, además de geometría de widgets y estados sintéticos. Bloqueo, movimiento y suspensión en escritorio real, y transporte de sesiones ajenas, no verificados. |
+| Estabilidad y Q2 | **PASS parcial**: `stability.txt` registra `ciclos=60`, `fallos=0` y el validador no registró cierres `0xE0464645`. El caso `Ticks` pasó. Sin prueba real de reinicio de Explorer o interacción con la bandeja durante un modal. |
+
+Informes: `validar-rust-20261222-184400-243` (ciclos),
+`validar-rust-20261222-184716-793` (ticks),
+`validar-rust-20261222-184756-050` (WinTap),
+`validar-rust-20261222-184901-404` (Ajustes),
+`validar-rust-20261222-184927-394` (Descargas) y
+`validar-rust-20261222-184956-004` (rueda del Finder), bajo
+`%TEMP%\opencode`.
+
+La primera prueba de Isla terminó con código 101 antes de acabar la
+transición a Sistema (`validar-rust-20261222-185022-332`); la causa de
+esa salida no se verificó. La primera repetición produjo el informe
+completo, pero PowerShell perdió el código de salida con la
+redirección. `a1ffadd` conserva el handle del proceso y su error
+estándar. La siguiente corrida salió con 0: `frames=123`, dos
+parpadeos, los cuatro estados asentados y sin plazo en reposo
+(`validar-rust-20261222-185245-749`, `isla-frames.txt`). También
+pasaron las animaciones de una ventana propia y las 60 repeticiones
+sintéticas (`validar-rust-20261222-185314-710` y
+`validar-rust-20261222-185342-305`).
+
+## Candidato
+
+`build-rust.ps1 -SoloCompilar` sobre una exportación Git limpia de
+`d8da84de7fb0c40ffcd76c38265286304817195f`, GNU x64, con manifiesto
+PerMonitorV2 e icono incrustados. El cambio Rust posterior,
+`ba2911b`, solo mueve una lectura de píxel en código `#[cfg(test)]`.
+
+| Archivo | Bytes | SHA-256 |
+|---|---:|---|
+| `MacDock.exe` | 1 970 176 | `30DC8DBF54F58FCE9F12E49A345A9A9FFEB10A8D32E5E8A182076F41034E9388` |
+| `MacDock-Portable.zip` | 998 306 | `FE710E67829F0DD7FA2BEE8D5B1917B41C4DFC12BFCAAF08E6BB8920A7D4E911` |
+
+El EXE no contiene `MACDOCK_TEST_` ni `PERF_TEST` en ASCII ni UTF-16LE
+(incluidas ambas alineaciones). El EXE extraído del ZIP tiene el
+mismo SHA-256 que el compilado y los cinco archivos coinciden por
+SHA-256 con la carpeta de empaquetado. No existe un instalador Rust
+ejecutable que se pueda empaquetar.
+
+`objdump` confirma PE x86-64, subsistema Windows GUI y sección de
+recursos. No hay importaciones estáticas de `dxgi.dll` ni `d3d11.dll`;
+esa comprobación no enumera bibliotecas cargadas dinámicamente.
+
+## Reposo BASE y COMPLETO
+
+`tools\medir.ps1` midió en primer plano el arnés final, con 36 muestras
+cada 5 s. La columna Private es la mediana de tres ventanas de 60 s.
+La CPU es el promedio del intervalo completo, normalizado al equipo.
+
+| Perfil | Tiempo (s) | Private (MiB) | CPU del equipo | Módulos | Hilos / handles / GDI / USER medianos |
+|---|---:|---:|---:|---:|---:|
+| BASE | 204,78 | 9,19 | 0,0000 % | 66 | 6 / 413 / 49 / 15 |
+| COMPLETO | 194,99 | 12,97 | 0,0831 % | 72 | 8 / 440 / 61 / 24 |
+
+**PASS** para la meta BASE ≤10 MiB. No se inició otra bisección de Q1:
+la medición cae por debajo de la meta y el registro histórico de
+7,67 MiB no se había reproducido. Ambos inventarios del arnés incluyen
+`dxgi.dll` y `d3d11.dll`; la presencia de los módulos no identifica
+quién los cargó ni acredita uso de la captura opcional. No hubo
+muestras de memoria GPU. Los perfiles completos no aíslan el coste de
+cada modo de cristal. Informes `memoria.json`, `medir.txt` y
+`modulos.txt` en `validar-rust-20261222-190122-811` y
+`validar-rust-20261222-190536-715`.

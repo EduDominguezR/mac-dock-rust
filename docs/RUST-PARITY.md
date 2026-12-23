@@ -56,6 +56,15 @@ Un modelo puro o una ventana de prueba NO cuentan como integrados.
 | `WinWatch.cs` | Hook de ventana 0x03–0x17 + 0x8000–0x8003 | `native/win32` | MIGRADO | Hilo propio con bucle bloqueante probado | — |
 | `app.config` / manifiesto / `dock.ico` / fuentes | PerMonitorV2 asInvoker, x64 | `build-rust.ps1` (windres) | PARCIAL | Recursos incrustados si hay windres | MSVC NO VERIFICADO (sin link.exe en esta máquina) |
 
+## Validación v9
+
+El Dock mantiene la forma y los perfiles de cristal, pero entrega al
+compositor la columna de fondo con alfa premultiplicado (`347b773`).
+La comparación con el ARGB directo reprodujo y eliminó el borde casi
+blanco en un DIB aislado; la comparación física con el escritorio
+queda **NO VERIFICADA**. Véase la
+[matriz de pruebas](RUST-PRUEBAS-FINAL.md).
+
 ## Cierre de huecos (17/12/2026)
 
 Estados: **HECHO** = implementado y con prueba automática o de arnés;
