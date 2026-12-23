@@ -1179,7 +1179,7 @@ fn record_glass_bench_paint(index: usize, elapsed: std::time::Duration) {
 }
 
 /// Fondo en capas del original (DrawDockBackgroundLayered): el cuerpo se
-/// pinta en un bitmap Argb y se copia por columnas (bytes), las tapas se
+/// pinta en un bitmap PArgb y se copia por columnas (bytes), las tapas se
 /// redibujan directas sobre la superficie recortadas a sus regiones.
 #[allow(clippy::too_many_arguments)] // espejo de DrawDockBackgroundLayered
 fn draw_background_layered(
@@ -1216,7 +1216,7 @@ fn draw_background_layered(
             }
             _ => {
                 let computed: Option<Vec<u32>> = (|| {
-                    let bg = BitmapImage::new_argb_allocated(width, height)?;
+                    let bg = BitmapImage::new_pargb_allocated(width, height)?;
                     let bg_g = macdock_native::gdiplus::Graphics::from_image(&bg)?;
                     bg_g.set_smoothing_antialias();
                     bg_g.set_pixel_offset_high_quality();
@@ -1226,7 +1226,7 @@ fn draw_background_layered(
                     // Solo la columna central (TileColumn): sin leer el
                     // frame completo (1 MiB transitorio menos en el pico).
                     let mid = (width / 2).max(0);
-                    bg.read_argb_column(mid)
+                    bg.read_pargb_column(mid)
                 })();
                 if let Some(col) = &computed {
                     *cache = Some(BgColumnCache {
@@ -8555,6 +8555,86 @@ fn apply_refresh_rate(enabled: bool, lowered: bool) -> bool {
     } else {
         lowered
     }
+}
+
+#[cfg(test)]
+#[test]
+fn dock_glass_background_keeps_premultiplied_edges() {
+    use crate::glass_engine::{GlassMode, Layer};
+    use macdock_core::glass::Optics;
+
+    let mut failures = Vec::new();
+    for scale in [1.0, 1.25, 1.5] {
+        let width = (320.0 * scale) as i32;
+        let height = (100.0 * scale) as i32;
+        let bounds = RectF {
+            x: 12.0 * scale,
+            y: 30.0 * scale,
+            width: 296.0 * scale,
+            height: 60.0 * scale,
+        };
+        let surface = macdock_native::LayeredSurface::create(0, width, height).unwrap();
+        let canvas = Canvas::from_hdc(surface.dc()).unwrap();
+        for light in [true, false] {
+            for mode in [GlassMode::Static, GlassMode::Frosted, GlassMode::Live] {
+                canvas.clear(0, width, height);
+                draw_background_layered(
+                    &canvas,
+                    Some(&surface),
+                    &mut None,
+                    &mut None,
+                    &mut Vec::new(),
+                    &mut None,
+                    bounds.x,
+                    bounds.y,
+                    bounds.x + bounds.width,
+                    bounds.y + bounds.height,
+                    light,
+                    scale,
+                    48.0 * scale,
+                    width,
+                    height,
+                );
+                if let Some(layer) = Layer::preview(Optics {
+                    mode: Some(mode),
+                    ..Default::default()
+                }) {
+                    layer.draw(
+                        &canvas,
+                        bounds,
+                        18.0 * scale,
+                        if light { 0xfff4_f4f6 } else { 0xff23_2326 },
+                    );
+                }
+                let (_, _, pixels) =
+                    macdock_native::capture::bitmap_to_argb(surface.dib_handle()).unwrap();
+                let mut invalid = 0;
+                let mut outside_white = 0;
+                let mut first = None;
+                for (i, &pixel) in pixels.iter().enumerate() {
+                    let x = i % width as usize;
+                    let y = i / width as usize;
+                    let alpha = pixel >> 24;
+                    let rgb = [pixel >> 16 & 255, pixel >> 8 & 255, pixel & 255];
+                    if rgb.into_iter().any(|channel| channel > alpha) {
+                        invalid += 1;
+                        first.get_or_insert((x, y, format!("{pixel:08X}")));
+                    }
+                    if (y as f32) < bounds.y && rgb.into_iter().all(|channel| channel >= 230) {
+                        outside_white += 1;
+                    }
+                }
+                let result = format!(
+                    "{mode:?} claro={light} escala={scale}: PArgb inválido={invalid}, blanco exterior={outside_white}, primero={first:?}"
+                );
+                println!("{result}");
+                if invalid != 0 || outside_white != 0 {
+                    failures.push(result);
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[cfg(test)]

@@ -728,10 +728,10 @@ impl BitmapImage {
             },
         )
     }
-    /// Lee una sola columna ARGB con LockBits sin materializar el frame
+    /// Lee una sola columna PArgb con LockBits sin materializar el frame
     /// completo (la columna de fondo del Dock: evita un Vec de 1 MiB
     /// transitorio en el pico de arranque; T0 palanca 6).
-    pub fn read_argb_column(&self, x: i32) -> Option<Vec<u32>> {
+    pub fn read_pargb_column(&self, x: i32) -> Option<Vec<u32>> {
         if x < 0 || x >= self.width || self.height <= 0 {
             return None;
         }
@@ -754,7 +754,7 @@ impl BitmapImage {
                 self.handle,
                 &rect,
                 1,
-                FORMAT_32BPP_ARGB,
+                FORMAT_32BPP_PARGB,
                 &mut locked,
             )) {
                 return None;
