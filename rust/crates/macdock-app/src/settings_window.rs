@@ -138,7 +138,7 @@ fn cfg_bool(cfg: &Config, field: &str) -> bool {
         "isla_recordar_panel" => cfg.isla_recordar_panel,
         "isla_panel_hoy" => cfg.isla_panel_hoy,
         "anim_ventanas" => cfg.anim_ventanas,
-        "anim_apertura" => cfg.anim_apertura,
+        "anim_abrir_scale" => cfg.anim_abrir_scale,
         "anim_min_genie" => cfg.anim_min_genie,
         "anim_cerrar_scale" => cfg.anim_cerrar_scale,
         "vista_previa" => cfg.vista_previa,
@@ -268,7 +268,7 @@ fn set_cfg_bool(cfg: &mut Config, field: &str, v: bool) {
         }
         "isla_panel_hoy" => cfg.isla_panel_hoy = v,
         "anim_ventanas" => cfg.anim_ventanas = v,
-        "anim_apertura" => cfg.anim_apertura = v,
+        "anim_abrir_scale" => cfg.anim_abrir_scale = v,
         "anim_min_genie" => cfg.anim_min_genie = v,
         "anim_cerrar_scale" => cfg.anim_cerrar_scale = v,
         "vista_previa" => cfg.vista_previa = v,
@@ -325,8 +325,6 @@ fn cfg_f32(cfg: &Config, field: &str) -> f32 {
         "isla_expandir_hover_ms" => cfg.isla_expandir_hover_ms as f32,
         "isla_dx" => cfg.isla_dx as f32,
         "isla_dy" => cfg.isla_dy as f32,
-        "anim_genie_vel" => cfg.anim_genie_vel as f32,
-        "volume_hud_duration_ms" => cfg.volume_hud_duration_ms as f32,
         "volumen_app_paso" => cfg.volumen_app_paso as f32,
         "volumen_app_osd_seg" => cfg.volumen_app_osd_seg,
         _ => 0.0,
@@ -365,16 +363,15 @@ fn set_cfg_f32(cfg: &mut Config, field: &str, v: f32) {
         "magnification" => cfg.magnification = v / 100.0,
         "light_from_h" => cfg.light_from.0 = v.round() as i32,
         "dark_from_h" => cfg.dark_from.0 = v.round() as i32,
-        "isla_aviso_seg" => cfg.isla_aviso_seg = v.round().clamp(1.0, 20.0) as i32,
+        "isla_aviso_seg" => cfg.isla_aviso_seg = v.round().clamp(2.0, 10.0) as i32,
         "isla_separacion" => cfg.isla_separacion = v.round().clamp(4.0, 16.0) as i32,
         "isla_auto_contraer_seg" => cfg.isla_auto_contraer_seg = v.round().clamp(1.0, 30.0) as i32,
         "isla_expandir_hover_ms" => {
-            cfg.isla_expandir_hover_ms = v.round().clamp(0.0, 2000.0) as i32
+            cfg.isla_expandir_hover_ms =
+                macdock_core::config::normalize_isla_hover_ms(v.round() as i32)
         }
         "isla_dx" => cfg.isla_dx = macdock_core::config::bound_offset(v.round() as i32),
         "isla_dy" => cfg.isla_dy = macdock_core::config::bound_offset(v.round() as i32),
-        "anim_genie_vel" => cfg.anim_genie_vel = v.round() as i32,
-        "volume_hud_duration_ms" => cfg.volume_hud_duration_ms = v.round() as i32,
         "volumen_app_paso" => cfg.volumen_app_paso = (v.round() as i32).clamp(1, 10),
         "volumen_app_osd_seg" => cfg.volumen_app_osd_seg = v.clamp(0.5, 5.0),
         _ => {}
@@ -414,6 +411,12 @@ fn cfg_int(cfg: &Config, field: &str) -> i32 {
         "lanzador_atajo" => cfg.lanzador_atajo,
         "volume_hud_style" => cfg.volume_hud_style,
         "volume_hud_position" => cfg.volume_hud_position,
+        "volume_hud_duration_ms" => match cfg.volume_hud_duration_ms {
+            1000 => 0,
+            2500 => 2,
+            _ => 1,
+        },
+        "anim_genie_vel" => cfg.anim_genie_vel + 1,
         "lanzador_buscador_web" => cfg.lanzador_buscador_web,
         "isla_tema" => cfg.isla_tema,
         "isla_tamano" => cfg.isla_tamano,
@@ -474,6 +477,14 @@ fn set_cfg_int(cfg: &mut Config, field: &str, v: i32) {
         "lanzador_atajo" => cfg.lanzador_atajo = v,
         "volume_hud_style" => cfg.volume_hud_style = v.clamp(0, 1),
         "volume_hud_position" => cfg.volume_hud_position = v.clamp(0, 1),
+        "volume_hud_duration_ms" => {
+            cfg.volume_hud_duration_ms = match v {
+                0 => 1000,
+                2 => 2500,
+                _ => 1500,
+            }
+        }
+        "anim_genie_vel" => cfg.anim_genie_vel = v.clamp(0, 3) - 1,
         "lanzador_buscador_web" => cfg.lanzador_buscador_web = v,
         "isla_tema" => cfg.isla_tema = v.clamp(0, 2),
         "isla_tamano" => cfg.isla_tamano = v.clamp(0, 2),
@@ -484,10 +495,12 @@ fn set_cfg_int(cfg: &mut Config, field: &str, v: i32) {
         "isla_posicion" => cfg.isla_posicion = v.clamp(0, 1),
         "isla_animaciones" => cfg.isla_animaciones = v.clamp(0, 2),
         "isla_prioridad" => cfg.isla_prioridad = v.clamp(0, 1),
-        "isla_aviso_seg" => cfg.isla_aviso_seg = v.clamp(1, 20),
+        "isla_aviso_seg" => cfg.isla_aviso_seg = v.clamp(2, 10),
         "isla_separacion" => cfg.isla_separacion = v.clamp(4, 16),
         "isla_auto_contraer_seg" => cfg.isla_auto_contraer_seg = v.clamp(1, 30),
-        "isla_expandir_hover_ms" => cfg.isla_expandir_hover_ms = v.clamp(0, 2000),
+        "isla_expandir_hover_ms" => {
+            cfg.isla_expandir_hover_ms = macdock_core::config::normalize_isla_hover_ms(v)
+        }
         "isla_dx" => cfg.isla_dx = macdock_core::config::bound_offset(v),
         "isla_dy" => cfg.isla_dy = macdock_core::config::bound_offset(v),
         "isla_escala" => cfg.isla_escala = 80 + v.clamp(0, 5) * 10,
@@ -679,11 +692,11 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 Slider(
                     "Retardo de expansión (ms)",
                     "isla_expandir_hover_ms",
-                    0.0,
-                    2000.0,
+                    150.0,
+                    1500.0,
                 ),
                 Toggle("Expandir con eventos", "isla_expandir_eventos"),
-                Slider("Duración del aviso (s)", "isla_aviso_seg", 1.0, 20.0),
+                Slider("Duración del aviso (s)", "isla_aviso_seg", 2.0, 10.0),
                 Toggle("Recordar panel", "isla_recordar_panel"),
             ],
         ),
@@ -691,11 +704,15 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
             "Animaciones".into(),
             vec![
                 Toggle("Animaciones de ventanas", "anim_ventanas"),
-                Toggle("Animación de apertura", "anim_apertura"),
+                Toggle("Animación de apertura", "anim_abrir_scale"),
                 Toggle("Minimizar con Genie", "anim_min_genie"),
                 Toggle("Cerrar con escala", "anim_cerrar_scale"),
                 Toggle("Vista previa de ventanas", "vista_previa"),
-                Slider("Velocidad Genie", "anim_genie_vel", 0.0, 100.0),
+                Choice(
+                    "Velocidad de Genie",
+                    "anim_genie_vel",
+                    &["Original (290 ms)", "Normal (500 ms)", "Rápida (350 ms)", "Muy rápida (250 ms)"],
+                ),
             ],
         ),
         (
@@ -765,11 +782,10 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                     "volume_hud_position",
                     &["Sobre el dock", "Centro de la pantalla"],
                 ),
-                Slider(
-                    "Duración del HUD (ms)",
+                Choice(
+                    "Duración del indicador de volumen",
                     "volume_hud_duration_ms",
-                    500.0,
-                    5000.0,
+                    &["1000 ms", "1500 ms", "2500 ms"],
                 ),
             ],
         ),
@@ -1319,6 +1335,12 @@ impl SettingsState {
                         || (name == "Dock" && !matches!(row, Row::Info(_)))
                         || (name == "Reproductor"
                             && !matches!(row, Row::Info(_) | Row::PlayerPreview))
+                        || matches!(
+                            row,
+                            Row::Slider(_, "isla_expandir_hover_ms" | "isla_aviso_seg", _, _)
+                                | Row::Toggle(_, "anim_abrir_scale")
+                                | Row::Choice(_, "anim_genie_vel" | "volume_hud_duration_ms", _)
+                        )
                         || (name == "Periféricos"
                             && matches!(
                                 row,
@@ -1361,8 +1383,13 @@ impl SettingsState {
                 set_cfg_int(&mut self.cfg, field, next);
             }
             Row::Slider(_, field, min, max) if matches!(key, 0x25 | 0x27) => {
-                let step = if key == 0x25 { -1.0 } else { 1.0 };
-                let next = (cfg_f32(&self.cfg, field) + step).clamp(*min, *max);
+                let step = if *field == "isla_expandir_hover_ms" {
+                    macdock_core::config::ISLA_HOVER_STEP_MS as f32
+                } else {
+                    1.0
+                };
+                let delta = if key == 0x25 { -step } else { step };
+                let next = (cfg_f32(&self.cfg, field) + delta).clamp(*min, *max);
                 set_cfg_f32(&mut self.cfg, field, next);
             }
             Row::Button(_, Act::ResetWidgets) if matches!(key, 13 | 32) => {
@@ -3872,8 +3899,6 @@ mod tests {
             "isla_expandir_hover_ms",
             "isla_dx",
             "isla_dy",
-            "anim_genie_vel",
-            "volume_hud_duration_ms",
             "volumen_app_paso",
             "volumen_app_osd_seg",
             "musica_opacidad",
@@ -3888,10 +3913,10 @@ mod tests {
                 || (field.starts_with("widget.") && field.ends_with(".opacity"))
         };
         let mut cfg = Config::default();
+        let mut persistence_failures = Vec::new();
         for (name, rows) in &list {
             for row in rows {
                 match row {
-                    Row::Toggle(_, field) if field.starts_with("hidden:") => {}
                     Row::Toggle(_, field) => {
                         let before = cfg_bool(&cfg, field);
                         set_cfg_bool(&mut cfg, field, !before);
@@ -3900,6 +3925,9 @@ mod tests {
                             !before,
                             "interruptor sin efecto {name}/{field}"
                         );
+                        if cfg_bool(&Config::parse(&cfg.to_ini_text()), field) == before {
+                            persistence_failures.push(format!("{name}/{field}"));
+                        }
                         set_cfg_bool(&mut cfg, field, before);
                     }
                     Row::Slider(label, field, min, max) => {
@@ -3908,12 +3936,21 @@ mod tests {
                             "deslizador no numérico en {name}: {label} ({field})"
                         );
                         let before = cfg_f32(&cfg, field);
-                        let mid = ((*min + *max) / 2.0).round().clamp(*min, *max);
-                        set_cfg_f32(&mut cfg, field, mid);
+                        let target = if (before - min).abs() > (max - before).abs() {
+                            *min
+                        } else {
+                            *max
+                        };
+                        set_cfg_f32(&mut cfg, field, target);
                         assert!(
-                            (cfg_f32(&cfg, field) - mid).abs() <= 1.0,
+                            (cfg_f32(&cfg, field) - target).abs() <= 0.01,
                             "deslizador sin efecto {name}/{field}"
                         );
+                        let saved = cfg_f32(&Config::parse(&cfg.to_ini_text()), field);
+                        if (saved - target).abs() > 0.01 {
+                            persistence_failures
+                                .push(format!("{name}/{field}: {target} → {saved}"));
+                        }
                         set_cfg_f32(&mut cfg, field, before);
                     }
                     Row::Choice(label, field, options) => {
@@ -3930,9 +3967,26 @@ mod tests {
                             next,
                             "elección sin efecto {name}/{field}"
                         );
+                        let saved = cfg_int(&Config::parse(&cfg.to_ini_text()), field);
+                        if saved != next {
+                            persistence_failures.push(format!("{name}/{field}: {next} → {saved}"));
+                        }
                         set_cfg_int(&mut cfg, field, before);
                     }
-                    Row::Text(_, field) => assert!(!field.is_empty()),
+                    Row::Text(_, field) => {
+                        let before = cfg_text(&cfg, field);
+                        let value = if before == "Valladolid" {
+                            "Sevilla"
+                        } else {
+                            "Valladolid"
+                        };
+                        set_cfg_text(&mut cfg, field, value);
+                        let saved = cfg_text(&Config::parse(&cfg.to_ini_text()), field);
+                        if saved != value {
+                            persistence_failures.push(format!("{name}/{field}: {value} → {saved}"));
+                        }
+                        set_cfg_text(&mut cfg, field, &before);
+                    }
                     Row::Button(..) | Row::Info(_) | Row::PlayerPreview | Row::GlassPreview(_) => {}
                 }
             }
@@ -3965,7 +4019,17 @@ mod tests {
         assert!(periph
             .iter()
             .any(|row| matches!(row, Row::Button("Restablecer", Act::ResetSection(_)))));
+        let mut st = test_state();
+        st.data_dir = dir.to_string_lossy().into_owned();
+        st.query = "Retardo de expansión".into();
+        assert!(st.widget_key(9, false, 600, 1.0));
+        let before = st.cfg.isla_expandir_hover_ms;
+        assert!(st.widget_key(0x27, false, 600, 1.0));
+        assert_eq!(st.cfg.isla_expandir_hover_ms, before + 50);
+        assert!(st.widget_key(0x25, false, 600, 1.0));
+        assert_eq!(st.cfg.isla_expandir_hover_ms, before);
         let _ = std::fs::remove_dir_all(&dir);
+        assert!(persistence_failures.is_empty(), "{persistence_failures:#?}");
     }
 
     #[test]

@@ -54,6 +54,12 @@ pub fn validate_piece_sizes(value: Option<&str>) -> String {
     value.to_string()
 }
 
+pub const ISLA_HOVER_STEP_MS: i32 = 50;
+
+pub fn normalize_isla_hover_ms(value: i32) -> i32 {
+    ((value / ISLA_HOVER_STEP_MS) * ISLA_HOVER_STEP_MS).clamp(150, 1500)
+}
+
 /// `Island.BoundOffset`.
 pub fn bound_offset(value: i32) -> i32 {
     value.clamp(-16384, 16384)
@@ -779,7 +785,7 @@ impl Config {
                 }
                 "islaexpandirhoverms" => {
                     if let Some(i) = iv {
-                        cfg.isla_expandir_hover_ms = ((i / 50) * 50).clamp(150, 1500)
+                        cfg.isla_expandir_hover_ms = normalize_isla_hover_ms(i)
                     }
                 }
                 "islaexpandireventos" => {
