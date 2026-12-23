@@ -4111,7 +4111,8 @@ mod tests {
                 }
                 let (_, _, px) =
                     macdock_native::capture::bitmap_to_argb(surface.dib_handle()).unwrap();
-                assert_eq!(px[0], if light { 0xffec_ecec } else { 0xff1e_1e1e });
+                let background = px[2 * st.width as usize + 2];
+                assert_eq!(background, if light { 0xffec_ecec } else { 0xff1e_1e1e });
                 for material in 0..=3 {
                     let (top, bottom) = capsule_tint(light, material, st.glass_intensity);
                     for pixel in [top, bottom] {
