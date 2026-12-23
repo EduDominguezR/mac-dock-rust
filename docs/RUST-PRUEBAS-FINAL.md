@@ -11,7 +11,7 @@ por SHA-256 con `mac-os-main`.
 - [x] 3. Ejecutar la campaña aislada y registrar los límites de cobertura.
 - [x] 4. Corregir los defectos reproducidos y repetir las pruebas afectadas.
 - [x] 5. Validar, construir, probar y actualizar la entrega Rust.
-- [ ] 6. Inventariar y retirar los intermedios propios.
+- [x] 6. Inventariar y retirar los intermedios propios.
 
 ## Protocolo
 
@@ -252,3 +252,28 @@ bandeja mientras hay modales; reinicio de Explorer; montaje de la
 matriz de cristal en todas las ventanas; DPI físico, multimonitor,
 144 Hz, Windows 10, OneDrive a demanda, hardware Bluetooth, energía,
 brillo, ajustes nativos de Windows, inicio de sesión e instalación.
+
+## Controles finales y espacio
+
+Formato y Clippy con `-D warnings` superados. Los 39 SHA-256 de
+`src\*.cs` coinciden con `mac-os-main` al inicio y al cierre. La
+comparación final de Defender dio 12 eventos conocidos y 0 nuevos;
+el escaneo estático no sustituye la prueba de ejecución.
+
+Se retiraron 217 rutas inventariadas en `%TEMP%\opencode`, incluido
+el target v9, los intermedios, el respaldo sustituido y estas cuatro
+carpetas generadas por pruebas anteriores:
+
+- `validar-rust-20261219-222753-914`
+- `validar-rust-20261219-223053-007`
+- `validar-rust-20261219-223537-987`
+- `validar-rust-20261221-144450-394`
+
+Sus 2356 archivos se conservaron en `v9-evidencia-finder.zip`,
+comparados uno por uno por SHA-256. Se conservaron el respaldo
+`RUST-prev`, los informes v9, los paquetes publicados y la caché
+Cargo (1 263 650 347 bytes). El volumen C: pasó de **37 365 661 696**
+a **38 673 928 192 bytes libres**, medidos justo antes y después del
+borrado, con el ZIP histórico ya creado: **1247,66 MiB recuperados**.
+Inventario exacto: `v9-limpieza.csv`; medición:
+`v9-limpieza-resultado.json`, ambos bajo `%TEMP%\opencode`.
