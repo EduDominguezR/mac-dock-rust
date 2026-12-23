@@ -62,6 +62,9 @@ $panels = @(
 try {
     $dock = Wait-OwnedWindow '' $true
     Write-Sample 'Inicio'
+    Start-Sleep -Seconds 5
+    [void](Wait-OwnedWindow '' $true)
+    Write-Sample 'Reposo inicial'
     $interaction = [Diagnostics.Stopwatch]::StartNew()
     do {
         $sequence = if ($Segundos) { $panels | Sort-Object { Get-Random } } else { $panels }
