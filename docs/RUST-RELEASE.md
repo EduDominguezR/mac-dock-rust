@@ -1,6 +1,6 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
-## v9: candidato de la ronda final
+## v9: entrega Rust
 
 - El Dock escribe la columna de fondo con alfa premultiplicado. La
   prueba aislada eliminó los píxeles casi blancos del borde que se
@@ -14,6 +14,10 @@
   No incluye un instalador Rust real.
 - La cobertura, las limitaciones y los resultados medidos se
   registran en [RUST-PRUEBAS-FINAL.md](RUST-PRUEBAS-FINAL.md).
+- Copias publicadas en `dist-rust` y `Releases-rust`; los archivos
+  anteriores se respaldaron en `%TEMP%\opencode\RUST-prev`.
+  El EXE extraído del ZIP completó 1810,27 s de prueba, con 99
+  ciclos de Ajustes, Lanzador y Spotlight por ventana y salida 0.
 
 ## Candidato aislado v5 (21/12/2026)
 

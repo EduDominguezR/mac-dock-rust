@@ -8,9 +8,9 @@ por SHA-256 con `mac-os-main`.
 
 - [x] 1. Reproducir el halo aislado, corregirlo y repetir el banco de lupa.
 - [x] 2. Revisar Q1, Q2, K3, L2, M2, N2, O2 y lo pendiente de v5/v7.
-- [ ] 3. Ejecutar los casos aislados y registrar los límites de cobertura.
+- [x] 3. Ejecutar la campaña aislada y registrar los límites de cobertura.
 - [x] 4. Corregir los defectos reproducidos y repetir las pruebas afectadas.
-- [ ] 5. Validar, construir, probar y actualizar la entrega Rust.
+- [x] 5. Validar, construir, probar y actualizar la entrega Rust.
 - [ ] 6. Inventariar y retirar los intermedios propios.
 
 ## Protocolo
@@ -218,3 +218,37 @@ muestras de memoria GPU. Los perfiles completos no aíslan el coste de
 cada modo de cristal. Informes `memoria.json`, `medir.txt` y
 `modulos.txt` en `validar-rust-20261222-190122-811` y
 `validar-rust-20261222-190536-715`.
+
+## Humo prolongado y publicación
+
+**PASS** del EXE extraído del ZIP, con su ruta escaneada y SHA-256
+verificado. Apareció el Dock a los 0,23 s desde que el lanzador de
+prueba obtuvo el proceso. La muestra inicial de reposo fue
+7 778 304 bytes de Private (7,42 MiB) a los 5,61 s; no sustituye las
+series BASE y COMPLETO. Se abrieron y cerraron Ajustes, Lanzador y
+Spotlight **99 veces cada uno** en orden permutado, con respuesta
+del Dock durante cada apertura. Última muestra: **1810,27 s**;
+cierre normal, salida 0. No se forzó el cierre de otro proceso.
+
+Los recursos crecieron durante el calentamiento: cada ventana pasó
+de 553 a 576 handles entre el inicio y el fin de sus últimos 60
+ciclos. En las 60 interacciones finales combinadas, los recuentos
+se mantuvieron en **576 handles, 50 GDI y 20 USER**. Private osciló
+entre 12 869 632 y 13 520 896 bytes y terminó en 13 295 616 bytes.
+No se observó crecimiento lineal al final; no se descarta retención
+fuera de este protocolo. Evidencia: `%TEMP%\opencode\v9-humo\humo.csv`.
+
+Se verificaron después de la copia `dist-rust\MacDock.exe`,
+`Releases-rust\MacDock.exe` y `Releases-rust\MacDock-Portable.zip`
+contra los hashes del candidato. `Releases-rust` incluye
+`SHA256SUMS.txt` y `NOTAS-v9.md`. El EXE y ZIP anteriores se
+respaldaron por SHA-256 en `%TEMP%\opencode\RUST-prev`. No había ZIP
+de instalador Rust previo. No se tocó la instalación ni `dist\`.
+
+**NO VERIFICADA:** captura del halo en el escritorio físico durante
+auto-ocultación, Win+D, cambio de fondo, maximización o cambio de
+pantalla; miniaturas DWM de apps ajenas; elevación y UWP reales;
+bandeja mientras hay modales; reinicio de Explorer; montaje de la
+matriz de cristal en todas las ventanas; DPI físico, multimonitor,
+144 Hz, Windows 10, OneDrive a demanda, hardware Bluetooth, energía,
+brillo, ajustes nativos de Windows, inicio de sesión e instalación.
