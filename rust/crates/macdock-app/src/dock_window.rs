@@ -6553,6 +6553,14 @@ fn setup_dock(
         && std::env::var_os("MACDOCK_TEST_DOCK_LAYOUT_100").is_some()
     {
         1.0
+    } else if !system_integration {
+        match std::env::var("MACDOCK_TEST_DOCK_GLASS_BENCH").as_deref() {
+            Ok("100") => 1.0,
+            Ok("125") => 1.25,
+            Ok("150") => 1.5,
+            Ok("200") => 2.0,
+            _ => scale,
+        }
     } else {
         scale
     };
@@ -7266,8 +7274,9 @@ fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
     }
     let leave = glass_engine::bench_counters();
     let dpi = (96.0 * scale).round() as u32;
+    let budget = if frames.p95() <= 6.9 { "sí" } else { "no" };
     let mut line = format!(
-        "{profile:?} total: {}\npintura: {}\ncalentamiento={before:?} hover={hover:?} salida={:?}\ncampos=solicitudes,sondas,capturas,procesados,captura_us,desenfoques,desenfoque_us\ngdi={warm_gdi}->{}\n",
+        "{profile:?} total: {}\npintura: {}\np95 <= 6.9 ms: {budget}\ncalentamiento={before:?} hover={hover:?} salida={:?}\ncampos=solicitudes,sondas,capturas,procesados,captura_us,desenfoques,desenfoque_us\ngdi={warm_gdi}->{}\n",
         frames.summary_line(f64::from(scale), dpi),
         painted.summary_line(f64::from(scale), dpi),
         std::array::from_fn::<_, 7, _>(|i| leave[i] - after[i]),
@@ -7291,9 +7300,7 @@ fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
     i32::from(
         win32::foreground_window() != hwnd
             || painted.len() != 120
-            || hover[0] != 0
-            || hover[2] != 0
-            || hover[5] != 0
+            || [0, 1, 2, 5].into_iter().any(|i| hover[i] != 0)
             || !refreshed,
     )
 }

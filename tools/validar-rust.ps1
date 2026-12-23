@@ -2,7 +2,7 @@
 param(
     [string]$Candidato,
     [string]$Datos,
-    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'Isla', 'AnimVentanas', 'AnimFueraPantalla', 'VistaPreviaDock', 'MedirBase', 'MedirCompleto', 'MedirSelector')]
+    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'Isla', 'AnimVentanas', 'AnimFueraPantalla', 'VistaPreviaDock', 'LupaDpi', 'MedirBase', 'MedirCompleto', 'MedirSelector')]
     [string]$CasoArnes,
     [switch]$SoloArnes,
     [string[]]$PaqueteUnitario,
@@ -421,6 +421,16 @@ if ($CasoArnes -eq 'Isla') {
 }
 if ($CasoArnes -eq 'VistaPreviaDock') {
     Invoke-ArnesEnv $harness @{ MACDOCK_TEST_DOCK_WINDOW = '1'; MACDOCK_TEST_DOCK_PREVIEW_TARGET = '1' } @('VistaPrevia=1') 30000
+}
+if ($CasoArnes -eq 'LupaDpi') {
+    foreach ($scale in 100, 125, 150, 200) {
+        foreach ($profile in 1, 2, 3) {
+            Invoke-ArnesEnv $harness @{
+                MACDOCK_TEST_DOCK_WINDOW = '1'
+                MACDOCK_TEST_DOCK_GLASS_BENCH = $scale
+            } @("Vidrio.Dock=$profile,65,50,0") 15000 "$scale-$profile"
+        }
+    }
 }
 if ($CasoArnes -eq 'AnimVentanas') {
     Invoke-ArnesEnv $harness @{ MACDOCK_TEST_ANIM_WINDOW = '1' } @() 30000
