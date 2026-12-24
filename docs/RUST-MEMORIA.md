@@ -13,6 +13,7 @@ compilación con destino nuevo pasó; solo se midieron EXE completos.
 | `9bcabb7` | 1 986 560 | `16e550` | `dd0` | `2c0` | `57f28` |
 | `24a0324` | 1 986 560 | `16e550` | `dd0` | `2c0` | `57f28` |
 | `1b61c75` | 1 961 472 | `168f10` | `de0` | `2c0` | `577a8` |
+| `a681b45` (v15) | 1 980 416 | `16ca70` | `e20` | `2c0` | `57c48` |
 
 Las secciones se muestran en bytes, en hexadecimal. Se midió Private
 Bytes en primer plano (mediana de tres ventanas de 60 s); las columnas

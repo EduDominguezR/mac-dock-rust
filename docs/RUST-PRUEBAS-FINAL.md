@@ -696,3 +696,19 @@ dependía de que el Dock tuviera activado el auto-ocultamiento o una
 esquina caliente. La corrección posterior pasó 300 entradas y salidas
 con señal exclusiva simulada y esas opciones desactivadas
 (`%TEMP%\opencode\validar-rust-20261224-115714-259`).
+
+### Candidato corregido, `a681b45`
+
+Compilado desde una exportación limpia en
+`%TEMP%\opencode\v15\candidato-final`, sin herramientas elevadas.
+Pasó la comprobación de `asInvoker`, `PerMonitorV2`, VERSIONINFO
+3.7.0.0 y ausencia de `MACDOCK_TEST_` y `PERF_TEST` en ASCII y
+UTF-16LE. El análisis estático de los ZIP y de los EXE extraídos
+no registró detecciones nuevas; los tres EXE extraídos tienen la
+misma huella que el original.
+
+| Archivo | SHA-256 |
+|---|---|
+| `MacDock.exe` | `5D94AA2CD39E9C71377FC11E707E70909F6D5D17F47735AE26F31447F189F7ED` |
+| `MacDock-Portable.zip` | `A7EB84EBD755D362434529CC66F45F0B5DE45D9AE7835F0FF02F56201FA87E09` |
+| `MacDock-Instalador.zip` | `CBB0F6CA0BDC342E9B927C933854E4A94B3A8B39A01A4B010B08EEB1301B3B50` |
