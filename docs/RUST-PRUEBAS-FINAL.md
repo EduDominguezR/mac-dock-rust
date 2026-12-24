@@ -712,3 +712,31 @@ misma huella que el original.
 | `MacDock.exe` | `5D94AA2CD39E9C71377FC11E707E70909F6D5D17F47735AE26F31447F189F7ED` |
 | `MacDock-Portable.zip` | `A7EB84EBD755D362434529CC66F45F0B5DE45D9AE7835F0FF02F56201FA87E09` |
 | `MacDock-Instalador.zip` | `CBB0F6CA0BDC342E9B927C933854E4A94B3A8B39A01A4B010B08EEB1301B3B50` |
+
+**PASS:** 382 unitarias en cada suite, Ajustes + Isla (300 rondas,
+300 reentradas simuladas, máximo 66,332 ms), Isla (300), 60×12
+ciclos normales y 60×12 con carga CPU/GDI sintética. Evidencia en
+`%TEMP%\opencode\v15\cierre-*.txt`.
+
+**PASS, matriz optimizada de la revisión corregida:** 108 pasadas y
+54 controles de reposo con cero diferencias. Capturas y deltas en
+`%TEMP%\opencode\validar-rust-20261224-151504-279`. p95 en ms:
+
+| Escala | Cristal | Automática | Rápida |
+|---:|---|---|---|
+| 100 % | Static | 6,27 / 6,54 / 6,76 | 6,11 / 6,76 / 6,41 |
+| 100 % | Frosted | 6,85 / 6,41 / 6,82 | 8,43 / 6,23 / 7,24 |
+| 100 % | Live | 7,14 / 6,87 / 7,04 | 7,30 / 6,77 / 5,87 |
+| 125 % | Static | 8,43 / 8,40 / 8,45 | 7,07 / 7,23 / 7,02 |
+| 125 % | Frosted | 8,55 / 8,62 / 8,53 | 7,46 / 7,42 / 7,53 |
+| 125 % | Live | 9,60 / 8,25 / 8,49 | 7,54 / 7,09 / 7,06 |
+| 150 % | Static | 8,49 / 7,97 / 8,31 | 8,29 / 8,95 / 7,99 |
+| 150 % | Frosted | 8,33 / 8,28 / 8,46 | 8,29 / 8,96 / 8,28 |
+| 150 % | Live | 11,18 / 8,44 / 8,32 | 10,30 / 8,15 / 8,34 |
+| 200 % | Static | 10,48 / 10,50 / 10,67 | 10,78 / 10,63 / 10,60 |
+| 200 % | Frosted | 10,82 / 11,56 / 10,73 | 11,24 / 13,01 / 10,82 |
+| 200 % | Live | 10,82 / 11,21 / 13,59 | 11,44 / 10,97 / 10,68 |
+
+**NO VERIFICADA, reposo del candidato corregido:** la comprobación
+de GSMTC indicó reproducción activa antes de medir COMPLETO.
+El respaldo de publicación no aplica a una puerta sin verificar.
