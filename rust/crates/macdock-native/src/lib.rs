@@ -668,6 +668,19 @@ impl LayeredSurface {
         self.height
     }
 
+    pub fn clamp_premultiplied_alpha(&self) {
+        let len = self.width as usize * self.height as usize;
+        // El llamador ya ha sincronizado el lienzo que escribe en este DIB.
+        let pixels = unsafe { std::slice::from_raw_parts_mut(self.bits.cast::<u32>(), len) };
+        for pixel in pixels {
+            let [blue, green, red, alpha] = pixel.to_le_bytes();
+            if blue.max(green).max(red) > alpha {
+                *pixel =
+                    u32::from_le_bytes([blue.min(alpha), green.min(alpha), red.min(alpha), alpha]);
+            }
+        }
+    }
+
     /// Copia ARGB a los bits del DIBSection sin presentar (copia de bytes
     /// del fondo del Dock, como TileColumn del original).
     pub fn write_pixels_argb(&self, pixels: &[u32]) {

@@ -85,6 +85,7 @@ extern "system" {
         unit: i32,
     ) -> i32;
     fn GdipDeleteGraphics(graphics: usize) -> i32;
+    fn GdipFlush(graphics: usize, intention: i32) -> i32;
     fn GdipSetSmoothingMode(graphics: usize, mode: i32) -> i32;
     fn GdipSetInterpolationMode(graphics: usize, mode: i32) -> i32;
     fn GdipSetTextRenderingHint(graphics: usize, mode: i32) -> i32;
@@ -294,6 +295,9 @@ impl Graphics {
     /// InterpolationModeHighQualityBicubic = 7 (iconos, como en PERF4).
     pub fn set_interpolation_high_quality_bicubic(&self) {
         unsafe { GdipSetInterpolationMode(self.handle, 7) };
+    }
+    pub fn flush(&self) {
+        unsafe { GdipFlush(self.handle, 1) };
     }
     pub fn save(&self) -> usize {
         unsafe {

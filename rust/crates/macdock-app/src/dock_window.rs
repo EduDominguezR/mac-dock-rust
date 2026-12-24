@@ -374,6 +374,7 @@ struct DockState {
     window_animations: Option<Box<crate::anim_engine::AnimEngine>>,
     pointer_inside: bool,
     motion_active: bool,
+    icons_in_motion: bool,
     glass_frozen: bool,
     hover: Option<usize>,
     pressed: Option<usize>,
@@ -1169,8 +1170,19 @@ fn release_frame_idle(scratch: &mut Vec<u32>) {
 
 #[cfg(feature = "test-harness")]
 thread_local! {
-    static GLASS_BENCH_PAINT: RefCell<Option<[macdock_render::FrameStats; 8]>> =
+    static GLASS_BENCH_PAINT: RefCell<Option<[macdock_render::FrameStats; 9]>> =
         const { RefCell::new(None) };
+    static GLASS_BENCH_COUNTS: std::cell::Cell<[usize; 6]> =
+        const { std::cell::Cell::new([0; 6]) };
+}
+
+#[cfg(feature = "test-harness")]
+fn record_glass_bench_count(index: usize, amount: usize) {
+    GLASS_BENCH_COUNTS.with(|counts| {
+        let mut values = counts.get();
+        values[index] += amount;
+        counts.set(values);
+    });
 }
 
 #[cfg(feature = "test-harness")]
@@ -1318,7 +1330,11 @@ fn draw_background_layered(
                     &frame,
                 );
                 #[cfg(feature = "test-harness")]
-                record_glass_bench_paint(3, copy_started.elapsed());
+                {
+                    record_glass_bench_paint(3, copy_started.elapsed());
+                    record_glass_bench_count(3, 1);
+                    record_glass_bench_count(4, frame.len() * size_of::<u32>());
+                }
                 *frame_scratch = frame;
                 *used_at = Some(std::time::Instant::now());
                 if caps_done {
@@ -1384,6 +1400,12 @@ fn draw_scaled_icon(canvas: &Canvas, bitmap: &BitmapImage, rect: RectF) {
     canvas.set_interpolation_high_quality_bilinear();
     canvas.set_pixel_offset_high_quality();
     canvas.graphics().set_compositing_high_quality();
+}
+
+fn draw_direct_icon(canvas: &Canvas, bitmap: &BitmapImage, rect: RectF) {
+    canvas.graphics().set_interpolation_high_quality_bicubic();
+    canvas.draw_image_rect_f(bitmap, rect);
+    canvas.set_interpolation_high_quality_bilinear();
 }
 
 fn draw_dock(
@@ -1803,35 +1825,47 @@ fn draw_dock(
             _ => {
                 // Icono preescalado por pasos de 4 px (DrawIcon).
                 if let Some((iw, ih, pixels)) = &state.items[i].icon {
-                    use std::fmt::Write as _;
-                    let step = (((size / 4.0).round_ties_even()) as i32 * 4).max(4);
-                    let key = &mut state.icon_key;
-                    key.clear();
-                    let _ = write!(key, "{}|{step}", state.items[i].target);
-                    if !state.icon_bitmaps.contains(key) {
+                    if let Some(direct) = state
+                        .icons_in_motion
+                        .then(|| BitmapImage::from_pargb_pixels(*iw, *ih, pixels))
+                        .flatten()
+                    {
                         #[cfg(feature = "test-harness")]
-                        let scale_started = std::time::Instant::now();
-                        if let Some(dest) = scale_icon(*iw, *ih, pixels, step) {
-                            state.last_icon_insert = Some(std::time::Instant::now());
-                            state.icon_bitmaps.insert(
-                                key.clone(),
-                                dest,
-                                (step as usize) * (step as usize) * 4,
+                        record_glass_bench_count(5, 1);
+                        draw_direct_icon(canvas, &direct, rect);
+                    } else {
+                        use std::fmt::Write as _;
+                        let step = (((size / 4.0).round_ties_even()) as i32 * 4).max(4);
+                        let key = &mut state.icon_key;
+                        key.clear();
+                        let _ = write!(key, "{}|{step}", state.items[i].target);
+                        let cached = state.icon_bitmaps.contains(key);
+                        #[cfg(feature = "test-harness")]
+                        record_glass_bench_count(usize::from(!cached), 1);
+                        if !cached {
+                            #[cfg(feature = "test-harness")]
+                            let scale_started = std::time::Instant::now();
+                            if let Some(dest) = scale_icon(*iw, *ih, pixels, step) {
+                                let bytes = step as usize * step as usize * size_of::<u32>();
+                                #[cfg(feature = "test-harness")]
+                                record_glass_bench_count(2, bytes);
+                                state.last_icon_insert = Some(std::time::Instant::now());
+                                state.icon_bitmaps.insert(key.clone(), dest, bytes);
+                            }
+                            #[cfg(feature = "test-harness")]
+                            {
+                                icon_rescale += scale_started.elapsed();
+                            }
+                        }
+
+                        if let Some(bmp) = state.icon_bitmaps.get(key) {
+                            draw_scaled_icon(canvas, bmp, rect);
+                        } else if let Some(src) = BitmapImage::from_pargb_pixels(*iw, *ih, pixels) {
+                            canvas.graphics().draw_image_full(
+                                &src,
+                                (ix as i32, iy as i32, size as i32, size as i32),
                             );
                         }
-                        #[cfg(feature = "test-harness")]
-                        {
-                            icon_rescale += scale_started.elapsed();
-                        }
-                    }
-
-                    if let Some(bmp) = state.icon_bitmaps.get(key) {
-                        draw_scaled_icon(canvas, bmp, rect);
-                    } else if let Some(src) = BitmapImage::from_pargb_pixels(*iw, *ih, pixels) {
-                        canvas.graphics().draw_image_full(
-                            &src,
-                            (ix as i32, iy as i32, size as i32, size as i32),
-                        );
                     }
                 } else {
                     // DrawPlaceholder: fondo gris y glifo inicial.
@@ -2068,6 +2102,21 @@ fn draw_dock(
             };
             canvas.fill_rounded_rect(argb(alpha, 236, 236, 240), fill, 2.0 * s);
         }
+    }
+    if state.icons_in_motion {
+        #[cfg(feature = "test-harness")]
+        let alpha_started = std::time::Instant::now();
+        let surface = state
+            .reflow
+            .as_ref()
+            .map(|view| &view.surface)
+            .or(window.surface.as_ref());
+        if let Some(surface) = surface {
+            canvas.graphics().flush();
+            surface.clamp_premultiplied_alpha();
+        }
+        #[cfg(feature = "test-harness")]
+        record_glass_bench_paint(8, alpha_started.elapsed());
     }
     stats.push(started.elapsed().as_secs_f64() * 1000.0);
 }
@@ -5477,7 +5526,17 @@ fn burst_loop_inner(
                 // prueba guionizada se fuerza con drag_mouse más abajo.
             }
         }
-        let changed = cursor != st.last_cursor
+        let moving_icons = st.scale >= 2.0
+            && inside
+            && st.cfg.magnify
+            && st.cfg.magnification > 1.0
+            && (st.mag != target
+                || st.mag_x != mx
+                || st.last_cursor.0 != i32::MIN && cursor.0 != st.last_cursor.0);
+        let restore_icons = st.icons_in_motion && !moving_icons;
+        st.icons_in_motion = moving_icons;
+        let changed = restore_icons
+            || cursor != st.last_cursor
             || (st.mag - *last_mag).abs() > 0.001
             || (st.mag_x - *last_mx).abs() > 0.01
             || st.dragging
@@ -6366,6 +6425,7 @@ fn burst_loop_inner(
                 let mut w = player_wake
                     .into_iter()
                     .chain(widget_glass_wake)
+                    .chain(st.icons_in_motion.then_some(16))
                     .chain(
                         st.window_animations
                             .as_ref()
@@ -6699,6 +6759,7 @@ fn setup_dock(
         window_animations: None,
         pointer_inside: false,
         motion_active: false,
+        icons_in_motion: false,
         glass_frozen: false,
         hover: None,
         pressed: None,
@@ -7291,6 +7352,7 @@ fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
     let warm_gdi = win32::process_gdi_count();
     painted = FrameStats::new();
     GLASS_BENCH_PAINT.with_borrow_mut(|stats| *stats = Some(Default::default()));
+    GLASS_BENCH_COUNTS.with(|counts| counts.set([0; 6]));
     for i in 0..120 {
         let t = (i % 60) as f32 / 60.0;
         let mx = width as f32 * (0.25 + 0.5 * (1.0 - (2.0 * t - 1.0).abs()));
@@ -7300,8 +7362,73 @@ fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
         pump_for(16, &mut || {});
     }
     let after = glass_engine::bench_counters();
+    let counts = GLASS_BENCH_COUNTS.with(std::cell::Cell::get);
+    let cache_bytes = state.borrow().icon_bitmaps.bytes();
     let phases = GLASS_BENCH_PAINT.with_borrow_mut(|stats| stats.take().unwrap());
     let hover = std::array::from_fn::<_, 7, _>(|i| after[i] - before[i]);
+    let mut rest_diff = 0;
+    let mut alpha_errors = 0;
+    let pixel_diff = if scale >= 2.0 {
+        let mut st = state.borrow_mut();
+        let surface = window.surface.as_ref().unwrap();
+        let motion = st.icons_in_motion;
+        let mut render = |direct| {
+            st.icons_in_motion = direct;
+            draw_dock(&canvas, &window, &mut st, &mut FrameStats::new());
+            capture::bitmap_to_argb(surface.dib_handle()).unwrap().2
+        };
+        let old = render(false);
+        let control = render(false);
+        let direct = render(true);
+        st.icons_in_motion = motion;
+        let mut different = 0;
+        let mut max_delta = 0;
+        let mut large_delta = 0;
+        let invalid = |pixel: u32| {
+            let [blue, green, red, alpha] = pixel.to_le_bytes();
+            blue.max(green).max(red) > alpha
+        };
+        let mut new_bad_alpha = 0;
+        for (&a, &b) in old.iter().zip(&direct) {
+            new_bad_alpha += usize::from(invalid(b) && !invalid(a));
+            if a != b {
+                different += 1;
+                let mut delta = 0;
+                for (a, b) in a.to_le_bytes().into_iter().zip(b.to_le_bytes()) {
+                    delta = delta.max(a.abs_diff(b));
+                }
+                max_delta = max_delta.max(delta);
+                large_delta += usize::from(delta > 32);
+            }
+        }
+        alpha_errors = new_bad_alpha;
+        let rest_x = st.last_cursor.0 - x;
+        drop(st);
+        for _ in 0..30 {
+            tick(rest_x as f32, &mut FrameStats::new());
+            pump_for(16, &mut || {});
+        }
+        let mut st = state.borrow_mut();
+        let resting = capture::bitmap_to_argb(surface.dib_handle()).unwrap().2;
+        let settled = !st.icons_in_motion;
+        st.icons_in_motion = false;
+        draw_dock(&canvas, &window, &mut st, &mut FrameStats::new());
+        let rest_reference = capture::bitmap_to_argb(surface.dib_handle()).unwrap().2;
+        rest_diff = resting
+            .iter()
+            .zip(&rest_reference)
+            .filter(|(a, b)| a != b)
+            .count();
+        rest_diff += usize::from(!settled);
+        format!(
+            "pixeles_control_distintos={} pixeles_movimiento_distintos={different} pixeles_totales={} delta_maximo={max_delta} delta_mayor_32={large_delta} pargb_invalidos_referencia={} pargb_invalidos_nuevos={new_bad_alpha} pixeles_reposo_distintos={rest_diff}\n",
+            old.iter().zip(&control).filter(|(a, b)| a != b).count(),
+            old.len(),
+            old.iter().filter(|&&pixel| invalid(pixel)).count(),
+        )
+    } else {
+        String::new()
+    };
     for _ in 0..30 {
         tick(-1000.0, &mut FrameStats::new());
         pump_for(16, &mut || {});
@@ -7310,12 +7437,13 @@ fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
     let dpi = (96.0 * scale).round() as u32;
     let budget = if frames.p95() <= 6.9 { "sí" } else { "no" };
     let mut line = format!(
-        "{profile:?} total: {}\npintura: {}\np95 <= 6.9 ms: {budget}\ncalentamiento={before:?} hover={hover:?} salida={:?}\ncampos=solicitudes,sondas,capturas,procesados,captura_us,desenfoques,desenfoque_us\ngdi={warm_gdi}->{}\n",
+        "{profile:?} total: {}\npintura: {}\np95 <= 6.9 ms: {budget}\ncalentamiento={before:?} hover={hover:?} salida={:?}\ncampos=solicitudes,sondas,capturas,procesados,captura_us,desenfoques,desenfoque_us\ngdi={warm_gdi}->{}\nrecuento={counts:?}\ncampos_recuento=aciertos_iconos,fallos_iconos,bytes_bitmaps_generados,copias_banda,bytes_copiados_al_DIB,iconos_directos\ncache_bytes={cache_bytes}\n",
         frames.summary_line(f64::from(scale), dpi),
         painted.summary_line(f64::from(scale), dpi),
         std::array::from_fn::<_, 7, _>(|i| leave[i] - after[i]),
         win32::process_gdi_count(),
     );
+    line.push_str(&pixel_diff);
     for (name, timing) in [
         "banda y tapas",
         "cristal (composición y copia)",
@@ -7325,6 +7453,7 @@ fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
         "iconos e indicadores",
         "reescalado de iconos (incluido arriba)",
         "UpdateLayeredWindow",
+        "normalización de alfa en movimiento",
     ]
     .into_iter()
     .zip(phases)
@@ -7344,6 +7473,8 @@ fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
         win32::foreground_window() != hwnd
             || painted.len() != 120
             || [0, 1, 2, 5].into_iter().any(|i| hover[i] != 0)
+            || rest_diff != 0
+            || alpha_errors != 0
             || !refreshed,
     )
 }

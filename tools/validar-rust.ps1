@@ -137,26 +137,6 @@ function New-CompleteConfig {
     $dest
 }
 
-function New-MediaCheck {
-    Add-Type -AssemblyName System.Runtime.WindowsRuntime
-    $managerType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]
-    $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
-        $_.Name -eq 'AsTask' -and $_.IsGenericMethodDefinition -and
-            $_.GetParameters().Length -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
-    } | Select-Object -First 1
-    $operation = $managerType::RequestAsync()
-    $task = $asTask.MakeGenericMethod($managerType).Invoke($null, @($operation))
-    if (!$task.Wait(5000)) { throw 'NO VERIFICADA: GSMTC no respondió.' }
-    $manager = $task.Result
-    {
-        foreach ($session in $manager.GetSessions()) {
-            if ($session.GetPlaybackInfo().PlaybackStatus.ToString() -eq 'Playing') {
-                throw 'NO VERIFICADA: hay reproducción activa en GSMTC.'
-            }
-        }
-    }.GetNewClosure()
-}
-
 function Wait-StableForeground($Process, $Binary, [int]$TimeoutSec, [scriptblock]$CheckMedia) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $bound = [IntPtr]::Zero
@@ -169,8 +149,7 @@ function Wait-StableForeground($Process, $Binary, [int]$TimeoutSec, [scriptblock
         if ($Process.HasExited) { throw 'NO VERIFICADA: MacDock se cerró durante la preparación.' }
         $dock = [MacDockValidationInput]::OwnedWindow($Process.Id, '')
         if (!$requested -and $dock -ne [IntPtr]::Zero) {
-            [void][MacDockValidationInput]::TryFocusOwned($dock, $Process.Id)
-            $requested = $true
+            $requested = [MacDockValidationInput]::TryFocusOwned($dock, $Process.Id)
         }
         $foreground = [MacDockValidationInput]::GetForegroundWindow()
         if ($dock -ne [IntPtr]::Zero -and $foreground -eq $dock) {
@@ -222,6 +201,12 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
             throw 'NO VERIFICADA: Windows no concedió el primer plano al Dock aislado; no se inició la medición.'
         }
         $proc.Refresh()
+        $threadsBefore = @{}
+        foreach ($thread in $proc.Threads) {
+            try {
+                $threadsBefore["$($thread.Id):$($thread.StartTime.Ticks)"] = $thread.TotalProcessorTime.TotalMilliseconds
+            } catch [System.ComponentModel.Win32Exception] {}
+        }
         $cpu = $proc.TotalProcessorTime.TotalSeconds
         $clock = [Diagnostics.Stopwatch]::StartNew()
         $check = {
@@ -240,6 +225,21 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
         $seconds = $clock.Elapsed.TotalSeconds
         $proc.Refresh()
         $cpuPct = 100 * ($proc.TotalProcessorTime.TotalSeconds - $cpu) / $seconds
+        $threadDeltas = foreach ($thread in $proc.Threads) {
+            try {
+                $key = "$($thread.Id):$($thread.StartTime.Ticks)"
+                if ($threadsBefore.ContainsKey($key)) {
+                    [pscustomobject]@{
+                        TID = $thread.Id
+                        Inicio = $thread.StartTime.ToString('o')
+                        Nombre = [MacDockValidationInput]::ThreadName($thread.Id)
+                        CpuMs = $thread.TotalProcessorTime.TotalMilliseconds - $threadsBefore[$key]
+                    }
+                }
+            } catch [System.ComponentModel.Win32Exception] {}
+        }
+        $threadDeltas | Sort-Object CpuMs -Descending |
+            Export-Csv -LiteralPath (Join-Path $data 'hilos.csv') -NoTypeInformation -Encoding UTF8
         $measure | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $data 'medir.txt')
         Assert-ValidationSession
         if ([MacDockValidationInput]::Owner([MacDockValidationInput]::GetForegroundWindow()) -ne $proc.Id) {

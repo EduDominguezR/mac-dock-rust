@@ -11,6 +11,17 @@ public static class MacDockValidationInput {
     [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr process, uint flags);
     [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern IntPtr SetActiveWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int cmd);
+    [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(uint pid);
+    [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
+    [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll")] static extern IntPtr OpenThread(uint access, bool inherit, uint tid);
+    [DllImport("kernel32.dll")] static extern int GetThreadDescription(IntPtr thread, out IntPtr text);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
     [DllImport("user32.dll", EntryPoint="GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
     [DllImport("user32.dll", EntryPoint="SetWindowLongPtrW")] static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
@@ -28,18 +39,44 @@ public static class MacDockValidationInput {
     [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; public Point(int x, int y) { X = x; Y = y; } }
 
     public static uint Owner(IntPtr hwnd) { uint pid; GetWindowThreadProcessId(hwnd, out pid); return pid; }
+    public static string ThreadName(uint tid) {
+        IntPtr thread = OpenThread(0x0800, false, tid);
+        if (thread == IntPtr.Zero) return "";
+        IntPtr text = IntPtr.Zero;
+        try {
+            return GetThreadDescription(thread, out text) == 0 ? Marshal.PtrToStringUni(text) : "";
+        } catch (EntryPointNotFoundException) {
+            return "";
+        } finally {
+            if (text != IntPtr.Zero) LocalFree(text);
+            CloseHandle(thread);
+        }
+    }
     public static bool TryFocusOwned(IntPtr hwnd, uint pid) {
         if (Owner(hwnd) != pid) return false;
         const int exStyle = -20;
         const long noActivate = 0x08000000;
         IntPtr original = GetWindowLongPtr(hwnd, exStyle);
-        if ((original.ToInt64() & noActivate) == 0) return SetForegroundWindow(hwnd);
-        SetWindowLongPtr(hwnd, exStyle, new IntPtr(original.ToInt64() & ~noActivate));
-        try {
-            return SetForegroundWindow(hwnd);
-        } finally {
-            if (Owner(hwnd) == pid) SetWindowLongPtr(hwnd, exStyle, original);
+        if ((original.ToInt64() & noActivate) != 0) {
+            SetWindowLongPtr(hwnd, exStyle, new IntPtr(original.ToInt64() & ~noActivate));
         }
+        AllowSetForegroundWindow(pid);
+        IntPtr fg = GetForegroundWindow();
+        uint dummy;
+        uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out dummy) : 0;
+        uint myThread = GetCurrentThreadId();
+        bool attached = fgThread != 0 && fgThread != myThread
+            && AttachThreadInput(myThread, fgThread, true);
+        try {
+            ShowWindow(hwnd, 5);
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+            SetActiveWindow(hwnd);
+            SetFocus(hwnd);
+        } finally {
+            if (attached) AttachThreadInput(myThread, fgThread, false);
+        }
+        return GetForegroundWindow() == hwnd;
     }
     public static bool InputDesktopIsDefault() {
         IntPtr desktop = OpenInputDesktop(0, false, 1);
@@ -187,6 +224,26 @@ function Assert-ValidationNoMacDock {
     if (Get-Process -Name '*MacDock*' -ErrorAction SilentlyContinue) {
         throw 'Hay un proceso MacDock abierto. No se iniciará otro.'
     }
+}
+
+function New-MediaCheck {
+    Add-Type -AssemblyName System.Runtime.WindowsRuntime
+    $managerType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]
+    $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+        $_.Name -eq 'AsTask' -and $_.IsGenericMethodDefinition -and
+            $_.GetParameters().Length -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+    } | Select-Object -First 1
+    $operation = $managerType::RequestAsync()
+    $task = $asTask.MakeGenericMethod($managerType).Invoke($null, @($operation))
+    if (!$task.Wait(5000)) { throw 'NO VERIFICADA: GSMTC no respondió.' }
+    $manager = $task.Result
+    {
+        foreach ($session in $manager.GetSessions()) {
+            if ($session.GetPlaybackInfo().PlaybackStatus.ToString() -eq 'Playing') {
+                throw 'NO VERIFICADA: hay reproducción activa en GSMTC.'
+            }
+        }
+    }.GetNewClosure()
 }
 
 function Assert-ValidationDataArguments([string[]]$Arguments) {

@@ -345,6 +345,7 @@ pub struct IslandRuntime {
     ui: Rc<RefCell<IslandUi>>,
     last_input_ms: i64,
     clock12: bool,
+    pending_draw: bool,
 }
 
 /// `AudioSessions.PeakMeter` del juez (Saver.cs:359): trabajador que
@@ -1475,6 +1476,7 @@ impl IslandRuntime {
         self.ui.borrow_mut().bounds = ((motion.0, motion.1), expanded);
         self.snap();
         self.media_due_ms = now_ms();
+        self.pending_draw = true;
     }
 
     fn configure_weather(&mut self, cfg: &Config) {
@@ -1550,6 +1552,7 @@ impl IslandRuntime {
     }
 
     pub(crate) fn apply_music(&mut self, options: crate::player_window::Surfaces) {
+        self.pending_draw = true;
         self.style.media = options.island;
         self.visualizer = options.visualizer;
         self.set_online_lyrics(options.online);
@@ -1682,6 +1685,8 @@ impl IslandRuntime {
     pub fn wake_ms(&self) -> Option<u64> {
         [
             self.wake_ms_at(now_ms()),
+            self.pending_draw
+                .then(|| (16 - (now_ms() - self.last_draw_ms)).clamp(1, 16) as u64),
             self.glass.as_ref().and_then(|f| f.wake()),
             self.weather_rx.as_ref().map(|_| 100),
             self.weather_due.map(|at| {
@@ -2117,6 +2122,16 @@ impl IslandRuntime {
     /// fundido y dibuja (máx. cada 16 ms). Lo llaman el bucle del Dock
     /// (runtime real) y el arnés de prueba.
     pub fn tick(&mut self) {
+        let mut dirty = !self.settled()
+            || self.nav.fading
+            || self.eq_running
+            || self.blink.active()
+            || self.drag.is_some();
+        let was_hover = self.hover_at;
+        let was_pressed = self.pressed;
+        let was_reduced_motion = self.reduced_motion;
+        let was_expanded_flag = self.expanded_flag;
+        let had_music = self.has_music();
         self.poll_weather();
         if self
             .battery_notice
@@ -2125,9 +2140,17 @@ impl IslandRuntime {
         {
             self.battery_notice = None;
             self.last_draw_ms = 0;
+            dirty = true;
         }
         let now = now_ms();
         let hover_x = self.pointer(now);
+        if was_hover != self.hover_at
+            || was_pressed != self.pressed
+            || was_reduced_motion != self.reduced_motion
+            || self.drag.is_some()
+        {
+            dirty = true;
+        }
         if self.glass.is_some() {
             let (x, y, w, h, _) = self.target_rect();
             let rect =
@@ -2247,6 +2270,22 @@ impl IslandRuntime {
         ) {
             self.expanded_flag = false;
         }
+        if toggle || wheel != 0 || arrow != 0 || click.is_some() {
+            dirty = true;
+        }
+        if auto_contract_due(
+            self.expanded_flag,
+            self.style.auto_contract,
+            self.style.auto_contract_seconds,
+            self.last_input_ms,
+            now,
+        ) {
+            self.expanded_flag = false;
+            dirty = true;
+        }
+        if self.expanded_flag != was_expanded_flag {
+            dirty = true;
+        }
         if self.reduced_motion {
             self.snap();
         } else if !self.settled() {
@@ -2255,13 +2294,22 @@ impl IslandRuntime {
         let eye_seed = now as u64 ^ self.window.hwnd() as u64;
         let random01 = (eye_seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40) as f32 / 16_777_216.0;
         let animate_eyes = self.can_animate_eyes();
-        self.blink
+        let old_gaze_target = self.gaze_target;
+        let old_pointer_gaze = self.pointer_gaze;
+        dirty |= self
+            .blink
             .update(now, animate_eyes, self.style.blink, random01);
         self.gaze_target = hover_x.filter(|_| animate_eyes).map_or(0.0, |x| {
             macdock_island::model::gaze(x as f32, self.x, self.w)
         });
+        if self.gaze_target != old_gaze_target {
+            dirty = true;
+        }
         if !animate_eyes {
             self.pointer_gaze = 0.0;
+        }
+        if self.pointer_gaze != old_pointer_gaze {
+            dirty = true;
         }
         if self.nav.fading
             && (!self.expanded_flag
@@ -2270,6 +2318,7 @@ impl IslandRuntime {
         {
             self.fade_img = None;
             self.nav.fading = false;
+            dirty = true;
         }
         if self.expanded_flag {
             self.was_expanded = true;
@@ -2282,15 +2331,22 @@ impl IslandRuntime {
             self.fade_buf.shrink_to_fit();
             win32::heap_compact_process();
         }
+        self.pending_draw |= dirty || self.last_draw_ms == 0 || had_music != self.has_music();
         if now - self.last_draw_ms >= 16 {
-            self.pointer_gaze = step_gaze(self.pointer_gaze, self.gaze_target);
-            let started = std::time::Instant::now();
-            if self.expanded_flag && self.nav.current == IslandPanel::Music {
-                self.track_pos += 0.016;
+            let next_gaze = step_gaze(self.pointer_gaze, self.gaze_target);
+            self.pending_draw |= next_gaze != self.pointer_gaze;
+            self.pointer_gaze = next_gaze;
+            // El reloj, los medios y los paneles conservan su ritmo de dibujo.
+            if self.pending_draw || self.expanded_flag || self.style.clock || self.has_music() {
+                let started = std::time::Instant::now();
+                if self.expanded_flag && self.nav.current == IslandPanel::Music {
+                    self.track_pos += 0.016;
+                }
+                self.draw(now);
+                self.stats.push(started.elapsed().as_secs_f64() * 1000.0);
+                self.last_draw_ms = now;
+                self.pending_draw = false;
             }
-            self.draw(now);
-            self.stats.push(started.elapsed().as_secs_f64() * 1000.0);
-            self.last_draw_ms = now;
         }
     }
 
@@ -2654,6 +2710,7 @@ pub fn create_runtime(
         ui,
         last_input_ms: now_ms(),
         clock12: cfg.clock12h,
+        pending_draw: false,
     };
     rt.configure_weather(cfg);
     rt.update_system_notice(cfg);
@@ -2819,6 +2876,7 @@ pub fn run_island_test(data_dir: &str, cycles: usize) -> i32 {
         })),
         last_input_ms: now_ms(),
         clock12: false,
+        pending_draw: false,
     };
     rt.nav.current = IslandPanel::Music;
     rt.window.show_no_activate();
@@ -3343,5 +3401,43 @@ mod tests {
         assert!(((c >> 16) & 0xFF) > (c & 0xFF));
         assert_eq!(cover_glow_color(&[], 0, 0), 0);
         assert_eq!(cover_glow_color(&[argb(0, 255, 0, 0)], 1, 1), 0);
+    }
+
+    #[test]
+    fn idle_external_wakes_do_not_redraw_island() {
+        let cfg = Config {
+            isla_media: false,
+            isla_parpadeo: false,
+            isla_clima: false,
+            ..Config::default()
+        };
+        let mut rt = create_runtime(
+            &cfg,
+            1.0,
+            false,
+            (0, 0, 1920, 1080),
+            Vec::new(),
+            false,
+            false,
+            0,
+            "",
+        )
+        .unwrap();
+        win32::show_window(rt.window.hwnd(), 0);
+        rt.reduced_motion = true;
+        rt.hover_at = None;
+        rt.blink.dispose();
+        rt.stats = macdock_render::FrameStats::default();
+        for _ in 0..1200 {
+            rt.last_draw_ms = now_ms() - 1000;
+            rt.tick();
+        }
+        assert_eq!(rt.stats.len(), 0, "redibujados en reposo durante un minuto");
+        assert!(!rt.pending_draw);
+        rt.apply_config(&cfg, true);
+        assert!(rt.wake_ms().is_some());
+        rt.tick();
+        assert_eq!(rt.stats.len(), 1);
+        rt.window.destroy();
     }
 }
