@@ -53,3 +53,21 @@ en esta prueba; cambiar sus valores no acciona la barra ni el hardware.
   En Lanzador el único cambio entre 1 y 50 fue un `File` menos;
   Centro clásico quedó plano. Son datos parciales de v14b; no
   atribuyen el escalón histórico de v12.
+- **PASS, 60×12 en el segundo intento:** sin fallos del arnés ni
+  cierres `0xE0464645`. Evidencia:
+  `%TEMP%\opencode\validar-rust-20261223-231006-057`.
+
+## Primeras mediciones de lupa y despertares
+
+- **FAIL, comparación en reposo:** la primera pasada Rápida/150 %/
+  Static dio p95 de 12,276 ms y 12 917 píxeles distintos en reposo.
+  En los tres fotogramas en movimiento hubo 33 856–38 306 píxeles
+  distintos de 431 970, delta máximo de 128–161 y cero nuevos
+  píxeles con RGB superior a alfa. El control Exacta/Exacta fue
+  idéntico. Evidencia, incluidos nueve PNG:
+  `%TEMP%\opencode\validar-rust-20261223-230723-281`.
+- **FAIL, guarda de despertares de COMPLETO:** 1 013,65 / 998,05 /
+  998,37 despertares por plazo por minuto (límite provisional: 600).
+  Private mediano: 16,81 MiB, CPU mediana por muestra: 0,09 %.
+  Esto no equivale a tres ejecuciones del release. Evidencia:
+  `%TEMP%\opencode\validar-rust-20261223-231330-766\memoria-COMPLETO`.
