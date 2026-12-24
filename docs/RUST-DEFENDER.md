@@ -40,6 +40,18 @@ de cada comportamiento al veredicto de Defender.
   del sistema con `/d`, sin comando ni elevación, en el directorio
   seleccionado. Abrir carpetas en Explorer sigue siendo una acción
   explícita del usuario.
+- Las escrituras que conserva la edición pública tienen entradas
+  distintas: instalación/desinstalación por nombre del EXE
+  (`main.rs` y `macdock-installer`, archivos, registro HKCU y accesos),
+  ajustes de Windows (`windows_tuning_backend.rs`, entre otros la
+  vista de extensiones de Explorer), tema (`centro_window.rs` y
+  `dock_window.rs`) y datos en la carpeta de la instancia (`config.ini`,
+  historial, cachés y logs). El flujo de iconos de HKLM queda excluido.
+  La recuperación de gamma de `sys.rs` solo aplica una tabla si
+  encuentra un marcador de recuperación válido en los datos.
+- En validación se usan carpetas nuevas con `--datos`, configuración
+  aislada y ventanas del PID propio. No se prueba el instalador real
+  ni se accionan los controles que escriben preferencias del sistema.
 - `rust/Cargo.toml` mantiene `opt-level="z"`, `lto="fat"` y `strip=true`.
   Estas opciones afectan al tamaño y a los símbolos; no se midió su
   efecto en el veredicto. No se cambiaron.
