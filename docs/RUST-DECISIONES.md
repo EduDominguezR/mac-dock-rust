@@ -29,6 +29,10 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   Cuando no hay atajo configurado, se usa Ctrl+Mayús+F10 para
   Spotlight y Ctrl+Mayús+F12 para Lanzador; Centro usa
   Ctrl+Mayús+F9. Se retiran al salir del modo.
+- El fallback de memoria no sustituye otras puertas de publicación.
+  Una prueba parcial del arnés se registra con su alcance real. Los
+  paquetes nuevos solo se copian después del veredicto final; si la
+  ruta del ZIP protegido de v9 aún existe, no se sobrescribe.
 
 ## Ronda v14
 
