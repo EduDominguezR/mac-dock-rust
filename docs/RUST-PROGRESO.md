@@ -2,6 +2,14 @@
 
 ## Estado actual
 
+La ronda v12 parte de `095e630`. La lupa al 200 % pasa de
+17,47–17,77 ms a 10,59–11,34 ms de p95 (medianas por perfil de
+tres pasadas). La matriz completa de escala y perfil pasa 16,7 ms.
+El release extraído pasa el límite de CPU en tres ventanas consecutivas:
+0,06241 / 0,07043 / 0,05736 % en COMPLETO y 0,000 % en BASE. Véanse
+[RUST-MEMORIA.md](RUST-MEMORIA.md#reposo-comparado-por-release-v12) y
+[RUST-PRUEBAS-FINAL.md](RUST-PRUEBAS-FINAL.md#ronda-v12).
+
 La ronda v10 parte de `77d9207`. Reprodujo el código 101 de la Isla
 con traza del panel Sistema, y comprobó el arrastre sintético del
 Dock con persistencia. El desglose inicial de lupa está en

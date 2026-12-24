@@ -5,6 +5,13 @@ Base: commit `f4c4760`. Juez: `src/*.cs` (39 ficheros, SHA-256 idénticos a
 probado), **PARCIAL** (parte sin integrar o sin validar), **PENDIENTE**,
 **VALIDADO** = MIGRADO + prueba de paridad/visual en verde.
 
+**v12, lupa:** p95 ≤ 16,7 ms en las cuatro escalas y los tres perfiles
+del arnés. A partir de 200 %, el dibujo directo de iconos solo se usa
+durante el movimiento. Los nueve fotogramas comparados al volver al
+reposo fueron idénticos a la ruta de v11. El barrido modifica píxeles
+en movimiento; el delta medido figura en [RUST-MEMORIA.md](RUST-MEMORIA.md#lupa-v12-con-alfa-normalizado).
+El cambio de monitor y el DPI físico siguen **NO VERIFICADOS**.
+
 **Cierre del 18/12/2026:** Finder pasa los ciclos de apertura y cierre; la
 enumeración de Columnas sigue siendo síncrona. La comparación visual con
 C# sigue pendiente. El reproductor tiene onda PCM, pero su ejecución con

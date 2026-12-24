@@ -1,5 +1,155 @@
 # RUST-MEMORIA — Presupuesto y desglose de memoria (MacDock Rust)
 
+## Reposo comparado por release, v12
+
+Cinco corridas en primer plano, con el mismo perfil aislado, sin
+reproducción y con ocho procesadores lógicos. BASE dio 0,000 % en
+las cinco corridas (8,88–9,15 MiB Private).
+
+| Orden | COMPLETO, CPU máquina | CPU un núcleo | Private (MiB) | Ventana (s) |
+|---|---:|---:|---:|---:|
+| v11 | 0,10675 % | 0,85397 % | 12,62 | 193,95 |
+| v9 | 0,07656 % | 0,61244 % | 12,77 | 193,90 |
+| v10 | 0,08969 % | 0,71754 % | 13,31 | 193,80 |
+| v9 | 0,10183 % | 0,81462 % | 13,18 | 193,73 |
+| v11 | 0,09869 % | 0,78956 % | 13,23 | 193,94 |
+
+Informes: `%TEMP%\opencode\v12\interleave3`. La serie no reproduce
+0,434–0,463 % de v11. El recolector por hilo no generó archivo en este
+lote. Dos corridas anteriores válidas de v11 (`interleave2`,
+`threads.csv`) registraron 1390,6/1171,9 ms en el hilo principal y
+234,4/281,3 ms en el trabajador más activo; su función exacta está
+sin verificar. Esos deltas incluyen el arranque.
+
+La primera variante v12 (`v12a`, aún experimental) registró tres
+ventanas válidas de COMPLETO: **0,08847 / 0,08245 / 0,06944 %**
+(194,27 / 194,25 / 194,08 s; 13,30 / 13,04 / 13,92 MiB Private).
+BASE quedó en 0,000 % y 8,84–9,01 MiB. Los resultados corresponden
+al EXE `DA5248EF…2C4A9D` y se conservan en
+`%TEMP%\opencode\v12\reposo-v12a-{1,2,3}`. No acreditan un EXE posterior.
+Las tres series de medianas por minuto de COMPLETO fueron
+13,78 → 13,30 → 13,30; 12,97 → 13,16 → 13,04 y
+13,94 → 13,92 → 13,92 MiB. No muestran crecimiento sostenido.
+
+El sondeo corto de 45 s (`quick-compare.txt`) registró
+265,6/203,1 ms en el hilo principal de v11 frente a 78,1/78,1 ms
+en v12a. El trabajador más activo registró 46,9/15,6 ms frente a
+46,9/62,5 ms. Sirve para orientar el diagnóstico, no para aprobar el
+límite. En v11 cada llamada a `IslandRuntime::tick` podía repintar
+la Isla sin cambios si habían pasado 16 ms; el cristal podía provocar
+otro repintado en ese mismo paso. La variante evita ese trabajo al
+estar compacta, sin música ni cambios visibles, mostrando los ojos.
+
+### Release v12 extraído del ZIP
+
+En primer plano, sin reproducción. Las tres ventanas de COMPLETO
+se tomaron consecutivamente del mismo proceso (PID 18912).
+La CPU de la máquina se calcula sobre ocho procesadores lógicos.
+
+| Perfil y ventana | CPU máquina | CPU un núcleo | Private mediana (MiB) | Intervalo Private (MiB) | Duración (s) |
+|---|---:|---:|---:|---:|---:|
+| BASE 1 | 0,00000 % | 0,00000 % | 9,08 | 8,93–9,20 | 204,39 |
+| COMPLETO 1 | 0,06241 % | 0,49926 % | 13,20 | 12,77–13,20 | 194,04 |
+| COMPLETO 2 | 0,07043 % | 0,56345 % | 13,20 | 12,91–13,23 | 194,12 |
+| COMPLETO 3 | 0,05736 % | 0,45889 % | 12,90 | 12,87–12,91 | 194,08 |
+
+**PASS**: las tres ventanas de COMPLETO cumplen 0,1 %. BASE registró
+0,000 % y las medianas de Private de COMPLETO no crecieron. El hilo
+principal consumió 703,1 / 921,9 / 734,4 ms y el trabajador más activo
+203,1 / 156,3 / 125,0 ms. Ese trabajador nació 254 ms tras el inicio;
+la API no devolvió su nombre. Los deltas de v12 se tomaron dentro
+de las ventanas y los de v11 citados antes incluyen arranque.
+Las muestras de hilos no incluyen los que murieron durante una ventana.
+Evidencia: `%TEMP%\opencode\v12\reposo-contiguo-20261223-210737`.
+
+### Referencia de lupa para v12
+
+Ruta de renderizado de v11 con instrumentación, compilada en perfil
+release con arnés. Tres pasadas de 120 pasos por celda; p95 en ms:
+
+| Escala | Static | Frosted | Live |
+|---:|---|---|---|
+| 100 % | 6,98 / 6,65 / 6,41 | 6,50 / 6,31 / 6,90 | 6,47 / 6,67 / 7,44 |
+| 125 % | 8,49 / 8,30 / 8,31 | 8,50 / 8,84 / 8,82 | 10,66 / 8,64 / 8,40 |
+| 150 % | 10,23 / 10,36 / 10,33 | 10,72 / 10,87 / 10,66 | 13,37 / 10,79 / 10,40 |
+| 200 % | 17,47 / 17,45 / 17,65 | 17,63 / 18,21 / 17,68 | 17,74 / 17,77 / 17,79 |
+
+En cada pasada al 200 %: 880 aciertos y 320 fallos (73,3 % de
+aciertos), 23 873 088 B de bitmaps reescalados y 3 143 360 B en caché
+al final del barrido. Se copiaron 116 246 784 B al DIB en 120 llamadas.
+La copia de banda dio 0,07–0,09 ms de p95; el reescalado de iconos,
+5,28–5,41 ms. No hubo solicitudes, capturas ni desenfoques durante
+la lupa; Frosted y Live capturaron antes y al salir.
+
+Pruebas individuales a 200 %, p95 de las tres pasadas (ms):
+
+| Variante | Static | Frosted | Live |
+|---|---|---|---|
+| Unir recortes de tapas | 17,45 / 18,52 / 18,27 | 18,14 / 17,84 / 19,41 | 18,13 / 22,54 / 17,68 |
+| Caché de iconos de 8 MiB | 16,92 / 16,90 / 17,07 | 17,14 / 18,66 / 17,38 | 17,14 / 17,28 / 17,05 |
+
+La caché de 8 MiB terminó con 8 112 384 B. Dio el 91,8 % de
+aciertos, 7 743 744 B de nuevos bitmaps y p95 de reescalado entre
+4,37 y 4,72 ms. Ninguno de estos dos cambios se conserva.
+
+El dibujo directo durante el movimiento dio p95 de **12,64–14,40 ms**
+con interpolación bilineal y **9,89–10,75 ms** con bicúbica de alta
+calidad, siempre al 200 %. En un fotograma por pasada (591 360 píxeles)
+la variante bilineal cambió 47 064–47 216 píxeles con delta máximo de
+255 por canal; la bicúbica, 46 716–46 897 con delta máximo de 163.
+En la bicúbica, 5487–6922 píxeles superaron un delta de 32; la
+repetición del render de referencia dio cero diferencias. Estos
+ensayos no extrapolan el delta máximo a todo el barrido.
+
+### Lupa v12 con alfa normalizado
+
+**PASS** para 16,7 ms: las 36 pasadas de la matriz (120 pasos por
+pasada, tres por escala y perfil) quedaron por debajo de ese límite.
+**FAIL** para 6,9 ms como objetivo repetible de toda la matriz.
+Los p95 totales, en ms, fueron:
+
+| Escala | Static | Frosted | Live |
+|---:|---|---|---|
+| 100 % | 6,33 / 6,58 / 6,14 | 6,77 / 6,55 / 7,59 | 7,47 / 6,45 / 7,38 |
+| 125 % | 8,28 / 8,11 / 8,77 | 8,47 / 8,35 / 8,37 | 8,08 / 8,54 / 8,62 |
+| 150 % | 10,28 / 10,32 / 10,58 | 10,30 / 11,56 / 11,04 | 10,72 / 10,56 / 10,50 |
+| 200 % | 10,34 / 10,59 / 10,93 | 10,68 / 11,40 / 11,34 | 11,06 / 10,82 / 10,86 |
+
+Medianas de las tres pasadas al 200 %. Cada valor es `p50/p95` en
+ms, de la referencia instrumentada a la variante v12. Los p95 de
+subfases no se suman.
+
+| Fase | Static | Frosted | Live |
+|---|---|---|---|
+| Total | 15,10/17,47 → 9,51/10,59 | 15,16/17,68 → 9,67/11,34 | 15,20/17,77 → 9,59/10,86 |
+| Pintura | 14,64/17,00 → 9,12/10,18 | 14,72/17,34 → 9,29/10,97 | 14,79/17,34 → 9,22/10,50 |
+| Limpieza y geometría | 0,19/0,27 → 0,19/0,26 | 0,19/0,30 → 0,19/0,30 | 0,19/0,29 → 0,19/0,24 |
+| Banda y tapas | 2,30/2,52 → 2,31/2,93 | 2,30/2,51 → 2,31/3,03 | 2,31/2,55 → 2,31/2,68 |
+| Preparar bitmap de tapas | 0,00/0,00 → 0,00/0,00 | 0,00/0,00 → 0,00/0,00 | 0,00/0,00 → 0,00/0,00 |
+| Copia al DIB | 0,05/0,07 → 0,05/0,07 | 0,05/0,08 → 0,04/0,07 | 0,04/0,08 → 0,04/0,08 |
+| Cristal | — | 0,07/0,09 → 0,07/0,09 | 0,07/0,09 → 0,07/0,09 |
+| Iconos e indicadores | 11,33/13,67 → 5,05/5,61 | 11,30/13,62 → 5,07/5,71 | 11,34/13,68 → 5,07/5,65 |
+| Reescalado previo de iconos | 3,24/5,29 → 0,00/0,00 | 3,25/5,29 → 0,00/0,00 | 3,28/5,34 → 0,00/0,00 |
+| Normalización de alfa | — → 0,63/0,65 | — → 0,63/0,65 | — → 0,63/0,66 |
+| Presentación | 0,35/0,43 → 0,34/0,39 | 0,35/0,42 → 0,34/0,41 | 0,35/0,41 → 0,35/0,41 |
+
+Cada pasada al 200 % dibujó 1200 iconos directamente: cero consultas
+a la caché de escalas y cero bitmaps reescalados. Quedaron 368 640 B
+de caché del calentamiento; las 120 copias de banda siguen sumando
+116 246 784 B. El contador de copias no incluye los píxeles de origen
+del icono copiados al crear su bitmap GDI+. El barrido no hizo capturas
+ni desenfoques. En
+Frosted y Live hubo dos fotogramas de más de 24 ms por pasada al
+200 %; el máximo de la matriz fue 32,12 ms.
+
+En los nueve fotogramas de movimiento comparados, de 591 360 píxeles,
+cambiaron 47 463–47 644; 5946–7381 superaron un delta de 32 y el
+máximo fue 161 por canal. Pasaron los nueve controles de reposo con
+cero píxeles distintos frente a la ruta de v11 y cero píxeles
+nuevos con RGB superior a alfa durante el movimiento. Los archivos
+por pasada están en `%TEMP%\opencode\v12\lupa-final-20261223-203658`;
+la referencia, en `lupa-referencia-20261223-201703`.
+
 ## Diagnóstico inicial de lupa v10
 
 120 fotogramas por celda, con arnés instrumentado y escalas

@@ -2,6 +2,38 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v12
+
+- Para medir v9 y v10 se activa solo la ventana del proceso aislado
+  desde el validador. Los ejecutables de referencia salen de exportaciones
+  limpias; las corridas en las que Windows no concedió el foco quedan
+  **NO VERIFICADAS**.
+- La comparación intercalada reproducida sirve de referencia para el
+  gasto actual. Las dos corridas históricas de v11 por encima de 0,4 %
+  se conservan, pero no se atribuye ese pico a un cambio de v11.
+- Se evalúa evitar los repintados de la Isla compacta sin cambios antes
+  de alterar las cadencias del cristal Vivo o del sondeo multimedia.
+- Se descartó unificar los recortes de las tapas: no mejoró el p95
+  de la banda ni del fotograma. Ampliar la caché de iconos de 3 a
+  8 MiB redujo los fallos de 320 a 99 y el p50 total, pero ninguna
+  pasada al 200 % alcanzó 16,7 ms y retuvo casi 5 MiB adicionales
+  durante la lupa. Se conserva el tope de 3 MiB.
+- Se toma como referencia el ensayo v11 de presentación parcial: el
+  coste de comparar y retener un fotograma elevó la fase de
+  presentación de 0,40–0,44 a 0,72–0,88 ms. La columna de la banda
+  ya se reutiliza a igual altura; las tapas dependen de la posición
+  fraccionaria de los bordes, además de la altura.
+- El dibujo bicúbico directo se usa para la lupa en movimiento
+  a partir del 200 %. La primera matriz produjo 839 píxeles nuevos con
+  RGB superior a alfa en cada muestra de movimiento, pese a cumplir
+  el p95. La variante sin normalización queda descartada. La
+  normalización cuesta 0,65–0,66 ms de p95 (medianas por perfil), dejó
+  cero píxeles inválidos nuevos y se desactiva al volver al reposo.
+- Se conserva la corrección de reposo de Isla: el release completo
+  pasó 0,1 % en tres ventanas consecutivas, con el mismo proceso y
+  sin crecimiento de Private. El pico histórico de v11 sigue sin
+  causa confirmada.
+
 ## Ronda v11
 
 - La validación del release exige un escritorio de entrada `Default` y

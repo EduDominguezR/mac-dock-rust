@@ -393,6 +393,100 @@ y sin arnés quedaron **NO VERIFICADAS** al bloquearse la sesión.
   **39 850 307 584** después: **941 772 800 bytes (898,14 MiB)**.
   Medición en `v10\limpieza-resultado.json`.
 
+## Ronda v12
+
+La serie intercalada v11/v9/v10/v9/v11 terminó con
+escritorio de entrada activo y foco propio en todas las corridas.
+BASE registró 0,000 % en las cinco. En COMPLETO, una corrida de v9
+y una de v11 excedieron 0,1 %. Los intentos anteriores sin foco se
+clasifican **NO VERIFICADOS**. Véase el desglose en
+[RUST-MEMORIA.md](RUST-MEMORIA.md#reposo-comparado-por-release-v12).
+
+- **PASS**: release extraído del ZIP. BASE dio 0,000 % y las tres
+  ventanas consecutivas de COMPLETO 0,06241 / 0,07043 / 0,05736 %
+  de CPU máquina. Private: 13,20 / 13,20 / 12,90 MiB en COMPLETO.
+
+- **PASS**: `cargo fmt --all --check` y Clippy `-D warnings`.
+- **PASS**: 376 pruebas unitarias sin arnés y 376 con arnés.
+  Pasaron los 18 casos de halo, la prueba de 1200 llamadas a la
+  Isla compacta sin repintados y el instalador en sandbox con
+  registro simulado. El instalador no se ejecutó sobre el registro real.
+- **PASS**: 60 y 260 ciclos en cada uno de los 12 escenarios del
+  arnés, cero superficies fallidas y cero cierres `0xE0464645`.
+  **PASS** también para los 300 ciclos de transiciones de Isla.
+  Informes: `%TEMP%\opencode\v12\regresiones\resultado-completo.txt`
+  y las corridas `204501-426`, `204837-119` y `210148-629`.
+- **PASS**: lupa, 36 pasadas de 120 pasos y p95 ≤ 16,7 ms en todas.
+  Nueve comparaciones a 200 % con cero diferencias en reposo y cero
+  píxeles inválidos nuevos con alfa premultiplicado en movimiento.
+- **FAIL**: 6,9 ms como presupuesto de p95 para toda la matriz.
+
+Paquetes verificados por ruta en `%TEMP%\opencode\v12\candidato-final`.
+EXE PE x64, versión 3.7.0.0, `asInvoker` y `PerMonitorV2`.
+No contiene `MACDOCK_TEST_` ni `PERF_TEST` en ASCII o UTF-16LE.
+El EXE del ZIP portable y los dos EXE del instalador coinciden por
+SHA-256 con `MacDock.exe`.
+
+| Archivo | Bytes | SHA-256 |
+|---|---:|---|
+| `MacDock.exe` | 1 986 560 | `324107B6D8803078DB62500C815C7AD61A97C5EA1B29E098C215F7CF2E00A81A` |
+| `MacDock-Portable.zip` | 999 847 | `B3C16E9FDBF5EF65ABF9A35324192BF577FAC84F52206B914AC742705CDCC741` |
+| `MacDock-Instalador.zip` | 2 000 096 | `958075BEF50C4D443198F09F02733BFFA0F25CA0FA40257123762FFAFA2AC146` |
+
+Código: `56051ae`.
+
+**PASS**, ambos ejecutables de mantenimiento en seco, salida 0.
+**PASS**, humo del portable extraído: 317 aperturas y cierres de
+Ajustes, Lanzador y Spotlight por ventana, última muestra a los
+1815,61 s y cierre normal. Hubo un escalón de 561 a 573 handles y
+de 49 a 50 GDI alrededor del ciclo 250. Los valores se estabilizaron
+en 573/50, iguales al final de v11; se registró una subida puntual a
+575 handles en Lanzador. El rango de Private tras los 200 ciclos
+de calentamiento fue inferior a 1,5 MiB en cada ventana.
+
+En los ciclos 201–260 la pendiente de handles fue +0,1667 a +0,1797
+por ciclo y la de GDI +0,0139 a +0,0150 por ciclo debido al escalón.
+En los últimos 60 ciclos, la pendiente de handles quedó en
+0–0,0008 por ciclo, GDI en 0 y Private descendió (−6817 a −9059
+bytes por ciclo). No se aprecia crecimiento lineal sostenido. Origen
+del escalón **NO VERIFICADO**. Evidencia: `%TEMP%\opencode\v12\humo-final`.
+
+**PASS**, pendientes de recursos en el arnés de perfil release:
+260 ciclos por cada uno de los 12 escenarios, cero fallos. En los
+ciclos 201–260 las pendientes de handles, GDI y USER fueron cero o
+negativas en todos. Algunas muestras de Private de Finder y Cápsulas
+oscilaron; en Cápsulas hubo un máximo aislado de 16,70 MiB en el ciclo
+252, frente a 11,23 MiB al terminar. Los extremos no forman una
+tendencia lineal. Desglose de los cuatro escenarios requeridos:
+
+| Ventana | Handles inicio → fin | GDI inicio → fin | Private inicio → fin (MiB) | Pendiente Private (B/ciclo) |
+|---|---:|---:|---:|---:|
+| Ajustes | 209 → 209 | 13 → 13 | 4,01 → 4,01 | −0,46 |
+| Lanzador | 211 → 211 | 13 → 13 | 3,16 → 3,07 | −2417,20 |
+| Centro Clásico | 211 → 211 | 13 → 13 | 4,07 → 4,04 | −728,38 |
+| Centro Cápsulas | 384 → 384 | 52 → 49 | 11,09 → 11,23 | +10 541,48 |
+
+La recta de Cápsulas representa +0,60 MiB en 60 ciclos; el cambio
+entre extremos fue +0,14 MiB. Informe completo:
+`%TEMP%\opencode\v12\pendientes-release\pendientes.csv`.
+
+### Cierre de v12
+
+- **PASS**, Defender: 11 registros a la entrada y 11 a la salida;
+  cero nuevos respecto de la entrada o del historial de `05387d2`
+  (12 identificadores, uno ausente ya al inicio).
+- **PASS**, 39 hashes SHA-256 de C# coinciden con `mac-os-main` y con
+  la entrada. Los 15 hashes de `dist-rust\` y `Releases-rust\` siguen
+  intactos. El candidato permanece en `%TEMP%\opencode\v12\candidato-final`.
+- **NO VERIFICADA**: instalación y desinstalación reales, inicio de
+  sesión, claves reales de registro del instalador, energía, reinicio
+  de Explorer y bandeja real, hidratación OneDrive, cambios de DPI
+  físico y monitores, 144 Hz, Windows 10 y periféricos Bluetooth.
+  Las mediciones válidas tuvieron un escritorio de entrada activo.
+- C: libre a la entrada **39 489 318 912 B**, antes de retirar los
+  intermedios **35 950 723 072 B** y al comprobar el cierre tras la
+  limpieza **39 303 073 792 B**. Se conservaron los informes y paquetes.
+
 ## Ronda v11
 
 Base: `f3b7127`. El SHA-256 del candidato v10 coincidió antes de
