@@ -16,6 +16,15 @@ La edición pública se compiló sin `herramientas-elevadas` y sin arnés.
 - **PASS, metadatos del EXE:** PE x64, `asInvoker`, `PerMonitorV2`,
   empresa/producto/descripción `MacDock`, versión `3.7.0.0`. No se
   encontraron `MACDOCK_TEST_` ni `PERF_TEST` en ASCII o UTF-16LE.
+- **PASS, Defender estático:** los dos ZIP, el EXE principal y sus
+  tres copias extraídas superaron el escaneo por ruta exacta.
+  `escaneo-exe.csv` registra las rutas y huellas; los ejecutables
+  extraídos coinciden con el binario principal.
+- **PASS, compilación y unitarias:** `fmt --check`, Clippy con
+  `-D warnings` con y sin funciones adicionales, y 377 pruebas por
+  suite con y sin arnés. Evidencia: `unitarias-sin-arnes.txt` y
+  `unitarias-con-arnes.txt` en `%TEMP%\opencode\v14`. Los 18 casos
+  de halo y el hash Static de la suite pasaron.
 
 | Artefacto | SHA-256 |
 |---|---|
