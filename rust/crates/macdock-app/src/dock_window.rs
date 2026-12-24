@@ -452,6 +452,7 @@ struct DockState {
     full_app_gate: std::sync::Arc<std::sync::atomic::AtomicBool>,
     game: Option<crate::game_mode::Runtime>,
     game_signal: bool,
+    game_visibility_dirty: bool,
     #[cfg(feature = "test-harness")]
     settings_probe_exit: i32,
     last_fg: isize,
@@ -1077,6 +1078,8 @@ fn update_game_mode(state: &RefCell<DockState>, window: &LayeredWindow, data_dir
         st.glass_frozen = false;
     }
     let mut st = state.borrow_mut();
+    st.game_visibility_dirty |=
+        previous.active != current.active || previous.hide_fullscreen != current.hide_fullscreen;
     if current.active {
         st.preview = None;
         st.window_animations = None;
@@ -5850,7 +5853,8 @@ fn burst_loop_inner(
                 let st = state.borrow();
                 corner_due || st.edge_last.is_none() || st.last_edge_cursor != cursor
             };
-            if edge_need && edge_due {
+            let game_visibility = std::mem::take(&mut state.borrow_mut().game_visibility_dirty);
+            if (edge_need && edge_due) || game_visibility {
                 state.borrow_mut().edge_last = Some(std::time::Instant::now());
                 state.borrow_mut().last_edge_cursor = cursor;
                 // Pantalla completa solo al cambiar el primer
@@ -5872,6 +5876,8 @@ fn burst_loop_inner(
                 let effects = crate::game_mode::effects();
                 let full_now = if effects.active {
                     effects.hide_fullscreen
+                } else if game_visibility && !edge_need {
+                    false
                 } else if fg_changed || state.borrow().game_signal {
                     crate::widgets::reassert_desktop();
                     crate::player_window::reassert_desktop();
@@ -7075,6 +7081,7 @@ fn setup_dock(
         full_app_gate: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         game: Some(game),
         game_signal: false,
+        game_visibility_dirty: crate::game_mode::effects().active,
         #[cfg(feature = "test-harness")]
         settings_probe_exit: 1,
         last_fg: 0,
@@ -7890,20 +7897,53 @@ fn run_game_transitions(setup: &DockSetup, data_dir: &str) -> i32 {
 
     let original = setup.state.borrow().cfg.game_mode.clone();
     let original_style = win32::get_window_long_ptr(setup.window.hwnd(), -20);
+    let mut stats = macdock_render::FrameStats::new();
+    let mut last_draw = std::time::Instant::now();
+    let mut last_mag = -1.0;
+    let mut last_x = f32::MAX;
+    let mut step = || {
+        burst_loop_inner(
+            &setup.state,
+            &setup.canvas,
+            &setup.window,
+            &mut stats,
+            &mut last_draw,
+            &mut last_mag,
+            &mut last_x,
+            setup.x,
+            setup.y,
+            setup.width,
+            setup.height,
+            None,
+            Some(&mut |_| -1000.0),
+            data_dir,
+            true,
+        );
+    };
     let mut report = String::new();
     let mut valid = true;
     for round in 1..=300 {
-        setup.state.borrow_mut().cfg.game_mode.mode = Mode::Always;
+        {
+            let mut st = setup.state.borrow_mut();
+            st.cfg.game_mode.mode = Mode::Always;
+            if let Some(runtime) = &mut st.game {
+                runtime.forced_shell = Some(ShellState::Exclusive);
+            }
+        }
         update_game_mode(&setup.state, &setup.window, data_dir);
+        step();
         let effects = crate::game_mode::effects();
         valid &= effects.active
             && effects.remove_hooks == original.remove_hooks
             && effects.pause_updates == original.pause_updates
             && effects.static_glass == original.static_glass
+            && setup.state.borrow().full_app == original.hide_fullscreen
             && win32::get_window_long_ptr(setup.window.hwnd(), -20) & 0x08000000 != 0;
         setup.state.borrow_mut().cfg.game_mode = original.clone();
         update_game_mode(&setup.state, &setup.window, data_dir);
+        step();
         valid &= !crate::game_mode::effects().active
+            && !setup.state.borrow().full_app
             && win32::get_window_long_ptr(setup.window.hwnd(), -20) == original_style;
         pump_for(0, &mut || {});
         if round % 10 == 0 {

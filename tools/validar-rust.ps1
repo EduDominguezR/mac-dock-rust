@@ -11,6 +11,7 @@ param(
     [switch]$RastrearModulos,
     [ValidateRange(1, 3)][int]$PasadasLupa = 3,
     [switch]$ActivarCandidato,
+    [switch]$LupaJuego,
     [ValidateSet('BASE', 'COMPLETO', 'JUEGO')][string[]]$PerfilCandidato = @('BASE', 'COMPLETO'),
     [ValidateSet(60, 260)][int]$CiclosPorVentana = 60
 )
@@ -331,6 +332,7 @@ Assert-ValidationNoMacDock
 if ($RastrearModulos -and $CasoArnes -notin 'MedirBase', 'MedirCompleto') {
     throw '-RastrearModulos requiere -CasoArnes MedirBase o MedirCompleto.'
 }
+if ($LupaJuego -and $CasoArnes -ne 'LupaDpi') { throw '-LupaJuego requiere -CasoArnes LupaDpi.' }
 if ($Candidato -or $Datos) {
     if (!$Candidato -or !$Datos -or $PaqueteUnitario -or $CasoArnes -or $SoloArnes -or $UnitariasConArnes) {
         throw 'La medición requiere exclusivamente -Candidato y -Datos.'
@@ -495,7 +497,7 @@ if ($CasoArnes -eq 'AjustesIsla') {
 }
 if ($CasoArnes -eq 'ModoJuego') {
     Invoke-ArnesEnv $harness @{ MACDOCK_TEST_DOCK_WINDOW = '1'; MACDOCK_TEST_GAME_MODE = '1' } @(
-        'ModoJuego=0', 'AutoRefresh=0', 'AutoTheme=0'
+        'ModoJuego=0', 'AutoRefresh=0', 'AutoTheme=0', 'AutoHide=0', 'HotCorners=0', 'LanzadorEsquina=0'
     ) 30000
 }
 if ($CasoArnes -eq 'CiclosJuego') {
@@ -521,15 +523,18 @@ if ($CasoArnes -eq 'ModulosCaptura') {
 }
 if ($CasoArnes -eq 'LupaDpi') {
     $slow = @()
+    $profiles = if ($LupaJuego) { @(1) } else { @(1, 2, 3) }
     for ($pass = 1; $pass -le $PasadasLupa; $pass++) {
         foreach ($scale in 100, 125, 150, 200) {
-            foreach ($profile in 1, 2, 3) {
+            foreach ($profile in $profiles) {
                 foreach ($quality in 0, 1, 2) {
                     $label = "p$pass-$scale-$profile-q$quality"
+                    $config = @("Vidrio.Dock=$profile,65,50,0", "MagnifierQuality=$quality")
+                    if ($LupaJuego) { $config += 'ModoJuego=2' }
                     Invoke-ArnesEnv $harness @{
                         MACDOCK_TEST_DOCK_WINDOW = '1'
                         MACDOCK_TEST_DOCK_GLASS_BENCH = $scale
-                    } @("Vidrio.Dock=$profile,65,50,0", "MagnifierQuality=$quality") 30000 $label
+                    } $config 30000 $label
                     $report = Join-Path $run "MACDOCK_TEST_DOCK_GLASS_BENCH-MACDOCK_TEST_DOCK_WINDOW-$label\hover-cristal.txt"
                     $metric = Get-Content -LiteralPath $report | Select-String '^p95_total_ms=([0-9.]+)$'
                     if (!$metric) { throw "Falta el p95 de $label." }

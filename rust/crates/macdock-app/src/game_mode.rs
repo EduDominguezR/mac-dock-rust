@@ -27,6 +27,8 @@ pub fn effects() -> Effects {
 pub struct Runtime {
     detector: Detector,
     reduced: Option<win32::OwnGameScheduling>,
+    #[cfg(feature = "test-harness")]
+    pub forced_shell: Option<ShellState>,
 }
 
 fn process(pid: u32) -> Option<Process> {
@@ -95,6 +97,12 @@ impl Runtime {
                 active: options.mode == Mode::Always,
                 exclusive: false,
             }
+        };
+        #[cfg(feature = "test-harness")]
+        let status = if let Some(shell) = self.forced_shell {
+            self.detector.evaluate(options, None, shell, false)
+        } else {
+            status
         };
         let lowered = system && status.active && options.lower_priority;
         if lowered {
