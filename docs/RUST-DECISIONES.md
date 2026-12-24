@@ -2,6 +2,15 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v14
+
+- E13 se identifica por la ruta exacta `Releases-rust\MacDock.exe`
+  y su `DetectionID`, no por el nombre compartido de la amenaza. Los
+  dos registros de `dist-rust\MacDock.exe` tienen otros identificadores.
+  Aunque comenzaron segundos antes de E13, estaban fuera de la línea
+  base autorizada al inicio de v14. Se aplicó la parada sin ejecutar
+  MacDock, publicar ni limpiar. Véase [RUST-FORENSE-V14.md](RUST-FORENSE-V14.md).
+
 ## Ronda v12
 
 - Para medir v9 y v10 se activa solo la ventana del proceso aislado
