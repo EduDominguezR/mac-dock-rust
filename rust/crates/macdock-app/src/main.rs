@@ -56,6 +56,7 @@ MacDock 3.7.0 (Rust) — puerto en curso del MacDock de C#
 Uso: MacDock [--datos <carpeta absoluta>] [opción]
 
   --datos <carpeta>   Datos aislados para pruebas (rechaza la carpeta real)
+  --primer-plano     Activar el Dock de diagnóstico con --datos bajo TEMP
   --battery-probe     Lectura de baterías Bluetooth presentes (PnP)
   --finder            Abrir el Finder (mensaje a la ventana; si no hay, Explorer)
   --spotlight         Abrir Spotlight (mensaje a la ventana)
@@ -63,7 +64,7 @@ Uso: MacDock [--datos <carpeta absoluta>] [opción]
   --settings          Abrir Ajustes (mensaje a la ventana)
   --exit              Cerrar MacDock (mensaje a la ventana)
   --trim              Recortar memoria de la instancia en curso (mensaje)
-  --install           Instalar (pendiente: solo en seco, ver docs)
+  --install           Instalar para el usuario actual
   --uninstall         Desinstalar (pendiente: solo en seco, ver docs)
   --help, --version   Esta ayuda / versión
 
@@ -255,48 +256,7 @@ fn log_error(data_dir: &str, text: &str) {
     );
 }
 
-/// Pánico del hilo principal a error.log (equivalente ligero del handler
-/// de excepciones de Program.Main, Dock.cs:243-246).
-fn format_plan_step(step: &macdock_installer::setup_plan::PlanStep) -> String {
-    use macdock_installer::setup_plan::PlanStep::*;
-    match step {
-        CreateDirectory(d) => format!("Crear carpeta {d}"),
-        CopySelfToExe { from, to } => format!("Copiar {from} a {to}"),
-        WriteRuntimeConfig(p) => format!("Escribir {p} si no existe"),
-        RegistryUninstallValues(vals) => {
-            let parts: Vec<String> = vals
-                .iter()
-                .map(|(n, k, v)| format!("{n}={v} ({k:?})"))
-                .collect();
-            format!("Registro de desinstalación: {}", parts.join(", "))
-        }
-        UpdateStartLink {
-            path,
-            target,
-            args,
-            enabled,
-            replace,
-        } => format!(
-            "{} acceso {path} -> {target} {args} (replace={replace})",
-            if *enabled { "Activar" } else { "Desactivar" }
-        ),
-        RemoveLegacyRun => "Quitar MacDock de HKCU\\...\\Run (legado)".into(),
-        MenuLinks(links) => {
-            let parts: Vec<String> = links
-                .iter()
-                .map(|(n, dest, args, on)| {
-                    format!("{n} {dest} {args} [{}]", if *on { "sí" } else { "no" })
-                })
-                .collect();
-            format!("Accesos del menú Inicio: {}", parts.join("; "))
-        }
-        RestoreSettingsDryRun => "Restaurar ajustes de Windows desde respaldo (seco)".into(),
-        DeleteLink(p) => format!("Borrar acceso {p}"),
-        DeleteFileIfMatches(p) => format!("Borrar {p} si coincide"),
-        DeleteUninstallKeyTree => "Borrar clave de desinstalación".into(),
-    }
-}
-
+/// Pánico del hilo principal a error.log (Dock.cs:243-246).
 fn install_crash_log(data_dir: &str) {
     let dir = data_dir.to_string();
     std::panic::set_hook(Box::new(move |info| {
@@ -584,7 +544,11 @@ fn main() {
             }
             let run = || {
                 macdock_native::set_process_dpi_awareness_per_monitor_v2();
-                dock_window::run_dock_window(&data_dir, false)
+                dock_window::run_dock_window(
+                    &data_dir,
+                    false,
+                    matches!(surface.as_str(), "medicion" | "medicion-selector"),
+                )
             };
             if std::env::var_os("MACDOCK_TEST_MODULE_TRACE").is_some() {
                 exit(crash_stack::trace_graphics_loads(
@@ -639,7 +603,9 @@ fn main() {
         }
         if std::env::var_os("MACDOCK_TEST_DOCK_WINDOW").is_some() {
             let reorder = std::env::var_os("MACDOCK_TEST_DOCK_REORDER").is_some();
+            let taskbar = std::env::var_os("MACDOCK_TEST_DOCK_TASKBAR").is_some();
             if (reorder
+                || taskbar
                 || std::env::var_os("MACDOCK_TEST_DOCK_REAL_INPUTS").is_some()
                 || std::env::var_os("MACDOCK_TEST_DOCK_GLASS_BENCH").is_some())
                 && raw_args.first().map(String::as_str) != Some("--datos")
@@ -647,6 +613,7 @@ fn main() {
                 exit(2);
             }
             if (reorder
+                || taskbar
                 || std::env::var_os("MACDOCK_TEST_DOCK_GLASS_BENCH").is_some()
                 || std::env::var_os("MACDOCK_TEST_DOCK_PREVIEW_TARGET").is_some())
                 && isolated_diagnostic_dir(&data_dir).is_none()
@@ -659,7 +626,7 @@ fn main() {
             if raw_args.first().map(String::as_str) != Some("--datos") {
                 exit(2);
             }
-            exit(dock_window::run_dock_window(&data_dir, false));
+            exit(dock_window::run_dock_window(&data_dir, false, false));
         }
         if std::env::var_os("MACDOCK_TEST_BATTERY_POPUP_WINDOW").is_some() {
             exit(battery_popup::run_battery_popup_test(&data_dir));
@@ -790,9 +757,17 @@ fn main() {
     let install = !uninstall
         && ((!args.is_empty() && args[0] == "--install") || exe_name == "instalar macdock");
     if uninstall || install {
-        // Instalador en seco (T9): guardas del juez y plan como
-        // datos (setup_plan). No se ejecuta ningún paso.
         let dir = real_data_dir();
+        if args.iter().any(|arg| arg == "--dry-run") {
+            let exe = macdock_installer::setup_plan::exe_path(&dir);
+            if uninstall {
+                out(&format!("Desinstalar MacDock (modo seco): retirar los accesos propios y el registro MacDockRust. Retirar {exe} solo si coincide con el SHA-256 registrado y no es el ejecutable en uso."));
+            } else {
+                out(&format!("Instalar MacDock (modo seco): copiar a {exe} si el destino está libre o pertenece a MacDock Rust, registrar MacDockRust y crear los accesos propios del menú Inicio. Inicio con Windows es opcional."));
+            }
+            out("Se conservan la configuración y los respaldos.");
+            exit(0);
+        }
         let user_registration = data_dir.eq_ignore_ascii_case(&dir);
         let window_exists = macdock_native::find_window(None, Some("MacDockWindow")).is_some();
         let dir_is_link = std::fs::symlink_metadata(&dir)
@@ -806,52 +781,53 @@ fn main() {
             out(&err);
             exit(1);
         }
-        let self_path = std::env::current_exe()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let exe_len = std::fs::metadata(&self_path).map(|m| m.len()).unwrap_or(0);
-        let plan = if uninstall {
-            let exe = macdock_installer::setup_plan::exe_path(&dir);
-            let config_matches = std::fs::read_to_string(format!("{exe}.config"))
-                .map(|c| c == macdock_installer::setup_plan::RUNTIME_CONFIG)
-                .unwrap_or(false);
-            // IsInstalledBinary aproximado: sin VERSIONINFO en el
-            // exe Rust, manda el hash registrado (o su ausencia).
-            let is_installed = {
-                let exists = std::path::Path::new(&exe).is_file();
-                let registered = macdock_native::registry::read_hkcu_string(
-                    macdock_installer::setup_plan::UNINSTALL_KEY,
-                    "MacDockSha256",
-                );
-                let hash_ok = match &registered {
-                    None => true,
-                    Some(h) => {
-                        let bytes = std::fs::read(&exe).unwrap_or_default();
-                        let digest = macdock_media::sha256::sha256(&bytes);
-                        macdock_media::sha256::bit_converter_string(&digest).eq_ignore_ascii_case(h)
-                    }
+        {
+            let maintenance = (|| -> std::io::Result<()> {
+                let _guard = macdock_native::Singleton::try_create("MacDock_Singleton_v1")
+                    .ok_or_else(|| std::io::Error::other("Cierra MacDock antes de continuar."))?;
+                let executable = std::env::current_exe()?;
+                let mut windows = macdock_installer::setup::Windows::for_user(PathBuf::from(&dir))?;
+                let message = if uninstall {
+                    "¿Quitar MacDock para este usuario? Se conservarán la configuración y los respaldos."
+                } else {
+                    "¿Instalar MacDock para este usuario? Se conservarán la configuración y los respaldos."
                 };
-                exists && hash_ok
-            };
-            macdock_installer::setup_plan::uninstall_plan(
-                &dir,
-                &self_path,
-                config_matches,
-                is_installed,
-            )
-        } else {
-            macdock_installer::setup_plan::install_plan(&dir, &self_path, exe_len, false)
-        };
-        out(&format!(
-            "{} MacDock (modo seco: no se aplica ningún cambio):",
-            if uninstall { "Desinstalar" } else { "Instalar" }
-        ));
-        for (i, step) in plan.iter().enumerate() {
-            out(&format!("  {}. {}", i + 1, format_plan_step(step)));
+                if !macdock_native::win32::message_box_yes_no(message, "MacDock") {
+                    return Ok(());
+                }
+                if uninstall {
+                    let remaining = macdock_installer::setup::uninstall(&mut windows, &executable)?;
+                    if remaining {
+                        macdock_native::win32::message_box_warning(
+                            "Se quitaron los accesos y el registro. Se conservó MacDock.exe.",
+                            "MacDock",
+                        );
+                    }
+                } else {
+                    let startup = macdock_native::win32::message_box_yes_no(
+                        "¿Iniciar MacDock al entrar en Windows?",
+                        "MacDock",
+                    );
+                    macdock_installer::setup::install(&mut windows, &executable, startup)?;
+                }
+                Ok(())
+            })();
+            if let Err(error) = maintenance {
+                out(&error.to_string());
+                macdock_native::win32::message_box_error(&error.to_string(), "MacDock");
+                exit(1);
+            }
+            exit(0);
         }
-        exit(0);
     }
 
+    let foreground = args.as_slice() == ["--primer-plano"];
+    if foreground
+        && (raw_args.first().map(String::as_str) != Some("--datos")
+            || isolated_diagnostic_dir(&data_dir).is_none())
+    {
+        exit(2);
+    }
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let _singleton = match macdock_native::Singleton::try_create("MacDock_Singleton_v1") {
         Some(s) => s,
@@ -860,7 +836,7 @@ fn main() {
     install_crash_log(&data_dir);
     macdock_native::sys::gamma_init(&data_dir);
     append_log(&data_dir, "arranque.log", "arranque");
-    let code = dock_window::run_dock_window(&data_dir, true);
+    let code = dock_window::run_dock_window(&data_dir, true, foreground);
     macdock_native::sys::restore_gamma();
     exit(code);
 }
@@ -2088,6 +2064,19 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
             let _ = writeln!(f, "{line}");
         }
     };
+    let sample = |label: &str, cycle| {
+        if (200..260).contains(&cycle) {
+            use macdock_native::win32 as w;
+            emit(&format!(
+                "RECURSOS,{label},{},{},{},{},{}",
+                cycle + 1,
+                w::process_handle_count(),
+                w::process_gdi_count(),
+                w::process_user_count(),
+                w::process_private_bytes()
+            ));
+        }
+    };
     // Windows 11 CoreMessaging falla (0xE0464645) si el proceso se queda sin
     // ventanas entre ciclos; el producto conserva el Dock y el arnés no.
     let _anchor = macdock_native::window::LayeredWindow::create(
@@ -2144,7 +2133,8 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     };
     let mut failures = 0usize;
     let mut verified = std::collections::HashMap::<&'static str, usize>::new();
-    let mut collect = |label: &'static str, cycle: usize| {
+    let mut collect = |label: &'static str, cycle: usize, profile: &str| {
+        sample(if profile.is_empty() { label } else { profile }, cycle);
         let mut verified_now = 0usize;
         while let Ok((title, visible, nonzero, drawn)) = verify_rx.try_recv() {
             let ok = visible && nonzero && drawn;
@@ -2176,7 +2166,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         for i in 0..cycles {
             let t0 = std::time::Instant::now();
             let rc = settings_window::run_settings_window(data_dir, &|| false, &|_| {});
-            collect("Ajustes", i);
+            collect("Ajustes", i, "");
             let ms = t0.elapsed().as_millis();
             worst = worst.max(ms);
             emit(&format!("STABILITY ajustes {i} {ms} ms rc={rc}"));
@@ -2191,7 +2181,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
         let rc = launcher_window::run_launcher_window(data_dir, &|| false);
-        collect("Lanzador", i);
+        collect("Lanzador", i, "");
         let ms = t0.elapsed().as_millis();
         worst_l = worst_l.max(ms);
         emit(&format!("STABILITY lanzador {i} {ms} ms rc={rc}"));
@@ -2215,7 +2205,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
             data_dir,
             &|| false,
         );
-        collect("Centro de Control", i);
+        collect("Centro de Control", i, "Centro clásico");
         let ms = t0.elapsed().as_millis();
         worst_c = worst_c.max(ms);
         emit(&format!("STABILITY centro {i} {ms} ms tema={changed}"));
@@ -2224,7 +2214,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
         let rc = settings_window::run_settings_window(data_dir, &|| false, &|_| {});
-        collect("Ajustes", i);
+        collect("Ajustes", i, "");
         let ms = t0.elapsed().as_millis();
         worst_settings = worst_settings.max(ms);
         emit(&format!("STABILITY ajustes {i} {ms} ms rc={rc}"));
@@ -2244,7 +2234,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
         let rc = finder_window::run_finder_window_at(data_dir, &finder_fixture.to_string_lossy());
-        collect("Finder", i);
+        collect("Finder", i, "");
         let ms = t0.elapsed().as_millis();
         worst_finder = worst_finder.max(ms);
         emit(&format!("STABILITY finder {i} {ms} ms rc={rc}"));
@@ -2253,7 +2243,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
         let rc = run_spotlight_window(data_dir);
-        collect("Spotlight", i);
+        collect("Spotlight", i, "");
         let ms = t0.elapsed().as_millis();
         worst_spot = worst_spot.max(ms);
         emit(&format!("STABILITY spotlight {i} {ms} ms rc={rc}"));
@@ -2264,7 +2254,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
         let rc = finder_window::run_quicklook(&quick_path.to_string_lossy(), true);
-        collect("Quick Look", i);
+        collect("Quick Look", i, "");
         let ms = t0.elapsed().as_millis();
         worst_quick = worst_quick.max(ms);
         emit(&format!("STABILITY quicklook {i} {ms} ms rc={rc}"));
@@ -2273,7 +2263,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
         let rc = battery_popup::run_battery_popup_window(&[], scale, true, (100, 100));
-        collect("Periféricos", i);
+        collect("Periféricos", i, "");
         let ms = t0.elapsed().as_millis();
         worst_battery = worst_battery.max(ms);
         emit(&format!("STABILITY perifericos {i} {ms} ms rc={rc}"));
@@ -2301,7 +2291,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
             data_dir,
             &|| false,
         );
-        collect("Centro de Control", i);
+        collect("Centro de Control", i, "Cápsulas");
         let ms = t0.elapsed().as_millis();
         worst_mixer = worst_mixer.max(ms);
         emit(&format!(
@@ -2313,7 +2303,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
         let rc = crate::volume_popup::run_volume_popup(screen.0 + screen.2 - 8, light, &cfg);
-        collect("Volumen por aplicación", i);
+        collect("Volumen por aplicación", i, "");
         let ms = t0.elapsed().as_millis();
         worst_volume = worst_volume.max(ms);
         emit(&format!(
@@ -2344,6 +2334,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
             ok &= surface.0 && surface.1 && surface.2;
         }
         crate::widgets::close();
+        sample("Widgets", i);
         let ms = t0.elapsed().as_millis();
         worst_widgets = worst_widgets.max(ms);
         if !ok {
@@ -2371,6 +2362,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
             .map(verify_window_surface)
             .unwrap_or((false, false, false));
         crate::player_window::close();
+        sample("Reproductor", i);
         let ok = visible && nonzero && drawn;
         let ms = t0.elapsed().as_millis();
         worst_player = worst_player.max(ms);
@@ -2384,6 +2376,38 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
                 "STABILITY FAIL reproductor {i} found={} visible={visible} nonzero={nonzero} drawn={drawn}",
                 found.is_some()
             ));
+        }
+    }
+    let mut island_cfg = cfg.clone();
+    island_cfg.isla_media = false;
+    island_cfg.isla_clima = false;
+    island_cfg.isla_expandir_hover = false;
+    for i in 0..cycles {
+        let drawn = island_window::create_runtime(
+            &island_cfg,
+            scale,
+            light,
+            (screen.0, screen.1, screen.2, screen.3),
+            Vec::new(),
+            false,
+            false,
+            0,
+            data_dir,
+        )
+        .is_some_and(|mut island| {
+            macdock_native::window::pump_for(120, &mut || island.tick());
+            let result = verify_window_surface(island.hwnd());
+            island.destroy();
+            result == (true, true, true)
+        });
+        sample("Isla", i);
+        if drawn {
+            emit(&format!(
+                "STABILITY VERIFY Isla {i} visible=1 nonzero=1 drawn=1"
+            ));
+        } else {
+            failures += 1;
+            emit(&format!("STABILITY FAIL Isla {i}"));
         }
     }
     emit(&format!(
@@ -2418,16 +2442,37 @@ fn test_q2_modal_ticks(data_dir: &str) -> i32 {
     use std::ops::ControlFlow;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    let Some(window) = macdock_native::window::LayeredWindow::create(
+        "MacDockModalFixture",
+        "",
+        -32000,
+        -32000,
+        16,
+        16,
+        Box::new(|_, _, _, _| None),
+    ) else {
+        return 1;
+    };
+    let hwnd = window.hwnd();
+    let window = std::rc::Rc::new(window);
     let ticks = Arc::new(AtomicUsize::new(0));
     let clocks = Arc::new(AtomicUsize::new(0));
     let hovers = Arc::new(AtomicUsize::new(0));
+    let paints = Arc::new(AtomicUsize::new(0));
     let (t, c, h) = (ticks.clone(), clocks.clone(), hovers.clone());
+    let (paint, surface) = (paints.clone(), window.clone());
     let guard = crate::modal_loop::DockServiceGuard::install(Box::new(move || {
         let n = t.fetch_add(1, Ordering::Relaxed);
         if n % 2 == 0 {
             c.fetch_add(1, Ordering::Relaxed);
         } else {
             h.fetch_add(1, Ordering::Relaxed);
+        }
+        if surface.surface.as_ref().is_some_and(|surface| {
+            let color = if n % 2 == 0 { 0xff12_3456 } else { 0xff65_4321 };
+            surface.present_argb(&[color; 256], -32000, -32000, 255)
+        }) {
+            paint.fetch_add(1, Ordering::Relaxed);
         }
         ControlFlow::Continue(Some(1))
     }));
@@ -2437,16 +2482,18 @@ fn test_q2_modal_ticks(data_dir: &str) -> i32 {
         }
     }
     drop(guard);
+    let painted = paints.load(Ordering::Relaxed);
+    let tick_count = ticks.load(Ordering::Relaxed);
     let line = format!(
-        "Q2_TICKS ciclos=60 ticks={} reloj={} hover={}",
-        ticks.load(Ordering::Relaxed),
+        "Q2_TICKS ciclos=60 ticks={tick_count} reloj={} hover={} repintados={painted}",
         clocks.load(Ordering::Relaxed),
         hovers.load(Ordering::Relaxed)
     );
     out(&line);
     let _ = std::fs::create_dir_all(data_dir);
-    let _ = std::fs::write(std::path::Path::new(data_dir).join("q2-ticks.txt"), &line);
-    0
+    let saved = std::fs::write(std::path::Path::new(data_dir).join("q2-ticks.txt"), &line).is_ok();
+    let owned = macdock_native::win32::window_process_id(hwnd) == std::process::id();
+    i32::from(!(saved && owned && painted >= 60 && tick_count == painted))
 }
 
 /// Ola S: conmutación entre modales. Cada ventana corre en su hilo

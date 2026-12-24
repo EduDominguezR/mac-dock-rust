@@ -34,6 +34,7 @@ function Wait-OwnedWindow([string]$Class, [bool]$Visible) {
     $wait = [Diagnostics.Stopwatch]::StartNew()
     do {
         Assert-ValidationDefender $started @($binary.Path)
+        Assert-ValidationSession $Datos
         if ($proc.HasExited) { throw "El candidato terminó con código $($proc.ExitCode)." }
         $window = [MacDockValidationInput]::OwnedWindow($proc.Id, $Class)
         if (($window -ne [IntPtr]::Zero) -eq $Visible) { return $window }
@@ -71,7 +72,7 @@ try {
     do {
         $sequence = if ($Segundos -or $Ciclos) { $panels | Sort-Object { Get-Random } } else { $panels }
         foreach ($panel in $sequence) {
-            Assert-ValidationSession
+            Assert-ValidationSession $Datos
             Assert-ValidationDefender $started @($binary.Path)
             if ([MacDockValidationInput]::Owner($dock) -ne $proc.Id) {
                 throw 'El Dock de prueba perdió su ventana.'
@@ -89,7 +90,7 @@ try {
             }
             [void](Wait-OwnedWindow $panel.Class $false)
             Write-Sample $panel.Class
-            if ($Segundos) { Start-Sleep -Seconds 5 }
+            if ($Segundos -and (!$Ciclos -or $completed -ge $Ciclos)) { Start-Sleep -Seconds 5 }
         }
         $completed++
     } while ($completed -lt $Ciclos -or $interaction.Elapsed.TotalSeconds -lt $Segundos)
@@ -107,4 +108,21 @@ try {
     Assert-ValidationDefender $started @($binary.Path)
 }
 if ($proc.ExitCode -ne 0) { throw "Cierre del candidato: $($proc.ExitCode)." }
+if ($Ciclos -ge 260) {
+    $samples = Import-Csv -LiteralPath $report
+    $slopes = foreach ($group in $samples | Group-Object Caso | Where-Object Count -ge 260) {
+        $tail = @($group.Group | Select-Object -Skip 200 -First 60)
+        $row = [ordered]@{ Caso = $group.Name; Calentamiento = 200; Muestras = 60 }
+        foreach ($field in 'Handles', 'GDI', 'USER', 'PrivateBytes') {
+            $covariance = 0.0
+            for ($i = 0; $i -lt 60; $i++) {
+                $covariance += ($i - 29.5) * [double]$tail[$i].$field
+            }
+            # Suma de (i - 29,5)^2 para los 60 índices consecutivos.
+            $row[$field] = [math]::Round($covariance / 17995, 4)
+        }
+        [pscustomobject]$row
+    }
+    $slopes | Export-Csv -LiteralPath (Join-Path $Datos 'pendientes.csv') -NoTypeInformation -Encoding UTF8
+}
 Write-Host "Candidato: $($binary.Hash); humo: $report; salida: 0."

@@ -158,6 +158,35 @@ mod tests {
     }
 
     #[test]
+    fn placeholder_fixture_does_not_read_the_temporary_file() {
+        let path =
+            std::env::temp_dir().join(format!("macdock-marcador-{}.txt", std::process::id()));
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        file.write_all(b"contenido local de prueba").unwrap();
+        drop(file);
+        let reads = std::cell::Cell::new(0);
+        let read = || {
+            reads.set(reads.get() + 1);
+            std::fs::read(&path).unwrap()
+        };
+        for attrs in [0x1000, 0x40000, 0x400000, 0x400] {
+            assert_eq!(preview_if_local(Some(attrs), read), None);
+        }
+        assert_eq!(reads.get(), 0);
+        assert_eq!(
+            preview_if_local(Some(0x80), read).unwrap(),
+            b"contenido local de prueba"
+        );
+        assert_eq!(reads.get(), 1);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn offline_icons_only_pass_type_and_directory_to_shell() {
         for (attrs, expected) in [(0x401000, (".pdf", false)), (0x410, ("", true))] {
             assert_eq!(

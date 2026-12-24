@@ -2,13 +2,16 @@
 param(
     [string]$Candidato,
     [string]$Datos,
-    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'FinderOperaciones', 'Isla', 'IslaCiclos', 'AnimVentanas', 'AnimFueraPantalla', 'VistaPreviaDock', 'ReordenarDock', 'LupaDpi', 'CristalPaneles', 'MedirBase', 'MedirCompleto', 'MedirSelector', 'ModulosCaptura')]
+    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'FinderOperaciones', 'Isla', 'IslaCiclos', 'AnimVentanas', 'AnimFueraPantalla', 'VistaPreviaDock', 'ReordenarDock', 'LupaDpi', 'CristalPaneles', 'MedirBase', 'MedirCompleto', 'MedirSelector', 'ModulosCaptura', 'TaskbarCreated')]
     [string]$CasoArnes,
     [switch]$SoloArnes,
     [string[]]$PaqueteUnitario,
     [switch]$UnitariasConArnes,
     [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$SHA256,
-    [switch]$RastrearModulos
+    [switch]$RastrearModulos,
+    [ValidateRange(1, 3)][int]$PasadasLupa = 3,
+    [switch]$ActivarCandidato,
+    [ValidateSet(60, 260)][int]$CiclosPorVentana = 60
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,12 +31,13 @@ $run = Join-Path $temp ('validar-rust-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff
 $incidentCutoff = ([datetimeoffset]::Parse('2026-12-20T22:09:14-08:00')).LocalDateTime
 Assert-ValidationDefender $incidentCutoff @()
 
-function Wait-ScannedTest($Process, $Binary, [int]$TimeoutMs) {
+function Wait-ScannedTest($Process, $Binary, [int]$TimeoutMs, [switch]$Interactive) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do {
         $remaining = [math]::Max(0, $TimeoutMs - $clock.ElapsedMilliseconds)
         $done = $Process.WaitForExit([int][math]::Min(5000, $remaining))
         Assert-ValidationDefender $started @($Binary.Path)
+        if ($Interactive) { Assert-ValidationSession $run }
     } until ($done -or $clock.ElapsedMilliseconds -ge $TimeoutMs)
     $done
 }
@@ -58,7 +62,7 @@ function Invoke-Arnes($Binary, [string]$Flag, [string]$Value, [int]$TimeoutMs) {
             New-Item -ItemType Directory -Path $attemptData | Out-Null
             Copy-Item -LiteralPath (Join-Path $data 'config.ini') -Destination (Join-Path $attemptData 'config.ini')
             $proc = Start-ValidationMacDock $Binary @('--datos', $attemptData) $started
-            if (!(Wait-ScannedTest $proc $Binary $TimeoutMs)) {
+            if (!(Wait-ScannedTest $proc $Binary $TimeoutMs -Interactive)) {
                 throw "FALLIDA: $Flag no terminó; PID de prueba $($proc.Id)."
             }
             Assert-ValidationDefender $started @($Binary.Path)
@@ -96,11 +100,11 @@ function Invoke-ArnesEnv($Binary, [hashtable]$Vars, [string[]]$ExtraConfig, [int
             [Environment]::SetEnvironmentVariable($key, [string]$Vars[$key], 'Process')
         }
         $proc = Start-ValidationMacDock $Binary @('--datos', $data) $started -GuardarError
-        if (!(Wait-ScannedTest $proc $Binary $TimeoutMs)) {
+        if (!(Wait-ScannedTest $proc $Binary $TimeoutMs -Interactive)) {
             throw "FALLIDA: $name no terminó; PID de prueba $($proc.Id)."
         }
         Assert-ValidationDefender $started @($Binary.Path)
-        Assert-ValidationSession
+        Assert-ValidationSession $run
         if ($proc.ExitCode -ne 0) { throw "FALLIDA: $name salió con $($proc.ExitCode)." }
     } finally {
         foreach ($key in $saved.Keys) {
@@ -160,11 +164,12 @@ function Wait-StableForeground($Process, $Binary, [int]$TimeoutSec, [scriptblock
     $requested = $false
     while ($clock.Elapsed.TotalSeconds -lt $TimeoutSec) {
         Assert-ValidationDefender $started @($Binary.Path)
+        Assert-ValidationSession
         & $CheckMedia
         if ($Process.HasExited) { throw 'NO VERIFICADA: MacDock se cerró durante la preparación.' }
         $dock = [MacDockValidationInput]::OwnedWindow($Process.Id, '')
         if (!$requested -and $dock -ne [IntPtr]::Zero) {
-            [void][MacDockValidationInput]::SetForegroundWindow($dock)
+            [void][MacDockValidationInput]::TryFocusOwned($dock, $Process.Id)
             $requested = $true
         }
         $foreground = [MacDockValidationInput]::GetForegroundWindow()
@@ -179,7 +184,7 @@ function Wait-StableForeground($Process, $Binary, [int]$TimeoutSec, [scriptblock
         }
         Start-Sleep -Seconds 1
     }
-    throw "NO VERIFICADA: el mismo HWND de MacDock no conservó el primer plano durante 10 s en el plazo de $TimeoutSec s."
+    throw "NO VERIFICADA (sin foco en la ventana aislada): $(Get-Date -Format o). No conservó el primer plano durante 10 s en el plazo de $TimeoutSec s."
 }
 
 function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptblock]$CheckMedia) {
@@ -200,7 +205,9 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
         'LanzadorTeclaWin=0', 'QuickLookExplorer=0')
     [IO.File]::WriteAllLines((Join-Path $data 'config.ini'), [string[]]$config)
     & $CheckMedia
-    $proc = Start-ValidationMacDock $Binary @('--datos', $data) $started
+    $argsMedir = @('--datos', $data)
+    if ($ActivarCandidato) { $argsMedir += '--primer-plano' }
+    $proc = Start-ValidationMacDock $Binary $argsMedir $started
     $hwnd = [IntPtr]::Zero
     try {
         if ($env:MACDOCK_TEST_REPOSO -in 'medicion', 'medicion-selector') {
@@ -219,9 +226,10 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
         $clock = [Diagnostics.Stopwatch]::StartNew()
         $check = {
             Assert-ValidationDefender $started @($Binary.Path)
+            Assert-ValidationSession $data
             & $CheckMedia
             if ([MacDockValidationInput]::GetForegroundWindow() -ne $foreground) {
-                throw 'NO VERIFICADA: cambió la ventana en primer plano durante el muestreo.'
+                throw "NO VERIFICADA (se perdió el foco durante el muestreo): $(Get-Date -Format o)"
             }
             if ($Label -eq 'SELECTOR' -and
                 [MacDockValidationInput]::OwnedWindow($proc.Id, 'MacDockAppVolume') -eq [IntPtr]::Zero) {
@@ -271,7 +279,7 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
 }
 
 Assert-ValidationDefender $started @()
-Assert-ValidationSession
+if (!$PaqueteUnitario) { Assert-ValidationSession }
 Assert-ValidationNoMacDock
 if ($RastrearModulos -and $CasoArnes -notin 'MedirBase', 'MedirCompleto') {
     throw '-RastrearModulos requiere -CasoArnes MedirBase o MedirCompleto.'
@@ -437,6 +445,9 @@ if ($CasoArnes -eq 'VistaPreviaDock') {
 if ($CasoArnes -eq 'ReordenarDock') {
     Invoke-ArnesEnv $harness @{ MACDOCK_TEST_DOCK_WINDOW = '1'; MACDOCK_TEST_DOCK_REORDER = '1' } @('AutoRefresh=0') 30000
 }
+if ($CasoArnes -eq 'TaskbarCreated') {
+    Invoke-ArnesEnv $harness @{ MACDOCK_TEST_DOCK_WINDOW = '1'; MACDOCK_TEST_DOCK_TASKBAR = '1' } @('AutoRefresh=0') 30000
+}
 if ($CasoArnes -eq 'FinderOperaciones') {
     Invoke-ArnesEnv $harness @{ MACDOCK_TEST_FINDER_OPERATIONS = '1' } @() 30000
 }
@@ -444,12 +455,14 @@ if ($CasoArnes -eq 'ModulosCaptura') {
     Invoke-ArnesEnv $harness @{ MACDOCK_TEST_MODULE_TRACE = 'sonda' } @() 30000
 }
 if ($CasoArnes -eq 'LupaDpi') {
-    foreach ($scale in 100, 125, 150, 200) {
-        foreach ($profile in 1, 2, 3) {
-            Invoke-ArnesEnv $harness @{
-                MACDOCK_TEST_DOCK_WINDOW = '1'
-                MACDOCK_TEST_DOCK_GLASS_BENCH = $scale
-            } @("Vidrio.Dock=$profile,65,50,0") 15000 "$scale-$profile"
+    for ($pass = 1; $pass -le $PasadasLupa; $pass++) {
+        foreach ($scale in 100, 125, 150, 200) {
+            foreach ($profile in 1, 2, 3) {
+                Invoke-ArnesEnv $harness @{
+                    MACDOCK_TEST_DOCK_WINDOW = '1'
+                    MACDOCK_TEST_DOCK_GLASS_BENCH = $scale
+                } @("Vidrio.Dock=$profile,65,50,0") 15000 "p$pass-$scale-$profile"
+            }
         }
     }
 }
@@ -466,7 +479,10 @@ if ($CasoArnes -eq 'AnimVentanas') {
 if ($CasoArnes -eq 'AnimFueraPantalla') {
     Invoke-ArnesEnv $harness @{ MACDOCK_TEST_ANIM_WINDOW = 'fuera' } @() 30000
 }
-if (!$CasoArnes -or $CasoArnes -eq 'Ciclos') { Invoke-Arnes $harness 'MACDOCK_TEST_STABILITY_CYCLES' '60' 300000 }
+if (!$CasoArnes -or $CasoArnes -eq 'Ciclos') {
+    $timeout = if ($CiclosPorVentana -eq 260) { 1800000 } else { 300000 }
+    Invoke-Arnes $harness 'MACDOCK_TEST_STABILITY_CYCLES' $CiclosPorVentana $timeout
+}
 if (!$CasoArnes -or $CasoArnes -eq 'Cesion') { Invoke-Arnes $harness 'MACDOCK_TEST_STABILITY_SWITCH' '1' 90000 }
 if (!$CasoArnes -or $CasoArnes -eq 'Ticks') { Invoke-Arnes $harness 'MACDOCK_TEST_Q2_TICKS' '1' 30000 }
 if (!$CasoArnes -or $CasoArnes -eq 'WinTap') {

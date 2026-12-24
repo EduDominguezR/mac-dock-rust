@@ -1350,10 +1350,20 @@ pub fn process_handle_count() -> u32 {
 
 #[cfg(feature = "test-harness")]
 pub fn process_gdi_count() -> u32 {
+    process_gui_count(0)
+}
+
+#[cfg(feature = "test-harness")]
+pub fn process_user_count() -> u32 {
+    process_gui_count(1)
+}
+
+#[cfg(feature = "test-harness")]
+fn process_gui_count(flags: u32) -> u32 {
     extern "system" {
         fn GetGuiResources(process: isize, flags: u32) -> u32;
     }
-    unsafe { GetGuiResources(GetCurrentProcess(), 0) }
+    unsafe { GetGuiResources(GetCurrentProcess(), flags) }
 }
 
 /// Memoria privada (PagefileUsage) en bytes, como `PrivateMemorySize64`.

@@ -578,6 +578,11 @@ pub(crate) fn cover_glow_color(pixels: &[u32], width: usize, height: usize) -> u
 }
 
 impl IslandRuntime {
+    #[cfg(feature = "test-harness")]
+    pub(crate) fn hwnd(&self) -> macdock_native::Hwnd {
+        self.window.hwnd()
+    }
+
     fn target_rect(&self) -> (f32, f32, f32, f32, f32) {
         if self.expanded_flag {
             (

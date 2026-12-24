@@ -55,6 +55,7 @@ struct BlendFunction {
     source_constant_alpha: u8,
     alpha_format: u8,
 }
+
 #[repr(C)]
 struct BitmapInfoHeader {
     bi_size: u32,
@@ -406,6 +407,14 @@ pub fn downloads_folder() -> Option<PathBuf> {
 
 pub fn desktop_folder() -> Option<PathBuf> {
     KnownFolder::Desktop.path()
+}
+
+pub fn startup_folder() -> Option<PathBuf> {
+    known_folder_path("B97D20BB-F46A-4C97-BA10-5E3608430854")
+}
+
+pub fn programs_folder() -> Option<PathBuf> {
+    known_folder_path("A77F5D77-2E2B-44C3-A6A2-ABA601054A51")
 }
 
 pub fn onedrive_folder() -> Option<PathBuf> {

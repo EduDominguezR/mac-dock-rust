@@ -7,6 +7,7 @@
 
 pub mod admin_restart;
 pub mod legacy_rules;
+pub mod setup;
 pub mod setup_plan;
 pub mod shell_icon_recovery;
 pub mod windows_tuning;

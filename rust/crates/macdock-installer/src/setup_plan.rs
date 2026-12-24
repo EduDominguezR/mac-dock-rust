@@ -122,7 +122,39 @@ pub fn install_plan(dir: &str, self_path: &str, exe_len: u64, auto_start: bool) 
         });
     }
     steps.push(PlanStep::WriteRuntimeConfig(format!("{exe}.config")));
-    steps.push(PlanStep::RegistryUninstallValues(vec![
+    steps.push(PlanStep::RegistryUninstallValues(uninstall_values(
+        dir, exe_len,
+    )));
+    steps.push(PlanStep::UpdateStartLink {
+        path: "<Inicio>\\MacDock.lnk".into(),
+        target: exe.clone(),
+        args: String::new(),
+        enabled: auto_start,
+        replace: true,
+    });
+    steps.push(PlanStep::RemoveLegacyRun);
+    steps.push(PlanStep::MenuLinks(vec![
+        ("MacDock.lnk".into(), exe.clone(), String::new(), true),
+        (
+            "Desinstalar MacDock.lnk".into(),
+            exe.clone(),
+            "--uninstall".into(),
+            true,
+        ),
+        (
+            "Finder de MacDock.lnk".into(),
+            exe.clone(),
+            "--finder".into(),
+            true,
+        ),
+        ("Finder.lnk".into(), exe, "--finder".into(), false),
+    ]));
+    steps
+}
+
+pub fn uninstall_values(dir: &str, exe_len: u64) -> Vec<(String, RegKind, String)> {
+    let exe = exe_path(dir);
+    vec![
         (
             "DisplayName".into(),
             RegKind::String,
@@ -153,32 +185,7 @@ pub fn install_plan(dir: &str, self_path: &str, exe_len: u64, auto_start: bool) 
             RegKind::DWord,
             estimated_size_kb(exe_len).to_string(),
         ),
-    ]));
-    steps.push(PlanStep::UpdateStartLink {
-        path: "<Inicio>\\MacDock.lnk".into(),
-        target: exe.clone(),
-        args: String::new(),
-        enabled: auto_start,
-        replace: true,
-    });
-    steps.push(PlanStep::RemoveLegacyRun);
-    steps.push(PlanStep::MenuLinks(vec![
-        ("MacDock.lnk".into(), exe.clone(), String::new(), true),
-        (
-            "Desinstalar MacDock.lnk".into(),
-            exe.clone(),
-            "--uninstall".into(),
-            true,
-        ),
-        (
-            "Finder de MacDock.lnk".into(),
-            exe.clone(),
-            "--finder".into(),
-            true,
-        ),
-        ("Finder.lnk".into(), exe.clone(), "--finder".into(), false),
-    ]));
-    steps
+    ]
 }
 
 /// Plan de `Setup.Uninstall` (sin diálogos ni efectos).

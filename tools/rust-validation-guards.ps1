@@ -6,10 +6,13 @@ using System.Runtime.InteropServices;
 public static class MacDockValidationInput {
     [DllImport("user32.dll")] public static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
     [DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool GetUserObjectInformationW(IntPtr handle, int index, System.Text.StringBuilder info, int size, out int needed);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr process, uint flags);
     [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll", EntryPoint="GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
+    [DllImport("user32.dll", EntryPoint="SetWindowLongPtrW")] static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out Point point);
@@ -25,6 +28,31 @@ public static class MacDockValidationInput {
     [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; public Point(int x, int y) { X = x; Y = y; } }
 
     public static uint Owner(IntPtr hwnd) { uint pid; GetWindowThreadProcessId(hwnd, out pid); return pid; }
+    public static bool TryFocusOwned(IntPtr hwnd, uint pid) {
+        if (Owner(hwnd) != pid) return false;
+        const int exStyle = -20;
+        const long noActivate = 0x08000000;
+        IntPtr original = GetWindowLongPtr(hwnd, exStyle);
+        if ((original.ToInt64() & noActivate) == 0) return SetForegroundWindow(hwnd);
+        SetWindowLongPtr(hwnd, exStyle, new IntPtr(original.ToInt64() & ~noActivate));
+        try {
+            return SetForegroundWindow(hwnd);
+        } finally {
+            if (Owner(hwnd) == pid) SetWindowLongPtr(hwnd, exStyle, original);
+        }
+    }
+    public static bool InputDesktopIsDefault() {
+        IntPtr desktop = OpenInputDesktop(0, false, 1);
+        if (desktop == IntPtr.Zero) return false;
+        try {
+            var name = new System.Text.StringBuilder(128);
+            int needed;
+            return GetUserObjectInformationW(desktop, 2, name, name.Capacity * 2, out needed)
+                && String.Equals(name.ToString(), "Default", StringComparison.OrdinalIgnoreCase);
+        } finally {
+            CloseDesktop(desktop);
+        }
+    }
     public static bool Responds(IntPtr hwnd) {
         IntPtr result;
         return SendMessageTimeoutW(hwnd, 0, IntPtr.Zero, IntPtr.Zero, 3, 1000, out result) != IntPtr.Zero;
@@ -52,9 +80,7 @@ public static class MacDockValidationInput {
 }
 
 function Test-SessionActive {
-    $desktop = [MacDockValidationInput]::OpenInputDesktop(0, $false, 1)
-    if ($desktop -eq [IntPtr]::Zero) { return $false }
-    [void][MacDockValidationInput]::CloseDesktop($desktop)
+    if (![MacDockValidationInput]::InputDesktopIsDefault()) { return $false }
     $foreground = [MacDockValidationInput]::GetForegroundWindow()
     if ($foreground -eq [IntPtr]::Zero) { return $false }
     $owner = [MacDockValidationInput]::Owner($foreground)
@@ -62,9 +88,14 @@ function Test-SessionActive {
     return ($null -ne $proc -and $proc.ProcessName -notin @('LockApp', 'LogonUI'))
 }
 
-function Assert-ValidationSession {
+function Assert-ValidationSession([string]$ReportDir) {
     if (!(Test-SessionActive)) {
-        throw 'NO VERIFICADA: no hay una sesión de escritorio activa.'
+        $message = "NO VERIFICADA (sesión bloqueada o sin escritorio de entrada): $(Get-Date -Format o)"
+        if ($ReportDir) {
+            Assert-ValidationDataArguments @('--datos', $ReportDir)
+            Add-Content -LiteralPath (Join-Path $ReportDir 'sesion.txt') -Value $message -Encoding UTF8
+        }
+        throw $message
     }
 }
 

@@ -42,6 +42,7 @@ enum Row {
 #[derive(Clone, Copy, PartialEq)]
 enum Act {
     OpenDataDir,
+    SetStartup(bool),
     OpenWindowsSettings,
     Power(u8),
     AdminRestart,
@@ -543,6 +544,26 @@ fn data_size_text(data_dir: &str) -> String {
     }
 }
 
+fn startup_context(
+    data_dir: &str,
+) -> Option<(macdock_installer::setup::Windows, std::path::PathBuf)> {
+    let real = crate::real_data_dir();
+    if !Path::new(&real).is_absolute() || !data_dir.eq_ignore_ascii_case(&real) {
+        return None;
+    }
+    let exe = std::env::current_exe().ok()?;
+    if !exe
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&macdock_installer::setup_plan::exe_path(&real))
+    {
+        return None;
+    }
+    Some((
+        macdock_installer::setup::Windows::for_user(real.into()).ok()?,
+        exe,
+    ))
+}
+
 fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
     use Row::*;
     macro_rules! glass_rows {
@@ -981,6 +1002,26 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
         ),
     ];
     for (index, (name, rows)) in sections.iter_mut().enumerate() {
+        if name == "General" {
+            if let Some((backend, exe)) = startup_context(data_dir) {
+                use macdock_installer::setup_plan::AutoStartState::*;
+                match macdock_installer::setup::startup_status(&backend, &exe) {
+                    Ok(Disabled) => {
+                        rows.push(Button("Iniciar MacDock con Windows", Act::SetStartup(true)))
+                    }
+                    Ok(Enabled) => rows.push(Button(
+                        "Dejar de iniciar MacDock con Windows",
+                        Act::SetStartup(false),
+                    )),
+                    Ok(Stale) => {
+                        rows.push(Info("Inicio con Windows: ruta distinta".into()));
+                        rows.push(Button("Reparar acceso de inicio", Act::SetStartup(true)));
+                        rows.push(Button("Quitar acceso de inicio", Act::SetStartup(false)));
+                    }
+                    Err(err) => rows.push(Info(format!("Inicio con Windows: {err}"))),
+                }
+            }
+        }
         if name == "Liquid Glass" {
             rows.retain(|row| !matches!(row, Choice(_, "vidrio.reproductor.modo", _)));
         }
@@ -1317,6 +1358,18 @@ impl SettingsState {
         self.dirty = true;
     }
 
+    fn set_startup(&mut self, enabled: bool) {
+        let Some((backend, exe)) = startup_context(&self.data_dir) else {
+            return;
+        };
+        match macdock_installer::setup::set_startup(&backend, &exe, enabled) {
+            Ok(()) => self.sections = sections(&self.data_dir),
+            Err(error) => self.admin_notice = Some(error.to_string()),
+        }
+        self.widget_focus = None;
+        self.dirty = true;
+    }
+
     fn widget_key(&mut self, key: usize, backwards: bool, height: i32, scale: f32) -> bool {
         if key == 0x1B && self.widget_focus.take().is_some() {
             return true;
@@ -1340,6 +1393,7 @@ impl SettingsState {
                             Row::Slider(_, "isla_expandir_hover_ms" | "isla_aviso_seg", _, _)
                                 | Row::Toggle(_, "anim_abrir_scale")
                                 | Row::Choice(_, "anim_genie_vel" | "volume_hud_duration_ms", _)
+                                | Row::Button(_, Act::SetStartup(_))
                         )
                         || (name == "Periféricos"
                             && matches!(
@@ -1394,6 +1448,10 @@ impl SettingsState {
             }
             Row::Button(_, Act::ResetWidgets) if matches!(key, 13 | 32) => {
                 self.reset_widgets();
+                return true;
+            }
+            Row::Button(_, Act::SetStartup(enabled)) if matches!(key, 13 | 32) => {
+                self.set_startup(*enabled);
                 return true;
             }
             Row::Button(_, Act::ResetSection(section)) if matches!(key, 13 | 32) => {
@@ -2962,6 +3020,7 @@ pub fn run_settings_window(
                             let d = st.data_dir.clone();
                             macdock_native::shell_execute_open(Path::new(&d));
                         }
+                        Row::Button(_, Act::SetStartup(enabled)) => st.set_startup(enabled),
                         Row::Button(_, Act::OpenWindowsSettings) => {
                             macdock_native::shell_execute_open(Path::new("ms-settings:"));
                         }

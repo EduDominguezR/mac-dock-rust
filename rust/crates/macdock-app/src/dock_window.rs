@@ -274,12 +274,13 @@ struct BgColumnCache {
     column: Vec<u32>,
 }
 
-/// Caché de iconos preescalados con LRU acotada por bytes (1 MiB).
+/// Caché de iconos preescalados con LRU acotada por bytes.
 /// Sin tope, cada paso de lupa visitado retenía un bitmap por icono.
 struct IconCache {
     entries: HashMap<String, IconCacheEntry>,
     total_bytes: usize,
     tick: u64,
+    cap: usize,
 }
 
 struct IconCacheEntry {
@@ -289,6 +290,7 @@ struct IconCacheEntry {
 }
 
 const ICON_CACHE_CAP_BYTES: usize = 1024 * 1024;
+const ICON_CACHE_HOVER_CAP_BYTES: usize = 3 * ICON_CACHE_CAP_BYTES;
 
 impl IconCache {
     fn new() -> Self {
@@ -296,6 +298,7 @@ impl IconCache {
             entries: HashMap::new(),
             total_bytes: 0,
             tick: 0,
+            cap: ICON_CACHE_CAP_BYTES,
         }
     }
     fn contains(&self, key: &str) -> bool {
@@ -327,7 +330,7 @@ impl IconCache {
             },
         );
         self.total_bytes += bytes;
-        self.evict_down_to(ICON_CACHE_CAP_BYTES);
+        self.evict_down_to(self.cap);
     }
     fn evict_down_to(&mut self, cap: usize) {
         while self.total_bytes > cap && self.entries.len() > 1 {
@@ -1259,19 +1262,20 @@ fn draw_background_layered(
                 #[cfg(feature = "test-harness")]
                 record_glass_bench_paint(2, allocation_started.elapsed());
                 if let Some(caps) = caps_opt.as_ref() {
-                    if let Some(cg) = macdock_native::gdiplus::Graphics::from_image(caps) {
+                    if let (Some(cg), Some(brush)) = (
+                        macdock_native::gdiplus::Graphics::from_image(caps),
+                        Brush::solid(0),
+                    ) {
                         cg.set_smoothing_antialias();
                         cg.set_pixel_offset_high_quality();
                         cg.set_compositing_high_quality();
-                        cg.set_compositing_mode(1);
-                        if let Some(brush) = Brush::solid(0) {
-                            cg.fill_rectangle_f(&brush, 0.0, 0.0, width as f32, height as f32);
-                        }
-                        cg.set_compositing_mode(0);
                         for (rx, rw) in [(caps_left, x0 - caps_left), (x1, caps_right - x1)] {
                             if rw <= 0 {
                                 continue;
                             }
+                            cg.set_compositing_mode(1);
+                            cg.fill_rectangle(&brush, rx, band_top, rw, height - band_top);
+                            cg.set_compositing_mode(0);
                             let saved = cg.save();
                             cg.set_clip_rect(rx, 0, rw, height, false);
                             draw_background_g(&cg, canvas, left, top, right, bottom, light, s, ic);
@@ -1281,22 +1285,16 @@ fn draw_background_layered(
                         caps_done = [(0, body_start), (body_end, stride)].into_iter().all(
                             |(start, end)| {
                                 start == end
-                                    || caps
-                                        .read_pargb_region(macdock_native::Rect {
+                                    || caps.copy_pargb_region(
+                                        macdock_native::Rect {
                                             left: band_left + start as i32,
                                             top: band_top,
                                             right: band_left + end as i32,
                                             bottom: height,
-                                        })
-                                        .is_some_and(|pixels| {
-                                            for (row, cap) in frame
-                                                .chunks_exact_mut(stride)
-                                                .zip(pixels.chunks_exact(end - start))
-                                            {
-                                                row[start..end].copy_from_slice(cap);
-                                            }
-                                            true
-                                        })
+                                        },
+                                        &mut frame[start..],
+                                        stride,
+                                    )
                             },
                         );
                         if !caps_done {
@@ -1365,12 +1363,40 @@ fn gradient_glyph_back(canvas: &Canvas, r: RectF, c1: u32, c2: u32) {
     canvas.restore(saved);
 }
 
+fn scale_icon(width: i32, height: i32, pixels: &[u32], step: i32) -> Option<BitmapImage> {
+    let src = BitmapImage::from_pargb_pixels(width, height, pixels)?;
+    let dest = BitmapImage::new_argb_allocated(step, step)?;
+    let graphics = macdock_native::gdiplus::Graphics::from_image(&dest)?;
+    graphics.set_interpolation_high_quality_bicubic();
+    graphics.set_pixel_offset_high_quality();
+    graphics.set_smoothing_antialias();
+    graphics.set_compositing_high_quality();
+    graphics.draw_image_full(&src, (0, 0, step, step));
+    drop(graphics);
+    Some(dest)
+}
+
+fn draw_scaled_icon(canvas: &Canvas, bitmap: &BitmapImage, rect: RectF) {
+    canvas.set_interpolation_bilinear();
+    canvas.set_pixel_offset_half();
+    canvas.graphics().set_compositing_default();
+    canvas.draw_image_rect_f(bitmap, rect);
+    canvas.set_interpolation_high_quality_bilinear();
+    canvas.set_pixel_offset_high_quality();
+    canvas.graphics().set_compositing_high_quality();
+}
+
 fn draw_dock(
     canvas: &Canvas,
     window: &LayeredWindow,
     state: &mut DockState,
     stats: &mut macdock_render::FrameStats,
 ) {
+    state.icon_bitmaps.cap = if state.scale >= 2.0 && state.mag > 0.0 {
+        ICON_CACHE_HOVER_CAP_BYTES
+    } else {
+        ICON_CACHE_CAP_BYTES
+    };
     let started = std::time::Instant::now();
     let metrics = dock_metrics(state.cfg.icon_size as f32, state.scale);
     let s = state.scale;
@@ -1785,27 +1811,13 @@ fn draw_dock(
                     if !state.icon_bitmaps.contains(key) {
                         #[cfg(feature = "test-harness")]
                         let scale_started = std::time::Instant::now();
-                        // `pixels` son bytes premultiplicados del DIB (Native.cs:462).
-                        if let Some(src) = BitmapImage::from_pargb_pixels(*iw, *ih, pixels) {
-                            // Como DrawIcon: bitmap Argb asignado, bicÃºbico de alta calidad.
-                            if let Some(dest) = BitmapImage::new_argb_allocated(step, step) {
-                                if let Some(gi) =
-                                    macdock_native::gdiplus::Graphics::from_image(&dest)
-                                {
-                                    gi.set_interpolation_high_quality_bicubic();
-                                    gi.set_pixel_offset_high_quality();
-                                    gi.set_smoothing_antialias();
-                                    gi.set_compositing_high_quality();
-                                    gi.draw_image_full(&src, (0, 0, step, step));
-                                    drop(gi);
-                                    state.last_icon_insert = Some(std::time::Instant::now());
-                                    state.icon_bitmaps.insert(
-                                        key.clone(),
-                                        dest,
-                                        (step as usize) * (step as usize) * 4,
-                                    );
-                                }
-                            }
+                        if let Some(dest) = scale_icon(*iw, *ih, pixels, step) {
+                            state.last_icon_insert = Some(std::time::Instant::now());
+                            state.icon_bitmaps.insert(
+                                key.clone(),
+                                dest,
+                                (step as usize) * (step as usize) * 4,
+                            );
                         }
                         #[cfg(feature = "test-harness")]
                         {
@@ -1814,13 +1826,7 @@ fn draw_dock(
                     }
 
                     if let Some(bmp) = state.icon_bitmaps.get(key) {
-                        canvas.set_interpolation_bilinear();
-                        canvas.set_pixel_offset_half();
-                        canvas.graphics().set_compositing_default();
-                        canvas.draw_image_rect_f(bmp, rect);
-                        canvas.set_interpolation_high_quality_bilinear();
-                        canvas.set_pixel_offset_high_quality();
-                        canvas.graphics().set_compositing_high_quality();
+                        draw_scaled_icon(canvas, bmp, rect);
                     } else if let Some(src) = BitmapImage::from_pargb_pixels(*iw, *ih, pixels) {
                         canvas.graphics().draw_image_full(
                             &src,
@@ -5749,7 +5755,10 @@ fn burst_loop_inner(
         {
             let mut st = state.borrow_mut();
             if let Some(t) = st.last_icon_insert {
-                if t.elapsed().as_secs() >= 10 && st.icon_bitmaps.bytes() > 256 * 1024 {
+                if t.elapsed().as_secs() >= 10
+                    && !st.pointer_inside
+                    && st.icon_bitmaps.bytes() > 256 * 1024
+                {
                     st.icon_bitmaps.evict_down_to(256 * 1024);
                     st.last_icon_insert = None;
                     // Segundo compactado tras expirar: el churn del
@@ -7345,6 +7354,39 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
     let Some(setup) = setup_dock(data_dir, !real_inputs, false, "MacDockDockTest") else {
         return 1;
     };
+    if std::env::var_os("MACDOCK_TEST_DOCK_TASKBAR").is_some() {
+        let message = macdock_native::register_window_message("TaskbarCreated");
+        let hwnd = setup.window.hwnd();
+        if message == 0 || setup.state.borrow().taskbar.is_active() {
+            return 2;
+        }
+        win32::send_message(hwnd, message, 0, 0);
+        let received = setup.state.borrow().taskbar_created;
+        let mut last_position = f32::MAX;
+        burst_loop_inner(
+            &setup.state,
+            &setup.canvas,
+            &setup.window,
+            &mut macdock_render::FrameStats::new(),
+            &mut std::time::Instant::now(),
+            &mut -1.0,
+            &mut last_position,
+            setup.x,
+            setup.y,
+            setup.width,
+            setup.height,
+            None,
+            Some(&mut |_| -1000.0),
+            data_dir,
+            true,
+        );
+        let consumed = !setup.state.borrow().taskbar_created;
+        let report =
+            format!("TaskbarCreated: recibido={received} consumido={consumed} integración=false");
+        crate::out(&report);
+        let saved = std::fs::write(Path::new(data_dir).join("taskbar-created.txt"), report).is_ok();
+        return i32::from(!(received && consumed && saved));
+    }
     if std::env::var_os("MACDOCK_TEST_DOCK_REORDER").is_some() {
         let hwnd = setup.window.hwnd();
         let (from, to, mut expected) = {
@@ -8415,7 +8457,7 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
 
 /// Runtime real (Ola 0): bucle bloqueante del Dock con cursor real hasta
 /// WM_CLOSE (`--exit`). Sin fases guionizadas ni capturas.
-pub fn run_dock_window(data_dir: &str, system_integration: bool) -> i32 {
+pub fn run_dock_window(data_dir: &str, system_integration: bool, foreground: bool) -> i32 {
     let Some(setup) = setup_dock(data_dir, false, system_integration, "MacDockDock") else {
         return 1;
     };
@@ -8431,13 +8473,7 @@ pub fn run_dock_window(data_dir: &str, system_integration: bool) -> i32 {
     } = setup;
     let window = Rc::new(window);
     let canvas = Rc::new(canvas);
-    #[cfg(feature = "test-harness")]
-    if !system_integration
-        && matches!(
-            std::env::var("MACDOCK_TEST_REPOSO").as_deref(),
-            Ok("medicion" | "medicion-selector")
-        )
-    {
+    if foreground {
         window.activate();
     }
     {
@@ -8776,6 +8812,44 @@ fn static_glass_preserves_the_dock_background_pixel_hash() {
         assert_eq!(hash(&baseline), hash(&static_render));
         assert_eq!(baseline, static_render);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn moving_caps_reuse_the_scratch_without_retaining_old_pixels() {
+    let surface = macdock_native::LayeredSurface::create(0, 640, 200).unwrap();
+    let canvas = Canvas::from_hdc(surface.dc()).unwrap();
+    let mut column = None;
+    let mut frame = Vec::new();
+    let mut render = |left, right, scratch: &mut Option<BitmapImage>| {
+        canvas.clear(0, 640, 200);
+        draw_background_layered(
+            &canvas,
+            Some(&surface),
+            &mut column,
+            scratch,
+            &mut frame,
+            &mut None,
+            left,
+            60.0,
+            right,
+            180.0,
+            false,
+            2.0,
+            96.0,
+            640,
+            200,
+        );
+        macdock_native::capture::bitmap_to_argb(surface.dib_handle())
+            .unwrap()
+            .2
+    };
+    let mut scratch = None;
+    let initial = render(52.50, 613.00, &mut scratch);
+    let reused = render(13.25, 580.75, &mut scratch);
+    let fresh = render(13.25, 580.75, &mut None);
+    assert_ne!(initial, reused);
+    assert_eq!(reused, fresh);
 }
 
 #[cfg(test)]
@@ -9702,6 +9776,45 @@ mod tests {
         cache.insert("k".to_string(), bmp(), 40);
         assert_eq!(cache.len(), 1);
         assert_eq!(cache.bytes(), 40);
+    }
+
+    #[test]
+    fn cached_icons_match_a_fresh_scale_at_fractional_positions() {
+        let pixels = [0, 0x8040_2000, 0xff80_6090, 0x8040_2000];
+        let mut cache = IconCache::new();
+        cache.cap = ICON_CACHE_HOVER_CAP_BYTES;
+        for step in [48, 60, 72, 96, 132, 180] {
+            let key = step.to_string();
+            let rect = RectF {
+                x: 3.25,
+                y: 4.75,
+                width: step as f32 + 0.6,
+                height: step as f32 + 0.6,
+            };
+            let render = |image: Option<&BitmapImage>| {
+                let surface = macdock_native::LayeredSurface::create(0, 224, 224).unwrap();
+                let canvas = Canvas::from_hdc(surface.dc()).unwrap();
+                canvas.clear(0xff28_2828, 224, 224);
+                if let Some(image) = image {
+                    draw_scaled_icon(&canvas, image, rect);
+                }
+                drop(canvas);
+                macdock_native::capture::bitmap_to_argb(surface.dib_handle())
+                    .unwrap()
+                    .2
+            };
+            cache.insert(
+                key.clone(),
+                scale_icon(2, 2, &pixels, step).unwrap(),
+                step as usize * step as usize * 4,
+            );
+            let cold = render(Some(&scale_icon(2, 2, &pixels, step).unwrap()));
+            let empty = render(None);
+            assert!(cold.iter().zip(&empty).any(|(a, b)| a != b), "paso {step}");
+            let warm = render(cache.get(&key));
+            let different = cold.iter().zip(&warm).filter(|(a, b)| a != b).count();
+            assert_eq!(different, 0, "píxeles distintos en paso {step}");
+        }
     }
 
     #[test]

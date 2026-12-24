@@ -50,6 +50,69 @@ extern "system" {
         disposition: *mut u32,
     ) -> i32;
     fn RegDeleteValueW(key: isize, name: *const u16) -> i32;
+    fn RegDeleteKeyW(key: isize, subkey: *const u16) -> i32;
+    fn RegQueryInfoKeyW(
+        key: isize,
+        class: *mut u16,
+        class_len: *mut u32,
+        reserved: *mut u32,
+        subkeys: *mut u32,
+        longest_subkey: *mut u32,
+        longest_class: *mut u32,
+        values: *mut u32,
+        longest_value: *mut u32,
+        longest_data: *mut u32,
+        security: *mut u32,
+        last_write: *mut u64,
+    ) -> i32;
+}
+
+pub fn hkcu_key_counts(subkey: &str) -> std::io::Result<Option<(u32, u32)>> {
+    use std::ptr::null_mut;
+    let subkey = wide(subkey);
+    let mut handle = 0;
+    // SAFETY: la clave se abre solo para consulta y se cierra tras leer los contadores.
+    unsafe {
+        match RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut handle) {
+            2 => return Ok(None),
+            ERROR_SUCCESS => {}
+            code => return Err(std::io::Error::from_raw_os_error(code)),
+        }
+        let mut keys = 0;
+        let mut values = 0;
+        let result = RegQueryInfoKeyW(
+            handle,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &mut keys,
+            null_mut(),
+            null_mut(),
+            &mut values,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+        );
+        RegCloseKey(handle);
+        match result {
+            ERROR_SUCCESS => Ok(Some((keys, values))),
+            code => Err(std::io::Error::from_raw_os_error(code)),
+        }
+    }
+}
+
+pub fn delete_hkcu_empty_key(subkey: &str) -> std::io::Result<()> {
+    match hkcu_key_counts(subkey)? {
+        None => return Ok(()),
+        Some((0, 0)) => {}
+        Some(_) => return Ok(()),
+    }
+    // SAFETY: la cadena termina en NUL y la clave se comprobó vacía.
+    match unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, wide(subkey).as_ptr()) } {
+        ERROR_SUCCESS | 2 => Ok(()),
+        code => Err(std::io::Error::from_raw_os_error(code)),
+    }
 }
 
 /// DWORD de HKCU\<subkey>\<name>, o None si no existe/no es DWORD.
@@ -171,6 +234,17 @@ pub fn read_hkcu_dword_checked(subkey: &str, name: &str) -> Result<Option<u32>, 
 
 /// Crea la clave si falta y escribe un DWORD (HideFileExt).
 pub fn write_hkcu_dword_create(subkey: &str, name: &str, value: i32) -> bool {
+    write_hkcu_value_create(subkey, name, REG_DWORD, &value.to_le_bytes())
+}
+
+pub fn write_hkcu_text_create(subkey: &str, name: &str, value: &str) -> bool {
+    let value = wide(value);
+    // SAFETY: la cadena ancha permanece viva hasta terminar RegSetValueExW.
+    let bytes = unsafe { std::slice::from_raw_parts(value.as_ptr().cast(), value.len() * 2) };
+    write_hkcu_value_create(subkey, name, REG_SZ, bytes)
+}
+
+fn write_hkcu_value_create(subkey: &str, name: &str, kind: u32, data: &[u8]) -> bool {
     const KEY_SET_VALUE: u32 = 0x0002;
     unsafe {
         // SAFETY: cadenas anchas vivas; handle cerrado antes de salir.
@@ -191,8 +265,14 @@ pub fn write_hkcu_dword_create(subkey: &str, name: &str, value: i32) -> bool {
             return false;
         }
         let value_name = wide(name);
-        let data = value.to_le_bytes();
-        let rc = RegSetValueExW(handle, value_name.as_ptr(), 0, REG_DWORD, data.as_ptr(), 4);
+        let rc = RegSetValueExW(
+            handle,
+            value_name.as_ptr(),
+            0,
+            kind,
+            data.as_ptr(),
+            data.len() as u32,
+        );
         RegCloseKey(handle);
         rc == ERROR_SUCCESS
     }
