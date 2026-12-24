@@ -19,6 +19,7 @@ pub fn start() -> Option<Receiver<Waveform>> {
     std::thread::Builder::new()
         .name("macdock-loopback".into())
         .spawn(move || {
+            crate::win32::describe_current_worker("macdock-loopback");
             if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok() {
                 capture(&tx);
                 unsafe { CoUninitialize() };

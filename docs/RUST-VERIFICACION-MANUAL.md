@@ -1,0 +1,31 @@
+# Verificación manual de MacDock Rust
+
+## Antes de empezar
+
+Ejecuta el EXE nuevo solo después de remitir los hashes para revisión
+según [RUST-DEFENDER.md](RUST-DEFENDER.md), y mantén abierta Seguridad de
+Windows. Si marca el archivo, detén la prueba, no pulses **Permitir** ni
+**Restaurar** y registra el `DetectionID`. Si no se ha validado un
+candidato o el portal exige una muestra que solo está en cuarentena,
+deja la ejecución pendiente. No uses los paquetes v9 afectados.
+
+Prueba primero con `--datos` y una carpeta absoluta nueva bajo
+`%TEMP%\opencode`. No abras otra instancia si una ya está en uso.
+Para cada fallo, anota hora, SHA-256, opción, escala, monitor, tema y
+fondo; adjunta una captura si se puede y las líneas cercanas de
+`error.log` de esa instancia. No incluyas datos personales.
+
+| Caso | Pasos | Resultado esperado y qué registrar | Riesgo y cómo deshacer |
+|---|---|---|---|
+| **Primero:** halo | Prueba Static, Frosted y Live. En cada modo maximiza una ventana de prueba, prueba Win+D y cambia a un fondo de prueba; repite con ocultación automática. | Sin franjas claras ni restos tras cada transición. Registra el modo y qué transición los provoca. | La ocultación afecta al escritorio; anota los ajustes originales y restáuralos al terminar. |
+| **Primero:** lupa | Cambia entre Exacta, Rápida y Automática; barre el Dock y deja el puntero quieto. Cierra y abre Ajustes. | Se conserva la opción; en reposo la ruta de dibujo coincide. Registra saltos, escala y perfil de cristal. | Revierte a Automática en Ajustes. |
+| **Primero:** Ajustes e Isla | Activa Isla y su visualizador con reproducción propia. Abre Ajustes; alterna estilo, escala y visualizador de Isla. Cierra y abre Ajustes otra vez. | Dock e Isla siguen respondiendo. Registra el último control, hora, código de salida si está disponible y un posible `panic:`. | Usa una reproducción de prueba sin alterar volumen; desactiva las opciones al terminar. |
+| **Primero:** Lanzador, Centro y Finder | Abre y cierra cada ventana; cambia entre Clásico y Cápsulas. En Finder navega por una carpeta de prueba. | Las ventanas pintan y responden; registra qué control o ventana queda bloqueado. | No borres archivos ni actives controles de hardware. |
+| Bandeja y Explorer | Guarda el trabajo. Abre la bandeja desde MacDock. Solo en una sesión de prueba, reinicia Explorer desde el Administrador de tareas y abre la bandeja de nuevo. | La bandeja reaparece sin quedar oculta; registra el orden de las acciones. | El reinicio interrumpe la barra de tareas; inicia Explorer de nuevo si no vuelve solo. |
+| Instalación y desinstalación reales | Usa una cuenta de prueba con respaldo. Extrae el ZIP validado, instala y comprueba los accesos. Desinstala con el EXE del mismo ZIP. | Instala por usuario y elimina sus accesos; conserva los datos. Registra rutas y mensajes. | Usa solo una cuenta de prueba. No restaures binarios en cuarentena al recuperar datos. |
+| Inicio con Windows | En la cuenta de prueba habilita Inicio, comprueba el `.lnk` propio, inicia sesión y verifica una sola instancia. Deshabilita Inicio. | El acceso apunta al EXE autorizado y desaparece al deshabilitar. Registra destino y duplicados. | Guarda el trabajo antes de cerrar sesión; deshabilita Inicio desde Ajustes. |
+| Windows 10 y varios monitores | Ejecuta en una máquina de prueba Windows 10. Mueve el Dock entre monitores de distinto DPI; desconecta y vuelve a conectar el secundario. | El Dock y sus paneles quedan dentro del área visible. Registra versión de Windows, resolución, DPI y monitor. | Restaura monitor principal, escala y disposición. |
+| OneDrive a demanda | Crea un archivo de prueba sincronizado, elige **Liberar espacio**, y examina su carpeta con Finder y Quick Look. | La lista conserva el marcador y la vista previa no descarga contenido sin autorización. Registra el estado antes y después. | Usa un archivo de prueba; para deshacer, vuelve a descargarlo desde OneDrive. |
+| Bluetooth, volumen y brillo | Anota valores iniciales. Conecta un periférico de prueba, comprueba la lectura y cambia un paso de volumen y brillo solo en el equipo de prueba. | Los indicadores reflejan estados y cambios. Registra dispositivo, valor y latencia. | Restaura los valores iniciales y desconecta el periférico de prueba. |
+
+Estas pruebas manuales siguen **NO VERIFICADAS** en v14b.

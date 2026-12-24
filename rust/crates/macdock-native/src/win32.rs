@@ -850,6 +850,27 @@ extern "system" {
     fn CloseDesktop(desktop: isize) -> i32;
 }
 
+pub fn describe_current_worker(name: &str) {
+    use windows::core::{s, w};
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+
+    type Describe = unsafe extern "system" fn(isize, *const u16) -> i32;
+    static DESCRIBE: std::sync::OnceLock<Option<Describe>> = std::sync::OnceLock::new();
+    let describe = DESCRIBE.get_or_init(|| unsafe {
+        let kernel = GetModuleHandleW(w!("kernel32.dll")).ok()?;
+        let entry = GetProcAddress(kernel, s!("SetThreadDescription"))?;
+        Some(std::mem::transmute::<
+            unsafe extern "system" fn() -> isize,
+            Describe,
+        >(entry))
+    });
+    if let Some(describe) = describe {
+        let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // -2 es el pseudohandle del hilo que llama; no se cierra.
+        unsafe { describe(-2, name.as_ptr()) };
+    }
+}
+
 /// Sesión bloqueada: C# usa `WTS_SESSION_LOCK`; aquí una sesión sin
 /// escritorio de entrada o con una pantalla de bloqueo delante cuenta igual.
 pub fn session_locked() -> bool {
@@ -1348,6 +1369,81 @@ pub fn process_handle_count() -> u32 {
     count
 }
 
+#[cfg(all(feature = "test-harness", target_pointer_width = "64"))]
+pub fn own_handle_types() -> Option<std::collections::BTreeMap<String, usize>> {
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtQueryInformationProcess(
+            process: isize,
+            class: u32,
+            buffer: *mut u64,
+            size: u32,
+            used: *mut u32,
+        ) -> i32;
+        fn NtQueryObject(
+            handle: isize,
+            class: u32,
+            buffer: *mut u64,
+            size: u32,
+            used: *mut u32,
+        ) -> i32;
+    }
+    let mut entries = vec![0u64; 32768];
+    let mut used = 0;
+    // ProcessHandleInformation: cabecera de 16 bytes, entradas de 40 en x64.
+    if unsafe {
+        NtQueryInformationProcess(
+            -1,
+            51,
+            entries.as_mut_ptr(),
+            (entries.len() * 8) as u32,
+            &mut used,
+        )
+    } != 0
+        || used < 16
+    {
+        return None;
+    }
+    let end = usize::try_from(entries[0])
+        .ok()?
+        .checked_mul(5)?
+        .checked_add(2)?;
+    let mut histogram = std::collections::BTreeMap::new();
+    let mut names = std::collections::HashMap::new();
+    for entry in entries.get(2..end)?.as_chunks::<5>().0 {
+        let index = entry[3] >> 32;
+        let name = names.entry(index).or_insert_with(|| {
+            let mut buffer = [0u64; 512];
+            if unsafe { NtQueryObject(entry[0] as isize, 2, buffer.as_mut_ptr(), 4096, &mut used) }
+                == 0
+            {
+                let bytes = (buffer[0] & 0xffff) as usize;
+                let address = buffer[1] as usize;
+                let start = buffer.as_ptr() as usize;
+                if let Some(offset) = address.checked_sub(start) {
+                    if bytes > 0
+                        && bytes.is_multiple_of(2)
+                        && offset.is_multiple_of(2)
+                        && offset <= 4096
+                        && bytes <= 4096 - offset
+                    {
+                        let text = unsafe {
+                            std::slice::from_raw_parts(
+                                buffer.as_ptr().cast::<u16>().add(offset / 2),
+                                bytes / 2,
+                            )
+                        };
+                        return String::from_utf16_lossy(text);
+                    }
+                }
+            }
+            format!("Tipo{index}")
+        });
+        *histogram.entry(name.clone()).or_default() += 1;
+    }
+    Some(histogram)
+}
+
 #[cfg(feature = "test-harness")]
 pub fn process_gdi_count() -> u32 {
     process_gui_count(0)
@@ -1712,6 +1808,7 @@ impl MessageThread {
         let (quit_tx, quit_rx) = mpsc::channel::<()>();
         let (ready_tx, ready_rx) = mpsc::channel::<u32>();
         let join = std::thread::spawn(move || {
+            describe_current_worker("macdock-win-event");
             let _ = ready_tx.send(unsafe { GetCurrentThreadId() });
             install();
         });
@@ -1719,6 +1816,7 @@ impl MessageThread {
         // El watchdog posee el receptor: al recibir la señal de Drop
         // despierta al hilo con WM_QUIT para que GetMessageW retorne.
         std::thread::spawn(move || {
+            describe_current_worker("macdock-win-event-stop");
             let _ = quit_rx.recv();
             if thread_id != 0 {
                 unsafe { PostThreadMessageW(thread_id, WM_QUIT, 0, 0) };

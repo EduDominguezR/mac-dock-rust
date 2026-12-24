@@ -343,6 +343,7 @@ pub fn shell_execute_open(path: &Path) -> bool {
 
 /// `ShellExecuteW` con verbo `runas` («Ejecutar como administrador»).
 /// Devuelve false si el usuario cancela el UAC o el lanzamiento falla.
+#[cfg(feature = "herramientas-elevadas")]
 pub fn shell_execute_runas(path: &Path) -> bool {
     let file = wide(&path.to_string_lossy());
     let verb = wide("runas");

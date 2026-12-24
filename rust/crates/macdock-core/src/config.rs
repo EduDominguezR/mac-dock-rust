@@ -152,6 +152,7 @@ pub struct Config {
     pub widgets_above: bool,
     pub icon_size: i32,
     pub magnification: f32,
+    pub magnifier_quality: i32,
     pub reserve_space: bool,
     pub auto_hide: bool,
     pub auto_refresh: bool,
@@ -283,6 +284,7 @@ impl Default for Config {
             widgets_above: false,
             icon_size: 48,
             magnification: 1.8,
+            magnifier_quality: 2,
             reserve_space: false,
             auto_hide: true,
             auto_refresh: false,
@@ -416,6 +418,14 @@ fn parse_hhmm(v: &str) -> Option<(i32, i32)> {
 }
 
 impl Config {
+    pub fn fast_motion_magnifier(&self, scale: f32) -> bool {
+        match self.magnifier_quality {
+            0 => false,
+            1 => true,
+            _ => scale >= 1.5,
+        }
+    }
+
     pub fn battery_name(&self, id: &str) -> Option<&str> {
         self.battery_names
             .iter()
@@ -871,6 +881,11 @@ impl Config {
                     }
                 }
                 "magnify" => cfg.magnify = is1,
+                "magnifierquality" => {
+                    if let Some(value @ 0..=2) = iv {
+                        cfg.magnifier_quality = value;
+                    }
+                }
                 "autohide" => cfg.auto_hide = is1,
                 "autorefresh" => cfg.auto_refresh = is1,
                 "appnap" => cfg.app_nap = is1,
@@ -968,6 +983,7 @@ impl Config {
         line("IconSize", self.icon_size.to_string());
         line("Magnification", format!("{}", self.magnification));
         line("Magnify", b(self.magnify).to_string());
+        line("MagnifierQuality", self.magnifier_quality.to_string());
         line("AutoHide", b(self.auto_hide).to_string());
         line("AutoRefresh", b(self.auto_refresh).to_string());
         line("AppNap", b(self.app_nap).to_string());
@@ -1203,6 +1219,26 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn motion_quality_roundtrips_and_respects_dpi() {
+        let scales = [1.0, 1.25, 1.499, 1.5, 2.0];
+        for (value, expected) in [
+            (0, [false; 5]),
+            (1, [true; 5]),
+            (2, [false, false, false, true, true]),
+        ] {
+            let cfg = Config::parse(&format!("MagnifierQuality={value}"));
+            let persisted = Config::parse(&cfg.to_ini_text());
+            assert_eq!(persisted.magnifier_quality, value);
+            assert_eq!(
+                scales.map(|scale| persisted.fast_motion_magnifier(scale)),
+                expected
+            );
+        }
+        assert_eq!(Config::parse("MagnifierQuality=99").magnifier_quality, 2);
+        assert_eq!(Config::parse("").magnifier_quality, 2);
+    }
 
     #[test]
     fn defaults_roundtrip() {

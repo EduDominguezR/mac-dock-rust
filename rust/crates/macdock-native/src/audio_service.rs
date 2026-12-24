@@ -71,7 +71,10 @@ pub fn acquire() {
         *thread = Some(
             std::thread::Builder::new()
                 .name("macdock-audio-service".into())
-                .spawn(move || worker(shared2))
+                .spawn(move || {
+                    crate::win32::describe_current_worker("macdock-audio-service");
+                    worker(shared2);
+                })
                 .expect("hilo de audio"),
         );
     }

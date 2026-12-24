@@ -268,6 +268,7 @@ struct MenuTarget {
 enum ItemCmd {
     Open,
     OpenWith,
+    #[cfg(feature = "herramientas-elevadas")]
     RunAs,
     TogglePin,
     ShowLocation,
@@ -281,6 +282,7 @@ fn item_menu(target: &MenuTarget, pinned: bool) -> Vec<(ItemCmd, &'static str)> 
         items.push((ItemCmd::OpenWith, "Abrir con…"));
     }
     if target.app {
+        #[cfg(feature = "herramientas-elevadas")]
         if !target.packaged {
             items.push((ItemCmd::RunAs, "Ejecutar como administrador"));
         }
@@ -441,6 +443,7 @@ struct LauncherState {
     closed: bool,
     dirty: bool,
     pending_open: Option<(String, bool)>,
+    #[cfg(feature = "herramientas-elevadas")]
     pending_runas: Option<String>,
     groups: Vec<String>,
     show_categories: bool,
@@ -1794,6 +1797,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         closed: false,
         dirty: true,
         pending_open: None,
+        #[cfg(feature = "herramientas-elevadas")]
         pending_runas: None,
         groups,
         show_categories,
@@ -2510,6 +2514,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                             macdock_native::fileops::open_with_dialog(&target.path);
                         }
                     }
+                    #[cfg(feature = "herramientas-elevadas")]
                     ItemCmd::RunAs => {
                         if launcher_app_path(&target.path) {
                             state.borrow_mut().pending_runas = Some(target.path);
@@ -2534,7 +2539,9 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                 }
             }
         }
+        #[cfg(feature = "herramientas-elevadas")]
         let pending_runas = state.borrow_mut().pending_runas.take();
+        #[cfg(feature = "herramientas-elevadas")]
         if let Some(p) = pending_runas {
             if macdock_native::shell_execute_runas(Path::new(&p)) {
                 if launcher_app_path(&p) {
@@ -2739,6 +2746,7 @@ mod tests {
             closed: false,
             dirty: false,
             pending_open: None,
+            #[cfg(feature = "herramientas-elevadas")]
             pending_runas: None,
             groups: Vec::new(),
             show_categories: true,
@@ -2947,6 +2955,7 @@ mod tests {
             labels(&normal, false),
             vec![
                 "Abrir",
+                #[cfg(feature = "herramientas-elevadas")]
                 "Ejecutar como administrador",
                 "Anclar",
                 "Abrir ubicación del acceso directo",
@@ -2957,6 +2966,7 @@ mod tests {
             labels(&normal, true),
             vec![
                 "Abrir",
+                #[cfg(feature = "herramientas-elevadas")]
                 "Ejecutar como administrador",
                 "Quitar anclado",
                 "Abrir ubicación del acceso directo",
@@ -3007,6 +3017,7 @@ mod tests {
             closed: false,
             dirty: false,
             pending_open: None,
+            #[cfg(feature = "herramientas-elevadas")]
             pending_runas: None,
             groups: Vec::new(),
             show_categories: true,

@@ -285,6 +285,7 @@ fn load_or_create_config(data_dir: &str) -> Config {
 }
 
 /// Carpetas Windows/System para el respaldo de iconos.
+#[cfg(feature = "herramientas-elevadas")]
 pub(crate) fn shell_windows_dirs() -> (String, String) {
     let win = std::env::var("SystemRoot")
         .ok()
@@ -296,6 +297,7 @@ pub(crate) fn shell_windows_dirs() -> (String, String) {
 }
 
 /// Valor actual de un icono del shell en HKLM (sin expandir).
+#[cfg(feature = "herramientas-elevadas")]
 pub(crate) fn read_shell_icon(name: &str) -> Option<macdock_installer::Original> {
     let (kind, bytes) = macdock_native::registry::read_hklm_value_raw(
         macdock_installer::shell_icon_recovery::SHELL_ICONS_KEY,
@@ -307,6 +309,7 @@ pub(crate) fn read_shell_icon(name: &str) -> Option<macdock_installer::Original>
 }
 
 /// Icono instalado por MacDock (carpeta-azul.ico en la pública).
+#[cfg(feature = "herramientas-elevadas")]
 pub(crate) fn installed_shell_icon() -> Result<macdock_installer::Original, String> {
     use macdock_installer::shell_icon_recovery as sir;
     let public =
@@ -321,6 +324,7 @@ pub(crate) fn installed_shell_icon() -> Result<macdock_installer::Original, Stri
 
 /// `LegacySettings.WriteValue` sobre HKLM: mismo-si-igual, borrar si
 /// None, crear si falta, y verificar releyendo.
+#[cfg(feature = "herramientas-elevadas")]
 fn write_shell_icon(name: &str, value: Option<&macdock_installer::Original>) -> bool {
     use macdock_installer::shell_icon_recovery as sir;
     if sir::same_original(read_shell_icon(name).as_ref(), value) {
@@ -343,6 +347,7 @@ fn write_shell_icon(name: &str, value: Option<&macdock_installer::Original>) -> 
 
 /// Solicitud elevada válida: tamaño, edad (≤3 min), pid+digest y
 /// solicitante vivo con el mismo exe (del juez).
+#[cfg(feature = "herramientas-elevadas")]
 fn valid_shell_request(data_dir: &str, digest: &str) -> bool {
     use macdock_installer::shell_icon_recovery as sir;
     let path = PathBuf::from(data_dir).join(sir::REQUEST_NAME);
@@ -378,6 +383,7 @@ fn valid_shell_request(data_dir: &str, digest: &str) -> bool {
 
 /// `ShellIconRecovery.RunElevated`: proceso elevado con
 /// `--restore-shell-icons`; devuelve el código de salida del juez.
+#[cfg(feature = "herramientas-elevadas")]
 fn run_shell_icon_recovery(data_dir: &str) -> i32 {
     use macdock_installer::shell_icon_recovery as sir;
     if !macdock_native::sys::is_elevated() {
@@ -455,6 +461,7 @@ fn main() {
 
     // La instancia nueva espera a que la actual cierre antes de tomar
     // el único puesto (AdminRestart.WaitForParent del juez).
+    #[cfg(feature = "herramientas-elevadas")]
     let args: Vec<String> =
         if args.len() >= 2 && args[0] == macdock_installer::admin_restart::ARGUMENT {
             if let Some(pid) =
@@ -467,8 +474,16 @@ fn main() {
             args
         };
 
+    #[cfg(feature = "herramientas-elevadas")]
     if args.len() == 1 && args[0] == macdock_installer::shell_icon_recovery::ARGUMENT {
         exit(run_shell_icon_recovery(&data_dir));
+    }
+    #[cfg(not(feature = "herramientas-elevadas"))]
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--admin" | "--restore-shell-icons")
+    ) {
+        exit(2);
     }
 
     // Las variables del arnés (MACDOCK_TEST_*) se conservan: están
@@ -518,6 +533,16 @@ fn main() {
 
     #[cfg(feature = "test-harness")]
     {
+        if std::env::var_os("MACDOCK_TEST_SETTINGS_ISLAND").is_some() {
+            if raw_args.first().map(String::as_str) != Some("--datos")
+                || isolated_diagnostic_dir(&data_dir).is_none()
+            {
+                exit(2);
+            }
+            macdock_native::set_process_dpi_awareness_per_monitor_v2();
+            install_crash_log(&data_dir);
+            exit(dock_window::run_dock_window(&data_dir, false, false));
+        }
         if std::env::var("MACDOCK_TEST_MODULE_TRACE").as_deref() == Ok("sonda") {
             if raw_args.first().map(String::as_str) != Some("--datos") {
                 exit(2);
@@ -1527,6 +1552,7 @@ impl SpotState {
                 let seq = self.seq;
                 let qq = q.clone();
                 std::thread::spawn(move || {
+                    macdock_native::win32::describe_current_worker("macdock-spotlight-search");
                     let _ = tx.send((seq, spot_search_files(&qq)));
                 });
             } else {
@@ -2065,6 +2091,14 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         }
     };
     let sample = |label: &str, cycle| {
+        #[cfg(target_pointer_width = "64")]
+        if [0, 9, 49, 199].contains(&cycle) {
+            emit(&format!(
+                "TIPOS,{label},{},{:?}",
+                cycle + 1,
+                macdock_native::win32::own_handle_types()
+            ));
+        }
         if (200..260).contains(&cycle) {
             use macdock_native::win32 as w;
             emit(&format!(

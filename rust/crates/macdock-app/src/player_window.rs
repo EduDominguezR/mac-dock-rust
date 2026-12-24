@@ -508,6 +508,7 @@ impl Player {
                 );
                 let permission = Arc::downgrade(&self.permission);
                 std::thread::spawn(move || {
+                    macdock_native::win32::describe_current_worker("macdock-player-lyrics");
                     let lines = LyricsCache::new().load(
                         &dir,
                         &title,

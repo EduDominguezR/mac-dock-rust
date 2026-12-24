@@ -54,6 +54,7 @@ if ($windres) {
         '  BEGIN',
         '    BLOCK "0C0A04B0"',
         '    BEGIN',
+        '      VALUE "CompanyName", "MacDock"',
         '      VALUE "FileDescription", "MacDock"',
         '      VALUE "FileVersion", "3.7.0.0"',
         '      VALUE "OriginalFilename", "MacDock.exe"',

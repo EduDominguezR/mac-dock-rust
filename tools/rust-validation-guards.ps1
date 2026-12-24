@@ -148,7 +148,10 @@ $script:KnownDefenderDetectionIds = @(
     '{65908C10-908A-40AE-ABDD-03AF37DB4B9D}',
     '{3D9867D7-3816-4161-AC5A-276E2D9CBDBA}',
     '{6CD31911-0361-4A03-A086-CE5C18C84DFE}',
-    '{BD0EC4BF-4988-4F09-8FE7-C997704614A9}'
+    '{BD0EC4BF-4988-4F09-8FE7-C997704614A9}',
+    '{EA30628D-E5B5-4314-BCDD-85803F30696F}',
+    '{9C275541-D703-4AB4-A6D3-9B6FB000622D}',
+    '{0D808DD2-0A78-47C0-BDD0-6AB610B3D13A}'
 )
 
 function Get-UnknownDefenderDetections($Detections) {
@@ -158,14 +161,30 @@ function Get-UnknownDefenderDetections($Detections) {
     })
 }
 
+$script:ValidationBinaryHashes = @{}
+
 function Assert-ValidationDefender([datetime]$Since, [string[]]$Binaries) {
     $detections = @(Get-UnknownDefenderDetections @(Get-MpThreatDetection -ErrorAction Stop))
     if (!$detections.Count) { return }
     $names = @{}
     Get-MpThreat -ErrorAction Stop | ForEach-Object { $names[[string]$_.ThreatID] = $_.ThreatName }
-    $report = $detections | Select-Object DetectionID,@{n='ThreatName';e={$names[[string]$_.ThreatID]}},
-        ThreatID,ProcessName,@{n='FechaHora';e={$_.InitialDetectionTime.ToString('yyyy-MM-dd HH:mm:ss K')}},Resources |
-        Format-List | Out-String
+    $report = foreach ($detection in $detections) {
+        $files = @($detection.Resources | Where-Object { $_ -like 'file:_*' } |
+            ForEach-Object { $_.Substring(6) } | Sort-Object -Unique)
+        $fresh = $files.Count -eq 1 -and $Binaries -contains $files[0] -and
+            $script:ValidationBinaryHashes.ContainsKey($files[0]) -and
+            $detection.InitialDetectionTime -ge $Since
+        [pscustomobject]@{
+            Estado = if ($fresh) { 'DETECTADO' } else { 'ID desconocido: origen no acreditado' }
+            DetectionID = $detection.DetectionID
+            ThreatID = $detection.ThreatID
+            ThreatName = $names[[string]$detection.ThreatID]
+            FechaHora = $detection.InitialDetectionTime
+            Resources = $detection.Resources
+            SHA256Previo = if ($fresh) { $script:ValidationBinaryHashes[$files[0]] }
+        }
+    }
+    $report = $report | Format-List | Out-String
     throw ("DEFENDER: parada obligatoria.`n" + $report.Trim())
 }
 
@@ -199,6 +218,10 @@ function Invoke-ValidationScan([string]$Path, [datetime]$Since, [string]$Expecte
     Assert-ValidationDefender $Since @($exe)
     $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
     if ($ExpectedHash -and $hash -ne $ExpectedHash) { throw "SHA-256 inesperado: $exe" }
+    if ($file.CreationTime -ge $Since -and $file.LastWriteTime -ge $Since) {
+        $script:ValidationBinaryHashes[$exe] = $hash
+        Write-Host "SHA-256 previo: $hash $exe"
+    }
     try {
         Start-MpScan -ScanType CustomScan -ScanPath $exe -ErrorAction Stop | Out-Host
     } catch {

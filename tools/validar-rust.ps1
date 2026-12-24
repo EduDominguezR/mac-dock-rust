@@ -2,7 +2,7 @@
 param(
     [string]$Candidato,
     [string]$Datos,
-    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'FinderOperaciones', 'Isla', 'IslaCiclos', 'AnimVentanas', 'AnimFueraPantalla', 'VistaPreviaDock', 'ReordenarDock', 'LupaDpi', 'CristalPaneles', 'MedirBase', 'MedirCompleto', 'MedirSelector', 'ModulosCaptura', 'TaskbarCreated')]
+    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'AjustesIsla', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'FinderOperaciones', 'Isla', 'IslaCiclos', 'AnimVentanas', 'AnimFueraPantalla', 'VistaPreviaDock', 'ReordenarDock', 'LupaDpi', 'CristalPaneles', 'MedirBase', 'MedirCompleto', 'MedirSelector', 'ModulosCaptura', 'TaskbarCreated')]
     [string]$CasoArnes,
     [switch]$SoloArnes,
     [string[]]$PaqueteUnitario,
@@ -259,11 +259,23 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
             } | Sort-Object)
             ($sorted[5] + $sorted[6]) / 2
         })
+        $wakes = @()
+        if ($Label -eq 'COMPLETO' -and $env:MACDOCK_TEST_REPOSO -eq 'medicion') {
+            $wakeFile = Join-Path $data 'despertares.csv'
+            if (!(Test-Path -LiteralPath $wakeFile)) { throw 'NO VERIFICADA: faltan los despertares.' }
+            $wakes = @(Import-Csv -LiteralPath $wakeFile -Header Milisegundos,Plazo,Mensajes |
+                Select-Object -First 3 | ForEach-Object {
+                    if ([long]$_.Milisegundos -lt 60000) { throw 'Ventana de despertares incompleta.' }
+                    [Math]::Round(60000.0 * [long]$_.Plazo / [long]$_.Milisegundos, 2)
+                })
+            if ($wakes.Count -ne 3) { throw 'NO VERIFICADA: faltan tres ventanas de despertares.' }
+            if ($wakes | Where-Object { $_ -gt 600 }) { throw "FALLIDA: más de 600 despertares por plazo/min: $wakes" }
+        }
         [pscustomobject]@{
             Perfil = $Label; PrivateMiB = ($windowMedians | Sort-Object)[1]
             PrivateMedianas60s = $windowMedians; CPUUnNucleoPct = $cpuPct
             CPUMaquinaPct = $cpuPct / [Environment]::ProcessorCount; Segundos = $seconds
-            SHA256 = $Binary.Hash; Detalle = @($measure | Select-Object -Last 8)
+            SHA256 = $Binary.Hash; DespertaresPorPlazoMin = $wakes; Detalle = @($measure | Select-Object -Last 8)
         }
     } finally {
         Assert-ValidationDefender $started @($Binary.Path)
@@ -439,6 +451,11 @@ if ($CasoArnes -in 'Isla', 'IslaCiclos') {
         'IslaExpandirHover=0', 'IslaClima=0', 'IslaLetras=0'
     ) $timeout
 }
+if ($CasoArnes -eq 'AjustesIsla') {
+    Invoke-ArnesEnv $harness @{ MACDOCK_TEST_SETTINGS_ISLAND = '1'; RUST_BACKTRACE = '1' } @(
+        'Isla=1', 'IslaClima=0', 'AutoRefresh=0', 'AutoTheme=0'
+    ) 300000
+}
 if ($CasoArnes -eq 'VistaPreviaDock') {
     Invoke-ArnesEnv $harness @{ MACDOCK_TEST_DOCK_WINDOW = '1'; MACDOCK_TEST_DOCK_PREVIEW_TARGET = '1' } @('VistaPrevia=1') 30000
 }
@@ -455,16 +472,26 @@ if ($CasoArnes -eq 'ModulosCaptura') {
     Invoke-ArnesEnv $harness @{ MACDOCK_TEST_MODULE_TRACE = 'sonda' } @() 30000
 }
 if ($CasoArnes -eq 'LupaDpi') {
+    $slow = @()
     for ($pass = 1; $pass -le $PasadasLupa; $pass++) {
         foreach ($scale in 100, 125, 150, 200) {
             foreach ($profile in 1, 2, 3) {
-                Invoke-ArnesEnv $harness @{
-                    MACDOCK_TEST_DOCK_WINDOW = '1'
-                    MACDOCK_TEST_DOCK_GLASS_BENCH = $scale
-                } @("Vidrio.Dock=$profile,65,50,0") 15000 "p$pass-$scale-$profile"
+                foreach ($quality in 0, 1, 2) {
+                    $label = "p$pass-$scale-$profile-q$quality"
+                    Invoke-ArnesEnv $harness @{
+                        MACDOCK_TEST_DOCK_WINDOW = '1'
+                        MACDOCK_TEST_DOCK_GLASS_BENCH = $scale
+                    } @("Vidrio.Dock=$profile,65,50,0", "MagnifierQuality=$quality") 30000 $label
+                    $report = Join-Path $run "MACDOCK_TEST_DOCK_GLASS_BENCH-MACDOCK_TEST_DOCK_WINDOW-$label\hover-cristal.txt"
+                    $metric = Get-Content -LiteralPath $report | Select-String '^p95_total_ms=([0-9.]+)$'
+                    if (!$metric) { throw "Falta el p95 de $label." }
+                    $p95 = [double]::Parse($metric.Matches[0].Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture)
+                    if ($quality -ne 0 -and $p95 -gt 16.7) { $slow += "$label=$p95 ms" }
+                }
             }
         }
     }
+    if ($slow.Count) { throw "FALLIDA: p95 > 16,7 ms: $($slow -join '; ')" }
 }
 if ($CasoArnes -eq 'CristalPaneles') {
     foreach ($profile in 1, 2, 3) {

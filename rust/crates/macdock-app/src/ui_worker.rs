@@ -16,6 +16,7 @@ fn sender() -> &'static mpsc::Sender<Task> {
         std::thread::Builder::new()
             .name("macdock-ui-worker".into())
             .spawn(move || {
+                macdock_native::win32::describe_current_worker("macdock-ui-worker");
                 while let Ok(task) = rx.recv() {
                     // Un pánico en una tarea no mata al trabajador.
                     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(task));

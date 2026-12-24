@@ -66,6 +66,10 @@ fn keyboard_hook_needed(cfg: &Config) -> bool {
     cfg.quick_look_explorer || cfg.lanzador_tecla_win
 }
 
+fn keyboard_hook_options(cfg: &Config) -> u8 {
+    u8::from(cfg.quick_look_explorer) | (u8::from(cfg.lanzador_tecla_win) << 1)
+}
+
 /// Gancho de teclado: la tecla Windows sola abre el Lanzador; una
 /// combinación Win+X se deja pasar a Windows (Dock.cs:1012-1031).
 struct WinTapGate {
@@ -107,26 +111,37 @@ impl WinTapGate {
     }
 }
 
+type KeyboardHook = (
+    win32::KeyboardHook,
+    std::sync::Arc<std::sync::atomic::AtomicU8>,
+);
+
 fn install_keyboard_hook(
     hwnd: Hwnd,
     cfg: &Config,
     full_app: std::sync::Arc<std::sync::atomic::AtomicBool>,
-) -> Option<win32::KeyboardHook> {
+) -> Option<KeyboardHook> {
     if !keyboard_hook_needed(cfg) {
         return None;
     }
-    let quicklook = cfg.quick_look_explorer;
-    let win_launcher = cfg.lanzador_tecla_win;
+    use std::sync::atomic::Ordering::Relaxed;
+    let options = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(keyboard_hook_options(cfg)));
+    let current = options.clone();
     let win_tap = macdock_native::register_window_message("MacDockWinTap");
-    let mut gate = WinTapGate::new(win_launcher);
-    win32::KeyboardHook::install(move |key, msg, time, injected| {
+    let mut gate = WinTapGate::new(false);
+    let hook = win32::KeyboardHook::install(move |key, msg, time, injected| {
+        let options = current.load(Relaxed);
+        let win_launcher = options & 2 != 0;
+        if win_launcher != gate.enabled {
+            gate = WinTapGate::new(win_launcher);
+        }
         let down = matches!(msg, 0x0100 | 0x0104);
         let modifiers = || {
             [0x10, 0x11, 0x12, 0x5B, 0x5C]
                 .into_iter()
                 .any(win32::key_down)
         };
-        if win_launcher {
+        if win_launcher && (matches!(key, 0x5B | 0x5C) || gate.tap.pending()) {
             let result = gate.input(
                 key,
                 down,
@@ -141,7 +156,7 @@ fn install_keyboard_hook(
                 macdock_native::post_message(hwnd, win_tap, 1, 0);
             }
         }
-        if quicklook && !injected && key == 0x20 && msg == 0x0100 && !modifiers() {
+        if options & 1 != 0 && !injected && key == 0x20 && msg == 0x0100 && !modifiers() {
             let explorer = win32::foreground_window();
             if explorer != 0 && win32::class_name(explorer) == "CabinetWClass" {
                 if let Some(focus) = win32::foreground_focus_without_caret() {
@@ -160,7 +175,8 @@ fn install_keyboard_hook(
             }
         }
         false
-    })
+    })?;
+    Some((hook, options))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -421,6 +437,8 @@ struct DockState {
     hidden_full: bool,
     full_app: bool,
     full_app_gate: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(feature = "test-harness")]
+    settings_probe_exit: i32,
     last_fg: isize,
     peeking: bool,
     leave_since: Option<std::time::Instant>,
@@ -441,7 +459,7 @@ struct DockState {
     taskbar_pins_initialized: bool,
     pending_drops: Vec<DockDrop>,
     ole_drop: Option<macdock_native::ole::DropTargetHandle>,
-    keyboard_hook: Option<win32::KeyboardHook>,
+    keyboard_hook: Option<KeyboardHook>,
     quicklook_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
     system_hud: Option<crate::volume_hud::Hud>,
     light: bool,
@@ -737,22 +755,73 @@ fn load_items(
 
 /// Aplica una configuración nueva mientras Ajustes sigue abierto:
 /// actualiza las superficies afectadas y recompone el Dock si cambió su tamaño.
-fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, mut cfg: Config) {
-    st.refresh_due |= st.cfg.auto_refresh != cfg.auto_refresh;
-    if st.taskbar.is_active() {
-        if st.cfg.volume_hud != cfg.volume_hud || (cfg.volume_hud && st.system_hud.is_none()) {
-            st.system_hud = cfg
+fn apply_settings(
+    state: &RefCell<DockState>,
+    window: &LayeredWindow,
+    data_dir: &str,
+    mut cfg: Config,
+) -> Option<Config> {
+    let (old, scale, full_app, full_app_gate, peripherals) = {
+        let Ok(mut st) = state.try_borrow_mut() else {
+            return Some(cfg);
+        };
+        cfg.isla_ultimo_panel = if cfg.isla_recordar_panel {
+            st.cfg.isla_ultimo_panel
+        } else {
+            0
+        };
+        let old = std::mem::replace(&mut st.cfg, cfg.clone());
+        st.refresh_due |= old.auto_refresh != cfg.auto_refresh;
+        st.peripherals = visible_peripherals(&st.pstate.entries, &cfg);
+        (
+            old,
+            st.scale,
+            st.full_app,
+            st.full_app_gate.clone(),
+            st.peripherals.clone(),
+        )
+    };
+    // Los HWND y los ganchos pueden despachar mensajes antes de devolver el control.
+    let (mut taskbar, mut island, mut menubar, mut desktop_hook, mut glass) = {
+        let mut st = state.borrow_mut();
+        (
+            std::mem::replace(
+                &mut st.taskbar,
+                crate::taskbar::TaskbarRuntime::new(data_dir, false),
+            ),
+            st.island.take(),
+            st.menubar.take(),
+            st.desktop_hook.take(),
+            st.glass.take(),
+        )
+    };
+    let system_integration = taskbar.is_active();
+    if system_integration {
+        if old.volume_hud != cfg.volume_hud
+            || (cfg.volume_hud && state.borrow().system_hud.is_none())
+        {
+            let old_hud = state.borrow_mut().system_hud.take();
+            drop(old_hud);
+            let hud = cfg
                 .volume_hud
                 .then(|| crate::volume_hud::Hud::register(window.hwnd()))
                 .flatten();
+            state.borrow_mut().system_hud = hud;
         }
-        if st.cfg.quick_look_explorer != cfg.quick_look_explorer
-            || st.cfg.lanzador_tecla_win != cfg.lanzador_tecla_win
-        {
-            st.keyboard_hook.take();
-            st.keyboard_hook = install_keyboard_hook(window.hwnd(), &cfg, st.full_app_gate.clone());
+        let hook_needed = keyboard_hook_needed(&cfg);
+        let mut hook = state.borrow_mut().keyboard_hook.take();
+        if !hook_needed {
+            hook = None;
+        } else if let Some((_, options)) = &hook {
+            options.store(
+                keyboard_hook_options(&cfg),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        } else if keyboard_hook_options(&old) != keyboard_hook_options(&cfg) {
+            hook = install_keyboard_hook(window.hwnd(), &cfg, full_app_gate);
         }
-        if st.cfg.spotlight_key != cfg.spotlight_key {
+        state.borrow_mut().keyboard_hook = hook;
+        if old.spotlight_key != cfg.spotlight_key {
             sync_hotkey(
                 window.hwnd(),
                 SPOTLIGHT_HOTKEY,
@@ -760,7 +829,7 @@ fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, mu
                 data_dir,
             );
         }
-        if st.cfg.lanzador_atajo != cfg.lanzador_atajo {
+        if old.lanzador_atajo != cfg.lanzador_atajo {
             sync_hotkey(
                 window.hwnd(),
                 LAUNCHER_HOTKEY,
@@ -769,94 +838,87 @@ fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, mu
             );
         }
     }
-    if cfg.isla_escala != st.cfg.isla_escala {
-        st.island.take();
+    let light = macdock_native::registry::system_uses_light_theme();
+    let options: crate::player_window::Surfaces = (&cfg).into();
+    if !cfg.isla || cfg.isla_escala != old.isla_escala {
+        if let Some(mut isl) = island.take() {
+            isl.destroy();
+        }
     }
-    let was_hide = st.cfg.hide_taskbar;
-    cfg.isla_ultimo_panel = if cfg.isla_recordar_panel {
-        st.cfg.isla_ultimo_panel
+    let island_peripherals = if cfg.perifericos_isla {
+        peripherals.clone()
     } else {
-        0
+        Vec::new()
     };
-    st.cfg = cfg;
-    st.motion_allowed = crate::anim_engine::motion_allowed(&st.cfg);
-    st.peripherals = visible_peripherals(&st.pstate.entries, &st.cfg);
-    st.next_theme_check = None;
-    st.last_nap = None;
-    st.last_cursor = (i32::MIN, i32::MIN);
-    st.light = macdock_native::registry::system_uses_light_theme();
-    let options: crate::player_window::Surfaces = (&st.cfg).into();
-    crate::glass_engine::Layer::apply(
-        &mut st.glass,
-        &st.cfg,
-        macdock_core::glass::Surface::Dock,
-        window.hwnd(),
-    );
-    if let Some(isl) = st.island.as_mut() {
-        isl.apply_config(&st.cfg, st.light);
-        isl.set_peripherals(if st.cfg.perifericos_isla {
-            st.peripherals.clone()
-        } else {
-            Vec::new()
-        });
-        isl.apply_music(options);
-    }
-    if st.cfg.isla && st.island.is_none() {
+    if let Some(isl) = island.as_mut() {
+        isl.apply_config(&cfg, light);
+        isl.set_peripherals(island_peripherals);
+    } else if cfg.isla {
         let (wl, wt, ww, wh) = crate::primary_bounds();
-        st.island = crate::island_window::create_runtime(
-            &st.cfg,
-            st.scale,
-            st.light,
+        island = crate::island_window::create_runtime(
+            &cfg,
+            scale,
+            light,
             (wl, wt, ww, wh),
-            if st.cfg.perifericos_isla {
-                st.peripherals.clone()
-            } else {
-                Vec::new()
-            },
-            st.taskbar.is_active(),
+            island_peripherals,
+            system_integration,
             false,
-            if st.cfg.menu_bar {
-                crate::menubar_window::bar_height(st.scale)
+            if cfg.menu_bar {
+                crate::menubar_window::bar_height(scale)
             } else {
                 0
             },
             data_dir,
         );
-        if let Some(isl) = st.island.as_mut() {
-            isl.apply_music(options);
-        }
-    } else if !st.cfg.isla {
-        if let Some(mut isl) = st.island.take() {
-            isl.destroy();
-        }
     }
-    if let Some(mb) = st.menubar.as_mut() {
-        mb.apply_config(&st.cfg);
+    if let Some(isl) = island.as_mut() {
+        isl.apply_music(options);
     }
-    if !st.cfg.menu_bar {
-        if let Some(mut mb) = st.menubar.take() {
+    if !cfg.menu_bar {
+        if let Some(mut mb) = menubar.take() {
             mb.destroy();
         }
-    } else if st.menubar.is_none() {
+    } else if let Some(mb) = menubar.as_mut() {
+        mb.apply_config(&cfg);
+    } else {
         let (bx, by, bw, _bh) = crate::primary_bounds();
-        st.menubar =
-            crate::menubar_window::MenuBarWin::create(&st.cfg, st.scale, st.light, (bx, by, bw));
+        menubar = crate::menubar_window::MenuBarWin::create(&cfg, scale, light, (bx, by, bw));
     }
-    if st.cfg.desktop_menu && st.desktop_hook.is_none() {
+    if system_integration && cfg.desktop_menu && desktop_hook.is_none() {
         let msg = macdock_native::register_window_message("MacDockDesktopMenu");
-        st.desktop_hook = install_desktop_hook(window.hwnd(), msg);
-    } else if !st.cfg.desktop_menu {
-        st.desktop_hook = None;
+        desktop_hook = install_desktop_hook(window.hwnd(), msg);
+    } else if !cfg.desktop_menu {
+        desktop_hook = None;
     }
-    crate::widgets::apply(&st.cfg, data_dir, &st.peripherals);
-    crate::player_window::apply(options, data_dir, st.full_app);
-    st.taskbar.apply_config(
-        st.cfg.hide_taskbar,
-        was_hide,
-        st.cfg.diagnostico,
-        st.full_app,
+    crate::widgets::apply(&cfg, data_dir, &peripherals);
+    crate::player_window::apply(options, data_dir, full_app);
+    taskbar.apply_config(
+        cfg.hide_taskbar,
+        old.hide_taskbar,
+        cfg.diagnostico,
+        full_app,
     );
-    st.items = load_items(&st.cfg, data_dir, st.scale, &st.peripherals);
+    crate::glass_engine::Layer::apply(
+        &mut glass,
+        &cfg,
+        macdock_core::glass::Surface::Dock,
+        window.hwnd(),
+    );
+    let items = load_items(&cfg, data_dir, scale, &peripherals);
+    let motion_allowed = crate::anim_engine::motion_allowed(&cfg);
+    let (wl, wt, ww, wh, _scale) = crate::primary_work();
+    let mut st = state.borrow_mut();
+    st.taskbar = taskbar;
+    st.island = island;
+    st.menubar = menubar;
+    st.desktop_hook = desktop_hook;
+    st.glass = glass;
+    st.items = items;
+    st.motion_allowed = motion_allowed;
+    st.next_theme_check = None;
+    st.last_nap = None;
+    st.last_cursor = (i32::MIN, i32::MIN);
+    st.light = light;
     st.icon_bitmaps.clear();
     st.bg_column = None;
     let metrics = dock_metrics(st.cfg.icon_size as f32, st.scale);
@@ -887,25 +949,27 @@ fn apply_settings(st: &mut DockState, window: &LayeredWindow, data_dir: &str, mu
     } else {
         1.0
     };
-    let (wl, wt, ww, wh, _scale) = crate::primary_work();
     let (width, height) = dock_window_size(rest, &metrics, st.scale, max_mag, ww);
     let x = wl + (ww - width) / 2;
     let y = wt + wh - height;
     st.window_w = width;
     st.window_h = height;
+    st.hover = None;
+    st.mag = 0.0;
+    st.mag_x = -1000.0;
+    drop(st);
     if let Some(surface) = macdock_native::LayeredSurface::create(window.hwnd(), width, height) {
         if let Some(canvas) = Canvas::from_hdc(surface.dc()) {
-            st.reflow = Some(Rc::new(DockRender {
+            let previous = state.borrow_mut().reflow.replace(Rc::new(DockRender {
                 canvas,
                 surface,
                 bounds: (x, y, width, height),
             }));
+            drop(previous);
             win32::set_window_pos(window.hwnd(), 0, x, y, width, height, 0x0004 | 0x0010);
         }
     }
-    st.hover = None;
-    st.mag = 0.0;
-    st.mag_x = -1000.0;
+    None
 }
 
 fn relayout(state: &mut DockState) {
@@ -5068,6 +5132,10 @@ fn burst_loop_inner(
     modal: bool,
 ) -> Option<u32> {
     let started = std::time::Instant::now();
+    #[cfg(feature = "test-harness")]
+    let mut idle_wakes = (!modal
+        && std::env::var("MACDOCK_TEST_REPOSO").as_deref() == Ok("medicion"))
+    .then(|| (std::time::Instant::now(), 0_u32, 0_u32));
     loop {
         let player_wake = crate::player_window::tick();
         let widget_glass_wake = crate::widgets::tick_glass();
@@ -5333,6 +5401,7 @@ fn burst_loop_inner(
             st.open_settings = false;
             drop(st);
             let state_s = state.clone();
+            let pending_config = std::cell::Cell::new(None);
             let settings_rc = crate::settings_window::run_settings_window(
                 data_dir,
                 &move || {
@@ -5340,13 +5409,22 @@ fn burst_loop_inner(
                     s.open_launcher || s.open_centro
                 },
                 &|cfg| {
-                    apply_settings(&mut state.borrow_mut(), window, data_dir, cfg.clone());
+                    pending_config.set(apply_settings(state, window, data_dir, cfg.clone()));
                 },
             );
+            if let Some(cfg) = pending_config.take() {
+                let _ = apply_settings(state, window, data_dir, cfg);
+            }
             if settings_rc == 77 {
                 // Reinicio como administrador/estándar ya lanzado: este
                 // Dock se cierra y la instancia nueva toma el puesto.
                 state.borrow_mut().closed = true;
+            }
+            #[cfg(feature = "test-harness")]
+            if std::env::var_os("MACDOCK_TEST_SETTINGS_ISLAND").is_some() {
+                let mut st = state.borrow_mut();
+                st.settings_probe_exit = settings_rc;
+                st.closed = true;
             }
             continue;
         }
@@ -5526,7 +5604,7 @@ fn burst_loop_inner(
                 // prueba guionizada se fuerza con drag_mouse más abajo.
             }
         }
-        let moving_icons = st.scale >= 2.0
+        let moving_icons = st.cfg.fast_motion_magnifier(st.scale)
             && inside
             && st.cfg.magnify
             && st.cfg.magnification > 1.0
@@ -6544,6 +6622,28 @@ fn burst_loop_inner(
                 Some(ms) => wait_for_message(Some(ms as u32)),
                 None => wait_for_message(None),
             };
+            #[cfg(feature = "test-harness")]
+            if let Some((since, scheduled, messages)) = idle_wakes.as_mut() {
+                if waited {
+                    *messages += 1;
+                } else if wake.is_some() {
+                    *scheduled += 1;
+                }
+                let elapsed = since.elapsed();
+                if elapsed >= std::time::Duration::from_secs(60) {
+                    use std::io::Write as _;
+                    if let Ok(mut output) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(Path::new(data_dir).join("despertares.csv"))
+                    {
+                        let _ = writeln!(output, "{},{scheduled},{messages}", elapsed.as_millis());
+                    }
+                    *since = std::time::Instant::now();
+                    *scheduled = 0;
+                    *messages = 0;
+                }
+            }
             if waited {
                 pump_for(0, &mut || {});
             }
@@ -6806,6 +6906,8 @@ fn setup_dock(
         hidden_full: false,
         full_app: false,
         full_app_gate: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        #[cfg(feature = "test-harness")]
+        settings_probe_exit: 1,
         last_fg: 0,
         peeking: false,
         leave_since: None,
@@ -7066,6 +7168,7 @@ fn setup_dock(
                     let (tx, rx) = std::sync::mpsc::channel();
                     st.quicklook_rx = Some(rx);
                     std::thread::spawn(move || {
+                        win32::describe_current_worker("macdock-explorer-selection");
                         let _ = tx.send(macdock_native::shell_com::explorer_selected_path(l));
                         macdock_native::post_message(hwnd, 0, 0, 0);
                     });
@@ -7286,6 +7389,91 @@ fn dock_test_post_click(hwnd: Hwnd, point: macdock_native::Point, lp: isize) -> 
 }
 
 #[cfg(feature = "test-harness")]
+fn compare_magnifier_frames(
+    st: &mut DockState,
+    window: &LayeredWindow,
+    data_dir: &str,
+) -> Option<(String, bool)> {
+    use macdock_native::gdiplus::BitmapImage;
+    use macdock_render::FrameStats;
+    use std::fmt::Write as _;
+
+    let (width, height) = (st.window_w, st.window_h);
+    let surface = macdock_native::LayeredSurface::create(0, width, height)?;
+    let canvas = Canvas::from_hdc(surface.dc())?;
+    let target = Rc::new(DockRender {
+        canvas,
+        surface,
+        bounds: (0, 0, width, height),
+    });
+    let original = st.reflow.replace(target.clone());
+    let (original_x, original_motion) = (st.mag_x, st.icons_in_motion);
+    let result = (|| {
+        let mut report = String::new();
+        let mut valid = true;
+        for (index, position) in [0.35, 0.50, 0.65].into_iter().enumerate() {
+            st.mag_x = width as f32 * position;
+            let mut render = |fast| {
+                st.icons_in_motion = fast;
+                draw_dock(&target.canvas, window, st, &mut FrameStats::new());
+                target.canvas.graphics().flush();
+                capture::bitmap_to_argb(target.surface.dib_handle()).map(|(_, _, pixels)| pixels)
+            };
+            let exact = render(false)?;
+            let control = render(false)?;
+            let fast = render(true)?;
+            let mut changed = 0;
+            let mut max_delta = 0;
+            let mut large_delta = 0;
+            let mut new_bad_alpha = 0;
+            let invalid = |pixel: u32| {
+                let [b, g, r, a] = pixel.to_le_bytes();
+                b.max(g).max(r) > a
+            };
+            let heatmap: Vec<_> = exact
+                .iter()
+                .zip(&fast)
+                .map(|(&a, &b)| {
+                    let delta = a
+                        .to_le_bytes()
+                        .into_iter()
+                        .zip(b.to_le_bytes())
+                        .map(|(a, b)| a.abs_diff(b))
+                        .max()
+                        .unwrap_or_default();
+                    changed += usize::from(delta > 0);
+                    max_delta = max_delta.max(delta);
+                    large_delta += usize::from(delta > 32);
+                    new_bad_alpha += usize::from(invalid(b) && !invalid(a));
+                    0xff00_0000 | (u32::from(delta) << 16)
+                })
+                .collect();
+            valid &= exact == control && new_bad_alpha == 0;
+            writeln!(
+                report,
+                "fotograma={index} distintos={changed}/{} delta_maximo={max_delta} delta_mayor_32={large_delta} pargb_invalidos_nuevos={new_bad_alpha} control_identico={}",
+                exact.len(), exact == control,
+            ).ok()?;
+            for (label, pixels) in [
+                ("exacta", &exact),
+                ("rapida", &fast),
+                ("diferencia", &heatmap),
+            ] {
+                let path = Path::new(data_dir).join(format!("lupa-{index}-{label}.png"));
+                if !BitmapImage::from_pargb_pixels(width, height, pixels)?.save_png(&path) {
+                    return None;
+                }
+            }
+        }
+        Some((report, valid))
+    })();
+    st.reflow = original;
+    st.mag_x = original_x;
+    st.icons_in_motion = original_motion;
+    result
+}
+
+#[cfg(feature = "test-harness")]
 fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
     use crate::glass_engine::{self, GlassMode};
     use macdock_core::glass::Surface;
@@ -7367,41 +7555,19 @@ fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
     let phases = GLASS_BENCH_PAINT.with_borrow_mut(|stats| stats.take().unwrap());
     let hover = std::array::from_fn::<_, 7, _>(|i| after[i] - before[i]);
     let mut rest_diff = 0;
-    let mut alpha_errors = 0;
-    let pixel_diff = if scale >= 2.0 {
+    let mut valid_frames = true;
+    let pixel_diff = if state.borrow().cfg.fast_motion_magnifier(scale) {
         let mut st = state.borrow_mut();
         let surface = window.surface.as_ref().unwrap();
-        let motion = st.icons_in_motion;
-        let mut render = |direct| {
-            st.icons_in_motion = direct;
-            draw_dock(&canvas, &window, &mut st, &mut FrameStats::new());
-            capture::bitmap_to_argb(surface.dib_handle()).unwrap().2
+        let pixels = if scale >= 1.5 {
+            let Some((report, valid)) = compare_magnifier_frames(&mut st, &window, data_dir) else {
+                return 6;
+            };
+            valid_frames = valid;
+            report
+        } else {
+            String::new()
         };
-        let old = render(false);
-        let control = render(false);
-        let direct = render(true);
-        st.icons_in_motion = motion;
-        let mut different = 0;
-        let mut max_delta = 0;
-        let mut large_delta = 0;
-        let invalid = |pixel: u32| {
-            let [blue, green, red, alpha] = pixel.to_le_bytes();
-            blue.max(green).max(red) > alpha
-        };
-        let mut new_bad_alpha = 0;
-        for (&a, &b) in old.iter().zip(&direct) {
-            new_bad_alpha += usize::from(invalid(b) && !invalid(a));
-            if a != b {
-                different += 1;
-                let mut delta = 0;
-                for (a, b) in a.to_le_bytes().into_iter().zip(b.to_le_bytes()) {
-                    delta = delta.max(a.abs_diff(b));
-                }
-                max_delta = max_delta.max(delta);
-                large_delta += usize::from(delta > 32);
-            }
-        }
-        alpha_errors = new_bad_alpha;
         let rest_x = st.last_cursor.0 - x;
         drop(st);
         for _ in 0..30 {
@@ -7420,12 +7586,7 @@ fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
             .filter(|(a, b)| a != b)
             .count();
         rest_diff += usize::from(!settled);
-        format!(
-            "pixeles_control_distintos={} pixeles_movimiento_distintos={different} pixeles_totales={} delta_maximo={max_delta} delta_mayor_32={large_delta} pargb_invalidos_referencia={} pargb_invalidos_nuevos={new_bad_alpha} pixeles_reposo_distintos={rest_diff}\n",
-            old.iter().zip(&control).filter(|(a, b)| a != b).count(),
-            old.len(),
-            old.iter().filter(|&&pixel| invalid(pixel)).count(),
-        )
+        format!("{pixels}pixeles_reposo_distintos={rest_diff}\n")
     } else {
         String::new()
     };
@@ -7444,6 +7605,8 @@ fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
         win32::process_gdi_count(),
     );
     line.push_str(&pixel_diff);
+    use std::fmt::Write as _;
+    let _ = writeln!(line, "p95_total_ms={:.6}", frames.p95());
     for (name, timing) in [
         "banda y tapas",
         "cristal (composición y copia)",
@@ -7458,7 +7621,6 @@ fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
     .into_iter()
     .zip(phases)
     {
-        use std::fmt::Write as _;
         let _ = writeln!(
             line,
             "{name}: {}",
@@ -7474,7 +7636,7 @@ fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
             || painted.len() != 120
             || [0, 1, 2, 5].into_iter().any(|i| hover[i] != 0)
             || rest_diff != 0
-            || alpha_errors != 0
+            || !valid_frames
             || !refreshed,
     )
 }
@@ -8613,6 +8775,13 @@ pub fn run_dock_window(data_dir: &str, system_integration: bool, foreground: boo
         crate::player_window::apply((&st.cfg).into(), data_dir, false);
         #[cfg(feature = "test-harness")]
         if !system_integration {
+            if std::env::var_os("MACDOCK_TEST_SETTINGS_ISLAND").is_some() {
+                let cfg = st.cfg.clone();
+                if apply_settings(&state, &window, data_dir, cfg.clone()) != Some(cfg) {
+                    return 1;
+                }
+                st.open_settings = true;
+            }
             match std::env::var("MACDOCK_TEST_REPOSO").as_deref() {
                 Ok("centro") => st.open_centro = true,
                 Ok("lanzador") => st.open_launcher = true,
@@ -8738,6 +8907,10 @@ pub fn run_dock_window(data_dir: &str, system_integration: bool, foreground: boo
         win32::unregister_hot_key(window.hwnd(), LAUNCHER_HOTKEY);
     }
     drop(window);
+    #[cfg(feature = "test-harness")]
+    if std::env::var_os("MACDOCK_TEST_SETTINGS_ISLAND").is_some() {
+        return state.borrow().settings_probe_exit;
+    }
     0
 }
 

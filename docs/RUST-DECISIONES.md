@@ -4,6 +4,23 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
 ## Ronda v14
 
+- En v14b los tres identificadores de E13 integran la línea base.
+  Application y la copia del log muestran un pánico por préstamo
+  reentrante en Ajustes antes de la cuarentena registrada. Se trata
+  como fallo de la aplicación; el origen del retraso previo no está
+  demostrado. No se cambia la optimización del PE sin evidencia.
+- La compilación pública excluye `herramientas-elevadas`. Se incluye
+  también «Ejecutar como administrador» del Lanzador en ese límite.
+  Las referencias a Explorer para reconocer su ventana o abrir una
+  carpeta por petición del usuario no son relanzamientos de MacDock.
+- Automática usa Exacta por debajo del 150 %, incluidos los factores
+  intermedios. Rápida reutiliza la ruta de dibujo bicúbico directo de
+  v12 durante el movimiento; no cambia el render en reposo.
+- El arnés COMPLETO registra despertares por plazo y por mensajes por
+  separado, sin temporizador adicional. El límite provisional es 600
+  por plazo/minuto (10/s), para detectar sondeos sostenidos de 100 ms
+  o menos; no sustituye al límite de CPU.
+
 - E13 se identifica por la ruta exacta `Releases-rust\MacDock.exe`
   y su `DetectionID`, no por el nombre compartido de la amenaza. Los
   dos registros de `dist-rust\MacDock.exe` tienen otros identificadores.

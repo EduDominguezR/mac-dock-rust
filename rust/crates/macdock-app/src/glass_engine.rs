@@ -178,6 +178,7 @@ impl CaptureStream {
             std::thread::Builder::new()
                 .name("macdock-glass".into())
                 .spawn(move || {
+                    macdock_native::win32::describe_current_worker("macdock-glass");
                     capture_worker(
                         pending,
                         macdock_native::capture::capture_rect,

@@ -5,6 +5,13 @@ Base: commit `f4c4760`. Juez: `src/*.cs` (39 ficheros, SHA-256 idénticos a
 probado), **PARCIAL** (parte sin integrar o sin validar), **PENDIENTE**,
 **VALIDADO** = MIGRADO + prueba de paridad/visual en verde.
 
+**v14b:** la edición sin `herramientas-elevadas` no ofrece el reinicio
+con elevación, el relanzamiento estándar desde una instancia elevada,
+la restauración de iconos en HKLM ni «Ejecutar como administrador»
+del Lanzador.
+Es una diferencia deliberada respecto de las funciones
+equivalentes del port anterior.
+
 **v12, lupa:** p95 ≤ 16,7 ms en las cuatro escalas y los tres perfiles
 del arnés. A partir de 200 %, el dibujo directo de iconos solo se usa
 durante el movimiento. Los nueve fotogramas comparados al volver al

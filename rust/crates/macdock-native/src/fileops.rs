@@ -49,6 +49,7 @@ extern "system" {
     fn SHFileOperationW(op: *mut ShFileOpStruct) -> i32;
     fn ShellExecuteExW(info: *mut ShellExecuteInfo) -> i32;
     fn SHOpenWithDialog(owner: Hwnd, info: *const OpenAsInfo) -> i32;
+    #[cfg(feature = "herramientas-elevadas")]
     fn GetLastError() -> u32;
 }
 
@@ -127,6 +128,7 @@ pub fn show_properties(path: &str) -> bool {
 /// devuelve el handle del proceso nuevo o el código Win32 (1223 si
 /// el usuario cancela el UAC). Solo ante acción explícita del
 /// usuario en Ajustes; nunca en pruebas.
+#[cfg(feature = "herramientas-elevadas")]
 pub fn launch_elevated(exe: &str, args: &str) -> Result<isize, i32> {
     let verb = wide("runas");
     let file = wide(exe);

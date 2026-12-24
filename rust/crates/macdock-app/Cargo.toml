@@ -19,6 +19,7 @@ required-features = ["test-harness"]
 [features]
 default = []
 test-harness = ["macdock-native/test-harness"]
+herramientas-elevadas = ["macdock-native/herramientas-elevadas"]
 
 [dependencies]
 macdock-core = { path = "../macdock-core" }

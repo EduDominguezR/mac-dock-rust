@@ -1702,7 +1702,10 @@ fn offer_worker50<T: Send + 'static>(shared: &WorkerShared<T>, value: T, apply: 
     };
     if start {
         let shared2 = shared.clone();
-        std::thread::spawn(move || worker50(shared2, apply));
+        std::thread::spawn(move || {
+            crate::win32::describe_current_worker("macdock-coalescer");
+            worker50(shared2, apply);
+        });
     }
     shared.1.notify_one();
 }
@@ -1960,11 +1963,13 @@ pub fn wait_process_exit_code(handle: isize, timeout_ms: u32) -> Option<u32> {
 
 /// Lanza `exe` elevado con el verbo "runas" (UAC lo muestra Windows).
 /// Devuelve el handle del proceso (sin cerrar) o el código Win32.
+#[cfg(feature = "herramientas-elevadas")]
 pub fn launch_elevated(exe: &str, args: &str) -> Result<isize, i32> {
     crate::fileops::launch_elevated(exe, args)
 }
 
 /// Lanza vía el Explorador (copia estándar cuando ésta está elevada).
+#[cfg(feature = "herramientas-elevadas")]
 pub fn launch_via_explorer(exe: &str, args: &str) -> bool {
     crate::shell_execute_open_args(
         std::path::Path::new("explorer.exe"),
@@ -2211,6 +2216,7 @@ where
 {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
+        crate::win32::describe_current_worker("macdock-com");
         use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -3122,7 +3128,10 @@ pub fn request_now_playing() -> Option<std::sync::mpsc::Receiver<Option<NowPlayi
             let (tx, rx) = mpsc::sync_channel(8);
             std::thread::Builder::new()
                 .name("macdock-media".into())
-                .spawn(move || media_owner(rx))
+                .spawn(move || {
+                    crate::win32::describe_current_worker("macdock-media");
+                    media_owner(rx);
+                })
                 .ok()?;
             Some(tx)
         })

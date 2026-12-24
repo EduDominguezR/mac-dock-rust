@@ -55,6 +55,13 @@ extern "system" {
     fn GdipCreateFromHDC(hdc: isize, graphics: *mut usize) -> i32;
     fn GdipCreateBitmapFromStream(stream: *const std::ffi::c_void, image: *mut usize) -> i32;
     fn GdipCreateBitmapFromHICON(icon: isize, image: *mut usize) -> i32;
+    #[cfg(feature = "test-harness")]
+    fn GdipSaveImageToFile(
+        image: usize,
+        path: *const u16,
+        encoder: *const windows::core::GUID,
+        parameters: *const std::ffi::c_void,
+    ) -> i32;
     fn GdipGetImageWidth(image: usize, width: *mut u32) -> i32;
     fn GdipGetImageHeight(image: usize, height: *mut u32) -> i32;
     fn GdipCreateBitmapFromScan0(
@@ -645,6 +652,14 @@ impl BitmapImage {
                 pixels: owned,
             })
         }
+    }
+
+    #[cfg(feature = "test-harness")]
+    pub fn save_png(&self, path: &std::path::Path) -> bool {
+        use std::os::windows::ffi::OsStrExt;
+        let path: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+        let encoder = windows::core::GUID::from_u128(0x557cf406_1a04_11d3_9a73_0000f81ef32e);
+        ok(unsafe { GdipSaveImageToFile(self.handle, path.as_ptr(), &encoder, std::ptr::null()) })
     }
     /// Bitmap Argb asignado por GDI+ (scan0=NULL), como
     /// `new Bitmap(w, h, PixelFormat.Format32bppArgb)` del original.

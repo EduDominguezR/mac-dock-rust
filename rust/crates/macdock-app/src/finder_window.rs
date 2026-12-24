@@ -2289,6 +2289,7 @@ impl FinderState {
         let permit = Arc::new(permit);
         self.search_rx = Some((rx, permit.clone()));
         std::thread::spawn(move || {
+            macdock_native::win32::describe_current_worker("macdock-finder-search");
             let _permit = permit;
             walk_search(root, q, ty, from_ms, scoped, show_hidden, c2, tx);
         });

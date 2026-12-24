@@ -13,19 +13,31 @@ $script:fakeDetections = @([pscustomobject]@{
     Resources = @('file:_C:\prueba\MacDock.exe')
 })
 Assert-ValidationDefender ([datetime]::MinValue) @('C:\prueba\MacDock.exe')
+$script:fakeDetections[0].DetectionID = '{EA30628D-E5B5-4314-BCDD-85803F30696F}'
+Assert-ValidationDefender ([datetime]::MinValue) @('C:\prueba\MacDock.exe')
 
 $script:fakeDetections = @([pscustomobject]@{
     DetectionID = '{FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF}'
-    InitialDetectionTime = [datetimeoffset]'2026-12-21T23:17:23-08:00'
+    InitialDetectionTime = [datetime]'2026-12-21T23:17:23'
     ThreatID = 1
     ProcessName = 'proceso-de-prueba.exe'
     Resources = @('file:_C:\prueba\MacDock.exe')
 })
-$stopped = $false
-try {
-    Assert-ValidationDefender ([datetime]::MinValue) @('C:\prueba\MacDock.exe')
-} catch {
-    $stopped = $_.Exception.Message -like 'DEFENDER: parada obligatoria.*'
+$path = 'C:\prueba\MacDock.exe'
+$hash = 'A' * 64
+foreach ($registered in $false, $true) {
+    if ($registered) { $script:ValidationBinaryHashes[$path] = $hash }
+    $message = ''
+    try {
+        Assert-ValidationDefender ([datetime]'2026-12-21') @($path)
+    } catch {
+        $message = $_.Exception.Message
+    }
+    if ($message -notlike 'DEFENDER: parada obligatoria.*') {
+        throw 'Una detección con DetectionID nuevo no detuvo la guarda.'
+    }
+    if ($registered -ne ($message.Contains('DETECTADO') -and $message.Contains($hash))) {
+        throw 'La guarda no distinguió una detección con SHA-256 previo.'
+    }
 }
-if (!$stopped) { throw 'Una detección con DetectionID nuevo no detuvo la guarda.' }
-Write-Host 'Guardas Defender OK: ID conocido pasa; ID nuevo se detiene.'
+Write-Host 'Guardas Defender OK: línea base, ID nuevo y huella previa.'

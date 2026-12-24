@@ -45,7 +45,9 @@ enum Act {
     SetStartup(bool),
     OpenWindowsSettings,
     Power(u8),
+    #[cfg(feature = "herramientas-elevadas")]
     AdminRestart,
+    #[cfg(feature = "herramientas-elevadas")]
     RestoreShellIcons,
     ResetGlass,
     ResetAudio,
@@ -402,6 +404,7 @@ fn cfg_int(cfg: &Config, field: &str) -> i32 {
     }
     match field {
         "widgets_above" => i32::from(cfg.widgets_above),
+        "magnifier_quality" => cfg.magnifier_quality,
         "musica_tamano" => cfg.musica_tamano,
         "musica_estilo_disco" => cfg.player_look.disc_style,
         "musica_acento" => cfg.player_look.accent,
@@ -468,6 +471,7 @@ fn set_cfg_int(cfg: &mut Config, field: &str, v: i32) {
     }
     match field {
         "widgets_above" => cfg.widgets_above = v == 1,
+        "magnifier_quality" => cfg.magnifier_quality = v.clamp(0, 2),
         "musica_tamano" => cfg.musica_tamano = v.clamp(0, 2),
         "musica_estilo_disco" => cfg.player_look.disc_style = v.clamp(0, 2),
         "musica_acento" => cfg.player_look.accent = v.clamp(0, 4),
@@ -578,8 +582,11 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
             )+
         ] };
     }
+    #[cfg(feature = "herramientas-elevadas")]
     let admin = macdock_native::sys::is_elevated();
+    #[cfg(feature = "herramientas-elevadas")]
     let admin_same = macdock_native::sys::same_user();
+    #[cfg(feature = "herramientas-elevadas")]
     let shell_icons_available = {
         let exe_dir = std::env::current_exe()
             .ok()
@@ -604,6 +611,12 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 Slider("Tamaño de iconos", "icon_size", 32.0, 96.0),
                 Toggle("Magnificar iconos", "magnify"),
                 Slider("Magnificación (%)", "magnification", 100.0, 250.0),
+                Choice(
+                    "Calidad de la lupa en movimiento",
+                    "magnifier_quality",
+                    &["Exacta", "Rápida", "Automática"],
+                ),
+                Info("Automática usa Exacta por debajo del 150 % y Rápida a partir del 150 %. En reposo las tres opciones dibujan igual.".into()),
                 Toggle("Ocultar automáticamente", "auto_hide"),
                 Info("Apariencia del Dock: cambia su perfil en Liquid Glass.".into()),
                 Info("Elementos del Dock".into()),
@@ -778,12 +791,18 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                     "desktop_menu",
                 ),
                 Toggle("Ocultar la barra de tareas de Windows", "hide_taskbar"),
+                #[cfg(not(feature = "herramientas-elevadas"))]
+                Info("El reinicio con permisos de administrador solo está disponible en la edición con herramientas elevadas.".into()),
+                #[cfg(feature = "herramientas-elevadas")]
                 Info(macdock_installer::admin_restart::status_title(admin).to_string()),
+                #[cfg(feature = "herramientas-elevadas")]
                 Info(macdock_installer::admin_restart::status_note(admin).to_string()),
+                #[cfg(feature = "herramientas-elevadas")]
                 Button(
                     macdock_installer::admin_restart::restart_title(admin),
                     Act::AdminRestart,
                 ),
+                #[cfg(feature = "herramientas-elevadas")]
                 Info(macdock_installer::admin_restart::restart_note(admin, admin_same).to_string()),
             ],
         ),
@@ -811,19 +830,24 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
             ],
         ),
         ("Sistema".into(), {
-            let mut rows = vec![
+            let rows = vec![
                 Button("Bloquear pantalla", Act::Power(0)),
                 Button("Suspender equipo", Act::Power(1)),
                 Button("Reiniciar equipo…", Act::Power(2)),
                 Button("Apagar equipo…", Act::Power(3)),
                 Button("Cerrar sesión…", Act::Power(4)),
             ];
-            if shell_icons_available {
+            #[cfg(feature = "herramientas-elevadas")]
+            let rows = if shell_icons_available {
+                let mut rows = rows;
                 rows.push(Button(
                     "Restaurar iconos antiguos de Explorer",
                     Act::RestoreShellIcons,
                 ));
-            }
+                rows
+            } else {
+                rows
+            };
             rows
         }),
         (
@@ -2634,6 +2658,7 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
 /// `AdminRestart.RequestRestart`: valida la ruta, lanza la instancia
 /// nueva (elevada con UAC, o estándar vía el Explorador) y espera a
 /// que arranque; el error lleva el texto del juez.
+#[cfg(feature = "herramientas-elevadas")]
 fn request_admin_restart(to_admin: bool, data_dir: &str) -> Result<(), String> {
     use macdock_installer::admin_restart as ar;
     let exe = std::env::current_exe().map_err(|e| ar::launch_error(None, &e.to_string()))?;
@@ -2673,6 +2698,7 @@ fn request_admin_restart(to_admin: bool, data_dir: &str) -> Result<(), String> {
 
 /// Prechequeo de `RestoreFromSettings` sin interfaz: Ok(true) si hay
 /// recuperación pendiente, Ok(false) si no hay nada que restaurar.
+#[cfg(feature = "herramientas-elevadas")]
 fn shell_icons_precheck(data_dir: &str) -> Result<bool, String> {
     use macdock_installer::shell_icon_recovery as sir;
     let (win, sysd) = crate::shell_windows_dirs();
@@ -2685,6 +2711,7 @@ fn shell_icons_precheck(data_dir: &str) -> Result<bool, String> {
 
 /// `ShellIconRecovery.Request`: escribe la solicitud y lanza la
 /// copia elevada (`--restore-shell-icons`), esperando su salida.
+#[cfg(feature = "herramientas-elevadas")]
 fn request_shell_icons(data_dir: &str) -> Result<(), String> {
     use macdock_installer::shell_icon_recovery as sir;
     let (win, sysd) = crate::shell_windows_dirs();
@@ -2731,6 +2758,8 @@ pub fn run_settings_window(
     other_open: &dyn Fn() -> bool,
     apply_config: &dyn Fn(&Config),
 ) -> i32 {
+    #[cfg(feature = "test-harness")]
+    const PROBE_REENTRY: u32 = 0x8000 + 0x729;
     let _ = std::fs::create_dir_all(data_dir);
     let cfg = crate::load_or_create_config(data_dir);
     let mut applied = cfg.clone();
@@ -2778,7 +2807,17 @@ pub fn run_settings_window(
         width,
         height,
         Box::new(move |hwnd, msg, w, l| {
-            let mut st = state_handler.borrow_mut();
+            if msg == WM_LBUTTONDOWN {
+                activate_window(hwnd);
+            }
+            // Win32 puede enviar mensajes síncronos al mismo HWND.
+            let Ok(mut st) = state_handler.try_borrow_mut() else {
+                #[cfg(feature = "test-harness")]
+                if msg == PROBE_REENTRY {
+                    return Some(1);
+                }
+                return None;
+            };
             let px = (l & 0xFFFF) as i16 as i32 as f32;
             let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
             match msg {
@@ -2794,8 +2833,9 @@ pub fn run_settings_window(
                 WM_LBUTTONUP => {
                     if st.dragging_scroll {
                         st.dragging_scroll = false;
-                        macdock_native::win32::release_capture();
                         st.dirty = true;
+                        drop(st);
+                        macdock_native::win32::release_capture();
                     }
                     Some(0)
                 }
@@ -2811,7 +2851,6 @@ pub fn run_settings_window(
                     st.text_field = None;
                     st.text_buf.clear();
                     st.dirty = true;
-                    activate_window(hwnd);
                     // Confirmación abierta: solo Sí/No.
                     if let Some(kind) = st.confirm {
                         match confirm_button_hit(px, py, width, height, scale) {
@@ -2840,6 +2879,7 @@ pub fn run_settings_window(
                         }
                         return Some(0);
                     }
+                    #[cfg(feature = "herramientas-elevadas")]
                     if let Some(to_admin) = st.confirm_admin {
                         match confirm_button_hit(px, py, width, height, scale) {
                             Some(true) => {
@@ -2858,6 +2898,7 @@ pub fn run_settings_window(
                         }
                         return Some(0);
                     }
+                    #[cfg(feature = "herramientas-elevadas")]
                     if st.confirm_shell_icons {
                         match confirm_button_hit(px, py, width, height, scale) {
                             Some(true) => {
@@ -2921,6 +2962,7 @@ pub fn run_settings_window(
                     st.search_focus = false;
                     if let Some(dragging) = st.scroll_mouse_down(px, py, width, height, scale) {
                         if dragging {
+                            drop(st);
                             macdock_native::win32::set_capture(hwnd);
                         }
                         return Some(0);
@@ -3032,6 +3074,7 @@ pub fn run_settings_window(
                                 st.pending_power = Some(kind);
                             }
                         }
+                        #[cfg(feature = "herramientas-elevadas")]
                         Row::Button(_, Act::AdminRestart) => {
                             if st.admin_same {
                                 st.confirm_admin = Some(!st.admin_elevated);
@@ -3045,6 +3088,7 @@ pub fn run_settings_window(
                                 );
                             }
                         }
+                        #[cfg(feature = "herramientas-elevadas")]
                         Row::Button(_, Act::RestoreShellIcons) => {
                             match shell_icons_precheck(&st.data_dir) {
                                 Ok(true) => st.confirm_shell_icons = true,
@@ -3355,7 +3399,53 @@ pub fn run_settings_window(
         window.destroy();
         return i32::from(!ok);
     }
+    #[cfg(feature = "test-harness")]
+    let mut settings_probe = std::env::var_os("MACDOCK_TEST_SETTINGS_ISLAND")
+        .is_some()
+        .then_some(0_u32);
+    #[cfg(feature = "test-harness")]
+    let mut max_round = std::time::Duration::ZERO;
     loop {
+        #[cfg(feature = "test-harness")]
+        let probe_start = settings_probe.map(|_| std::time::Instant::now());
+        #[cfg(feature = "test-harness")]
+        if let Some(round) = settings_probe.as_mut() {
+            if *round == 300 {
+                let report = format!(
+                    "rondas={round}\nreentradas_simuladas={round}\nlatencia_max_us={}\n",
+                    max_round.as_micros()
+                );
+                let written =
+                    std::fs::write(Path::new(data_dir).join("ajustes-isla.txt"), report).is_ok();
+                window.destroy();
+                return i32::from(!written || max_round > std::time::Duration::from_millis(200));
+            }
+            let mut st = state.borrow_mut();
+            if macdock_native::win32::send_message(window.hwnd(), PROBE_REENTRY, 0, 0) != 1 {
+                break;
+            }
+            let enabled = *round % 2 == 0;
+            for field in [
+                "isla_media",
+                "musica_visualizador",
+                "quick_look_explorer",
+                "lanzador_tecla_win",
+                "spotlight_key",
+                "hide_taskbar",
+                "volume_hud",
+                "desktop_menu",
+            ] {
+                set_cfg_bool(&mut st.cfg, field, enabled);
+            }
+            set_cfg_bool(&mut st.cfg, "isla", *round % 3 != 2);
+            set_cfg_int(&mut st.cfg, "isla_escala", if enabled { 3 } else { 2 });
+            set_cfg_int(&mut st.cfg, "isla_ojos", if enabled { 2 } else { 1 });
+            set_cfg_int(&mut st.cfg, "lanzador_atajo", i32::from(enabled));
+            set_cfg_int(&mut st.cfg, "vidrio.dock.modo", if enabled { 3 } else { 1 });
+            set_cfg_bool(&mut st.cfg, "widget.reloj.enabled", enabled);
+            st.dirty = true;
+            *round += 1;
+        }
         let found = state
             .borrow()
             .hidden_rx
@@ -3377,17 +3467,23 @@ pub fn run_settings_window(
             st.save();
             st.dirty = true;
         }
-        {
+        let (changed, reset_layout) = {
             let mut st = state.borrow_mut();
-            if st.cfg != applied {
+            let changed = st.cfg != applied;
+            if changed {
                 applied = st.cfg.clone();
-                apply_config(&applied);
             }
-            if std::mem::take(&mut st.reset_widget_layout) {
-                crate::widgets::reset_layout(&st.data_dir);
-            }
+            let reset = std::mem::take(&mut st.reset_widget_layout).then(|| st.data_dir.clone());
+            (changed, reset)
+        };
+        if changed {
+            apply_config(&applied);
         }
-        if let Some(kind) = state.borrow_mut().pending_power.take() {
+        if let Some(dir) = reset_layout {
+            crate::widgets::reset_layout(&dir);
+        }
+        let pending_power = state.borrow_mut().pending_power.take();
+        if let Some(kind) = pending_power {
             let code = match kind {
                 PowerKind::Lock => 0,
                 PowerKind::Suspend => 1,
@@ -3422,17 +3518,39 @@ pub fn run_settings_window(
             }
             if st.dirty {
                 drop(st);
+                state.borrow_mut().dirty = false;
                 draw_settings(&canvas, &state.borrow(), width, height, scale);
                 window.present(x, y, 255);
-                state.borrow_mut().dirty = false;
-                continue;
             }
+        }
+        #[cfg(feature = "test-harness")]
+        if let Some(started) = probe_start {
+            if !crate::modal_loop::pump(0) {
+                break;
+            }
+            max_round = max_round.max(started.elapsed());
+            if let Some(round) = settings_probe.filter(|round| round % 10 == 0) {
+                let beat = format!(
+                    "rondas={round}\nlatencia_max_us={}\n",
+                    max_round.as_micros()
+                );
+                if std::fs::write(Path::new(data_dir).join("ajustes-isla-latido.txt"), beat)
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            continue;
         }
         if !crate::modal_loop::pump(250) {
             break;
         }
     }
     window.destroy();
+    #[cfg(feature = "test-harness")]
+    if settings_probe.is_some() {
+        return 1;
+    }
     let code = state.borrow().exit_code;
     code
 }

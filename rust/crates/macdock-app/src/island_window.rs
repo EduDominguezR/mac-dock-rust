@@ -3,6 +3,8 @@
 //! Música/Dispositivos/Hoy/Sistema con fundido direccional de 240 ms,
 //! carátula con asentado de escala y ecualizador. Sin `unsafe`.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
+
 use crate::anim_engine::now_ms;
 use macdock_battery::ring::draw_ring;
 use macdock_battery::PeripheralEntry;
@@ -397,7 +399,10 @@ impl PeakMeter {
         if spawn {
             let state = self.state.clone();
             let peak = self.peak.clone();
-            std::thread::spawn(move || peak_worker(state, peak));
+            std::thread::spawn(move || {
+                win32::describe_current_worker("macdock-island-peak");
+                peak_worker(state, peak);
+            });
         }
     }
 
@@ -1545,6 +1550,7 @@ impl IslandRuntime {
             let (tx, rx) = std::sync::mpsc::channel();
             self.weather_rx = Some(rx);
             std::thread::spawn(move || {
+                win32::describe_current_worker("macdock-island-weather");
                 let result = fetch_weather(&city, &WinHttpWeatherFetcher::new());
                 let _ = tx.send(result);
             });
@@ -1674,6 +1680,7 @@ impl IslandRuntime {
             let (tx, rx) = std::sync::mpsc::channel();
             self.media_rx = Some(rx);
             std::thread::spawn(move || {
+                win32::describe_current_worker("macdock-island-media");
                 let _ = tx.send((
                     macdock_native::sys::now_playing(),
                     macdock_native::sys::master_volume(),
@@ -1895,19 +1902,13 @@ impl IslandRuntime {
                 crate::out("REPOSO_INVALIDO: ecualizador con reproducción activa");
                 std::process::exit(3);
             }
-            if self.meter.is_none() {
-                self.meter = Some(PeakMeter::new());
-            }
+            let meter = self.meter.get_or_insert_with(PeakMeter::new);
             if !self.eq_running {
-                self.meter.as_ref().unwrap().start();
+                meter.start();
                 self.eq_running = true;
                 self.last_beat_ms = now;
             }
-            let level = self
-                .meter
-                .as_ref()
-                .map(|m| bars_level(m.peak()))
-                .unwrap_or(0.0);
+            let level = bars_level(meter.peak());
             let dt = bars_dt_ms(now - self.last_beat_ms);
             self.last_beat_ms = now;
             advance_bars_state(&mut self.bars, &mut self.bar_vel, level, dt);
@@ -2907,12 +2908,16 @@ pub fn run_island_test(data_dir: &str, cycles: usize) -> i32 {
     rt.lyric_key.clone_from(&sample.key);
     let (tx, rx) = std::sync::mpsc::channel();
     rt.media_rx = Some(rx);
-    tx.send((Some(sample), None)).unwrap();
+    if tx.send((Some(sample), None)).is_err() {
+        return 1;
+    }
     rt.poll_media(now_ms());
     let showed_track = rt.compact_media_visible();
     let (tx, rx) = std::sync::mpsc::channel();
     rt.media_rx = Some(rx);
-    tx.send((None, None)).unwrap();
+    if tx.send((None, None)).is_err() {
+        return 1;
+    }
     rt.poll_media(now_ms());
     rt.media_due_ms = i64::MAX;
     let fallback_ok = showed_track
