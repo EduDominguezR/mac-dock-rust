@@ -2,6 +2,30 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v15
+
+- La línea base de Defender tiene los 14 identificadores presentes
+  al cerrar v14b. El histórico ausente
+  `{D58AF946-6C05-4EC3-B1C9-6A20B1B1C458}` queda fuera de la guarda
+  de esta ronda. La lista se compara por identificador exacto.
+- El bisect usa exportaciones nuevas, incluidas las de v12 y v14b;
+  no ejecuta paquetes antiguos conservados. Se intercalan las dos
+  versiones según el encargo v15. No se cambian LTO, strip ni
+  `opt-level`. Las regiones comprometidas se miden desde el arnés
+  únicamente sobre el PID aislado. Su suma no equivale a Private
+  Bytes ni separa heap y pila.
+- E13 acredita el segundo préstamo mutable al entrar en Ajustes.
+  `ReleaseCapture` y la activación dentro del préstamo eran rutas
+  capaces de reentrar. El registro no identifica qué llamada ni
+  mensaje ocurrió en el incidente; se conserva como **NO VERIFICADA**.
+  La puerta compartida difiere solo notificaciones con parámetros
+  que sobreviven al mensaje; los mensajes que reciben punteros
+  de Win32 se tramitan síncronamente por el procedimiento por defecto.
+- En el modelo de Modo juego, presentación o geometría a pantalla
+  completa por sí solas no se consideran pruebas de juego. Solo
+  D3D, ocupado o un ejecutable manual califican en Automático,
+  con prioridad para la lista de exclusión del primer plano.
+
 ## Ronda v14
 
 - En v14b los tres identificadores de E13 integran la línea base.

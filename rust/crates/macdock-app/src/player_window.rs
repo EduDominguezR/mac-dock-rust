@@ -983,6 +983,20 @@ pub(crate) fn reassert_desktop() {
     });
 }
 
+pub(crate) fn set_game_pause(paused: bool) {
+    PLAYER.with_borrow_mut(|slot| {
+        if let Some(player) = slot.as_mut() {
+            if paused {
+                player.waveform_rx = None;
+                player.metering = false;
+                player.rx = None;
+            } else {
+                player.next_read = Instant::now();
+            }
+        }
+    });
+}
+
 pub(crate) fn tick() -> Option<u64> {
     PLAYER.with_borrow_mut(|slot| {
         slot.as_mut()

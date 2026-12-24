@@ -18,6 +18,7 @@ mod crash_stack;
 mod desktop_menu;
 mod dock_window;
 mod finder_window;
+mod game_mode;
 mod glass_engine;
 mod island_window;
 mod launcher_window;
@@ -224,6 +225,9 @@ fn write_log_file(data_dir: &str, file: &str, raw: &str) {
         .open(&path)
     {
         let _ = f.write_all(raw.as_bytes());
+        if file == "error.log" {
+            let _ = f.sync_data();
+        }
     }
 }
 
@@ -256,11 +260,14 @@ fn log_error(data_dir: &str, text: &str) {
     );
 }
 
-/// Pánico del hilo principal a error.log (Dock.cs:243-246).
+/// Pánicos de cualquier hilo, incluso cuando el perfil termina por abort.
 fn install_crash_log(data_dir: &str) {
     let dir = data_dir.to_string();
     std::panic::set_hook(Box::new(move |info| {
-        log_error(&dir, &format!("panic: {info}"));
+        let thread = std::thread::current();
+        let name = thread.name().unwrap_or("sin nombre");
+        let trace = std::backtrace::Backtrace::force_capture();
+        log_error(&dir, &format!("panic: {info}\r\nHilo: {name}\r\n{trace}"));
         // Como el `UnhandledException` del juez: devolver la gamma.
         macdock_native::sys::restore_gamma();
     }));
@@ -629,8 +636,10 @@ fn main() {
         if std::env::var_os("MACDOCK_TEST_DOCK_WINDOW").is_some() {
             let reorder = std::env::var_os("MACDOCK_TEST_DOCK_REORDER").is_some();
             let taskbar = std::env::var_os("MACDOCK_TEST_DOCK_TASKBAR").is_some();
+            let game = std::env::var_os("MACDOCK_TEST_GAME_MODE").is_some();
             if (reorder
                 || taskbar
+                || game
                 || std::env::var_os("MACDOCK_TEST_DOCK_REAL_INPUTS").is_some()
                 || std::env::var_os("MACDOCK_TEST_DOCK_GLASS_BENCH").is_some())
                 && raw_args.first().map(String::as_str) != Some("--datos")
@@ -639,6 +648,7 @@ fn main() {
             }
             if (reorder
                 || taskbar
+                || game
                 || std::env::var_os("MACDOCK_TEST_DOCK_GLASS_BENCH").is_some()
                 || std::env::var_os("MACDOCK_TEST_DOCK_PREVIEW_TARGET").is_some())
                 && isolated_diagnostic_dir(&data_dir).is_none()
@@ -1832,7 +1842,7 @@ pub fn run_spotlight_window(data_dir: &str) -> i32 {
         width,
         height,
         Box::new(move |hwnd, msg, w, l| {
-            let mut st = handler_state.borrow_mut();
+            let mut st = handler_state.try_borrow_mut().ok()?;
             match msg {
                 WM_CLOSE => {
                     st.closed = true;
@@ -2212,6 +2222,36 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         ));
         return i32::from(failures != 0);
     }
+    let mut game_load = crate::game_mode::Runtime::default();
+    let load_worker = if std::env::var_os("MACDOCK_TEST_GAME_LOAD").is_some() {
+        game_load.update(
+            &macdock_core::game_mode::Options {
+                mode: macdock_core::game_mode::Mode::Always,
+                ..Default::default()
+            },
+            false,
+        );
+        let done = done.clone();
+        Some(std::thread::spawn(move || {
+            let Some(dib) = macdock_native::LayeredSurface::create(0, 64, 64) else {
+                return false;
+            };
+            let Some(canvas) = macdock_render::canvas::Canvas::from_hdc(dib.dc()) else {
+                return false;
+            };
+            while !done.load(Ordering::Relaxed) {
+                let frame = std::time::Instant::now();
+                while frame.elapsed().as_millis() < 2 {
+                    canvas.clear(0xFF242424, 64, 64);
+                    canvas.graphics().flush();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            true
+        }))
+    } else {
+        None
+    };
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
         let rc = launcher_window::run_launcher_window(data_dir, &|| false);
@@ -2449,6 +2489,12 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     ));
     done.store(true, Ordering::Relaxed);
     let _ = closer.join();
+    if let Some(load) = load_worker {
+        if !matches!(load.join(), Ok(true)) {
+            failures += 1;
+            emit("STABILITY FAIL carga sintética");
+        }
+    }
     if let Err(error) = std::fs::remove_dir_all(&finder_fixture) {
         failures += 1;
         emit(&format!(
@@ -3683,6 +3729,32 @@ fn test_idle_window() -> i32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn window_procedure_entries_do_not_borrow_unconditionally() {
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("rs") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            for (index, line) in source.lines().enumerate() {
+                if !(line.trim_start().starts_with("Box::new(move |") && line.contains("msg,")) {
+                    continue;
+                }
+                let entry = source.lines().skip(index + 1).take(6);
+                for statement in entry {
+                    assert!(
+                        !statement.contains(".borrow_mut()"),
+                        "{}:{}: préstamo mutable incondicional al entrar al manejador",
+                        path.display(),
+                        index + 1,
+                    );
+                }
+            }
+        }
+    }
+
     use super::*;
 
     #[test]

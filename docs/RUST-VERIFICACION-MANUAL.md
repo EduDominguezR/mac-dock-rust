@@ -29,3 +29,17 @@ fondo; adjunta una captura si se puede y las líneas cercanas de
 | Bluetooth, volumen y brillo | Anota valores iniciales. Conecta un periférico de prueba, comprueba la lectura y cambia un paso de volumen y brillo solo en el equipo de prueba. | Los indicadores reflejan estados y cambios. Registra dispositivo, valor y latencia. | Restaura los valores iniciales y desconecta el periférico de prueba. |
 
 Estas pruebas manuales siguen **NO VERIFICADAS** en v14b.
+
+## Casos nuevos de v15
+
+Empieza con un juego sin antitrampas. Anota el mismo escenario,
+resolución y límite de fotogramas en las dos pasadas.
+
+| Caso | Pasos | Qué registrar |
+|---|---|---|
+| Ajustes con la Isla activa | Abre Ajustes; haz clic; arrastra la barra de desplazamiento; cambia de sección; pulsa Win. | El control activo, la hora y si el Dock o la Isla se congelan. Si hay cierre, conserva `error.log`. |
+| Rendimiento y Alt+Tab | Anota FPS sin MacDock. Abre MacDock con Automático. Añade el `.exe` a «Juegos manuales»; alterna entre el juego y el escritorio; cierra el juego. | FPS con y sin MacDock, CPU de MacDock en el Administrador de tareas, cuándo reaparecieron el Dock y los efectos, y si se perdió el foco. |
+| Pantalla completa que no es juego | Abre un vídeo en pantalla completa o usa F11 en el navegador. Comprueba el Dock. Prueba la lista «Ignorar estos programas» y retira el nombre al terminar. | Si cambió el cristal o desaparecieron los accesos; anota el nombre del programa y su modo de pantalla. |
+
+Juegos y antitrampas reales, pantalla exclusiva, G-Sync/VRR y carga
+real de GPU: **NO VERIFICADA**.

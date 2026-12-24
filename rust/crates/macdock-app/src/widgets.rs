@@ -10,7 +10,7 @@ use macdock_native::gdiplus::RectF;
 use macdock_native::window::LayeredWindow;
 use macdock_native::{win32, Hwnd, MonitorRaw, Point, Rect};
 use macdock_render::canvas::Canvas;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -217,6 +217,7 @@ struct WidgetWindow {
     clock: ClockOptions,
     calendar: calendar::Calendar,
     batteries: Vec<PeripheralEntry>,
+    system_battery: Cell<Option<(i32, bool, bool)>>,
     battery_offset: usize,
     path: PathBuf,
     placement: Placement,
@@ -290,6 +291,7 @@ impl WidgetWindow {
             clock: ClockOptions::default(),
             calendar: calendar::Calendar::default(),
             batteries: Vec::new(),
+            system_battery: Cell::new(None),
             battery_offset: 0,
             path,
             placement,
@@ -412,6 +414,10 @@ impl WidgetWindow {
             }
             Widget::Battery => {
                 let now = crate::anim_engine::now_ms();
+                if !crate::game_mode::effects().pause_updates {
+                    self.system_battery
+                        .set(macdock_native::sys::system_battery());
+                }
                 battery::draw(
                     &canvas,
                     self.zoom,
@@ -419,7 +425,7 @@ impl WidgetWindow {
                     self.battery_offset,
                     now,
                     fg,
-                    macdock_native::sys::system_battery(),
+                    self.system_battery.get(),
                 );
                 if self.drag.is_none() {
                     if let Some(delay) = battery::next_update(&self.batteries, now) {
@@ -436,6 +442,14 @@ impl WidgetWindow {
 
     fn refresh_glass(&mut self) {
         self.glass_due = None;
+        if crate::game_mode::effects().static_glass {
+            self.glass = appearance::Glass::default();
+            self.draw();
+            return;
+        }
+        if crate::game_mode::effects().pause_updates {
+            return;
+        }
         if self.is_shown() && self.drag.is_none() {
             let hwnd = self.window.hwnd();
             let (changed, delay) = self.glass.update(hwnd, self.rect, self.options, self.light);
@@ -572,6 +586,22 @@ pub(crate) fn tick_glass() -> Option<u64> {
     })
 }
 
+pub(crate) fn update_game_mode() {
+    let paused = crate::game_mode::effects().pause_updates;
+    HOST.with_borrow_mut(|host| {
+        for widget in host.windows.iter_mut().flatten() {
+            if paused {
+                for id in [INPUT, TICK] {
+                    win32::kill_timer(widget.window.hwnd(), id);
+                }
+            } else {
+                widget.draw();
+            }
+            widget.refresh_glass();
+        }
+    });
+}
+
 pub(crate) fn desktop_rects() -> Vec<Rect> {
     HOST.with_borrow(|host| {
         host.windows
@@ -649,7 +679,9 @@ pub fn reset_layout(data_dir: &str) {
 }
 
 fn schedule(hwnd: Hwnd, id: usize, interval: u32) {
-    win32::set_timer_callback(hwnd, id, interval, timer);
+    if !crate::game_mode::effects().pause_updates {
+        win32::set_timer_callback(hwnd, id, interval, timer);
+    }
 }
 
 extern "system" fn timer(hwnd: Hwnd, _: u32, id: usize, _: u32) {

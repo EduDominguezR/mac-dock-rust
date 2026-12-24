@@ -169,7 +169,10 @@ impl CaptureStream {
             _active: Arc::new(()),
             interval_ms: Arc::new(AtomicU64::new(250)),
         };
-        if profile.mode == GlassMode::Static || area(rect) == 0 {
+        if profile.mode == GlassMode::Static
+            || area(rect) == 0
+            || crate::game_mode::effects().static_glass
+        {
             let _ = reply.send(None);
             return pending;
         }
@@ -525,6 +528,9 @@ pub fn optics(cfg: &Config, surface: Surface) -> Optics {
 }
 
 pub fn mode(cfg: &Config, surface: Surface) -> GlassMode {
+    if crate::game_mode::effects().static_glass {
+        return GlassMode::Static;
+    }
     let opt = optics(cfg, surface);
     match surface {
         Surface::Center => {
@@ -695,7 +701,7 @@ impl Layer {
 
     pub fn apply_style(slot: &mut Option<Box<Self>>, optics: Optics, hwnd: Hwnd) {
         let mode = optics.mode.unwrap_or(GlassMode::Static);
-        if mode == GlassMode::Static {
+        if mode == GlassMode::Static || crate::game_mode::effects().static_glass {
             if slot.take().is_some() {
                 win32::set_window_display_affinity(hwnd, 0);
             }
@@ -730,6 +736,9 @@ impl Layer {
     }
 
     pub(crate) fn tick_frozen(&mut self, rect: Rect) -> bool {
+        if crate::game_mode::effects().static_glass {
+            return self.tick(None);
+        }
         if self.has_frame() {
             self.rx = None;
             false
@@ -761,6 +770,7 @@ impl Layer {
         profile: GlassProfile,
         refresh: bool,
     ) -> bool {
+        let rect = rect.filter(|_| !crate::game_mode::effects().static_glass);
         let changed_rect = self.source != rect;
         if changed_rect {
             self.source = rect;
@@ -827,6 +837,9 @@ impl Layer {
     }
 
     pub fn wake(&self) -> Option<u64> {
+        if crate::game_mode::effects().static_glass {
+            return None;
+        }
         if self.rx.is_some() {
             Some(50)
         } else if self.needs_capture() {

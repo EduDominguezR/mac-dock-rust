@@ -3954,15 +3954,15 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
             let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
             match msg {
                 WM_CLOSE => {
-                    *ch.borrow_mut() = true;
+                    *ch.try_borrow_mut().ok()? = true;
                     Some(0)
                 }
                 WM_MOUSEWHEEL => {
                     let d = ((w >> 16) & 0xFFFF) as i16 as i32;
-                    if let Some(t) = text_handler.borrow_mut().as_mut() {
+                    if let Some(t) = text_handler.try_borrow_mut().ok()?.as_mut() {
                         let delta = if d > 0 { -3 } else { 3 };
                         if t.scroll_by(delta) {
-                            *redraw_handler.borrow_mut() = true;
+                            *redraw_handler.try_borrow_mut().ok()? = true;
                         }
                     }
                     Some(0)
@@ -3970,7 +3970,7 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
                 WM_KEYDOWN
                     if matches!(w, VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT | VK_HOME | VK_END) =>
                 {
-                    let changed = if let Some(t) = text_handler.borrow_mut().as_mut() {
+                    let changed = if let Some(t) = text_handler.try_borrow_mut().ok()?.as_mut() {
                         let page = t.visible as i32;
                         match w {
                             VK_UP => t.scroll_by(-1),
@@ -3985,17 +3985,17 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
                         false
                     };
                     if changed {
-                        *redraw_handler.borrow_mut() = true;
+                        *redraw_handler.try_borrow_mut().ok()? = true;
                     }
                     Some(0)
                 }
                 WM_KEYDOWN if w == VK_ESCAPE || w == VK_SPACE => {
-                    *ch.borrow_mut() = true;
+                    *ch.try_borrow_mut().ok()? = true;
                     Some(0)
                 }
                 WM_KEYDOWN if w == VK_RETURN => {
-                    *oh.borrow_mut() = true;
-                    *ch.borrow_mut() = true;
+                    *oh.try_borrow_mut().ok()? = true;
+                    *ch.try_borrow_mut().ok()? = true;
                     Some(0)
                 }
                 WM_LBUTTONDOWN => {
@@ -4492,7 +4492,7 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         width,
         height,
         Box::new(move |hwnd, msg, w, l| {
-            let mut st = state_handler.borrow_mut();
+            let mut st = state_handler.try_borrow_mut().ok()?;
             match msg {
                 WM_CLOSE => {
                     st.closed = true;
@@ -4981,7 +4981,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
         height,
         Box::new(move |hwnd, msg, w, l| {
             let data_dir = data_dir_owned.as_str();
-            let mut st = state_handler.borrow_mut();
+            let mut st = state_handler.try_borrow_mut().ok()?;
             let px = (l & 0xFFFF) as i16 as i32 as f32;
             let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
             let hit = |st: &FinderState| finder_hit(px, py, width, height, scale, st);

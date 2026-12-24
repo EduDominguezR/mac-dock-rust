@@ -301,6 +301,7 @@ pub struct MenuBarWin {
     title: String,
     name_cache: HashMap<String, String>,
     last_key: String,
+    last_connectivity: (i32, bool, bool),
     hover_part: i32,
     full: bool,
     slide: f32,
@@ -348,7 +349,7 @@ impl MenuBarWin {
                 match msg {
                     0x020A => {
                         if let Some(rect) = win32::get_window_rect(hwnd) {
-                            let mut ui = ui_handler.borrow_mut();
+                            let mut ui = ui_handler.try_borrow_mut().ok()?;
                             if ui.hit(px - rect.left as f32, py - rect.top as f32) == PART_APP {
                                 ui.wheel_on_app += (w >> 16) as i16 as i32;
                             }
@@ -357,8 +358,8 @@ impl MenuBarWin {
                     }
                     0x0200 => {
                         // WM_MOUSEMOVE
-                        let part = ui_handler.borrow().hit(px, py);
-                        let mut u = ui_handler.borrow_mut();
+                        let mut u = ui_handler.try_borrow_mut().ok()?;
+                        let part = u.hit(px, py);
                         if u.hover != part {
                             u.hover = part;
                         }
@@ -366,13 +367,14 @@ impl MenuBarWin {
                     }
                     0x02A3 => {
                         // WM_MOUSELEAVE
-                        ui_handler.borrow_mut().hover = -1;
+                        ui_handler.try_borrow_mut().ok()?.hover = -1;
                         Some(0)
                     }
                     0x0202 | 0x0205 | 0x0208 | 0x020C => {
-                        let part = ui_handler.borrow().hit(px, py);
+                        let mut ui = ui_handler.try_borrow_mut().ok()?;
+                        let part = ui.hit(px, py);
                         if part >= 0 && (part != PART_LAUNCHER || msg == 0x0202) {
-                            ui_handler.borrow_mut().click = Some(part);
+                            ui.click = Some(part);
                         }
                         Some(0)
                     }
@@ -401,6 +403,7 @@ impl MenuBarWin {
             title: String::new(),
             name_cache: HashMap::new(),
             last_key: String::new(),
+            last_connectivity: (-1, false, false),
             hover_part: -1,
             full: false,
             slide: 0.0,
@@ -414,6 +417,7 @@ impl MenuBarWin {
             centro_anchor_ov: None,
             ui,
         };
+        mb.set_game_no_activate(crate::game_mode::effects().active);
         mb.window.show_no_activate();
         mb.set_glass(cfg);
         mb.register_appbar();
@@ -441,6 +445,10 @@ impl MenuBarWin {
         }
         win32::appbar_remove(self.window.hwnd());
         self.appbar_on = false;
+    }
+
+    pub fn set_game_no_activate(&self, enabled: bool) {
+        self.window.set_game_no_activate(enabled);
     }
 
     pub fn destroy(&mut self) {
@@ -495,12 +503,14 @@ impl MenuBarWin {
         if self.full || self.auto_hidden || self.w <= 0 {
             return;
         }
-        let batt = macdock_native::sys::system_battery();
-        let (bat_pct, bat_online) = match batt {
-            Some((pct, charging, present)) if present && pct >= 0 => (pct, charging),
-            _ => (-1, false),
-        };
-        let net = win32::network_available();
+        if !crate::game_mode::effects().pause_updates {
+            let (pct, online) = match macdock_native::sys::system_battery() {
+                Some((pct, charging, present)) if present && pct >= 0 => (pct, charging),
+                _ => (-1, false),
+            };
+            self.last_connectivity = (pct, online, win32::network_available());
+        }
+        let (bat_pct, bat_online, net) = self.last_connectivity;
         let clock = clock_text(self.clock12);
         let key = format!(
             "{}|{}|{}|{}|{}|{}|{}",

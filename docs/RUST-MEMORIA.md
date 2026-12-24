@@ -1,5 +1,47 @@
 # RUST-MEMORIA — Presupuesto y desglose de memoria (MacDock Rust)
 
+## Ronda v15: bisect de BASE
+
+Las tres revisiones se exportaron con `git archive` y se compilaron
+para GNU x64 en perfil release, con los mismos ajustes de optimización.
+La primera compilación reutilizó un `target` entre exportaciones y
+Cargo enlazó un `macdock-core` obsoleto al compilar `1b61c75`. La
+compilación con destino nuevo pasó; solo se midieron EXE completos.
+
+| Revisión | EXE (B) | `.text` | `.data` | `.bss` | `.rdata` |
+|---|---:|---:|---:|---:|---:|
+| `9bcabb7` | 1 986 560 | `16e550` | `dd0` | `2c0` | `57f28` |
+| `24a0324` | 1 986 560 | `16e550` | `dd0` | `2c0` | `57f28` |
+| `1b61c75` | 1 961 472 | `168f10` | `de0` | `2c0` | `577a8` |
+
+Las secciones se muestran en bytes, en hexadecimal. Se midió Private
+Bytes en primer plano (mediana de tres ventanas de 60 s); las columnas
+de regiones son bytes comprometidos al terminar cada medición de BASE,
+clasificados por `VirtualQueryEx` sobre el propio PID de prueba.
+
+| Orden | Revisión | Private (MiB) | CPU equipo (%) | Imagen (B) | Mapeada (B) | Región privada (B) |
+|---:|---|---:|---:|---:|---:|---:|
+| 1 | `9bcabb7` | 8,695 | 0,00094 | 79 208 448 | 38 400 000 | 6 787 072 |
+| 2 | `24a0324` | 8,740 | 0,00000 | 79 208 448 | 38 400 000 | 6 787 072 |
+| 3 | `1b61c75` | 8,650 | 0,00000 | 79 183 872 | 38 400 000 | 6 696 960 |
+| 4 | `9bcabb7` | 8,610 | 0,00000 | 79 208 448 | 38 400 000 | 6 656 000 |
+| 5 | `1b61c75` | 8,725 | 0,00000 | 79 183 872 | 38 400 000 | 6 721 536 |
+| 6 | v14b original, `725D…44CE` | 8,640 | 0,00099 | 79 183 872 | 38 400 000 | 6 692 864 |
+
+El v14b original también dio **12,39 MiB y 0,05465 %** en COMPLETO
+(196,57 s). Antes había dado 12,49–12,62 MiB en BASE con ese mismo
+hash y 16,03–16,20 MiB en COMPLETO. No apareció un salto repetible
+de 2 MiB entre commits. En la primera corrida alta de v14b BASE
+había 93 módulos frente a 62 en la nueva; entre los 31 ausentes
+están `appresolver.dll`, `StartTileData.dll` y `Windows.UI.Xaml.dll`.
+La correlación no identifica qué activó esos módulos ni cuánto
+aportó cada uno a Private. Causa exacta y atribución por heap, pila
+y asignación: **NO VERIFICADAS**. Sin una reproducción del salto, no
+se atribuye a la lupa ni se cambia el tamaño de las cachés.
+
+Evidencia: `%TEMP%\opencode\v15\bisect-*` (`SHA256.txt`,
+`secciones.txt` y `datos-*`) y `datos-v14b-original`.
+
 ## Reposo comparado por release, v12
 
 Cinco corridas en primer plano, con el mismo perfil aislado, sin

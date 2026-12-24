@@ -2,7 +2,7 @@
 param(
     [string]$Candidato,
     [string]$Datos,
-    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'AjustesIsla', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'FinderOperaciones', 'Isla', 'IslaCiclos', 'AnimVentanas', 'AnimFueraPantalla', 'VistaPreviaDock', 'ReordenarDock', 'LupaDpi', 'CristalPaneles', 'MedirBase', 'MedirCompleto', 'MedirSelector', 'ModulosCaptura', 'TaskbarCreated')]
+    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'AjustesIsla', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'FinderOperaciones', 'Isla', 'IslaCiclos', 'AnimVentanas', 'AnimFueraPantalla', 'VistaPreviaDock', 'ReordenarDock', 'LupaDpi', 'CristalPaneles', 'MedirBase', 'MedirCompleto', 'MedirSelector', 'ModulosCaptura', 'TaskbarCreated', 'ModoJuego', 'CiclosJuego')]
     [string]$CasoArnes,
     [switch]$SoloArnes,
     [string[]]$PaqueteUnitario,
@@ -11,6 +11,7 @@ param(
     [switch]$RastrearModulos,
     [ValidateRange(1, 3)][int]$PasadasLupa = 3,
     [switch]$ActivarCandidato,
+    [ValidateSet('BASE', 'COMPLETO')][string[]]$PerfilCandidato = @('BASE', 'COMPLETO'),
     [ValidateSet(60, 260)][int]$CiclosPorVentana = 60
 )
 
@@ -274,6 +275,8 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
         }
         $proc.Modules | Sort-Object ModuleName | Select-Object -ExpandProperty ModuleName |
             Set-Content -Encoding UTF8 -LiteralPath (Join-Path $data 'modulos.txt')
+        [MacDockValidationInput]::CommittedRegions($proc.Handle) |
+            ConvertTo-Json | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $data 'regiones-comprometidas.json')
         $samples = @($measure | Where-Object { $_ -match '^\d+: procesos=1 ' })
         if ($samples.Count -ne 36) { throw "FALLIDA: se esperaban 36 muestras y llegaron $($samples.Count)." }
         $windowMedians = @(for ($minute = 0; $minute -lt 3; $minute++) {
@@ -348,7 +351,7 @@ if ($Candidato -or $Datos) {
     Write-Host "Resultados: $run"
     $results = @()
     $complete = New-CompleteConfig
-    foreach ($label in 'BASE', 'COMPLETO') {
+    foreach ($label in $PerfilCandidato) {
         $configPath = if ($label -eq 'COMPLETO') { $complete } else { '' }
         $results += Measure-Profile $candidate $label $configPath $checkMedia
         ConvertTo-Json -InputObject $results -Depth 5 | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $run 'memoria.json')
@@ -488,6 +491,17 @@ if ($CasoArnes -eq 'AjustesIsla') {
     Invoke-ArnesEnv $harness @{ MACDOCK_TEST_SETTINGS_ISLAND = '1'; RUST_BACKTRACE = '1' } @(
         'Isla=1', 'IslaClima=0', 'AutoRefresh=0', 'AutoTheme=0'
     ) 300000
+}
+if ($CasoArnes -eq 'ModoJuego') {
+    Invoke-ArnesEnv $harness @{ MACDOCK_TEST_DOCK_WINDOW = '1'; MACDOCK_TEST_GAME_MODE = '1' } @(
+        'ModoJuego=0', 'AutoRefresh=0', 'AutoTheme=0'
+    ) 30000
+}
+if ($CasoArnes -eq 'CiclosJuego') {
+    Invoke-ArnesEnv $harness @{
+        MACDOCK_TEST_STABILITY_CYCLES = '60'
+        MACDOCK_TEST_GAME_LOAD = '1'
+    } @('ModoJuego=2', 'AutoRefresh=0', 'AutoTheme=0') 300000
 }
 if ($CasoArnes -eq 'VistaPreviaDock') {
     Invoke-ArnesEnv $harness @{ MACDOCK_TEST_DOCK_WINDOW = '1'; MACDOCK_TEST_DOCK_PREVIEW_TARGET = '1' } @('VistaPrevia=1') 30000

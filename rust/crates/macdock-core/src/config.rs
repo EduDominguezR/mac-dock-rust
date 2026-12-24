@@ -153,6 +153,7 @@ pub struct Config {
     pub icon_size: i32,
     pub magnification: f32,
     pub magnifier_quality: i32,
+    pub game_mode: crate::game_mode::Options,
     pub reserve_space: bool,
     pub auto_hide: bool,
     pub auto_refresh: bool,
@@ -285,6 +286,7 @@ impl Default for Config {
             icon_size: 48,
             magnification: 1.8,
             magnifier_quality: 2,
+            game_mode: crate::game_mode::Options::default(),
             reserve_space: false,
             auto_hide: true,
             auto_refresh: false,
@@ -886,6 +888,18 @@ impl Config {
                         cfg.magnifier_quality = value;
                     }
                 }
+                "modojuego" => {
+                    if let Some(mode) = iv.and_then(crate::game_mode::Mode::from_index) {
+                        cfg.game_mode.mode = mode;
+                    }
+                }
+                "modojuegovidrioestatico" => cfg.game_mode.static_glass = is1,
+                "modojuegopausarlecturas" => cfg.game_mode.pause_updates = is1,
+                "modojuegoocultarpantallacompleta" => cfg.game_mode.hide_fullscreen = is1,
+                "modojuegosinenganches" => cfg.game_mode.remove_hooks = is1,
+                "modojuegoprioridadbaja" => cfg.game_mode.lower_priority = is1,
+                "juegosmanuales" => cfg.game_mode.games = crate::game_mode::executable_names(v),
+                "juegosignorar" => cfg.game_mode.ignore = crate::game_mode::executable_names(v),
                 "autohide" => cfg.auto_hide = is1,
                 "autorefresh" => cfg.auto_refresh = is1,
                 "appnap" => cfg.app_nap = is1,
@@ -984,6 +998,29 @@ impl Config {
         line("Magnification", format!("{}", self.magnification));
         line("Magnify", b(self.magnify).to_string());
         line("MagnifierQuality", self.magnifier_quality.to_string());
+        line("ModoJuego", self.game_mode.mode.index().to_string());
+        line(
+            "ModoJuegoVidrioEstatico",
+            b(self.game_mode.static_glass).to_string(),
+        );
+        line(
+            "ModoJuegoPausarLecturas",
+            b(self.game_mode.pause_updates).to_string(),
+        );
+        line(
+            "ModoJuegoOcultarPantallaCompleta",
+            b(self.game_mode.hide_fullscreen).to_string(),
+        );
+        line(
+            "ModoJuegoSinEnganches",
+            b(self.game_mode.remove_hooks).to_string(),
+        );
+        line(
+            "ModoJuegoPrioridadBaja",
+            b(self.game_mode.lower_priority).to_string(),
+        );
+        line("JuegosManuales", self.game_mode.games.join(";"));
+        line("JuegosIgnorar", self.game_mode.ignore.join(";"));
         line("AutoHide", b(self.auto_hide).to_string());
         line("AutoRefresh", b(self.auto_refresh).to_string());
         line("AppNap", b(self.app_nap).to_string());
@@ -1219,6 +1256,24 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_mode_options_roundtrip() {
+        let old = Config::parse("");
+        assert_eq!(old.game_mode, crate::game_mode::Options::default());
+        let edited = Config::parse(concat!(
+            "ModoJuego=2\nModoJuegoVidrioEstatico=0\nModoJuegoPausarLecturas=0\n",
+            "ModoJuegoOcultarPantallaCompleta=0\nModoJuegoSinEnganches=0\nModoJuegoPrioridadBaja=0\n",
+            "JuegosManuales=Game.exe;GAME.EXE\nJuegosIgnorar=Video.EXE\n",
+        ));
+        assert_eq!(edited.game_mode.mode, crate::game_mode::Mode::Always);
+        assert_eq!(edited.game_mode.games, ["Game.exe"]);
+        assert_eq!(edited.game_mode.ignore, ["Video.EXE"]);
+        assert_eq!(
+            Config::parse(&edited.to_ini_text()).game_mode,
+            edited.game_mode
+        );
+    }
 
     #[test]
     fn motion_quality_roundtrips_and_respects_dpi() {

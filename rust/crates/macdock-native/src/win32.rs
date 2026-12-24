@@ -441,6 +441,28 @@ pub fn monitor_from_window(hwnd: Hwnd, flags: u32) -> isize {
     unsafe { MonitorFromWindow(hwnd, flags) }
 }
 
+pub fn is_borderless_full_monitor(hwnd: Hwnd) -> bool {
+    const WS_CAPTION: isize = 0x00C00000;
+    if hwnd == 0 || get_window_long_ptr(hwnd, -16) & WS_CAPTION != 0 {
+        return false;
+    }
+    let Some(rect) = get_window_rect(hwnd) else {
+        return false;
+    };
+    let monitor = monitor_from_window(hwnd, 0);
+    let mut info: LocalMonitorInfoExW = unsafe { std::mem::zeroed() };
+    info.cb_size = std::mem::size_of_val(&info) as u32;
+    monitor != 0
+        && unsafe { GetMonitorInfoW(monitor, &mut info) } != 0
+        && (rect.left, rect.top, rect.right, rect.bottom)
+            == (
+                info.rc_monitor.left,
+                info.rc_monitor.top,
+                info.rc_monitor.right,
+                info.rc_monitor.bottom,
+            )
+}
+
 #[repr(C)]
 struct LocalMonitorInfoExW {
     cb_size: u32,
@@ -1278,7 +1300,37 @@ pub fn process_path(pid: u32) -> Option<String> {
     }
 }
 
+/// Marca de inicio de un proceso vivo, sin abrirlo con derechos de escritura.
+pub fn live_process_start(pid: u32) -> Option<u64> {
+    #[repr(C)]
+    #[derive(Clone, Copy, Default, PartialEq, Eq)]
+    struct FileTime(u32, u32);
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetProcessTimes(
+            process: isize,
+            created: *mut FileTime,
+            exited: *mut FileTime,
+            kernel: *mut FileTime,
+            user: *mut FileTime,
+        ) -> i32;
+    }
+    let handle = unsafe { OpenProcess(0x1000, 0, pid) };
+    if handle == 0 {
+        return None;
+    }
+    let [mut created, mut exited, mut kernel, mut user] = [FileTime::default(); 4];
+    let ok = unsafe {
+        let result = GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user);
+        CloseHandle(handle);
+        result != 0
+    };
+    (ok && exited == FileTime::default())
+        .then_some(u64::from(created.0) | (u64::from(created.1) << 32))
+}
+
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct ProcessPowerThrottlingState {
     version: u32,
     control_mask: u32,
@@ -1292,6 +1344,65 @@ extern "system" {
         state: *mut ProcessPowerThrottlingState,
         size: u32,
     ) -> i32;
+    fn GetProcessInformation(
+        handle: isize,
+        class: i32,
+        state: *mut ProcessPowerThrottlingState,
+        size: u32,
+    ) -> i32;
+    fn GetPriorityClass(process: isize) -> u32;
+    fn SetPriorityClass(process: isize, class: u32) -> i32;
+}
+
+pub struct OwnGameScheduling {
+    priority: Option<u32>,
+    power: Option<ProcessPowerThrottlingState>,
+}
+
+impl OwnGameScheduling {
+    pub fn lower() -> Self {
+        const OWN_PROCESS: isize = -1;
+        const BELOW_NORMAL: u32 = 0x4000;
+        const SIZE: u32 = std::mem::size_of::<ProcessPowerThrottlingState>() as u32;
+        let mut power = ProcessPowerThrottlingState {
+            version: 1,
+            control_mask: 0,
+            state_mask: 0,
+        };
+        let priority = unsafe { GetPriorityClass(OWN_PROCESS) };
+        let changed = priority != 0
+            && priority != 0x40
+            && priority != BELOW_NORMAL
+            && unsafe { SetPriorityClass(OWN_PROCESS, BELOW_NORMAL) } != 0;
+        let previous = if unsafe { GetProcessInformation(OWN_PROCESS, 4, &mut power, SIZE) } != 0 {
+            let mut slow = ProcessPowerThrottlingState {
+                version: 1,
+                control_mask: 1,
+                state_mask: 1,
+            };
+            (unsafe { SetProcessInformation(OWN_PROCESS, 4, &mut slow, SIZE) } != 0)
+                .then_some(power)
+        } else {
+            None
+        };
+        Self {
+            priority: changed.then_some(priority),
+            power: previous,
+        }
+    }
+}
+
+impl Drop for OwnGameScheduling {
+    fn drop(&mut self) {
+        if let Some(priority) = self.priority {
+            unsafe { SetPriorityClass(-1, priority) };
+        }
+        if let Some(mut power) = self.power {
+            unsafe {
+                SetProcessInformation(-1, 4, &mut power, std::mem::size_of_val(&power) as u32);
+            }
+        }
+    }
 }
 
 /// EcoQoS de AppNap (`Saver.cs:32`): clase 4 =

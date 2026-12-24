@@ -7,6 +7,7 @@
 pub mod calc;
 pub mod config;
 pub mod datadir;
+pub mod game_mode;
 pub mod geometry;
 pub mod glass;
 pub mod power;

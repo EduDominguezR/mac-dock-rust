@@ -5,6 +5,13 @@ Base: commit `f4c4760`. Juez: `src/*.cs` (39 ficheros, SHA-256 idénticos a
 probado), **PARCIAL** (parte sin integrar o sin validar), **PENDIENTE**,
 **VALIDADO** = MIGRADO + prueba de paridad/visual en verde.
 
+**v15, Modo juego (solo Rust):** C# no tiene esta función. Rust persiste
+Desactivado, Automático o Siempre y reconoce señales de Windows y
+nombres de ejecutables elegidos por el usuario. La comprobación de
+procesos nuevos consulta solo el nombre y la hora de arranque. Juegos
+reales, antitrampas, pantalla completa exclusiva y VRR se mantienen
+**NO VERIFICADOS**.
+
 **v14b:** la edición sin `herramientas-elevadas` no ofrece el reinicio
 con elevación, el relanzamiento estándar desde una instancia elevada,
 la restauración de iconos en HKLM ni «Ejecutar como administrador»

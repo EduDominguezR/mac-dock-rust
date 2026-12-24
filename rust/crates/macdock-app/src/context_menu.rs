@@ -126,13 +126,13 @@ pub fn run_context_menu(x: i32, y: i32, items: &[CtxItem], light: bool) -> Optio
             let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
             match msg {
                 WM_CLOSE => {
-                    handler_state.borrow_mut().closed = true;
+                    handler_state.try_borrow_mut().ok()?.closed = true;
                     Some(0)
                 }
                 WM_LBUTTONDOWN => {
                     activate_window(hwnd);
                     let idx = ctx_row_at(px, py, width, s, &items_h);
-                    let mut st = handler_state.borrow_mut();
+                    let mut st = handler_state.try_borrow_mut().ok()?;
                     if idx >= 0 && items_h[idx as usize].enabled {
                         st.result = Some(idx as usize);
                     }
@@ -141,7 +141,7 @@ pub fn run_context_menu(x: i32, y: i32, items: &[CtxItem], light: bool) -> Optio
                 }
                 WM_MOUSEMOVE => {
                     let idx = ctx_row_at(px, py, width, s, &items_h);
-                    let mut st = handler_state.borrow_mut();
+                    let mut st = handler_state.try_borrow_mut().ok()?;
                     if st.hover != idx {
                         st.hover = idx;
                     }
@@ -149,7 +149,7 @@ pub fn run_context_menu(x: i32, y: i32, items: &[CtxItem], light: bool) -> Optio
                 }
                 WM_KEYDOWN => {
                     if w == 0x1B {
-                        handler_state.borrow_mut().closed = true;
+                        handler_state.try_borrow_mut().ok()?.closed = true;
                     }
                     Some(0)
                 }

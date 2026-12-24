@@ -1849,7 +1849,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                 // Activar puede entregar mensajes síncronos al mismo manejador.
                 activate_window(hwnd);
             }
-            let mut st = state_handler.borrow_mut();
+            let mut st = state_handler.try_borrow_mut().ok()?;
             let px = (l & 0xFFFF) as i16 as i32 as f32;
             let py = ((l >> 16) & 0xFFFF) as i16 as i32 as f32;
             let cell_at = |st: &LauncherState| -> Option<usize> {

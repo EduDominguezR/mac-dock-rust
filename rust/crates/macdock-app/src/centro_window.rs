@@ -184,6 +184,7 @@ struct CentroUi {
 /// radios, brillo WMI/LCD/DDC, BT y medios pueden tardar; la ventana
 /// se muestra primero con el esqueleto y estos datos se aplican al
 /// llegar. `brightness=None` = sin panel legible (pieza desactivada).
+#[derive(Clone)]
 #[cfg_attr(feature = "test-harness", derive(Default))]
 pub(crate) struct CentroData {
     wifi_state: i32,
@@ -209,12 +210,19 @@ pub(crate) struct CentroData {
 }
 
 /// Medios (GSMTC) en plano, sin bitmap (se construye en la UI).
+#[derive(Clone)]
 #[cfg_attr(feature = "test-harness", derive(Default))]
 pub(crate) struct MediaData {
     title: String,
     app: String,
     playing: bool,
     thumb: Option<std::sync::Arc<[u8]>>,
+}
+
+thread_local! {
+    static LAST_CENTRO_DATA: std::cell::RefCell<Option<CentroData>> = const {
+        std::cell::RefCell::new(None)
+    };
 }
 
 /// Estado esqueleto para mostrar la ventana al instante (Ola S):
@@ -2751,6 +2759,8 @@ pub fn run_centro_window(
         width.max(1),
         height.max(1),
         Box::new(move |hwnd, msg, w, l| {
+            drop(shared_h.try_borrow_mut().ok()?);
+            drop(ui_h.try_borrow_mut().ok()?);
             if msg == macdock_native::window::WM_PAINT {
                 #[cfg(feature = "test-harness")]
                 let paint_started = Instant::now();
@@ -3170,10 +3180,16 @@ pub fn run_centro_window(
     if cfg.diagnostico {
         crate::log_error(data_dir, "centro: solicitud de datos a ui_worker");
     }
-    let mut data_rx: Option<std::sync::mpsc::Receiver<(u64, CentroData)>> =
-        Some(crate::ui_worker::submit(move || {
-            (gd, load_centro_data(media_enabled))
-        }));
+    let mut was_paused = crate::game_mode::effects().pause_updates;
+    if was_paused {
+        LAST_CENTRO_DATA.with_borrow(|cached| {
+            if let Some(data) = cached {
+                apply_centro_data(&mut shared.borrow_mut(), data);
+            }
+        });
+    }
+    let mut data_rx = (!was_paused)
+        .then(|| crate::ui_worker::submit(move || (gd, load_centro_data(media_enabled))));
     let mut glass_at = Instant::now() + std::time::Duration::from_secs(1);
     let mut data_at = Instant::now();
     let mut retried_data = false;
@@ -3253,7 +3269,11 @@ pub fn run_centro_window(
             u.retry_data = false;
             v
         };
-        if want_retry {
+        let paused = crate::game_mode::effects().pause_updates;
+        if paused {
+            data_rx = None;
+            media_rx = None;
+        } else if want_retry || was_paused {
             shared.borrow_mut().data_failed = false;
             retried_data = false;
             gen_data += 1;
@@ -3263,6 +3283,7 @@ pub fn run_centro_window(
             }));
             data_at = Instant::now();
         }
+        was_paused = paused;
         if data_rx.is_some()
             && crate::ui_worker::expired(data_at, std::time::Duration::from_secs(3))
         {
@@ -3285,6 +3306,7 @@ pub fn run_centro_window(
             match rx.try_recv() {
                 Ok((g, d)) => {
                     if g == gen_data {
+                        LAST_CENTRO_DATA.with_borrow_mut(|cached| *cached = Some(d.clone()));
                         let mut st = shared.borrow_mut();
                         apply_centro_data(&mut st, &d);
                         if st.capsules {
@@ -3372,7 +3394,7 @@ pub fn run_centro_window(
             .media_at
             .map(|t| Instant::now() >= t)
             .unwrap_or(false);
-        if media_due && media_enabled && media_rx.is_none() && data_rx.is_none() {
+        if !paused && media_due && media_enabled && media_rx.is_none() && data_rx.is_none() {
             ui.borrow_mut().media_at = None;
             gen_media += 1;
             let gm = gen_media;

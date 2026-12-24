@@ -1690,13 +1690,14 @@ impl IslandRuntime {
     }
 
     pub fn wake_ms(&self) -> Option<u64> {
+        let paused = crate::game_mode::effects().pause_updates;
         [
             self.wake_ms_at(now_ms()),
             self.pending_draw
                 .then(|| (16 - (now_ms() - self.last_draw_ms)).clamp(1, 16) as u64),
             self.glass.as_ref().and_then(|f| f.wake()),
-            self.weather_rx.as_ref().map(|_| 100),
-            self.weather_due.map(|at| {
+            self.weather_rx.as_ref().filter(|_| !paused).map(|_| 100),
+            self.weather_due.filter(|_| !paused).map(|at| {
                 at.saturating_duration_since(std::time::Instant::now())
                     .as_millis() as u64
             }),
@@ -1744,7 +1745,8 @@ impl IslandRuntime {
         } else {
             None
         };
-        let media_in = if self.style.media {
+        let paused = crate::game_mode::effects().pause_updates;
+        let media_in = if self.style.media && !paused {
             Some(if self.media_rx.is_some() || self.lyric_rx.is_some() {
                 50
             } else {
@@ -1764,7 +1766,7 @@ impl IslandRuntime {
         [
             wake_from_parts(animating, blink_in, clock_in, auto_in, media_in),
             self.hover_at.map(|_| 120),
-            (self.track_playing && self.expanded_flag).then_some(250),
+            (self.track_playing && self.expanded_flag && !paused).then_some(250),
         ]
         .into_iter()
         .flatten()
@@ -1889,7 +1891,8 @@ impl IslandRuntime {
             // Juez: sin temporizador de letras activo (`inView` compacto).
             self.compact_media_visible() && self.lyric_lines.is_empty()
         };
-        let animate = !self.reduced_motion
+        let animate = !crate::game_mode::effects().pause_updates
+            && !self.reduced_motion
             && self.visualizer
             && self.style.media
             && self.has_music()
@@ -2115,6 +2118,10 @@ impl IslandRuntime {
         }
     }
 
+    pub fn set_game_no_activate(&self, enabled: bool) {
+        self.window.set_game_no_activate(enabled);
+    }
+
     pub fn destroy(&mut self) {
         self.window.destroy();
     }
@@ -2133,7 +2140,10 @@ impl IslandRuntime {
         let was_reduced_motion = self.reduced_motion;
         let was_expanded_flag = self.expanded_flag;
         let had_music = self.has_music();
-        self.poll_weather();
+        let paused = crate::game_mode::effects().pause_updates;
+        if !paused {
+            self.poll_weather();
+        }
         if self
             .battery_notice
             .as_ref()
@@ -2165,7 +2175,9 @@ impl IslandRuntime {
                 self.draw(now);
             }
         }
-        self.poll_media(now);
+        if !paused {
+            self.poll_media(now);
+        }
         self.sync_equalizer(now);
         let (mut toggle, wheel, arrow, click) = {
             let mut u = self.ui.borrow_mut();
@@ -2566,11 +2578,12 @@ pub fn create_runtime(
         motion.3,
         Box::new(move |_hwnd, msg, w, l| match msg {
             0x0201 => {
-                ui_handler.borrow_mut().down = Some((l as i16 as i32, (l >> 16) as i16 as i32));
+                ui_handler.try_borrow_mut().ok()?.down =
+                    Some((l as i16 as i32, (l >> 16) as i16 as i32));
                 Some(0)
             }
             0x001A => {
-                ui_handler.borrow_mut().motion_changed = true;
+                ui_handler.try_borrow_mut().ok()?.motion_changed = true;
                 Some(0)
             }
             0x0202 => {
@@ -2578,7 +2591,7 @@ pub fn create_runtime(
                 // (ArrowAt, Island.cs:698); fuera, expandir/contraer.
                 let px = (l & 0xFFFF) as i16 as i32;
                 let py = ((l >> 16) & 0xFFFF) as i16 as i32;
-                let mut ui = ui_handler.borrow_mut();
+                let mut ui = ui_handler.try_borrow_mut().ok()?;
                 if ui.dragging {
                     return Some(0);
                 }
@@ -2606,7 +2619,7 @@ pub fn create_runtime(
             0x020A => {
                 // WM_MOUSEWHEEL
                 let d = ((w >> 16) & 0xFFFF) as i16 as i32;
-                ui_handler.borrow_mut().wheel += d.signum();
+                ui_handler.try_borrow_mut().ok()?.wheel += d.signum();
                 Some(0)
             }
             _ => None,
@@ -2715,6 +2728,7 @@ pub fn create_runtime(
     };
     rt.configure_weather(cfg);
     rt.update_system_notice(cfg);
+    rt.set_game_no_activate(crate::game_mode::effects().active);
     rt.window.show_no_activate();
     rt.draw(now_ms());
     Some(rt)

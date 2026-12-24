@@ -27,6 +27,7 @@ const WM_LBUTTONUP: u32 = 0x0202;
 const WM_HOTKEY: u32 = 0x0312;
 const SPOTLIGHT_HOTKEY: i32 = 7;
 const LAUNCHER_HOTKEY: i32 = 8;
+const GAME_CENTER_HOTKEY: i32 = 9;
 const WM_EXPLORER_QUICKLOOK: u32 = 0x8056;
 
 fn launcher_hotkey(value: i32) -> Option<(u32, u32)> {
@@ -36,6 +37,18 @@ fn launcher_hotkey(value: i32) -> Option<(u32, u32)> {
         3 => Some((0x4003, 0x20)),
         _ => None,
     }
+}
+
+fn spotlight_binding(cfg: &Config, game: bool) -> Option<(u32, u32)> {
+    if cfg.spotlight_key {
+        Some((0x4001, 0x20))
+    } else {
+        game.then_some((0x4006, 0x79))
+    }
+}
+
+fn launcher_binding(cfg: &Config, game: bool) -> Option<(u32, u32)> {
+    launcher_hotkey(cfg.lanzador_atajo).or_else(|| game.then_some((0x4006, 0x7B)))
 }
 
 fn sync_hotkey(hwnd: Hwnd, id: i32, binding: Option<(u32, u32)>, data_dir: &str) {
@@ -121,7 +134,7 @@ fn install_keyboard_hook(
     cfg: &Config,
     full_app: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> Option<KeyboardHook> {
-    if !keyboard_hook_needed(cfg) {
+    if !keyboard_hook_needed(cfg) || crate::game_mode::effects().remove_hooks {
         return None;
     }
     use std::sync::atomic::Ordering::Relaxed;
@@ -437,6 +450,8 @@ struct DockState {
     hidden_full: bool,
     full_app: bool,
     full_app_gate: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    game: Option<crate::game_mode::Runtime>,
+    game_signal: bool,
     #[cfg(feature = "test-harness")]
     settings_probe_exit: i32,
     last_fg: isize,
@@ -825,7 +840,7 @@ fn apply_settings(
             sync_hotkey(
                 window.hwnd(),
                 SPOTLIGHT_HOTKEY,
-                cfg.spotlight_key.then_some((0x4001, 0x20)),
+                spotlight_binding(&cfg, crate::game_mode::effects().active),
                 data_dir,
             );
         }
@@ -833,7 +848,7 @@ fn apply_settings(
             sync_hotkey(
                 window.hwnd(),
                 LAUNCHER_HOTKEY,
-                launcher_hotkey(cfg.lanzador_atajo),
+                launcher_binding(&cfg, crate::game_mode::effects().active),
                 data_dir,
             );
         }
@@ -884,7 +899,11 @@ fn apply_settings(
         let (bx, by, bw, _bh) = crate::primary_bounds();
         menubar = crate::menubar_window::MenuBarWin::create(&cfg, scale, light, (bx, by, bw));
     }
-    if system_integration && cfg.desktop_menu && desktop_hook.is_none() {
+    if system_integration
+        && cfg.desktop_menu
+        && desktop_hook.is_none()
+        && !crate::game_mode::effects().remove_hooks
+    {
         let msg = macdock_native::register_window_message("MacDockDesktopMenu");
         desktop_hook = install_desktop_hook(window.hwnd(), msg);
     } else if !cfg.desktop_menu {
@@ -958,6 +977,9 @@ fn apply_settings(
     st.mag = 0.0;
     st.mag_x = -1000.0;
     drop(st);
+    if old.game_mode != cfg.game_mode {
+        update_game_mode(state, window, data_dir);
+    }
     if let Some(surface) = macdock_native::LayeredSurface::create(window.hwnd(), width, height) {
         if let Some(canvas) = Canvas::from_hdc(surface.dc()) {
             let previous = state.borrow_mut().reflow.replace(Rc::new(DockRender {
@@ -970,6 +992,111 @@ fn apply_settings(
         }
     }
     None
+}
+
+fn update_game_mode(state: &RefCell<DockState>, window: &LayeredWindow, data_dir: &str) {
+    let (mut runtime, cfg, system) = {
+        let mut st = state.borrow_mut();
+        let Some(runtime) = st.game.take() else {
+            return;
+        };
+        (runtime, st.cfg.clone(), st.taskbar.is_active())
+    };
+    let previous = crate::game_mode::effects();
+    let changed = runtime.update(&cfg.game_mode, system);
+    state.borrow_mut().game = Some(runtime);
+    if !changed {
+        return;
+    }
+    let current = crate::game_mode::effects();
+    let hwnd = window.hwnd();
+    if previous.active != current.active {
+        window.set_game_no_activate(current.active);
+        let st = state.borrow();
+        if let Some(island) = &st.island {
+            island.set_game_no_activate(current.active);
+        }
+        if let Some(bar) = &st.menubar {
+            bar.set_game_no_activate(current.active);
+        }
+        drop(st);
+        if system {
+            sync_hotkey(
+                hwnd,
+                SPOTLIGHT_HOTKEY,
+                spotlight_binding(&cfg, current.active),
+                data_dir,
+            );
+            sync_hotkey(
+                hwnd,
+                LAUNCHER_HOTKEY,
+                launcher_binding(&cfg, current.active),
+                data_dir,
+            );
+            sync_hotkey(
+                hwnd,
+                GAME_CENTER_HOTKEY,
+                current.active.then_some((0x4006, 0x78)),
+                data_dir,
+            );
+        }
+    }
+    if system && previous.remove_hooks != current.remove_hooks {
+        let (keyboard, mouse, gate) = {
+            let mut st = state.borrow_mut();
+            (
+                st.keyboard_hook.take(),
+                st.desktop_hook.take(),
+                st.full_app_gate.clone(),
+            )
+        };
+        drop((keyboard, mouse));
+        if !current.remove_hooks {
+            let keyboard = install_keyboard_hook(hwnd, &cfg, gate);
+            let mouse = if cfg.desktop_menu {
+                let msg = macdock_native::register_window_message("MacDockDesktopMenu");
+                install_desktop_hook(hwnd, msg)
+            } else {
+                None
+            };
+            let mut st = state.borrow_mut();
+            st.keyboard_hook = keyboard;
+            st.desktop_hook = mouse;
+        }
+    }
+    if previous.static_glass != current.static_glass {
+        let mut layer = state.borrow_mut().glass.take();
+        crate::glass_engine::Layer::apply(
+            &mut layer,
+            &cfg,
+            macdock_core::glass::Surface::Dock,
+            hwnd,
+        );
+        let mut st = state.borrow_mut();
+        st.glass = layer;
+        st.glass_frozen = false;
+    }
+    let mut st = state.borrow_mut();
+    if current.active {
+        st.preview = None;
+        st.window_animations = None;
+    }
+    if previous.pause_updates && !current.pause_updates {
+        st.last_pnp_scan = None;
+    }
+    st.last_cursor = (i32::MIN, i32::MIN);
+    st.last_fg = -1;
+    st.edge_last = None;
+    drop(st);
+    if previous.pause_updates != current.pause_updates
+        || previous.static_glass != current.static_glass
+    {
+        crate::widgets::update_game_mode();
+    }
+    if previous.pause_updates != current.pause_updates {
+        crate::player_window::set_game_pause(current.pause_updates);
+    }
+    macdock_native::post_message(hwnd, 0, 0, 0);
 }
 
 fn relayout(state: &mut DockState) {
@@ -2720,7 +2847,8 @@ fn preview_target(
     cursor_y: i32,
     real_cursor: bool,
 ) -> bool {
-    if !state.cfg.vista_previa
+    if crate::game_mode::effects().active
+        || !state.cfg.vista_previa
         || state.dragging
         || state.pressed.is_some()
         || state.stack.is_some()
@@ -2972,7 +3100,7 @@ fn open_preview(state: &DockState, idx: usize, x: i32, y: i32) -> Option<Preview
         pw,
         ph,
         Box::new(move |_hwnd, msg, w, l| {
-            let mut ui = ui_handler.borrow_mut();
+            let mut ui = ui_handler.try_borrow_mut().ok()?;
             let px = (l & 0xFFFF) as i16 as i32;
             let py = ((l >> 16) & 0xFFFF) as i16 as i32;
             match msg {
@@ -5137,8 +5265,9 @@ fn burst_loop_inner(
         && std::env::var("MACDOCK_TEST_REPOSO").as_deref() == Ok("medicion"))
     .then(|| (std::time::Instant::now(), 0_u32, 0_u32, 0_u32, [0_u32; 4]));
     loop {
-        let player_wake = crate::player_window::tick();
-        let widget_glass_wake = crate::widgets::tick_glass();
+        let pause_updates = crate::game_mode::effects().pause_updates;
+        let player_wake = (!pause_updates).then(crate::player_window::tick).flatten();
+        let widget_glass_wake = (!pause_updates).then(crate::widgets::tick_glass).flatten();
         let reflow = state.borrow().reflow.clone();
         let (x, y, width, height) = reflow
             .as_ref()
@@ -5590,6 +5719,7 @@ fn burst_loop_inner(
             || st.slide != st.slide_target
             || bouncing;
         // Hover por posición (como FastTick: cursor real o guionizado).
+        let previous_hover = st.hover;
         {
             let kinds: Vec<DockItemKind> =
                 st.items.iter().map(|it| layout_kind(&it.kind)).collect();
@@ -5614,6 +5744,7 @@ fn burst_loop_inner(
         let restore_icons = st.icons_in_motion && !moving_icons;
         st.icons_in_motion = moving_icons;
         let changed = restore_icons
+            || previous_hover != st.hover
             || cursor != st.last_cursor
             || (st.mag - *last_mag).abs() > 0.001
             || (st.mag_x - *last_mx).abs() > 0.01
@@ -5738,7 +5869,10 @@ fn burst_loop_inner(
                         false
                     }
                 };
-                let full_now = if fg_changed {
+                let effects = crate::game_mode::effects();
+                let full_now = if effects.active {
+                    effects.hide_fullscreen
+                } else if fg_changed || state.borrow().game_signal {
                     crate::widgets::reassert_desktop();
                     crate::player_window::reassert_desktop();
                     compute_full_app(&state.borrow(), window)
@@ -6166,12 +6300,18 @@ fn burst_loop_inner(
         // eventos WinEvent en cola, temporizadores de la bandeja y repaso de 1 s.
         {
             let events = win32::drain_win_events();
-            let mut st = state.borrow_mut();
             let foreground_changed = events.iter().any(|(event, _)| *event == 0x0003);
+            let signal = std::mem::take(&mut state.borrow_mut().game_signal);
+            if foreground_changed || signal {
+                update_game_mode(state, window, data_dir);
+            }
+            let effects = crate::game_mode::effects();
+            let mut st = state.borrow_mut();
             let mut animation_config =
                 macdock_dock::animations::WindowAnimationConfig::from_config(&st.cfg);
             animation_config.anim_ventanas &= st.motion_allowed;
-            if st.external_animations
+            if !effects.active
+                && st.external_animations
                 && (animation_config.abrir_enabled()
                     || animation_config.genie_enabled()
                     || animation_config.cerrar_enabled())
@@ -6219,11 +6359,11 @@ fn burst_loop_inner(
                     present(x, y + offset);
                 }
             }
-            if foreground_changed {
+            if foreground_changed && !effects.static_glass {
                 crate::glass_engine::invalidate_probes();
                 crate::widgets::refresh_visible_glass();
             }
-            if st.taskbar_created || foreground_changed {
+            if !effects.active && (st.taskbar_created || foreground_changed) {
                 crate::widgets::reassert_desktop();
                 crate::player_window::reassert_desktop();
             }
@@ -6354,7 +6494,7 @@ fn burst_loop_inner(
                     && pnp_due(st.last_pnp_scan, now))
                     || (st.cfg.battery_hub && reconnect_due(st.battery_reconnect_at, now))
             };
-            if due {
+            if due && !crate::game_mode::effects().pause_updates {
                 let mut errors = Vec::new();
                 let pnp = macdock_battery::pnp::PnpBatteryProvider;
                 let readings = macdock_battery::scan_hub(&[&pnp], &|| false, &|| 0, &mut errors);
@@ -6407,7 +6547,7 @@ fn burst_loop_inner(
                         Some(t) => t.elapsed().as_millis() >= 3000,
                     }
             };
-            if due {
+            if due && !crate::game_mode::effects().active {
                 let enabled = state.borrow().cfg.app_nap;
                 let on_battery = sys::system_battery()
                     .is_some_and(|(_, charging, present)| present && !charging);
@@ -6550,7 +6690,9 @@ fn burst_loop_inner(
                         w = Some(w.map_or(cm, |x| x.min(cm)));
                     }
                 }
-                if battery_wanted(&st.cfg) || crate::widgets::battery_visible() {
+                if !crate::game_mode::effects().pause_updates
+                    && (battery_wanted(&st.cfg) || crate::widgets::battery_visible())
+                {
                     if let Some(last) = st.last_pnp_scan {
                         let remain =
                             (BATTERY_REFRESH_MS.saturating_sub(last.elapsed().as_millis())) as u64;
@@ -6558,7 +6700,7 @@ fn burst_loop_inner(
                         w = Some(w.map_or(remain, |x| x.min(remain)));
                     }
                 }
-                if st.cfg.battery_hub {
+                if st.cfg.battery_hub && !crate::game_mode::effects().pause_updates {
                     if let Some(at) = st.battery_reconnect_at {
                         let remain =
                             (BATTERY_RECONNECT_MS.saturating_sub(at.elapsed().as_millis())) as u64;
@@ -6580,7 +6722,7 @@ fn burst_loop_inner(
                     let remain = remain.max(16);
                     w = Some(w.map_or(remain, |x| x.min(remain)));
                 }
-                if st.cfg.app_nap || st.nap.count() > 0 {
+                if !crate::game_mode::effects().active && (st.cfg.app_nap || st.nap.count() > 0) {
                     let remain = match st.last_nap {
                         Some(t) => (3000u128.saturating_sub(t.elapsed().as_millis())) as u64,
                         None => 16,
@@ -6758,6 +6900,8 @@ fn setup_dock(
         }
     }
     let cfg = crate::load_or_create_config(data_dir);
+    let mut game = crate::game_mode::Runtime::default();
+    game.update(&cfg.game_mode, system_integration);
     let (wl, wt, ww, wh, scale) = crate::primary_work();
     #[cfg(feature = "test-harness")]
     let scale = if !system_integration
@@ -6780,7 +6924,11 @@ fn setup_dock(
     // Periféricos reales (PnP) para el anillo del Dock.
     let mut perr = Vec::new();
     let pnp = macdock_battery::pnp::PnpBatteryProvider;
-    let readings = macdock_battery::scan_hub(&[&pnp], &|| false, &|| 0, &mut perr);
+    let readings = if crate::game_mode::effects().pause_updates {
+        Vec::new()
+    } else {
+        macdock_battery::scan_hub(&[&pnp], &|| false, &|| 0, &mut perr)
+    };
     let mut pstate = macdock_battery::PeripheralState::default();
     if readings.is_empty() && seed_demo {
         let now = crate::anim_engine::now_ms();
@@ -6925,6 +7073,8 @@ fn setup_dock(
         hidden_full: false,
         full_app: false,
         full_app_gate: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        game: Some(game),
+        game_signal: false,
         #[cfg(feature = "test-harness")]
         settings_probe_exit: 1,
         last_fg: 0,
@@ -7165,12 +7315,24 @@ fn setup_dock(
                     }
                     Some(0)
                 }
-                WM_HOTKEY if w as i32 == SPOTLIGHT_HOTKEY && st.cfg.spotlight_key => {
+                WM_HOTKEY
+                    if w as i32 == SPOTLIGHT_HOTKEY
+                        && (st.cfg.spotlight_key || crate::game_mode::effects().active) =>
+                {
                     st.open_spotlight = true;
                     Some(0)
                 }
-                WM_HOTKEY if w as i32 == LAUNCHER_HOTKEY && st.cfg.lanzador_atajo != 0 => {
+                WM_HOTKEY
+                    if w as i32 == LAUNCHER_HOTKEY
+                        && (st.cfg.lanzador_atajo != 0 || crate::game_mode::effects().active) =>
+                {
                     st.open_launcher = true;
+                    Some(0)
+                }
+                WM_HOTKEY
+                    if w as i32 == GAME_CENTER_HOTKEY && crate::game_mode::effects().active =>
+                {
+                    st.open_centro = true;
                     Some(0)
                 }
                 WM_HOTKEY => st
@@ -7251,6 +7413,7 @@ fn setup_dock(
                     Some(0)
                 }
                 0x007E | 0x02E0 => {
+                    st.game_signal = true;
                     // WM_DISPLAYCHANGE / WM_DPICHANGED: la caché de barras
                     // puede apuntar a monitores viejos; reaplicar como el juez.
                     let hide = st.cfg.hide_taskbar;
@@ -7277,10 +7440,14 @@ fn setup_dock(
                     Some(0)
                 }
                 0x0218 if matches!(w, 7 | 10 | 18) => {
+                    st.game_signal = true;
                     st.motion_allowed = crate::anim_engine::motion_allowed(&st.cfg);
                     st.refresh_due |= st.cfg.auto_refresh;
                     let DockState { island, cfg, .. } = &mut *st;
-                    if let Some(island) = island {
+                    if let Some(island) = island
+                        .as_mut()
+                        .filter(|_| !crate::game_mode::effects().pause_updates)
+                    {
                         island.update_system_notice(cfg);
                     }
                     Some(1)
@@ -7316,6 +7483,7 @@ fn setup_dock(
         crate::out("DOCK_FAIL sin canvas");
         return None;
     };
+    window.set_game_no_activate(crate::game_mode::effects().active);
     window.show_no_activate();
     if system_integration {
         macdock_native::window::accept_dropped_files(window.hwnd(), false);
@@ -7323,7 +7491,10 @@ fn setup_dock(
         state.borrow_mut().ole_drop =
             macdock_native::ole::register_drop_target(window.hwnd(), ole_msg);
     }
-    if system_integration && state.borrow().cfg.desktop_menu {
+    if system_integration
+        && state.borrow().cfg.desktop_menu
+        && !crate::game_mode::effects().remove_hooks
+    {
         let hook = install_desktop_hook(window.hwnd(), msg_desktop_menu);
         state.borrow_mut().desktop_hook = hook;
     }
@@ -7342,13 +7513,19 @@ fn setup_dock(
         sync_hotkey(
             window.hwnd(),
             SPOTLIGHT_HOTKEY,
-            cfg.spotlight_key.then_some((0x4001, 0x20)),
+            spotlight_binding(&cfg, crate::game_mode::effects().active),
             data_dir,
         );
         sync_hotkey(
             window.hwnd(),
             LAUNCHER_HOTKEY,
-            launcher_hotkey(cfg.lanzador_atajo),
+            launcher_binding(&cfg, crate::game_mode::effects().active),
+            data_dir,
+        );
+        sync_hotkey(
+            window.hwnd(),
+            GAME_CENTER_HOTKEY,
+            crate::game_mode::effects().active.then_some((0x4006, 0x78)),
             data_dir,
         );
         let (hide, diag) = {
@@ -7661,11 +7838,102 @@ fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
 }
 
 #[cfg(feature = "test-harness")]
+fn run_game_transitions(setup: &DockSetup, data_dir: &str) -> i32 {
+    use macdock_core::game_mode::{Detector, Mode, Options, Process, ShellState};
+    use std::fmt::Write as _;
+
+    let (x, y, width, height) = crate::primary_bounds();
+    let stand_in = |class, width, height| {
+        LayeredWindow::create_opaque(
+            class,
+            "Juego simulado",
+            x,
+            y,
+            width,
+            height,
+            Box::new(|_, _, _, _| None),
+        )
+    };
+    let Some(borderless) = stand_in("MacDockJuegoSinBordes", width, height) else {
+        return 2;
+    };
+    let Some(windowed) = stand_in("MacDockJuegoVentana", width / 2, height / 2) else {
+        return 2;
+    };
+    let mut detector = Detector::default();
+    let options = Options::default();
+    let process = Process {
+        pid: std::process::id(),
+        started: 1,
+    };
+    if !win32::is_borderless_full_monitor(borderless.hwnd())
+        || win32::is_borderless_full_monitor(windowed.hwnd())
+        || detector
+            .evaluate(
+                &options,
+                Some((process, "video.exe")),
+                ShellState::Ordinary,
+                false,
+            )
+            .active
+        || !detector
+            .evaluate(
+                &options,
+                Some((process, "juego.exe")),
+                ShellState::Exclusive,
+                false,
+            )
+            .exclusive
+    {
+        return 3;
+    }
+
+    let original = setup.state.borrow().cfg.game_mode.clone();
+    let original_style = win32::get_window_long_ptr(setup.window.hwnd(), -20);
+    let mut report = String::new();
+    let mut valid = true;
+    for round in 1..=300 {
+        setup.state.borrow_mut().cfg.game_mode.mode = Mode::Always;
+        update_game_mode(&setup.state, &setup.window, data_dir);
+        let effects = crate::game_mode::effects();
+        valid &= effects.active
+            && effects.remove_hooks == original.remove_hooks
+            && effects.pause_updates == original.pause_updates
+            && effects.static_glass == original.static_glass
+            && win32::get_window_long_ptr(setup.window.hwnd(), -20) & 0x08000000 != 0;
+        setup.state.borrow_mut().cfg.game_mode = original.clone();
+        update_game_mode(&setup.state, &setup.window, data_dir);
+        valid &= !crate::game_mode::effects().active
+            && win32::get_window_long_ptr(setup.window.hwnd(), -20) == original_style;
+        pump_for(0, &mut || {});
+        if round % 10 == 0 {
+            let _ = writeln!(
+                report,
+                "{round},{},{},{}",
+                win32::process_handle_count(),
+                win32::process_gdi_count(),
+                win32::process_user_count()
+            );
+        }
+    }
+    let last = report.lines().last().and_then(|row| row.split_once(','));
+    let warm = report.lines().nth(5).and_then(|row| row.split_once(','));
+    valid &= last
+        .zip(warm)
+        .is_some_and(|((_, end), (_, start))| end == start);
+    let saved = std::fs::write(Path::new(data_dir).join("modo-juego-ciclos.csv"), report).is_ok();
+    i32::from(!valid || !saved)
+}
+
+#[cfg(feature = "test-harness")]
 pub fn run_dock_test(data_dir: &str) -> i32 {
     let real_inputs = std::env::var_os("MACDOCK_TEST_DOCK_REAL_INPUTS").is_some();
     let Some(setup) = setup_dock(data_dir, !real_inputs, false, "MacDockDockTest") else {
         return 1;
     };
+    if std::env::var_os("MACDOCK_TEST_GAME_MODE").is_some() {
+        return run_game_transitions(&setup, data_dir);
+    }
     if std::env::var_os("MACDOCK_TEST_DOCK_TASKBAR").is_some() {
         let message = macdock_native::register_window_message("TaskbarCreated");
         let hwnd = setup.window.hwnd();
@@ -8924,6 +9192,7 @@ pub fn run_dock_window(data_dir: &str, system_integration: bool, foreground: boo
         apply_refresh_rate(false, state.borrow().refresh_lowered);
         win32::unregister_hot_key(window.hwnd(), SPOTLIGHT_HOTKEY);
         win32::unregister_hot_key(window.hwnd(), LAUNCHER_HOTKEY);
+        win32::unregister_hot_key(window.hwnd(), GAME_CENTER_HOTKEY);
     }
     drop(window);
     #[cfg(feature = "test-harness")]

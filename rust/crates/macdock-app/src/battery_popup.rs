@@ -280,7 +280,7 @@ pub fn run_battery_popup_window(
         width,
         height,
         Box::new(move |_hwnd, msg, w, l| {
-            let mut u = ui_handler.borrow_mut();
+            let mut u = ui_handler.try_borrow_mut().ok()?;
             match msg {
                 0x0202 => {
                     u.click_y = Some(((l >> 16) & 0xFFFF) as i16 as i32);

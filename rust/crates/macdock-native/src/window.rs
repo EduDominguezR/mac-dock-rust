@@ -9,6 +9,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 pub type WindowHandler = Box<dyn FnMut(Hwnd, u32, usize, isize) -> Option<isize>>;
 
+struct WindowDispatch {
+    handler: std::cell::RefCell<WindowHandler>,
+    deferred: std::cell::RefCell<Vec<(u32, usize, isize)>>,
+}
+
 pub const WM_CLOSE: u32 = 0x0010;
 pub const WM_DESTROY: u32 = 0x0002;
 pub const WM_NCDESTROY: u32 = 0x0082;
@@ -296,21 +301,45 @@ pub fn run_blocking() {
 }
 
 unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> isize {
+    use std::rc::Rc;
+
     let data = crate::win32::get_window_long_ptr(hwnd, GWLP_USERDATA);
     if msg == WM_NCDESTROY {
         if data != 0 {
             crate::win32::set_window_long_ptr(hwnd, GWLP_USERDATA, 0);
-            drop(Box::from_raw(data as *mut WindowHandler));
+            drop(Rc::from_raw(data as *const WindowDispatch));
         }
         return DefWindowProcW(hwnd, msg, w, l);
     }
-    if data != 0 {
-        let handler = &mut *(data as *mut WindowHandler);
-        if let Some(result) = handler(hwnd, msg, w, l) {
-            return result;
-        }
+    if data == 0 {
+        return DefWindowProcW(hwnd, msg, w, l);
     }
-    DefWindowProcW(hwnd, msg, w, l)
+    // DestroyWindow puede quitar la referencia del HWND dentro del manejador.
+    let ptr = data as *const WindowDispatch;
+    Rc::increment_strong_count(ptr);
+    let dispatch = Rc::from_raw(ptr);
+    let Ok(mut handler) = dispatch.handler.try_borrow_mut() else {
+        // Solo se aplazan mensajes cuyos parámetros no apuntan a memoria temporal.
+        // Los demás necesitan una respuesta síncrona de DefWindowProc.
+        if matches!(msg, WM_CLOSE | 0x0006 | 0x0007 | 0x0008 | 0x0215) {
+            let mut deferred = dispatch.deferred.borrow_mut();
+            deferred.retain(|&(message, _, _)| message != msg);
+            deferred.push((msg, w, l));
+            return 0;
+        }
+        return DefWindowProcW(hwnd, msg, w, l);
+    };
+    let result = handler(hwnd, msg, w, l);
+    drop(handler);
+    if crate::win32::get_window_long_ptr(hwnd, GWLP_USERDATA) != data {
+        return result.unwrap_or(0);
+    }
+    let mut deferred = dispatch.deferred.borrow_mut();
+    for (message, wp, lp) in deferred.drain(..) {
+        PostMessageW(hwnd, message, wp, lp);
+    }
+    drop(deferred);
+    result.unwrap_or_else(|| DefWindowProcW(hwnd, msg, w, l))
 }
 
 static CLASS_COUNTER: AtomicU32 = AtomicU32::new(1);
@@ -323,6 +352,7 @@ pub struct LayeredWindow {
     pub surface: Option<LayeredSurface>,
     destroyed: bool,
     opaque: bool,
+    no_activate_before_game: std::cell::Cell<Option<bool>>,
 }
 
 impl LayeredWindow {
@@ -471,8 +501,10 @@ impl LayeredWindow {
                 UnregisterClassW(class_name.as_ptr(), instance);
                 return None;
             }
-            let boxed = Box::new(handler);
-            let ptr = Box::leak(boxed) as *mut WindowHandler;
+            let ptr = std::rc::Rc::into_raw(std::rc::Rc::new(WindowDispatch {
+                handler: std::cell::RefCell::new(handler),
+                deferred: Default::default(),
+            }));
             crate::win32::set_window_long_ptr(hwnd, GWLP_USERDATA, ptr as isize);
             let surface = if layered {
                 LayeredSurface::create(hwnd, width, height)
@@ -486,6 +518,7 @@ impl LayeredWindow {
                 surface,
                 destroyed: false,
                 opaque: !layered,
+                no_activate_before_game: std::cell::Cell::new(None),
             })
         }
     }
@@ -498,6 +531,29 @@ impl LayeredWindow {
     }
     pub fn show_no_activate(&self) {
         unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
+    }
+    pub fn set_game_no_activate(&self, enabled: bool) {
+        const WS_EX_NOACTIVATE: isize = 0x08000000;
+        let before = self.no_activate_before_game.get();
+        if enabled == before.is_some() {
+            return;
+        }
+        let style = crate::win32::get_window_long_ptr(self.hwnd, -20);
+        let next = if enabled {
+            self.no_activate_before_game
+                .set(Some(style & WS_EX_NOACTIVATE != 0));
+            style | WS_EX_NOACTIVATE
+        } else {
+            self.no_activate_before_game.set(None);
+            if before == Some(true) {
+                style | WS_EX_NOACTIVATE
+            } else {
+                style & !WS_EX_NOACTIVATE
+            }
+        };
+        if next != style {
+            crate::win32::set_window_long_ptr(self.hwnd, -20, next);
+        }
     }
     /// Activa esta ventana (ver `activate_window`).
     pub fn activate(&self) {
@@ -601,6 +657,64 @@ pub fn pump_for<F: FnMut()>(timeout_ms: u32, idle: &mut F) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn synchronous_capture_notification_waits_for_the_original_handler() {
+        use std::cell::{Cell, RefCell};
+        use std::rc::Rc;
+
+        const RELEASE: u32 = 0x0202;
+        const CAPTURE_CHANGED: u32 = 0x0215;
+        const NOTIFICATIONS: [u32; 4] = [0x0006, 0x0007, 0x0008, CAPTURE_CHANGED];
+
+        let legacy = RefCell::new(());
+        let old_entry = || drop(legacy.borrow_mut());
+        let conflict = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _button_up = legacy.borrow_mut();
+            old_entry();
+        }));
+        assert!(conflict.is_err());
+
+        let state = Rc::new(RefCell::new(0));
+        let handler_state = state.clone();
+        let handled = Rc::new(Cell::new(0));
+        let notifications = handled.clone();
+        let window = LayeredWindow::create(
+            "MacDockReentry",
+            "Prueba de reentrada",
+            0,
+            0,
+            16,
+            16,
+            Box::new(move |hwnd, msg, _, _| match msg {
+                RELEASE => {
+                    let mut value = handler_state.borrow_mut();
+                    for notification in NOTIFICATIONS {
+                        crate::win32::send_message(hwnd, notification, 0, 0);
+                    }
+                    crate::win32::set_window_pos(hwnd, 0, 0, 0, 0, 0, 0x0017);
+                    crate::win32::send_message(hwnd, 0x0086, 0, -1);
+                    crate::win32::send_message(hwnd, 0x0021, hwnd as usize, (0x0201 << 16) | 1);
+                    crate::win32::send_message(hwnd, 0x0020, hwnd as usize, (0x0200 << 16) | 1);
+                    *value += 1;
+                    Some(0)
+                }
+                event if NOTIFICATIONS.contains(&event) => {
+                    assert!(*handler_state.borrow_mut() > notifications.get() / 4);
+                    notifications.set(notifications.get() + 1);
+                    Some(0)
+                }
+                _ => None,
+            }),
+        )
+        .expect("ventana de prueba");
+        for round in 1..=300 {
+            crate::win32::send_message(window.hwnd(), RELEASE, 0, 0);
+            assert_eq!(handled.get(), (round - 1) * 4);
+            pump_for(0, &mut || {});
+            assert_eq!(handled.get(), round * 4);
+        }
+    }
 
     #[test]
     fn create_destroy_layered_window() {

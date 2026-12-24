@@ -111,6 +111,11 @@ fn cfg_bool(cfg: &Config, field: &str) -> bool {
         "reserve_space" => cfg.reserve_space,
         "auto_hide" => cfg.auto_hide,
         "magnify" => cfg.magnify,
+        "juego_vidrio" => cfg.game_mode.static_glass,
+        "juego_pausa" => cfg.game_mode.pause_updates,
+        "juego_ocultar" => cfg.game_mode.hide_fullscreen,
+        "juego_ganchos" => cfg.game_mode.remove_hooks,
+        "juego_prioridad" => cfg.game_mode.lower_priority,
         "lanzador_en_dock" => cfg.lanzador_en_dock,
         "inicio_en_dock" => cfg.inicio_en_dock,
         "menu_bar_auto_hide" => cfg.menu_bar_auto_hide,
@@ -170,6 +175,12 @@ fn cfg_bool(cfg: &Config, field: &str) -> bool {
 }
 
 fn cfg_text(cfg: &Config, field: &str) -> String {
+    if field == "juegos_manuales" {
+        return cfg.game_mode.games.join("; ");
+    }
+    if field == "juegos_ignorar" {
+        return cfg.game_mode.ignore.join("; ");
+    }
     if field == "isla_ciudad" {
         return cfg.isla_ciudad.clone();
     }
@@ -182,6 +193,10 @@ fn cfg_text(cfg: &Config, field: &str) -> String {
 fn set_cfg_text(cfg: &mut Config, field: &str, value: &str) {
     if field == "isla_ciudad" {
         cfg.isla_ciudad = macdock_core::config::clean_city(value);
+    } else if field == "juegos_manuales" {
+        cfg.game_mode.games = macdock_core::game_mode::executable_names(value);
+    } else if field == "juegos_ignorar" {
+        cfg.game_mode.ignore = macdock_core::game_mode::executable_names(value);
     } else if let Some(id) = field.strip_prefix("battery_alias:") {
         cfg.set_battery_name(id, value.trim());
     }
@@ -236,6 +251,11 @@ fn set_cfg_bool(cfg: &mut Config, field: &str, v: bool) {
         "reserve_space" => cfg.reserve_space = v,
         "auto_hide" => cfg.auto_hide = v,
         "magnify" => cfg.magnify = v,
+        "juego_vidrio" => cfg.game_mode.static_glass = v,
+        "juego_pausa" => cfg.game_mode.pause_updates = v,
+        "juego_ocultar" => cfg.game_mode.hide_fullscreen = v,
+        "juego_ganchos" => cfg.game_mode.remove_hooks = v,
+        "juego_prioridad" => cfg.game_mode.lower_priority = v,
         "lanzador_en_dock" => cfg.lanzador_en_dock = v,
         "inicio_en_dock" => cfg.inicio_en_dock = v,
         "menu_bar_auto_hide" => cfg.menu_bar_auto_hide = v,
@@ -405,6 +425,7 @@ fn cfg_int(cfg: &Config, field: &str) -> i32 {
     match field {
         "widgets_above" => i32::from(cfg.widgets_above),
         "magnifier_quality" => cfg.magnifier_quality,
+        "modo_juego" => cfg.game_mode.mode.index(),
         "musica_tamano" => cfg.musica_tamano,
         "musica_estilo_disco" => cfg.player_look.disc_style,
         "musica_acento" => cfg.player_look.accent,
@@ -472,6 +493,11 @@ fn set_cfg_int(cfg: &mut Config, field: &str, v: i32) {
     match field {
         "widgets_above" => cfg.widgets_above = v == 1,
         "magnifier_quality" => cfg.magnifier_quality = v.clamp(0, 2),
+        "modo_juego" => {
+            if let Some(mode) = macdock_core::game_mode::Mode::from_index(v) {
+                cfg.game_mode.mode = mode;
+            }
+        }
         "musica_tamano" => cfg.musica_tamano = v.clamp(0, 2),
         "musica_estilo_disco" => cfg.player_look.disc_style = v.clamp(0, 2),
         "musica_acento" => cfg.player_look.accent = v.clamp(0, 4),
@@ -786,6 +812,15 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
         (
             "Avanzado".into(),
             vec![
+                Choice("Modo juego", "modo_juego", &["Desactivado", "Automático", "Siempre"]),
+                Toggle("Usar vidrio estático al jugar", "juego_vidrio"),
+                Toggle("Pausar las lecturas y el visualizador al jugar", "juego_pausa"),
+                Toggle("Ocultar Dock y barra en pantalla completa exclusiva", "juego_ocultar"),
+                Toggle("Desactivar ganchos globales al jugar", "juego_ganchos"),
+                Toggle("Reducir la prioridad de MacDock al jugar", "juego_prioridad"),
+                Text("Juegos manuales".into(), "juegos_manuales".into()),
+                Text("Ignorar estos programas".into(), "juegos_ignorar".into()),
+                Info("Separa los nombres de archivo .exe con punto y coma.".into()),
                 Toggle(
                     "Menú de Mac al hacer clic derecho en el escritorio",
                     "desktop_menu",
@@ -4152,7 +4187,9 @@ mod tests {
                     }
                     Row::Text(_, field) => {
                         let before = cfg_text(&cfg, field);
-                        let value = if before == "Valladolid" {
+                        let value = if field.starts_with("juegos_") {
+                            "Prueba.exe"
+                        } else if before == "Valladolid" {
                             "Sevilla"
                         } else {
                             "Valladolid"

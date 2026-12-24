@@ -23,6 +23,7 @@ public static class MacDockValidationInput {
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
     [DllImport("kernel32.dll")] static extern bool DuplicateHandle(IntPtr source, IntPtr handle, IntPtr target, out IntPtr duplicate, uint access, bool inherit, uint flags);
+    [DllImport("kernel32.dll")] static extern UIntPtr VirtualQueryEx(IntPtr process, IntPtr address, out MemoryRegion region, UIntPtr length);
     [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int kind, IntPtr buffer, int length, out int used);
     [DllImport("ntdll.dll")] static extern int NtQueryObject(IntPtr handle, int kind, IntPtr buffer, int length, out int used);
     [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
@@ -43,8 +44,34 @@ public static class MacDockValidationInput {
     delegate bool EnumProc(IntPtr hwnd, IntPtr unused);
     [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; public Point(int x, int y) { X = x; Y = y; } }
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct MemoryRegion {
+        public IntPtr Base, Allocation;
+        public uint AllocationProtect;
+        public UIntPtr Size;
+        public uint State, Protect, Type;
+    }
 
     public static uint Owner(IntPtr hwnd) { uint pid; GetWindowThreadProcessId(hwnd, out pid); return pid; }
+    public static System.Collections.Generic.SortedDictionary<string, ulong> CommittedRegions(IntPtr process) {
+        var counts = new System.Collections.Generic.SortedDictionary<string, ulong>();
+        var length = new UIntPtr((uint)Marshal.SizeOf(typeof(MemoryRegion)));
+        long address = 0;
+        MemoryRegion region;
+        while (VirtualQueryEx(process, new IntPtr(address), out region, length) == length) {
+            ulong size = region.Size.ToUInt64();
+            if (region.State == 0x1000) {
+                string kind = region.Type == 0x1000000 ? "Imagen" :
+                    region.Type == 0x40000 ? "Mapeada" : region.Type == 0x20000 ? "Privada" : "Otra";
+                ulong sum;
+                counts.TryGetValue(kind, out sum);
+                counts[kind] = sum + size;
+            }
+            long next = region.Base.ToInt64() + (long)size;
+            if (next <= address) break;
+            address = next;
+        }
+        return counts;
+    }
     public static System.Collections.Generic.SortedDictionary<string, int> HandleTypes(IntPtr process) {
         if (IntPtr.Size != 8) return null;
         const int snapshotSize = 262144, typeSize = 4096, header = 16, entry = 40;
@@ -186,7 +213,6 @@ function Assert-ValidationSession([string]$ReportDir) {
 }
 
 $script:KnownDefenderDetectionIds = @(
-    '{D58AF946-6C05-4EC3-B1C9-6A20B1B1C458}',
     '{8054F2C7-FCFB-4F6C-913B-4E25DB98644D}',
     '{1AB1877A-5BB1-4ED6-A8B4-E5EE7F8C51FA}',
     '{15228462-AEDA-4FD3-9068-784E88D6A9C4}',
