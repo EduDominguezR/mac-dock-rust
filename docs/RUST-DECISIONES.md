@@ -25,6 +25,10 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   completa por sí solas no se consideran pruebas de juego. Solo
   D3D, ocupado o un ejecutable manual califican en Automático,
   con prioridad para la lista de exclusión del primer plano.
+- Si está activo Modo juego, se conservan los atajos configurados.
+  Cuando no hay atajo configurado, se usa Ctrl+Mayús+F10 para
+  Spotlight y Ctrl+Mayús+F12 para Lanzador; Centro usa
+  Ctrl+Mayús+F9. Se retiran al salir del modo.
 
 ## Ronda v14
 
