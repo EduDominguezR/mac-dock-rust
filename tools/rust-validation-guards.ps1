@@ -21,6 +21,10 @@ public static class MacDockValidationInput {
     [DllImport("kernel32.dll")] static extern IntPtr OpenThread(uint access, bool inherit, uint tid);
     [DllImport("kernel32.dll")] static extern int GetThreadDescription(IntPtr thread, out IntPtr text);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll")] static extern bool DuplicateHandle(IntPtr source, IntPtr handle, IntPtr target, out IntPtr duplicate, uint access, bool inherit, uint flags);
+    [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int kind, IntPtr buffer, int length, out int used);
+    [DllImport("ntdll.dll")] static extern int NtQueryObject(IntPtr handle, int kind, IntPtr buffer, int length, out int used);
     [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
     [DllImport("user32.dll", EntryPoint="GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
     [DllImport("user32.dll", EntryPoint="SetWindowLongPtrW")] static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
@@ -39,6 +43,49 @@ public static class MacDockValidationInput {
     [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; public Point(int x, int y) { X = x; Y = y; } }
 
     public static uint Owner(IntPtr hwnd) { uint pid; GetWindowThreadProcessId(hwnd, out pid); return pid; }
+    public static System.Collections.Generic.SortedDictionary<string, int> HandleTypes(IntPtr process) {
+        if (IntPtr.Size != 8) return null;
+        const int snapshotSize = 262144, typeSize = 4096, header = 16, entry = 40;
+        var snapshot = Marshal.AllocHGlobal(snapshotSize);
+        var type = Marshal.AllocHGlobal(typeSize);
+        var names = new System.Collections.Generic.Dictionary<int, string>();
+        var histogram = new System.Collections.Generic.SortedDictionary<string, int>();
+        try {
+            int used;
+            if (NtQueryInformationProcess(process, 51, snapshot, snapshotSize, out used) != 0) return null;
+            long count = Marshal.ReadInt64(snapshot);
+            if (count < 0 || count > (snapshotSize - header) / entry) return null;
+            for (int i = 0; i < count; i++) {
+                int offset = header + i * entry;
+                int index = Marshal.ReadInt32(snapshot, offset + 28);
+                string name;
+                if (!names.TryGetValue(index, out name)) {
+                    IntPtr sample;
+                    if (DuplicateHandle(process, Marshal.ReadIntPtr(snapshot, offset), GetCurrentProcess(), out sample, 0, false, 2)) {
+                        try {
+                            if (NtQueryObject(sample, 2, type, typeSize, out used) == 0) {
+                                int length = (ushort)Marshal.ReadInt16(type);
+                                IntPtr text = Marshal.ReadIntPtr(type, 8);
+                                long relative = text.ToInt64() - type.ToInt64();
+                                if (length > 0 && length % 2 == 0 && relative >= 0 && relative <= typeSize - length) {
+                                    name = Marshal.PtrToStringUni(text, length / 2);
+                                    if (!String.IsNullOrEmpty(name)) names[index] = name;
+                                }
+                            }
+                        } finally { CloseHandle(sample); }
+                    }
+                    if (String.IsNullOrEmpty(name)) name = "Tipo" + index;
+                }
+                int total;
+                histogram.TryGetValue(name, out total);
+                histogram[name] = total + 1;
+            }
+            return histogram;
+        } finally {
+            Marshal.FreeHGlobal(type);
+            Marshal.FreeHGlobal(snapshot);
+        }
+    }
     public static string ThreadName(uint tid) {
         IntPtr thread = OpenThread(0x0800, false, tid);
         if (thread == IntPtr.Zero) return "";

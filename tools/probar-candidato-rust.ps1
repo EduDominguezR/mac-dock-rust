@@ -43,7 +43,7 @@ function Wait-OwnedWindow([string]$Class, [bool]$Visible) {
     throw "Plazo agotado: ventana propia '$Class', visible=$Visible."
 }
 
-function Write-Sample([string]$Case) {
+function Write-Sample([string]$Case, [int]$Round = 0) {
     $proc.Refresh()
     [pscustomobject]@{
         Caso = $Case
@@ -54,6 +54,12 @@ function Write-Sample([string]$Case) {
         USER = [MacDockValidationInput]::GetGuiResources($proc.Handle, 1)
         Hilos = $proc.Threads.Count
     } | Export-Csv -LiteralPath $report -NoTypeInformation -Append -Encoding UTF8
+    if ($Round -in 1,10,50,200,240,245,250,255,260,300) {
+        $types = [MacDockValidationInput]::HandleTypes($proc.Handle)
+        [pscustomobject]@{ Caso = $Case; Ronda = $Round; Tipos = $types } |
+            ConvertTo-Json -Compress -Depth 4 |
+            Add-Content -LiteralPath (Join-Path $Datos 'tipos-objetos.jsonl') -Encoding UTF8
+    }
 }
 
 $panels = @(
@@ -89,7 +95,7 @@ try {
                 throw "No se pudo cerrar $($panel.Class)."
             }
             [void](Wait-OwnedWindow $panel.Class $false)
-            Write-Sample $panel.Class
+            Write-Sample $panel.Class ($completed + 1)
             if ($Segundos -and (!$Ciclos -or $completed -ge $Ciclos)) { Start-Sleep -Seconds 5 }
         }
         $completed++
