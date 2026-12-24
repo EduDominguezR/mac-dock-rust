@@ -90,3 +90,9 @@ lupa. Esas ventanas no caracterizan el reposo sin hover. El
 muestreo ahora comprueba la posición del puntero y no modifica la
 cadencia de la Isla. Evidencia:
 `%TEMP%\opencode\validar-rust-20261223-233314-858\memoria-COMPLETO`.
+
+**PASS, COMPLETO del arnés sin hover:** 485,32 / 196,09 / 194,17
+despertares por plazo/minuto, CPU de la máquina 0,07059 % en
+199,22 s y Private mediano de 17,04 MiB. Esto acredita la guarda
+de despertares del arnés. Las tres ventanas del EXE distribuible
+se miden aparte.

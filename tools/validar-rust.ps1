@@ -437,9 +437,10 @@ $tc = @()
 if (!(Get-Command link.exe -ErrorAction SilentlyContinue)) { $tc += '+stable-x86_64-pc-windows-gnu' }
 Push-Location (Join-Path $root 'rust')
 try {
-    $profileArgs = if ($CasoArnes -eq 'LupaDpi') { @('--release') } else { @() }
-    $json = @(& cargo @tc test --locked @profileArgs -p macdock-app --features test-harness `
-        --test macdock_desktop --no-run --message-format=json)
+    $buildArgs = @($tc) + @('test', '--locked', '-p', 'macdock-app', '--features', 'test-harness',
+        '--test', 'macdock_desktop', '--no-run', '--message-format=json')
+    if ($CasoArnes -eq 'LupaDpi') { $buildArgs += '--release' }
+    $json = @(& cargo @buildArgs)
     $buildExit = $LASTEXITCODE
     Assert-ValidationDefender $started @()
     if ($buildExit -ne 0) { throw 'FALLIDA: compilación del arnés.' }
