@@ -5135,7 +5135,7 @@ fn burst_loop_inner(
     #[cfg(feature = "test-harness")]
     let mut idle_wakes = (!modal
         && std::env::var("MACDOCK_TEST_REPOSO").as_deref() == Ok("medicion"))
-    .then(|| (std::time::Instant::now(), 0_u32, 0_u32));
+    .then(|| (std::time::Instant::now(), 0_u32, 0_u32, 0_u32, [0_u32; 4]));
     loop {
         let player_wake = crate::player_window::tick();
         let widget_glass_wake = crate::widgets::tick_glass();
@@ -6623,11 +6623,18 @@ fn burst_loop_inner(
                 None => wait_for_message(None),
             };
             #[cfg(feature = "test-harness")]
-            if let Some((since, scheduled, messages)) = idle_wakes.as_mut() {
+            if let Some((since, scheduled, messages, frozen, deadlines)) = idle_wakes.as_mut() {
                 if waited {
                     *messages += 1;
-                } else if wake.is_some() {
+                } else if let Some(ms) = wake {
                     *scheduled += 1;
+                    *frozen += u32::from(state.borrow().glass_frozen);
+                    deadlines[match ms {
+                        0..=16 => 0,
+                        17..=49 => 1,
+                        50 => 2,
+                        _ => 3,
+                    }] += 1;
                 }
                 let elapsed = since.elapsed();
                 if elapsed >= std::time::Duration::from_secs(60) {
@@ -6639,9 +6646,21 @@ fn burst_loop_inner(
                     {
                         let _ = writeln!(output, "{},{scheduled},{messages}", elapsed.as_millis());
                     }
+                    if let Ok(mut output) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(Path::new(data_dir).join("despertares-plazos.txt"))
+                    {
+                        let _ = writeln!(
+                            output,
+                            "cristal_congelado={frozen} plazos_0_16_17_49_50_mayores={deadlines:?}"
+                        );
+                    }
                     *since = std::time::Instant::now();
                     *scheduled = 0;
                     *messages = 0;
+                    *frozen = 0;
+                    *deadlines = [0; 4];
                 }
             }
             if waited {
@@ -7557,8 +7576,26 @@ fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
     let mut rest_diff = 0;
     let mut valid_frames = true;
     let pixel_diff = if state.borrow().cfg.fast_motion_magnifier(scale) {
-        let mut st = state.borrow_mut();
         let surface = window.surface.as_ref().unwrap();
+        let rest_x = state.borrow().last_cursor.0 - x;
+        for _ in 0..30 {
+            tick(rest_x as f32, &mut FrameStats::new());
+            pump_for(16, &mut || {});
+        }
+        let mut st = state.borrow_mut();
+        canvas.graphics().flush();
+        let resting = capture::bitmap_to_argb(surface.dib_handle()).unwrap().2;
+        let settled = !st.icons_in_motion;
+        st.icons_in_motion = false;
+        draw_dock(&canvas, &window, &mut st, &mut FrameStats::new());
+        canvas.graphics().flush();
+        let rest_reference = capture::bitmap_to_argb(surface.dib_handle()).unwrap().2;
+        rest_diff = resting
+            .iter()
+            .zip(&rest_reference)
+            .filter(|(a, b)| a != b)
+            .count();
+        rest_diff += usize::from(!settled);
         let pixels = if scale >= 1.5 {
             let Some((report, valid)) = compare_magnifier_frames(&mut st, &window, data_dir) else {
                 return 6;
@@ -7568,24 +7605,6 @@ fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
         } else {
             String::new()
         };
-        let rest_x = st.last_cursor.0 - x;
-        drop(st);
-        for _ in 0..30 {
-            tick(rest_x as f32, &mut FrameStats::new());
-            pump_for(16, &mut || {});
-        }
-        let mut st = state.borrow_mut();
-        let resting = capture::bitmap_to_argb(surface.dib_handle()).unwrap().2;
-        let settled = !st.icons_in_motion;
-        st.icons_in_motion = false;
-        draw_dock(&canvas, &window, &mut st, &mut FrameStats::new());
-        let rest_reference = capture::bitmap_to_argb(surface.dib_handle()).unwrap().2;
-        rest_diff = resting
-            .iter()
-            .zip(&rest_reference)
-            .filter(|(a, b)| a != b)
-            .count();
-        rest_diff += usize::from(!settled);
         format!("{pixels}pixeles_reposo_distintos={rest_diff}\n")
     } else {
         String::new()

@@ -188,6 +188,9 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
     if ($ActivarCandidato) { $argsMedir += '--primer-plano' }
     $proc = Start-ValidationMacDock $Binary $argsMedir $started
     $hwnd = [IntPtr]::Zero
+    $parked = $false
+    $originalCursor = New-Object 'MacDockValidationInput+Point'
+    $restCursor = New-Object 'MacDockValidationInput+Point'
     try {
         if ($env:MACDOCK_TEST_REPOSO -in 'medicion', 'medicion-selector') {
             Write-Host "${Label}: deja el Dock del arnés en primer plano."
@@ -199,6 +202,23 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
         if ($proc.HasExited -or $hwnd -eq [IntPtr]::Zero) { throw "FALLIDA: no apareció el Dock en $Label." }
         if ([MacDockValidationInput]::Owner([MacDockValidationInput]::GetForegroundWindow()) -ne $proc.Id) {
             throw 'NO VERIFICADA: Windows no concedió el primer plano al Dock aislado; no se inició la medición.'
+        }
+        $dockRect = New-Object 'MacDockValidationInput+Rect'
+        if (![MacDockValidationInput]::GetWindowRect($hwnd, [ref]$dockRect) -or
+            ![MacDockValidationInput]::GetCursorPos([ref]$originalCursor)) {
+            throw 'NO VERIFICADA: no se pudo medir la posición del puntero respecto al Dock.'
+        }
+        $overDock = {
+            param($point)
+            $point.X -ge $dockRect.Left - 100 -and $point.X -le $dockRect.Right + 100 -and
+                $point.Y -ge $dockRect.Top -and $point.Y -le $dockRect.Bottom
+        }
+        if (& $overDock $originalCursor) {
+            $parked = [MacDockValidationInput]::SetCursorPos([int](($dockRect.Left + $dockRect.Right) / 2), $dockRect.Top - 64)
+            if (!$parked -or ![MacDockValidationInput]::GetCursorPos([ref]$restCursor) -or (& $overDock $restCursor)) {
+                throw 'NO VERIFICADA: el puntero quedó dentro del área de la lupa.'
+            }
+            Start-Sleep -Seconds 2
         }
         $proc.Refresh()
         $threadsBefore = @{}
@@ -215,6 +235,10 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
             & $CheckMedia
             if ([MacDockValidationInput]::GetForegroundWindow() -ne $foreground) {
                 throw "NO VERIFICADA (se perdió el foco durante el muestreo): $(Get-Date -Format o)"
+            }
+            $point = New-Object 'MacDockValidationInput+Point'
+            if (![MacDockValidationInput]::GetCursorPos([ref]$point) -or (& $overDock $point)) {
+                throw 'NO VERIFICADA: el puntero entró en el área de la lupa durante el reposo.'
             }
             if ($Label -eq 'SELECTOR' -and
                 [MacDockValidationInput]::OwnedWindow($proc.Id, 'MacDockAppVolume') -eq [IntPtr]::Zero) {
@@ -279,6 +303,13 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
         }
     } finally {
         Assert-ValidationDefender $started @($Binary.Path)
+        if ($parked) {
+            $point = New-Object 'MacDockValidationInput+Point'
+            if ([MacDockValidationInput]::GetCursorPos([ref]$point) -and
+                $point.X -eq $restCursor.X -and $point.Y -eq $restCursor.Y) {
+                [void][MacDockValidationInput]::SetCursorPos($originalCursor.X, $originalCursor.Y)
+            }
+        }
         if (!$proc.HasExited) {
             if ($hwnd -eq [IntPtr]::Zero) { $hwnd = [MacDockValidationInput]::OwnedWindow($proc.Id, '') }
             if ($hwnd -eq [IntPtr]::Zero -or
@@ -406,7 +437,8 @@ $tc = @()
 if (!(Get-Command link.exe -ErrorAction SilentlyContinue)) { $tc += '+stable-x86_64-pc-windows-gnu' }
 Push-Location (Join-Path $root 'rust')
 try {
-    $json = @(& cargo @tc test --locked -p macdock-app --features test-harness `
+    $profileArgs = if ($CasoArnes -eq 'LupaDpi') { @('--release') } else { @() }
+    $json = @(& cargo @tc test --locked @profileArgs -p macdock-app --features test-harness `
         --test macdock_desktop --no-run --message-format=json)
     $buildExit = $LASTEXITCODE
     Assert-ValidationDefender $started @()
