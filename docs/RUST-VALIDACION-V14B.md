@@ -96,3 +96,10 @@ despertares por plazo/minuto, CPU de la máquina 0,07059 % en
 199,22 s y Private mediano de 17,04 MiB. Esto acredita la guarda
 de despertares del arnés. Las tres ventanas del EXE distribuible
 se miden aparte.
+
+**PASS, lupa con perfil optimizado:** 108 pasadas (36 por modo).
+Los máximos p95 fueron 18,888 ms en Exacta, 12,019 ms en Rápida
+y 12,819 ms en Automática. Pasaron las 54 comparaciones de reposo;
+se guardaron 324 PNG de Exacta, Rápida y diferencia al 150 % y
+200 %. Matriz y deltas por imagen: `resumen-lupa.csv`, en
+`%TEMP%\opencode\validar-rust-20261223-234306-405`.
