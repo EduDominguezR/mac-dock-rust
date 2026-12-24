@@ -2,6 +2,14 @@
 
 ## Estado actual
 
+v15 parte de `1b61c75`, cierre documental `04390c9`. El bisect no
+reprodujo el salto de BASE. El despacho Win32 común difiere las
+notificaciones que pueden reenviarse y conserva la clausura si
+el HWND se destruye dentro del manejador. Modo juego es una
+adición de Rust; pasó 300 transiciones en el Dock aislado y los
+ciclos de ventanas bajo carga sintética. Las mediciones y puertas
+se registran en [Ronda v15](RUST-PRUEBAS-FINAL.md#ronda-v15).
+
 La ronda v12 parte de `095e630`. La lupa al 200 % pasa de
 17,47–17,77 ms a 10,59–11,34 ms de p95 (medianas por perfil de
 tres pasadas). La matriz completa de escala y perfil pasa 16,7 ms.

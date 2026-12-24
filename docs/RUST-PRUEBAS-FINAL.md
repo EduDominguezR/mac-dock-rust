@@ -625,3 +625,54 @@ al entrar, **37 942 333 440 B** antes de la limpieza y
 extracciones intermedias propias (1 548 726 272 B recuperados en
 C:); se conservaron candidatos e informes. Evidencia:
 `%TEMP%\opencode\v11\{defender-salida.json,sha256-csharp-salida.csv,limpieza-resultado.json}`.
+## Ronda v15
+
+- **PASS:** formato, Clippy con y sin funciones adicionales y 382
+  pruebas por suite con y sin arnés. Las unitarias cubren el hash
+  Static, los 18 casos de halo, la persistencia de Modo juego y
+  300 rondas de ocho mensajes enviados al despachador Win32.
+- **PASS:** 60×12 ciclos, 300 de Isla y 300 de Ajustes + Isla,
+  con 300 reentradas sintéticas y un máximo de 50,556 ms en Ajustes
+  + Isla. El mensaje exacto de E13 sigue **NO VERIFICADO**. El
+  ensayo de ocho mensajes cubre el despachador común; no se
+  ejecutaron 300 rondas por cada tipo de ventana.
+- **PASS:** 300 entradas/salidas de Modo juego en el Dock de prueba.
+  Entre las rondas 10 y 300 se mantuvieron 424 handles, 45 GDI y
+  10 USER. Los casos sintéticos verifican la geometría con y sin
+  bordes y la señal exclusiva simulada. Se completaron 60×12
+  ciclos de apertura con carga CPU/GDI sintética del arnés,
+  incluidos Ajustes, Lanzador, Centro y Spotlight.
+- **PASS:** COMPLETO del arnés: 12,55 MiB y 0,04431 % de CPU del
+  equipo en 207,17 s; 213,01 / 147,45 / 130,62 despertares por
+  plazo/min (límite 600). No acredita por sí solo el EXE de release.
+
+Evidencia bajo `%TEMP%\opencode\v15` (`final-*.txt`) y en
+`%TEMP%\opencode\validar-rust-20261224-102639-312` (Modo juego),
+`validar-rust-20261224-102717-371` (carga sintética) y
+`validar-rust-20261224-103043-007` (Ajustes + Isla).
+
+### Lupa v15 con perfil optimizado
+
+Tres pasadas por celda. p95 en ms; límite de Automática y Rápida:
+16,7 ms. Las 108 pasadas terminaron sin diferencias de reposo
+en las 54 comparaciones. El repintado ahora detecta el cambio de
+icono bajo el cursor aunque este ya esté quieto.
+
+| Escala | Cristal | Automática (ms) | Rápida (ms) |
+|---:|---|---|---|
+| 100 % | Static | 5,69 / 5,86 / 5,72 | 5,98 / 6,34 / 5,68 |
+| 100 % | Frosted | 6,31 / 6,38 / 6,33 | 6,03 / 7,01 / 6,08 |
+| 100 % | Live | 6,70 / 6,05 / 6,24 | 6,14 / 6,11 / 6,39 |
+| 125 % | Static | 7,29 / 7,71 / 7,40 | 7,14 / 6,92 / 6,64 |
+| 125 % | Frosted | 7,81 / 8,01 / 7,61 | 6,58 / 6,92 / 6,73 |
+| 125 % | Live | 7,49 / 7,55 / 7,82 | 7,56 / 6,53 / 7,01 |
+| 150 % | Static | 7,37 / 7,29 / 7,62 | 7,60 / 7,51 / 7,54 |
+| 150 % | Frosted | 7,33 / 8,13 / 7,56 | 8,28 / 8,14 / 7,54 |
+| 150 % | Live | 7,38 / 7,67 / 7,44 | 7,51 / 7,61 / 8,04 |
+| 200 % | Static | 9,83 / 10,00 / 9,84 | 9,69 / 10,04 / 9,75 |
+| 200 % | Frosted | 9,96 / 9,83 / 10,24 | 10,15 / 10,12 / 9,95 |
+| 200 % | Live | 9,98 / 10,15 / 10,02 | 10,39 / 10,03 / 10,12 |
+
+Exacta dio un máximo de 16,492 ms. Los 324 PNG, los deltas en
+movimiento y los p95 por pasada están en
+`%TEMP%\opencode\validar-rust-20261224-103854-466`.
