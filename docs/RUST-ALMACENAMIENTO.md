@@ -20,3 +20,16 @@ Las copias forenses, hashes, informes y paquetes del candidato se
 conservan. Los candidatos antiguos quedan fuera de la limpieza
 hasta que v14b supere sus pruebas. En esta instantánea no se había
 borrado ningún archivo.
+
+## Cierre
+
+Se retiraron únicamente nueve copias de preparación de ZIP,
+de `candidato-final/stage-portable` y `stage-instalador`.
+Eran archivos regenerables a partir del candidato y sumaban
+**5 899 495 B**. Se conservaron los paquetes, sus copias extraídas
+y escaneadas, fuentes, cachés, toolchains y evidencia. No se
+borraron candidatos v10–v13 porque v14b no superó BASE.
+
+C: tenía **37 347 758 080 B** libres antes de retirar las copias
+y **37 353 684 992 B** después: **5 926 912 B** más. Evidencia:
+`%TEMP%\opencode\v14\almacenamiento-cierre.json`.

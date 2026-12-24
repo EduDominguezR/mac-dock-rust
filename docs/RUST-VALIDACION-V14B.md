@@ -3,6 +3,7 @@
 **Candidato temporal.** Fuente del binario: `1b61c75`. Compilación
 GNU x64 desde `git archive` en `%TEMP%\opencode\v14\candidato-final`.
 La edición pública se compiló sin `herramientas-elevadas` y sin arnés.
+**No publicado:** BASE superó el máximo de 10 MiB en las tres mediciones.
 
 ## Incidente y verificación estática
 
@@ -103,3 +104,55 @@ y 12,819 ms en Automática. Pasaron las 54 comparaciones de reposo;
 se guardaron 324 PNG de Exacta, Rápida y diferencia al 150 % y
 200 %. Matriz y deltas por imagen: `resumen-lupa.csv`, en
 `%TEMP%\opencode\validar-rust-20261223-234306-405`.
+
+Al 150 % cambiaron 33 749–38 306 de 431 970 píxeles por fotograma,
+con delta máximo de 126–161; al 200 %, 47 053–50 002 de 591 360,
+con delta máximo de 130–164. No aparecieron píxeles nuevos con
+RGB superior a alfa. El hash Static y los 18 casos de halo se
+validaron aparte en las unitarias.
+
+## Portable extraído y decisión de publicación
+
+Evidencia: `%TEMP%\opencode\v14\candidato-final\ejecucion-20261223-235827-140`.
+Ambos ejecutables de mantenimiento salieron con código 0 en modo seco.
+CPU porcentual de la máquina; memoria privada mediana de tres
+ventanas de un minuto por prueba.
+
+| Perfil | Pasada | Private (MiB) | CPU (%) | Duración (s) |
+|---|---:|---:|---:|---:|
+| BASE | 1 | 12,49 | 0,00000 | 207,27 |
+| BASE | 2 | 12,51 | 0,00099 | 197,00 |
+| BASE | 3 | 12,62 | 0,00000 | 205,09 |
+| COMPLETO | 1 | 16,03 | 0,03069 | 197,30 |
+| COMPLETO | 2 | 16,17 | 0,04268 | 196,80 |
+| COMPLETO | 3 | 16,20 | 0,03375 | 196,77 |
+
+- **FAIL, BASE:** las tres pasadas excedieron 10 MiB y la segunda
+  tampoco quedó en 0,000 % de CPU. El `config.ini` de BASE coincide
+  por SHA-256 con el de v12, que dio 9,08 MiB. La diferencia
+  de 3,41–3,54 MiB se repitió; su causa exacta queda **NO VERIFICADA**.
+- **PASS, COMPLETO:** las tres ventanas superaron 180 s y quedaron
+  por debajo de 0,1 % de CPU. Los hilos propios reciben nombre en
+  código; el trabajador más activo observado (140,625–156,25 ms)
+  siguió sin descripción. Su función exacta queda **NO VERIFICADA**.
+- **PASS, 30 minutos de uso aislado:** 305 aperturas y cierres de
+  Ajustes, Lanzador y Spotlight por ventana, 1 806,39 s, salida 0.
+  Después de la ronda 200 se observaron 584 handles, 52 GDI, 22 USER
+  y un rango de Private de 16,42–17,63 MiB. Los contadores de handles,
+  GDI y USER tuvieron pendiente cero en las rondas 201–260.
+- **Recursos:** en Ajustes y Spotlight, 541 → 604 → 586 → 584 handles
+  en rondas 1/10/50/200; Lanzador empezó en 584 y coincidió desde la
+  ronda 10. Entre 1 y 10 subieron sobre todo `Mutant` (+16), `Section`
+  (+8) y el tipo sin nombre `Tipo56` (+17) en Ajustes/Spotlight.
+  Los histogramas de las tres ventanas fueron idénticos de la ronda
+  200 a la 300. El escalón de v12 alrededor de la ronda 250 no se
+  reprodujo; atribuir sus tipos de objetos sigue **NO VERIFICADO**.
+  Evidencia: `humo-30-min/tipos-objetos.jsonl` y `pendientes.csv`.
+- **PASS, Defender al cierre:** 14 DetectionID en la línea base
+  aceptada y cero nuevos tras escaneos y ejecuciones. Volvieron a
+  coincidir las huellas del candidato y los 39 archivos C#.
+
+`dist-rust` y `Releases-rust` no se modificaron. No se ejecutó
+una instalación ni una desinstalación real. Las pruebas de escritorio
+y hardware pendientes se detallan en
+[RUST-VERIFICACION-MANUAL.md](RUST-VERIFICACION-MANUAL.md).
