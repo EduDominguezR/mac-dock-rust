@@ -1,0 +1,46 @@
+# Validación de MacDock Rust v14b
+
+**Candidato temporal.** Fuente del binario: `1b61c75`. Compilación
+GNU x64 desde `git archive` en `%TEMP%\opencode\v14\candidato-final`.
+La edición pública se compiló sin `herramientas-elevadas` y sin arnés.
+
+## Incidente y verificación estática
+
+- **PASS, línea base de entrada:** 11 de los 12 DetectionID históricos,
+  los tres de E13 y ninguno adicional. El incidente y sus horas están
+  en [RUST-FORENSE-V14.md](RUST-FORENSE-V14.md); la guía de revisión
+  está en [RUST-DEFENDER.md](RUST-DEFENDER.md).
+- **PASS, integridad C#:** 39/39 archivos idénticos a
+  `..\mac-os-main\src`. Evidencia en `csharp-inicio.csv` y
+  `csharp-salida.csv`, bajo `%TEMP%\opencode\v14`.
+- **PASS, metadatos del EXE:** PE x64, `asInvoker`, `PerMonitorV2`,
+  empresa/producto/descripción `MacDock`, versión `3.7.0.0`. No se
+  encontraron `MACDOCK_TEST_` ni `PERF_TEST` en ASCII o UTF-16LE.
+
+| Artefacto | SHA-256 |
+|---|---|
+| `MacDock.exe` | `725D3A419346171D4336CD02662F57451CF78DD6646A79101BCBEAFB66CF44CE` |
+| `MacDock-Portable.zip` | `897F6C8B3BFE2761247E067586BBCECDE6AF31558C941FEBF1B976375852851E` |
+| `MacDock-Instalador.zip` | `6DFBEE1027D7EAD60AA927AAE142FBFF14106D216EF8AB185A988511C2ED585A` |
+
+## Arnés de Ajustes e Isla
+
+El arnés aislado abre las ventanas de producción y usa el mismo
+camino que aplica los cambios desde Ajustes. Fuerza un mensaje
+síncrono mientras el estado de Ajustes está prestado. Registra el
+latido cada 10 rondas y mide cada ronda completa, incluida la
+bomba modal. Los efectos de integración con el sistema se desactivan
+en esta prueba; cambiar sus valores no acciona la barra ni el hardware.
+
+- **PASS, Ajustes + Isla:** 300 rondas y 300 reentradas simuladas;
+  máximo 130,130 ms (límite 200 ms). Evidencia:
+  `%TEMP%\opencode\validar-rust-20261223-225710-241`.
+- **PASS, Isla:** 300 ciclos en el arnés aislado. Evidencia:
+  `%TEMP%\opencode\validar-rust-20261223-225814-141`.
+- **NO VERIFICADA (sesión bloqueada), primer intento de 60×12:**
+  la guarda detuvo la validación a las 23:03:25 de Tijuana.
+  El registro parcial de `validar-rust-20261223-230222-141` contiene
+  histogramas válidos hasta el ciclo 50 de Lanzador y Centro clásico.
+  En Lanzador el único cambio entre 1 y 50 fue un `File` menos;
+  Centro clásico quedó plano. Son datos parciales de v14b; no
+  atribuyen el escalón histórico de v12.
