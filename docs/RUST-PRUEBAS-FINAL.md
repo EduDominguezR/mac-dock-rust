@@ -676,3 +676,23 @@ icono bajo el cursor aunque este ya esté quieto.
 Exacta dio un máximo de 16,492 ms. Los 324 PNG, los deltas en
 movimiento y los p95 por pasada están en
 `%TEMP%\opencode\validar-rust-20261224-103854-466`.
+
+### Ensayo del primer candidato, `3b8403b`
+
+La huella del EXE fue
+`BA678FFB9FB02E8EFC9DE20FA434BC5F02D327023929F97C9AEE5EB5BBFCBB42`.
+El portable extraído superó 30 minutos de uso aislado y los dos
+EXE de mantenimiento salieron con código 0 en modo seco.
+
+| Perfil | Private (MiB) | CPU del equipo (%) |
+|---|---|---|
+| BASE | 8,72 / 8,70 / 8,79 | 0,00000 / 0,00000 / 0,00000 |
+| COMPLETO | 12,44 / 12,56 / 13,19 | 0,03033 / 0,02730 / 0,02532 |
+| Modo juego, carga sintética | 8,72 | 0,00097 |
+
+Evidencia: `%TEMP%\opencode\v15\candidato-3b8403b\ejecucion-20261224-105945-886`.
+No se publica este binario: su ocultación en pantalla completa exclusiva
+dependía de que el Dock tuviera activado el auto-ocultamiento o una
+esquina caliente. La corrección posterior pasó 300 entradas y salidas
+con señal exclusiva simulada y esas opciones desactivadas
+(`%TEMP%\opencode\validar-rust-20261224-115714-259`).
