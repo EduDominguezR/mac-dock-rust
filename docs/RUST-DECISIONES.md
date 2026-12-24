@@ -2,6 +2,40 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v11
+
+- La validación del release exige un escritorio de entrada `Default` y
+  una ventana propia en primer plano. El bloqueo y la pérdida de foco
+  se registran por separado y con hora. No se ajusta la política de
+  pantalla ni se fuerza el foco de ventanas ajenas.
+- El instalador Rust conserva `%LOCALAPPDATA%\MacDock` como destino y
+  usa su propia entrada `Uninstall\MacDockRust`, para no modificar la
+  inscripción de C#. Conserva cualquier ejecutable ajeno y verifica
+  el SHA-256 antes de actualizar o borrar el ejecutable gestionado.
+  El manifiesto y el icono viajan incrustados; Rust no instala el
+  archivo `.exe.config` de .NET.
+- El instalador deja Inicio desactivado por defecto. Crea los tres
+  accesos del menú Inicio del original; no crea uno de escritorio.
+  Los accesos ajenos se conservan. La reparación explícita de
+  Inicio en Ajustes permite sustituir el acceso de ruta distinta.
+- El desinstalador externo puede retirar el ejecutable registrado;
+  el ejecutable instalado conserva su propio archivo si se ejecuta
+  desde él, como en C#. Se conservan los datos y respaldos. El
+  instalador y el desinstalador no leen ni escriben `Run`.
+- El banco de release solo abre por mensaje las tres ventanas cuyo
+  comando público permite datos aislados sin acudir a carpetas del
+  usuario. Finder y las otras ventanas se ejercitan en el arnés.
+- El modo seco describe las acciones de Rust sin inspeccionar la
+  instalación del usuario. La versión preliminar usaba el plan de C#
+  y anunciaba cambios que el instalador Rust no hace.
+- Se retiró la presentación parcial por filas tras medir el coste
+  de comparar y copiar el fotograma anterior. Los informes de esa
+  variante se conservan separados del candidato.
+- El candidato queda en TEMP. Se confirmó que el perfil COMPLETO
+  supera 0,1 % de CPU en dos corridas y que la lupa al 200 % no
+  cumple 16,7 ms. Los resultados funcionales y el escaneo no
+  sustituyen esos límites.
+
 ## Ronda v10
 
 - Los artefactos públicos de v9 se conservan por SHA-256. Las

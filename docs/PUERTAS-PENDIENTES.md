@@ -36,3 +36,17 @@ powershell -ExecutionPolicy Bypass -File tools\visual-diff.ps1
 | Barra de tareas (`HideTaskbar`, este commit) | Smoke de `build-rust.ps1` + captura de escritorio con y sin barra | Ocultado/restaurado real durante el smoke (ventana y `--exit` 0) sin captura ni comparacion visual; sin puerta numerica. |
 | Bandeja del sistema (`ShowTray`, este commit) | Clic real en la bandeja de la MenuBar con sesion activa + captura del flyout | Sin corrida: el clic/Win+B/flyout no se ejecuto en pruebas; logica pura de posicion y fases con tests. Sin puerta numerica. |
 | Q2 · Tick con ventanas propias abiertas | En sesión activa y con datos temporales, medir lupa sobre el Dock, cambio de minuto en la barra superior y animación de la Isla mientras cada ventana siga abierta. Comprobar conmutación y cierre del Dock desde cada ventana. Repetir 60 ciclos por ventana, con muestras de Private Bytes, handles, GDI y USER cada 10. | **NO VERIFICADA**. WTS informó sesión bloqueada durante Q1; faltan las pruebas de escritorio de esta tanda. |
+
+### Alcance de los casos v11
+
+- `TaskbarCreated` se dirige al HWND propio con la integración de sistema
+  desactivada. Comprueba entrega y consumo del mensaje; la recuperación
+  de la barra nueva se verifica por separado con backend falso. Reinicio
+  de Explorer y bandeja real: **NO VERIFICADOS**.
+- La prueba de Finder usa un archivo temporal y atributos simulados.
+  Verifica que el lector no se invoca con marcadores offline, recall
+  o reparse; el proveedor y la hidratación de OneDrive son
+  **NO VERIFICADOS**.
+- El caso Q2 repinta una superficie propia durante la bomba modal.
+  Bandeja de Windows, cambio visible de minuto y lupa sobre el Dock
+  real con cada ventana abierta siguen **NO VERIFICADOS**.

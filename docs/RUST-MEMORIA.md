@@ -1365,3 +1365,97 @@ BASE, **9,19 MiB** de Private, **0,0000 %** de CPU del equipo en
 194,99 s y 72 módulos. No se observaron marcas de CPU en la serie
 BASE. Ambos procesos del arnés cargaron `dxgi.dll` y `d3d11.dll`;
 el inventario no permite atribuir esas cargas a la captura.
+## Banco de lupa v11: primera variante
+
+Tres pasadas independientes de 120 pasos por escala y perfil. Cada celda
+contiene los tres p95 en ms, en orden de ejecución. Datos originales:
+`%TEMP%\opencode\validar-rust-20261223-152219-479\**\hover-cristal.txt`.
+
+| Escala | Static | Frosted | Live |
+|---|---|---|---|
+| 100 % | 6,60 / 6,67 / 7,29 | 6,80 / 6,98 / 6,97 | 7,11 / 6,20 / 8,16 |
+| 125 % | 8,70 / 10,92 / 9,10 | 9,61 / 8,36 / 9,21 | 9,11 / 9,05 / 9,98 |
+| 150 % | 11,14 / 11,15 / 11,15 | 11,01 / 11,20 / 11,71 | 10,99 / 11,11 / 12,54 |
+| 200 % | 22,59 / 18,85 / 18,89 | 21,54 / 19,22 / 21,43 | 18,95 / 18,97 / 19,19 |
+
+| 200 %: perfil y pasada | Repintado | Iconos | Banda y tapas | Presentación |
+|---|---:|---:|---:|---:|
+| Static 1 | 21,67 | 16,66 | 3,87 | 0,88 |
+| Static 2 | 18,12 | 13,98 | 3,28 | 0,76 |
+| Static 3 | 18,27 | 14,05 | 3,10 | 0,75 |
+| Frosted 1 | 20,61 | 14,85 | 3,58 | 0,83 |
+| Frosted 2 | 18,51 | 13,98 | 3,37 | 0,74 |
+| Frosted 3 | 20,67 | 15,10 | 3,31 | 0,83 |
+| Live 1 | 18,23 | 13,90 | 3,26 | 0,73 |
+| Live 2 | 18,25 | 13,95 | 3,50 | 0,72 |
+| Live 3 | 18,57 | 14,02 | 3,32 | 0,79 |
+
+Los p95 por fase no son aditivos. Ninguna pasada al 200 % alcanzó
+16,7 ms ni 6,9 ms. Las medianas de los p95 (18,89/21,43/18,97 ms)
+tampoco mejoraron la referencia v10 (17,59/17,87/18,00 ms). La fase
+de presentación costó 0,72–0,88 ms frente a 0,41–0,44 ms en v10.
+Se retiró la presentación parcial por filas: requería comparar y
+retener otro fotograma completo sin demostrar un ahorro.
+
+### Importaciones del release
+
+`objdump -p` dio las mismas 24 DLL importadas directamente en ambos
+candidatos. Entre las gráficas figuran `dwmapi.dll` y `gdiplus.dll`;
+`dxgi.dll` y `d3d11.dll` no figuran en la tabla. Los inventarios están
+en `%TEMP%\opencode\v11\importaciones-{v10,v11}.txt`. Este recuento
+del PE no mide las DLL cargadas durante la ejecución.
+
+## Lupa v11 sin presentación parcial
+
+Tres pasadas de 120 pasos por celda. p95 total, en ms:
+
+| Escala | Static | Frosted | Live |
+|---|---|---|---|
+| 100 % | 7,08 / 6,65 / 6,50 | 6,82 / 6,61 / 6,74 | 6,84 / 7,17 / 7,10 |
+| 125 % | 8,47 / 9,31 / 8,40 | 9,13 / 8,54 / 8,75 | 8,50 / 9,56 / 8,50 |
+| 150 % | 10,84 / 11,18 / 10,75 | 11,72 / 10,96 / 10,88 | 10,96 / 10,92 / 11,06 |
+| 200 % | 18,24 / 18,40 / 18,19 | 18,69 / 18,68 / 18,72 | 18,36 / 18,70 / 20,10 |
+
+| 200 %: perfil y pasada | Repintado | Iconos | Reescalado | Banda y tapas | Cristal | Presentación |
+|---|---:|---:|---:|---:|---:|---:|
+| Static 1 | 17,81 | 13,93 | 5,50 | 3,15 | 0,00 | 0,44 |
+| Static 2 | 17,99 | 13,89 | 5,50 | 3,27 | 0,00 | 0,42 |
+| Static 3 | 17,77 | 13,88 | 5,51 | 3,10 | 0,00 | 0,41 |
+| Frosted 1 | 18,32 | 13,96 | 5,51 | 3,14 | 0,11 | 0,40 |
+| Frosted 2 | 18,26 | 13,93 | 5,47 | 3,33 | 0,12 | 0,42 |
+| Frosted 3 | 18,28 | 13,85 | 5,48 | 3,19 | 0,12 | 0,44 |
+| Live 1 | 17,93 | 13,85 | 5,46 | 2,97 | 0,11 | 0,43 |
+| Live 2 | 18,31 | 13,84 | 5,49 | 3,33 | 0,12 | 0,41 |
+| Live 3 | 19,56 | 14,13 | 5,61 | 3,99 | 0,23 | 0,44 |
+
+Al 200 %, la presentación volvió a 0,40–0,44 ms. El reescalado de
+iconos dio 5,46–5,61 ms y el cristal cacheado 0,11–0,23 ms en
+Frosted/Live. Las medianas totales (18,24/18,69/18,70 ms) quedaron
+dentro de ±20 % de v10 y
+no demuestran una mejora. **FAIL** para 16,7 ms y 6,9 ms al 200 %.
+Informes: `%TEMP%\opencode\validar-rust-20261223-154255-640\**\hover-cristal.txt`.
+
+## Reposo del release v11
+
+| Perfil y corrida | Private: 3 medianas de 60 s (MiB) | Mediana | CPU máquina | CPU un núcleo | Ventana CPU | DLL |
+|---|---|---:|---:|---:|---:|---:|
+| BASE 1 | 9,08 / 8,945 / 8,87 | 8,945 | 0,000 % | 0,000 % | 205,34 s | 62 |
+| BASE 2 | 9,50 / 9,315 / 9,23 | 9,315 | 0,000 % | 0,000 % | 203,31 s | 63 |
+| COMPLETO 1 | 13,04 / 13,21 / 13,27 | 13,21 | 0,434 % | 3,472 % | 193,97 s | 69 |
+| COMPLETO 2 | 12,99 / 12,97 / 13,00 | 12,99 | 0,463 % | 3,705 % | 194,01 s | 69 |
+
+BASE: 393,5 y 391,5 handles (medianas), 49 GDI y 17 USER en ambas
+corridas. COMPLETO: 444 handles, 61 GDI y 26 USER en ambas. Working
+Set como referencia: 35,22/32,98 MiB en BASE y 52,19/52,18 MiB
+en COMPLETO. No hubo muestras de GPU comprometida (0/36 por corrida).
+**FAIL:** COMPLETO superó el límite de 0,1 % de CPU en las dos corridas.
+No hay una medición v10 con foco estable con la que atribuir ese coste
+a un cambio de v11.
+
+Las siete DLL adicionales de COMPLETO fueron `AUDIOSES.DLL`,
+`MMDevApi.dll`, `netprofm.dll`, `npmproxy.dll`,
+`OneCoreUAPCommonProxyStub.dll`, `TextShaping.dll` y
+`Windows.Media.MediaControl.dll`. Los inventarios no contienen
+`d3d11.dll` ni `dxgi.dll`. Informes:
+`%TEMP%\opencode\v11\reposo-v11\medicion-release-20261223-154729-136`
+y `medicion-release-20261223-164814-246`.

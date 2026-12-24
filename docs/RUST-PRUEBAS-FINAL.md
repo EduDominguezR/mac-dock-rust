@@ -392,3 +392,142 @@ y sin arnés quedaron **NO VERIFICADAS** al bloquearse la sesión.
   y los informes. En C: había **38 908 534 784** bytes libres antes y
   **39 850 307 584** después: **941 772 800 bytes (898,14 MiB)**.
   Medición en `v10\limpieza-resultado.json`.
+
+## Ronda v11
+
+Base: `f3b7127`. El SHA-256 del candidato v10 coincidió antes de
+extraerlo. Los 39 C# coincidieron por SHA-256 con `mac-os-main`.
+La comparación de entrada de Defender devolvió los mismos 11
+registros del cierre v10, todos en `05387d2`. La primera consulta
+marcó falsamente los 11 por aplicar `-notmatch` a un arreglo de líneas;
+la comparación del texto completo y de los registros exactos dio cero
+diferencias. No se ejecutó ningún binario entre las dos consultas.
+
+### Release v10 revalidado
+
+El EXE extraído del ZIP temporal completó 260 interacciones por tipo
+de ventana y salió con código 0. Última muestra: **4701,17 s**.
+Pendiente lineal por interacción, con las 60 muestras posteriores a
+las 200 de calentamiento de cada ventana:
+
+| Ventana | Handles | GDI | USER | Private (bytes/ciclo) |
+|---|---:|---:|---:|---:|
+| Ajustes | 0 | 0 | 0 | +4396,91 |
+| Lanzador | 0 | 0 | 0 | +7013,16 |
+| Spotlight | 0 | 0 | 0 | +6160,39 |
+
+Los contadores se mantuvieron en 563 handles, 49 GDI y 20 USER.
+La variación ajustada de Private entre el primer y último índice
+fue de 0,25 a 0,39 MiB, por debajo del ruido de ±1,5 MiB.
+Informes: `%TEMP%\opencode\v11\humo-v10\{humo,pendientes}.csv`.
+Reposo BASE/COMPLETO del release v10: **NO VERIFICADA (sin foco)**.
+Windows rechazó el primer plano estable en ambas corridas. La segunda
+terminó a las 15:20:29 del 23/12/2026 (`UTC−08:00`), con escritorio
+interactivo; por ello no se atribuye al bloqueo de sesión.
+**PASS:** `fmt --check`, Clippy `-D warnings` y 370 pruebas en cada
+una de las suites (con y sin arnés), sobre una exportación de `f3b7127`.
+
+### Instalación aislada
+
+Las dos pruebas nuevas de la suite `macdock-installer` usan un
+registro inyectado y accesos IShellLink dentro de una carpeta temporal
+con espacios y caracteres no ASCII. Pasaron instalación, reinstalación,
+actualización conservando `config.ini`, Inicio encendido/apagado y
+reparación de ruta, retirada externa, conservación al desinstalar
+desde el propio EXE, destino de solo lectura y reversión ante un
+fallo de registro simulado. El backend de HKCU en el sistema real y el
+inicio de sesión siguen **NO VERIFICADOS**.
+
+### Paquetes temporales
+
+`build-rust.ps1 -SoloCompilar` generó el candidato en
+`%TEMP%\opencode\v11\candidato-final`. Versión 3.7.0.0, manifiesto
+`asInvoker` y `PerMonitorV2`; sin `MACDOCK_TEST_` ni `PERF_TEST` en
+ASCII y UTF-16LE. El portable y ambos EXE del instalador se extrajeron
+y coincidieron por SHA-256 con `MacDock.exe`.
+
+| Archivo | Bytes | SHA-256 |
+|---|---:|---|
+| `MacDock.exe` | 1 985 024 | `80B5C9823AFB2700E0D2D76BB4B2B99429A30E0939BD6C09C087E28BE82F49A8` |
+| `MacDock-Portable.zip` | 998 595 | `41C8D5CEF90D233D700742A6C8986317CC2ACC7465ED945DE72E5B63772C44C0` |
+| `MacDock-Instalador.zip` | 1 997 605 | `60101134CD75A54B6EF634967B627726ADA703BE08BF3AC5951E6FCE33ECCB5B` |
+
+La primera solicitud de escaneo del candidato preliminar coincidió
+con otro análisis en curso (`MI RESULT 16`). El preliminar no se
+ejecutó. El candidato posterior y los tres EXE extraídos superaron
+el escaneo por ruta exacta. Los dos nombres de mantenimiento
+salieron con código 0 en `--dry-run`. Evidencia de escaneo:
+`%TEMP%\opencode\v11\escaneo-candidato.json`. Los tres archivos
+publicados en `dist-rust\` y `Releases-rust\` conservan los hashes
+de `Releases-rust\SHA256SUMS.txt`.
+
+### Casos de arnés v11
+
+- **PASS**, `TaskbarCreated`: recibido y consumido por el HWND propio,
+  con la integración de sistema desactivada (`153423-215`).
+- **PASS**, Q2: 60 ticks y 60 repintados de la superficie de prueba
+  durante la bomba modal, 30 ticks de reloj y 30 de hover
+  (`153502-028`). Son contadores sintéticos.
+- **PASS**, hash Static y los 18 casos de halo PArgb: cero píxeles
+  inválidos y cero blancos exteriores. La prueba de reutilización
+  de tapas también pasó. En seis tamaños y con coordenadas
+  fraccionarias, la comparación final mostró cero píxeles distintos
+  entre iconos en caché y reescalados en un lienzo nuevo. Un lienzo
+  vacío sirve de control para confirmar que se dibujó el icono.
+- **PASS**, Isla: `IslaCiclos` completó los 300 ciclos (`153849-533`).
+  En el ensayo global de 60 ciclos, la única ventana fallida fue Isla:
+  el filtro de búsqueda rechazaba su HWND `TOPMOST`. El arnés toma
+  ahora el HWND de su propia Isla; la corrección es exclusiva del
+  arnés y posterior a la compilación del candidato.
+- **PASS**, 60 ciclos y 260 ciclos en cada uno de los 12 escenarios
+  (`163059-603` y `163433-257`). Cero fallos de superficie y cero
+  cierres `0xE0464645`. En los ciclos 201–260, no se identificó
+  crecimiento lineal de handles, GDI o USER. Cápsulas registró
+  un rango de 3,05 MiB en Private, con 11,40 → 11,56 MiB y una
+  pendiente de +775 bytes/ciclo (0,04 MiB ajustados en 60 ciclos).
+  GDI empezó y terminó en 49. Los extremos de una oscilación no
+  describen una fuga. Tabla completa:
+  `%TEMP%\opencode\v11\pendientes-arnes-v11.csv`.
+- **PASS**, Clippy `-D warnings` y 375 pruebas por variante (con y sin
+  arnés). Informes v10 y v11 en `final-*-unitarias-*.txt`, bajo
+  `%TEMP%\opencode\v11`.
+
+### Humo prolongado v11
+
+**PASS:** el portable extraído abrió y cerró Ajustes, Lanzador y
+Spotlight 317 veces cada uno, con respuesta del Dock durante la
+apertura. Última muestra a los **1810,13 s** y cierre normal con
+código 0. Pendientes de los ciclos 201–260 de cada tipo:
+
+| Ventana | Handles/ciclo | GDI/ciclo | USER/ciclo | Private (bytes/ciclo) |
+|---|---:|---:|---:|---:|
+| Ajustes | 0 | 0 | −0,0006 | −1730,1304 |
+| Lanzador | 0 | 0 | +0,0019 | −3885,7941 |
+| Spotlight | 0 | 0 | −0,0029 | −1342,7232 |
+
+573 handles y 50 GDI constantes; USER osciló entre 20 y 21. Private
+varió menos de ±1,5 MiB. No se observó crecimiento lineal en esas
+muestras. Evidencia: `%TEMP%\opencode\v11\humo-v11\{humo,pendientes}.csv`.
+
+### Cierre de v11
+
+Código: `27714fa`. **PASS** de paquetes, pruebas unitarias, arneses y
+humo prolongado. **FAIL** de la meta de lupa al 200 % y del límite
+repetible de CPU en COMPLETO. El candidato queda en TEMP y la
+publicación no se aprueba. Las mediciones y la justificación están
+en `RUST-MEMORIA.md`.
+
+**NO VERIFICADOS:** reposo de v10 sin foco estable, instalación y
+desinstalación reales, inicio de sesión, bandeja y reinicio real de
+Explorer, OneDrive real y captura física a todas las escalas. Las
+pruebas aisladas no escribieron en Inicio, `Run` ni `Uninstall` reales.
+
+Al cierre, Defender conservaba los mismos 11 registros de entrada,
+todos documentados en `05387d2`; 39/39 hashes C# coincidían con
+`mac-os-main`. Se reconfirmaron los hashes de los tres paquetes v11
+y los archivos publicados de v9. C: tenía **39 845 453 824 B** libres
+al entrar, **37 942 333 440 B** antes de la limpieza y
+**39 491 059 712 B** después. Se retiraron solo compilaciones y
+extracciones intermedias propias (1 548 726 272 B recuperados en
+C:); se conservaron candidatos e informes. Evidencia:
+`%TEMP%\opencode\v11\{defender-salida.json,sha256-csharp-salida.csv,limpieza-resultado.json}`.
