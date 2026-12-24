@@ -71,3 +71,22 @@ en esta prueba; cambiar sus valores no acciona la barra ni el hardware.
   Private mediano: 16,81 MiB, CPU mediana por muestra: 0,09 %.
   Esto no equivale a tres ejecuciones del release. Evidencia:
   `%TEMP%\opencode\validar-rust-20261223-231330-766\memoria-COMPLETO`.
+
+La repetición en perfil de desarrollo completó las 108 pasadas,
+con 54 comparaciones de reposo de cero píxeles distintos. El banco
+ahora toma la muestra de reposo antes de usar el DIB de comparación
+fuera de pantalla y sincroniza GDI+ antes de leer píxeles. Produjo
+324 PNG. Rápida pasó las 36 pasadas (máximo 15,936 ms). Automática
+superó 16,7 ms en tres pasadas al 200 %: Live 17,091 ms y Frosted
+16,768 / 16,808 ms. La siguiente medición usa las mismas
+optimizaciones que el release, sin cambiar el perfil del producto.
+Evidencia: `%TEMP%\opencode\validar-rust-20261223-231918-182`.
+
+La traza de COMPLETO confirmó que el cristal del Dock estaba
+congelado en todos los despertares por plazo de las tres ventanas
+(1 001 / 1 006 / 1 006). Hubo 896 / 928 / 923 plazos de 50 ms:
+el Dock estaba comprobando si el puntero salía del área de la
+lupa. Esas ventanas no caracterizan el reposo sin hover. El
+muestreo ahora comprueba la posición del puntero y no modifica la
+cadencia de la Isla. Evidencia:
+`%TEMP%\opencode\validar-rust-20261223-233314-858\memoria-COMPLETO`.
