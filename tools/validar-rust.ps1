@@ -11,7 +11,7 @@ param(
     [switch]$RastrearModulos,
     [ValidateRange(1, 3)][int]$PasadasLupa = 3,
     [switch]$ActivarCandidato,
-    [ValidateSet('BASE', 'COMPLETO')][string[]]$PerfilCandidato = @('BASE', 'COMPLETO'),
+    [ValidateSet('BASE', 'COMPLETO', 'JUEGO')][string[]]$PerfilCandidato = @('BASE', 'COMPLETO'),
     [ValidateSet(60, 260)][int]$CiclosPorVentana = 60
 )
 
@@ -183,6 +183,7 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
     $config += @('HideTaskbar=0', 'DesktopMenu=0', 'AppNap=0', 'ReserveSpace=0', 'Diagnostico=0',
         'AutoRefresh=0', 'AutoTheme=0', 'VolumeHud=0', 'IslaClima=0', 'MusicaLetrasEnLinea=0',
         'LanzadorTeclaWin=0', 'QuickLookExplorer=0')
+    if ($Label -eq 'JUEGO') { $config += 'ModoJuego=2' }
     [IO.File]::WriteAllLines((Join-Path $data 'config.ini'), [string[]]$config)
     & $CheckMedia
     $argsMedir = @('--datos', $data)
