@@ -1813,7 +1813,7 @@ use std::path::PathBuf;
 
 const CATALOG_CACHE: &str = "lanzador-catalogo.txt";
 const CATALOG_CACHE_MAX: u64 = 2 * 1024 * 1024;
-const CATALOG_CACHE_VERSION: &str = "1";
+const CATALOG_CACHE_VERSION: &str = "2";
 
 fn catalog_roots(data_dir: &str) -> Vec<(String, bool)> {
     let mut dirs = Vec::new();
@@ -1872,9 +1872,18 @@ fn catalog_stamp(data_dir: &str) -> String {
     format!("{:016x}", hasher.finish())
 }
 
-fn read_catalog_cache(data_dir: &str) -> Option<CatalogData> {
+fn cache_stamp_from_header(header: &str, language: u16, show_system_tools: bool) -> Option<&str> {
+    let mut fields = header.split('\t');
+    if fields.next()? != CATALOG_CACHE_VERSION || fields.next()? != language.to_string() {
+        return None;
+    }
+    let stamp = fields.next()?;
+    let tools = if show_system_tools { "1" } else { "0" };
+    (fields.next()? == tools && fields.next().is_none()).then_some(stamp)
+}
+
+fn read_catalog_cache(data_dir: &str, show_system_tools: bool) -> Option<CatalogData> {
     let language = macdock_native::shell_com::user_ui_language();
-    let stamp = catalog_stamp(data_dir);
     let path = Path::new(data_dir).join(CATALOG_CACHE);
     let meta = std::fs::metadata(&path).ok()?;
     if meta.len() > CATALOG_CACHE_MAX {
@@ -1882,12 +1891,8 @@ fn read_catalog_cache(data_dir: &str) -> Option<CatalogData> {
     }
     let text = std::fs::read_to_string(&path).ok()?;
     let mut lines = text.lines();
-    let header = lines.next()?;
-    let mut fields = header.split('\t');
-    if fields.next()? != CATALOG_CACHE_VERSION
-        || fields.next()? != language.to_string()
-        || fields.next()? != stamp
-        || fields.next().is_some()
+    if cache_stamp_from_header(lines.next()?, language, show_system_tools)?
+        != catalog_stamp(data_dir)
     {
         return None;
     }
@@ -1930,11 +1935,12 @@ fn read_catalog_cache(data_dir: &str) -> Option<CatalogData> {
     })
 }
 
-fn write_catalog_cache(data_dir: &str, data: &CatalogData) {
+fn write_catalog_cache(data_dir: &str, data: &CatalogData, show_system_tools: bool) {
     let cache_file = Path::new(data_dir).join(CATALOG_CACHE);
     let language = macdock_native::shell_com::user_ui_language();
     let stamp = catalog_stamp(data_dir);
-    let mut text = format!("{CATALOG_CACHE_VERSION}\t{language}\t{stamp}\n");
+    let tools = u8::from(show_system_tools);
+    let mut text = format!("{CATALOG_CACHE_VERSION}\t{language}\t{stamp}\t{tools}\n");
     for (name, path, folder) in &data.entries {
         if [name, path, folder]
             .iter()
@@ -2029,7 +2035,7 @@ fn load_catalog(data_dir: &str, show_system_tools: bool, write_cache: bool) -> C
         recent,
     };
     if write_cache && !crate::stability_fixture() {
-        write_catalog_cache(data_dir, &data);
+        write_catalog_cache(data_dir, &data, show_system_tools);
     }
     data
 }
@@ -2060,45 +2066,6 @@ fn resolve_recent_paths(
             }
         })
         .collect()
-}
-
-fn preload_cached_icons(
-    st: &mut LauncherState,
-    data_dir: &str,
-    width: i32,
-    height: i32,
-    scale: f32,
-) {
-    let directory = Path::new(data_dir).join("lanzador-iconos");
-    let size = (48.0 * scale).round().clamp(48.0, 96.0) as i32;
-    let top = grid_top(st, width, scale);
-    let cols = grid_cols(width, scale);
-    for vi in 0..st.filtered.len() {
-        let (cy0, ch0) = if st.list_view {
-            (
-                top + (vi - st.scroll_row) as f32 * 44.0 * scale,
-                44.0 * scale,
-            )
-        } else {
-            let row = vi / cols;
-            (
-                top + (row - st.scroll_row) as f32 * 108.0 * scale,
-                108.0 * scale,
-            )
-        };
-        if cy0 + ch0 > height as f32 - (FOOTER_H + 8.0) * scale {
-            break;
-        }
-        let path = st.entries[st.filtered[vi]].1.clone();
-        if st.icons.contains_key(&path) {
-            continue;
-        }
-        if let Some((w, h, pixels)) = icon_cache::load(&directory, &path, size, false, || None) {
-            if let Some(image) = BitmapImage::from_argb_pixels(w, h, &pixels) {
-                st.icons.insert(path, Some(image));
-            }
-        }
-    }
 }
 
 /// Lanzador del runtime: panel centrado (`layout_bounds` del
@@ -2226,18 +2193,7 @@ pub fn run_launcher_window(
         pending_options_menu: None,
         pending_item_menu: None,
     };
-    if !crate::stability_fixture() && !crate::game_mode::effects().active {
-        if let Some(data) = read_catalog_cache(data_dir) {
-            state.entries = data.entries;
-            state.hidden_tools = data.hidden_tools;
-            state.groups = data.groups;
-            state.recent = data.recent;
-        }
-    }
     state.refilter();
-    if !state.entries.is_empty() {
-        preload_cached_icons(&mut state, data_dir, width, height, scale);
-    }
     let state = Rc::new(RefCell::new(state));
     let state_handler = state.clone();
     #[cfg(feature = "test-harness")]
@@ -2662,12 +2618,19 @@ pub fn run_launcher_window(
     }
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let pause_warm = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let request_catalog = || {
+    let request_catalog = |use_cache: bool| {
         let dd = data_dir.to_string();
         let write_cache = !crate::game_mode::effects().active;
-        crate::ui_worker::submit(move || load_catalog(&dd, show_system_tools, write_cache))
+        crate::ui_worker::submit(move || {
+            if use_cache && write_cache && !crate::stability_fixture() {
+                if let Some(cached) = read_catalog_cache(&dd, show_system_tools) {
+                    return (cached, true);
+                }
+            }
+            (load_catalog(&dd, show_system_tools, write_cache), false)
+        })
     };
-    let mut catalog_rx = Some(request_catalog());
+    let mut catalog_rx = Some(request_catalog(true));
     let optics = crate::glass_engine::optics(&cfg, macdock_core::glass::Surface::Launcher);
     let glass_profile = GlassProfile {
         mode,
@@ -2708,12 +2671,12 @@ pub fn run_launcher_window(
         if state.borrow().pending_catalog_retry {
             state.borrow_mut().pending_catalog_retry = false;
             state.borrow_mut().catalog_failed = false;
-            catalog_rx = Some(request_catalog());
+            catalog_rx = Some(request_catalog(false));
         }
         // Catálogo del trabajador (Ola S): aplicar y repintar.
         if let Some(rx) = &catalog_rx {
             match rx.try_recv() {
-                Ok(data) => {
+                Ok((data, cached)) => {
                     #[cfg(feature = "test-harness")]
                     launcher_probe::mark(|| "aplicar catálogo".into());
                     #[cfg(feature = "test-harness")]
@@ -2728,7 +2691,7 @@ pub fn run_launcher_window(
                         st.hidden_tools = data.hidden_tools;
                         st.recent = data.recent;
                         let mut seeded = None;
-                        if pending_seed {
+                        if pending_seed && !cached {
                             pending_seed = false;
                             let sp = seed_pins(&st.entries);
                             st.pins = sp.clone();
@@ -2750,7 +2713,7 @@ pub fn run_launcher_window(
                             ),
                         );
                     }
-                    catalog_rx = None;
+                    catalog_rx = cached.then(|| request_catalog(false));
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     catalog_rx = None;
@@ -3120,6 +3083,15 @@ mod tests {
 
     fn entry(folder: &str) -> (String, String, String) {
         (format!("App{folder}"), String::new(), folder.to_string())
+    }
+
+    #[test]
+    fn warm_catalog_header_matches_language_and_tools_setting() {
+        let header = "2\t3082\tstamp\t0";
+        assert_eq!(cache_stamp_from_header(header, 3082, false), Some("stamp"));
+        assert_eq!(cache_stamp_from_header(header, 3082, true), None);
+        assert_eq!(cache_stamp_from_header(header, 1033, false), None);
+        assert_eq!(cache_stamp_from_header("1\t3082\tstamp", 3082, false), None);
     }
 
     #[test]

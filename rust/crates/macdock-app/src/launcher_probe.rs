@@ -174,7 +174,7 @@ pub(super) fn start(
     hwnd: macdock_native::Hwnd,
     opened_at: Instant,
 ) -> Option<Probe> {
-    std::env::var_os("MACDOCK_TEST_LAUNCHER_STEPS")?;
+    let timings_only = std::env::var_os("MACDOCK_TEST_LAUNCHER_STEPS")? == "tiempos";
     let opened = opened_at.elapsed();
     *STEP.lock().unwrap() = Some("crear/dibujar ventana".into());
     let (tx, rx) = mpsc::channel();
@@ -218,6 +218,13 @@ pub(super) fn start(
         while !current.all_icons && Instant::now() < icons_deadline {
             std::thread::sleep(Duration::from_millis(35));
             current = frame("completar la primera página", Instant::now(), 0);
+        }
+        if timings_only {
+            if macdock_native::win32::session_locked() {
+                return 2;
+            }
+            macdock_native::post_message(hwnd, WM_CLOSE, 0, 0);
+            return i32::from(!matches!(wait("cerrar", Instant::now()), Reply::Closed));
         }
         if let Some((scale, _)) = matrix_case() {
             let dock = macdock_native::find_window(None, Some("MacDockWindow")).filter(|dock| {
