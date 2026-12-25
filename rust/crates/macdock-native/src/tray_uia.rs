@@ -246,6 +246,12 @@ unsafe fn invoke_in_roots(roots: &[isize]) -> Result<&'static str, String> {
     let Some((el, kind)) = found else {
         return Err("no se encontró el botón chevron en la barra de tareas".into());
     };
+    #[cfg(feature = "test-harness")]
+    if kind == "structure" && std::env::var_os("MACDOCK_TEST_TRAY_DESKTOP").is_some() {
+        return Err(
+            "la prueba de escritorio requiere identificar el chevron por nombre o ID".into(),
+        );
+    }
     let pat_obj = el
         .GetCurrentPattern(UIA_InvokePatternId)
         .map_err(|e| format!("InvokePattern no disponible: {e}"))?;
