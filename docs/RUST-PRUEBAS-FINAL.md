@@ -997,5 +997,29 @@ La primera limpieza devolvió 1 385 025 536 bytes libres y retiró
 1 395 556 129 bytes de datos regenerables. El intento largo se había
 interrumpido porque PowerShell trató un aviso de Cargo como un error.
 Se cambió el lanzador de la campaña para separar la salida del código
-de retorno. Los resultados de ese reinicio y su limpieza se guardan en
-`v17\serie-larga.csv` y `v17\limpieza-v17.json` al terminar.
+de retorno.
+
+#### Campaña larga
+
+| Caso | Estado | Evidencia |
+|---|---|---|
+| Isla | **PASS** | 300 ciclos, `validar-rust-20261225-111951-128`. |
+| Cristal de paneles en escritorio | **NO VERIFICADA** | El arnés heredado `CristalPaneles` terminó, pero su fase de hover publica `WM_MOUSEMOVE` simulado a las ventanas propias. Se excluye ese resultado de las puertas de v17. La matriz de esquinas en DIB se ejecutó por separado sin esos mensajes. |
+| Modo juego | **PASS en arnés** | Restauración máxima de 25,272 ms, temporizadores `(1,1) → (0,0) → (1,1)` y cero ganchos durante Modo juego. `validar-rust-20261225-112638-170`. Juegos reales: **NO VERIFICADOS**. |
+| Lupa en Modo juego | **PASS** | 12 casos Static. p95 máximo Exacta/Rápida/Automática: 14,777 / 10,240 / 9,923 ms. `validar-rust-20261225-112712-144`. |
+| Lupa general, serie inicial | **FAIL de paridad en reposo** | 86 de 108 casos. Rápida y Automática dieron p95 máximos de 10,365 y 10,768 ms. El caso 125 % Frosted, Rápida, tercera pasada, tuvo p95 de 7,161 ms y un delta de reposo de 311 píxeles. Los contadores de captura durante el barrido fueron cero. El origen del delta no está identificado. `validar-rust-20261225-113056-420`. |
+| Ciclos largos | **PASS de apertura y cierre** | 320 aperturas por perfil, 260 de calentamiento y 60 muestras, cero fallos, nueve perfiles principales completos. Handles y USER sin aumento al final de las fases principales. GDI en Cápsulas osciló entre 49 y 52; volvió a 49 entre picos y en la fase siguiente. Finder osciló entre 9,86 y 13,42 MiB, sin crecimiento sostenido. `validar-rust-20261225-114003-734` y `v17\pendientes-320.csv`. |
+| Portable extraído | **PASS en diagnóstico aislado** | 1 800,76 s y 101 aperturas por ventana de Ajustes, Lanzador y Spotlight, cierre con salida 0. Última muestra: 14 323 712 B privados, 579 handles, 50 GDI, 20 USER. No es una medición de reposo. `v17\interaccion-candidato\humo.csv`. |
+
+La segunda limpieza recuperó otros 725 516 288 bytes libres. Las dos
+limpiezas confirmaron la retirada de los temporales enumerados; parte de
+la caché y del target se regeneró entre ellas, por lo que los deltas no
+equivalen a espacio neto de toda la ronda. Se conservaron los paquetes,
+el archivo `SHA256SUMS.txt` y las evidencias. A la salida: 39/39 SHA-256
+de C# idénticos, SHA-256 del candidato confirmado, 10 identificadores
+observados de 14 admitidos y ninguno nuevo en Defender.
+
+El inventario de almacenamiento no encontró `target` en ninguno de los
+dos proyectos de OneDrive. Conserva la caché de descargas de Cargo y
+las toolchains. Quedan bajo control del usuario «Liberar espacio» de
+OneDrive, el Sensor de almacenamiento de Windows y la Papelera.
