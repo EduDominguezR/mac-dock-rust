@@ -59,3 +59,33 @@ archivos disponibles en línea. El tamaño lógico inventariado de
 midió cuánto ocupan físicamente. Storage Sense y la Papelera
 también permiten recuperar espacio según su configuración y
 contenido; sus tamaños no se midieron ni se modificaron.
+## Ronda v16
+
+Espacio libre al entrar: **35 204 108 288 B**. Inventario de cierre: `%TEMP%\opencode\v16\inventario-cierre.csv`, con TEMP, carpetas del proyecto, Cargo y rustup. No se encontraron `target` dentro de `rust\` en OneDrive. Los tamaños de las carpetas son lógicos; el espacio libre refleja también actividad del sistema.
+
+La primera limpieza dejó **40 614 354 944 B** libres, desde **34 017 464 320 B**: **6 596 890 624 B** más. Se retiraron **6 659 845 169 B** lógicos.
+
+| Ruta (bajo `%TEMP%\opencode` salvo indicación) | Antes (B) | Después (B) |
+|---|---:|---:|
+| `macdock-rust-target` | 197 885 524 | 0 |
+| `target-v16` | 2 045 173 059 | 0 |
+| `v14\target-check` | 1 034 034 038 | 0 |
+| `v14\target-tests` | 392 726 954 | 0 |
+| `v14\candidato-final\target` | 189 513 410 | 0 |
+| `v15\target-check` | 1 130 542 282 | 0 |
+| `v15\target-bisect` | 187 547 905 | 0 |
+| `v15\target-bisect-1b61c75` | 189 509 501 | 0 |
+| `v15\candidato-final\target` | 189 691 254 | 0 |
+| `v15\candidato-final\src-copy`, `fuentes.tar` | 9 056 691 | 0 |
+| `v15\candidato-final\stage-portable`, `stage-instalador` | 5 956 258 | 0 |
+| `v16\fuente-candidato` y su tar | 9 237 990 | 0 |
+| `v16\MacDock-Instalador-extraido` | 4 069 908 | 0 |
+| EXE y ZIP de los candidatos v10–v12 | 11 942 511 | 0 |
+| `%CARGO_HOME%\registry\src` | 1 062 957 884 | 0 |
+| `%CARGO_HOME%\git\checkouts` | 0 | 0 |
+
+No existía candidato v13. Se conservaron los informes y manifiestos de los candidatos antiguos, la evidencia forense, los paquetes v16 y v15, las cachés comprimidas de Cargo y las toolchains. Todos los paquetes de `registry\src` tenían su `.crate` en `registry\cache`. Se conservaron los directorios de pruebas históricas y capturas cuya procedencia no quedó acreditada.
+
+Detalle por ruta: `%TEMP%\opencode\v16\almacenamiento-cambios.csv`.
+
+Tras los 30 minutos de Interaction, se retiró `v16\MacDock-Portable-extraido` (**2 042 560 → 0 B**). El volumen pasó de **40 625 741 824** a **40 627 802 112 B** libres (**2 060 288 B** más). Total de los dos intervalos de limpieza: **6 598 950 912 B** de espacio libre recuperado; **6 661 887 729 B** lógicos retirados. Se comprobó `SHA256SUMS.txt` después de borrar el duplicado. Evidencia complementaria: `%TEMP%\opencode\v16\almacenamiento-portable-extraido.json`.
