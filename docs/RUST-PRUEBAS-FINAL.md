@@ -935,6 +935,7 @@ usa proveedores falsos y no sintetiza teclas.
 | Lecturas de Windows | **PASS parcial** | El plan activo coincidió con `powercfg`, el panel marcó 33 % como WMI y la batería 100 % como `Win32_Battery`. La primera comparación de batería falló por el paréntesis de la tupla en el comparador; se corrigió la sonda. Audio, salidas y radios se leyeron sin escritura, pero su cotejo independiente queda **NO VERIFICADO**. `validar-rust-20261225-111421-410`. |
 | Dock, barra, Isla, Finder, Spotlight, Quick Look, widgets, reproductor, menús e instalador | **PASS de suites unitarias; NO VERIFICADA la matriz de escritorio completa** | Las suites cubren los modelos y sus proveedores falsos. Para límites de hardware y pasos manuales, véase `RUST-VERIFICACION-MANUAL.md`. |
 | Candidato y ambos ZIP | **PASS estático** | Fuente `7ee69d9`, EXE x64 GUI, versión 3.7.0.0, `asInvoker` y `PerMonitorV2`. Sin cadenas de arnés en ASCII ni UTF-16LE. SHA-256 verificado para cada entrada y escaneo por ruta del EXE suelto y de los tres EXE extraídos. Paquetes y `SHA256SUMS.txt` en `v17\candidato-final`. |
+| Instalador y desinstalador | **PASS en seco** | Los dos EXE extraídos y escaneados por ruta completaron `--dry-run` con salida 0. Evidencia: `v17\instaladores-en-seco.csv`. Instalación y desinstalación reales **NO VERIFICADAS**. |
 | Publicación | **BLOQUEADA** | No hay datos válidos de reposo v17 para certificar BASE, COMPLETO ni la excepción de memoria. No se promovió ningún archivo a `dist-rust\` ni a `Releases-rust\`. |
 
 Rutas de evidencia relativas a `%TEMP%\opencode`. Las comprobaciones
@@ -991,3 +992,10 @@ La página completa sigue por encima de 100 ms. La última matriz de
 esquinas volvió a dejar 0 píxeles fuera de la máscara en los 48 casos;
 las cuatro imágenes «con máscara» corresponden a esta segunda sonda,
 `validar-rust-20261225-111446-763`.
+
+La primera limpieza devolvió 1 385 025 536 bytes libres y retiró
+1 395 556 129 bytes de datos regenerables. El intento largo se había
+interrumpido porque PowerShell trató un aviso de Cargo como un error.
+Se cambió el lanzador de la campaña para separar la salida del código
+de retorno. Los resultados de ese reinicio y su limpieza se guardan en
+`v17\serie-larga.csv` y `v17\limpieza-v17.json` al terminar.
