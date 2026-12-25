@@ -1410,6 +1410,27 @@ extern "system" {
     ) -> i32;
     fn GetPriorityClass(process: isize) -> u32;
     fn SetPriorityClass(process: isize, class: u32) -> i32;
+    fn GetThreadPriority(thread: isize) -> i32;
+    fn SetThreadPriority(thread: isize, priority: i32) -> i32;
+}
+
+pub fn with_lower_thread_priority<T>(work: impl FnOnce() -> T) -> T {
+    const CURRENT_THREAD: isize = -2;
+    const BELOW_NORMAL: i32 = -1;
+    struct Restore(Option<i32>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some(priority) = self.0 {
+                unsafe { SetThreadPriority(CURRENT_THREAD, priority) };
+            }
+        }
+    }
+    let priority = unsafe { GetThreadPriority(CURRENT_THREAD) };
+    let lowered = priority != i32::MAX
+        && priority > BELOW_NORMAL
+        && unsafe { SetThreadPriority(CURRENT_THREAD, BELOW_NORMAL) != 0 };
+    let _restore = Restore(lowered.then_some(priority));
+    work()
 }
 
 pub struct OwnGameScheduling {

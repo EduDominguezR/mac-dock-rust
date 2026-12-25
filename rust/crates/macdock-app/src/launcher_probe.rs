@@ -49,6 +49,7 @@ struct Frame {
     row: usize,
     cell: Option<isize>,
     scale: f32,
+    all_icons: bool,
 }
 
 enum Reply {
@@ -66,6 +67,8 @@ pub(super) struct Probe {
     catalog: std::cell::Cell<Option<Duration>>,
     results: std::cell::Cell<Option<Duration>>,
     icons: std::cell::Cell<Option<Duration>>,
+    all_icons: std::cell::Cell<Option<Duration>>,
+    first_frame: std::cell::Cell<Option<(usize, usize, usize)>>,
     opened: Duration,
 }
 
@@ -74,12 +77,25 @@ impl Probe {
         let elapsed = self.started.elapsed();
         if self.skeleton.get().is_none() {
             self.skeleton.set(Some(elapsed));
+            self.first_frame.set(Some((
+                state.filtered.len(),
+                state.frame_icons.0,
+                state.frame_icons.1,
+            )));
         }
         if self.results.get().is_none() && !state.filtered.is_empty() {
             self.results.set(Some(elapsed));
         }
-        if self.icons.get().is_none() && state.icons.values().any(Option::is_some) {
+        if self.icons.get().is_none() && state.frame_icons.0 > 0 {
             self.icons.set(Some(elapsed));
+        }
+        if self.all_icons.get().is_none()
+            && state.query.is_empty()
+            && state.scroll_row == 0
+            && state.frame_icons.1 > 0
+            && state.frame_icons.0 == state.frame_icons.1
+        {
+            self.all_icons.set(Some(elapsed));
         }
     }
 
@@ -103,6 +119,7 @@ impl Probe {
             row: state.scroll_row,
             cell,
             scale,
+            all_icons: state.frame_icons.1 > 0 && state.frame_icons.0 == state.frame_icons.1,
         }));
     }
 
@@ -113,12 +130,13 @@ impl Probe {
     pub(super) fn finish(self) -> i32 {
         let _ = self.tx.send(Reply::Closed);
         let result = self.driver.join().unwrap_or(1);
-        let report: String = [
+        let mut report: String = [
             ("ventana creada", Some(self.opened)),
             ("esqueleto presentado", self.skeleton.get()),
             ("catálogo recibido", self.catalog.get()),
             ("primeros resultados presentados", self.results.get()),
             ("primeros iconos presentados", self.icons.get()),
+            ("todos los iconos visibles", self.all_icons.get()),
         ]
         .into_iter()
         .map(|(label, elapsed)| match elapsed {
@@ -126,6 +144,11 @@ impl Probe {
             None => format!("{label}: sin muestra\n"),
         })
         .collect();
+        if let Some((names, drawn, visible)) = self.first_frame.get() {
+            report.push_str(&format!(
+                "primer fotograma: nombres={names}, iconos={drawn}/{visible}\n"
+            ));
+        }
         if std::fs::write(self.timings_path, report).is_err() {
             1
         } else {
@@ -190,6 +213,11 @@ pub(super) fn start(
             writeln!(file, "sin entradas del catálogo real").unwrap();
             macdock_native::post_message(hwnd, WM_CLOSE, 0, 0);
             return 1;
+        }
+        let icons_deadline = Instant::now() + Duration::from_millis(1500);
+        while !current.all_icons && Instant::now() < icons_deadline {
+            std::thread::sleep(Duration::from_millis(35));
+            current = frame("completar la primera página", Instant::now(), 0);
         }
         if let Some((scale, _)) = matrix_case() {
             let dock = macdock_native::find_window(None, Some("MacDockWindow")).filter(|dock| {
@@ -273,6 +301,8 @@ pub(super) fn start(
         catalog: Default::default(),
         results: Default::default(),
         icons: Default::default(),
+        all_icons: Default::default(),
+        first_frame: Default::default(),
         opened,
     })
 }

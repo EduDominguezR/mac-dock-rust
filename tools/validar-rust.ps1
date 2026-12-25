@@ -88,7 +88,7 @@ function Invoke-Arnes($Binary, [string]$Flag, [string]$Value, [int]$TimeoutMs) {
     }
 }
 
-function Invoke-ArnesEnv($Binary, [hashtable]$Vars, [string[]]$ExtraConfig, [int]$TimeoutMs, [string]$Etiqueta = '') {
+function Invoke-ArnesEnv($Binary, [hashtable]$Vars, [string[]]$ExtraConfig, [int]$TimeoutMs, [string]$Etiqueta = '', [switch]$ReusarDatos) {
     Assert-ValidationSession
     Assert-ValidationNoMacDock
     Assert-ValidationDefender $started @($Binary.Path)
@@ -96,7 +96,7 @@ function Invoke-ArnesEnv($Binary, [hashtable]$Vars, [string[]]$ExtraConfig, [int
     $name = ($Vars.Keys | Sort-Object) -join '-'
     if ($Etiqueta) { $name = "$name-$Etiqueta" }
     $data = Join-Path $run ($name -replace '[^A-Za-z0-9_.-]', '_')
-    New-Item -ItemType Directory -Path $data | Out-Null
+    New-Item -ItemType Directory -Path $data -Force:$ReusarDatos | Out-Null
     @('HideTaskbar=0', 'AppNap=0', 'DesktopMenu=0', 'MenuBar=0', 'Isla=0') + $ExtraConfig |
         Set-Content -Encoding ASCII -LiteralPath (Join-Path $data 'config.ini')
     $saved = @{}
@@ -626,10 +626,18 @@ if (!$CasoArnes -or $CasoArnes -eq 'Descargas') {
 if ($CasoArnes -eq 'Lanzador') {
     foreach ($dpi in 100, 125, 150) {
         foreach ($tema in 'claro', 'oscuro') {
-            Invoke-ArnesEnv $harness @{
+            $vars = @{
                 MACDOCK_TEST_LAUNCHER_STEPS = '1'
                 MACDOCK_TEST_LAUNCHER_MATRIX = "$dpi,$tema"
-            } @('AutoRefresh=0', 'VolumeHud=0', 'LanzadorVidrio=0') 20000 "$dpi-$tema"
+            }
+            $options = @('AutoRefresh=0', 'VolumeHud=0', 'LanzadorVidrio=0')
+            $label = "$dpi-$tema"
+            Invoke-ArnesEnv $harness $vars $options 20000 $label
+            $data = Join-Path $run "MACDOCK_TEST_LAUNCHER_MATRIX-MACDOCK_TEST_LAUNCHER_STEPS-$label"
+            Assert-ValidationDefender $started @($harness.Path)
+            Copy-Item -LiteralPath (Join-Path $data 'launcher-tiempos.txt') -Destination (Join-Path $data 'launcher-frio.txt')
+            Assert-ValidationDefender $started @($harness.Path)
+            Invoke-ArnesEnv $harness $vars $options 20000 $label -ReusarDatos
         }
     }
 }

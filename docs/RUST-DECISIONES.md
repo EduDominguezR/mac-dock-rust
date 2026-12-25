@@ -2450,3 +2450,25 @@ no encontró otros archivos fuera de `macdock-native`. No se dividieron archivos
 - **Explorador**: el acceso directo, el AUMID y el foco se prueban con
   backend falso y arnés; el clic y el foco reales en el escritorio siguen
   **NO VERIFICADOS**.
+
+## B2: caché del Lanzador
+
+- El catálogo cálido se guarda en `lanzador-catalogo.txt`
+  (máximo 2 MiB, formato versionado) con el idioma de interfaz y una
+  huella de modificación de las carpetas y accesos directos de Inicio,
+  Escritorio y Apps. El trabajador lo reescribe y la apertura solo lo
+  usa si coinciden idioma y huella.
+- Los iconos se guardan por ranura hash en `lanzador-iconos/<n>.bin`
+  con cabecera de tamaño, sello de ruta y ruta de origen. El sello de
+  un acceso directo es tamaño y modificación del `.lnk` más
+  `desktop.ini` de su carpeta; el de una app empaquetada es el
+  tamaño y modificación de `%LOCALAPPDATA%\\Packages\\<familia>`
+  (o no se guarda si falta). Se añadió el tamaño solicitado y el DPI
+  queda fijado por ese tamaño en píxeles.
+- El hilo de iconos usa prioridad inferior a normal y restaura la
+  prioridad del hilo al terminar. En Modo juego no escribe caché y la
+  apertura no precarga iconos; las páginas vecinas se calientan solo
+  tras el lote visible y se detienen si el modo se activa.
+- La medición cálida no alcanza el objetivo de ≤100 ms ni cubre todos
+  los iconos visibles en el primer fotograma; se documenta como
+  incumplimiento medido, sin rebajar el objetivo.

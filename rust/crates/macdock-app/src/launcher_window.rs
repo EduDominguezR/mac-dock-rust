@@ -13,6 +13,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 
+#[path = "launcher_icon_cache.rs"]
+mod icon_cache;
+
 const WM_CLOSE: u32 = 0x0010;
 const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_RBUTTONUP: u32 = 0x0205;
@@ -439,6 +442,8 @@ struct LauncherState {
     scroll_row: usize,
     icons: HashMap<String, Option<BitmapImage>>,
     icon_requests: Vec<String>,
+    #[cfg(feature = "test-harness")]
+    frame_icons: (usize, usize),
     light: bool,
     closed: bool,
     dirty: bool,
@@ -478,7 +483,13 @@ impl LauncherState {
             self.icons.insert(path.to_owned(), None);
             self.icon_requests.push(path.to_owned());
         }
-        self.icons.get(path).and_then(Option::as_ref)
+        let icon = self.icons.get(path).and_then(Option::as_ref);
+        #[cfg(feature = "test-harness")]
+        {
+            self.frame_icons.0 += usize::from(icon.is_some());
+            self.frame_icons.1 += 1;
+        }
+        icon
     }
 
     fn refilter(&mut self) {
@@ -825,6 +836,10 @@ fn draw_launcher(
     glass: Option<&BitmapImage>,
     glass_alpha: u8,
 ) {
+    #[cfg(feature = "test-harness")]
+    {
+        st.frame_icons = (0, 0);
+    }
     let (bg, fg, sub, box_bg) = if st.light {
         (
             argb(255, 246, 246, 248),
@@ -1594,10 +1609,54 @@ struct CatalogData {
     recent: Vec<(String, String)>,
 }
 
-fn launcher_icon(path: &str) -> Option<(i32, i32, Vec<u32>)> {
+fn launcher_icon(path: &str, size: i32) -> Option<icon_cache::Pixels> {
     #[cfg(feature = "test-harness")]
     launcher_probe::delay_icon();
-    macdock_native::shell_com::shell_icon(path, 48, 4)
+    macdock_native::shell_com::shell_icon(path, size, 4)
+}
+
+type IconReply = (String, Option<icon_cache::Pixels>);
+
+fn accept_launcher_icons(
+    receive: std::sync::mpsc::Receiver<IconReply>,
+    state: &mut LauncherState,
+) -> Option<std::sync::mpsc::Receiver<IconReply>> {
+    use std::sync::mpsc::TryRecvError;
+    loop {
+        match receive.try_recv() {
+            Ok((path, Some((w, h, pixels)))) => {
+                if let Some(image) = BitmapImage::from_argb_pixels(w, h, &pixels) {
+                    state.icons.insert(path, Some(image));
+                    state.dirty = true;
+                }
+            }
+            Ok((_, None)) => {}
+            Err(TryRecvError::Empty) => return Some(receive),
+            Err(TryRecvError::Disconnected) => return None,
+        }
+    }
+}
+
+fn neighbor_icons(st: &LauncherState, width: i32, height: i32, scale: f32) -> Vec<String> {
+    let cols = if st.list_view {
+        1
+    } else {
+        grid_cols(width, scale)
+    };
+    let row_height = if st.list_view { 44.0 } else { 108.0 } * scale;
+    let bottom = height as f32 - (FOOTER_H + 8.0) * scale;
+    let rows = ((bottom - grid_top(st, width, scale)) / row_height) as usize;
+    let page = rows * cols;
+    let count = st.filtered.len();
+    let start = (st.scroll_row * cols).min(count);
+    let end = (start + page).min(count);
+    st.filtered[start.saturating_sub(page)..start]
+        .iter()
+        .chain(&st.filtered[end..(end + page).min(count)])
+        .map(|&index| &st.entries[index].1)
+        .filter(|path| !st.icons.contains_key(*path))
+        .cloned()
+        .collect()
 }
 
 fn system_tool(folder: &str, target: &str, windows: &str) -> bool {
@@ -1712,6 +1771,161 @@ fn localize_shortcuts(
     }
 }
 
+use std::fmt::Write as _;
+use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
+
+const CATALOG_CACHE: &str = "lanzador-catalogo.txt";
+const CATALOG_CACHE_MAX: u64 = 2 * 1024 * 1024;
+const CATALOG_CACHE_VERSION: &str = "1";
+
+fn catalog_roots(data_dir: &str) -> Vec<(String, bool)> {
+    let mut dirs = Vec::new();
+    if let Ok(pd) = std::env::var("ProgramData") {
+        dirs.push((format!(r"{pd}\Microsoft\Windows\Start Menu\Programs"), true));
+    }
+    if let Ok(ad) = std::env::var("APPDATA") {
+        dirs.push((format!(r"{ad}\Microsoft\Windows\Start Menu\Programs"), true));
+    }
+    if let Some(desktop) = macdock_native::desktop_folder() {
+        dirs.push((desktop.to_string_lossy().into_owned(), false));
+    }
+    dirs.push((format!(r"{data_dir}\Apps"), false));
+    dirs
+}
+
+fn catalog_stamp(data_dir: &str) -> String {
+    fn walk(dir: &str, deep: bool, depth: usize, hasher: &mut impl Hasher) {
+        let Ok(reader) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut children: Vec<PathBuf> = reader.flatten().map(|entry| entry.path()).collect();
+        children.sort();
+        for path in children {
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            let is_dir = meta.file_type().is_dir();
+            if !is_dir
+                && !path.extension().is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("lnk") || ext.eq_ignore_ascii_case("url")
+                })
+            {
+                continue;
+            }
+            if !is_dir {
+                path.to_string_lossy().hash(hasher);
+                meta.len().hash(hasher);
+            }
+            meta.modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|elapsed| elapsed.as_nanos())
+                .hash(hasher);
+            if is_dir && !meta.file_type().is_symlink() && deep && depth <= 6 {
+                walk(&path.to_string_lossy(), deep, depth + 1, hasher);
+            }
+        }
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for (root, deep) in catalog_roots(data_dir) {
+        root.hash(&mut hasher);
+        Path::new(&root).is_dir().hash(&mut hasher);
+        walk(&root, deep, 0, &mut hasher);
+    }
+    format!("{:016x}", hasher.finish())
+}
+
+fn read_catalog_cache(data_dir: &str) -> Option<CatalogData> {
+    let language = macdock_native::shell_com::user_ui_language();
+    let stamp = catalog_stamp(data_dir);
+    let path = Path::new(data_dir).join(CATALOG_CACHE);
+    let meta = std::fs::metadata(&path).ok()?;
+    if meta.len() > CATALOG_CACHE_MAX {
+        return None;
+    }
+    let text = std::fs::read_to_string(&path).ok()?;
+    let mut lines = text.lines();
+    let header = lines.next()?;
+    let mut fields = header.split('\t');
+    if fields.next()? != CATALOG_CACHE_VERSION
+        || fields.next()? != language.to_string()
+        || fields.next()? != stamp
+        || fields.next().is_some()
+    {
+        return None;
+    }
+    let mut entries = Vec::new();
+    let mut hidden_tools = HashSet::new();
+    for line in lines {
+        let mut fields = line.split('\t');
+        match fields.next()? {
+            "E" => {
+                let name = fields.next()?.to_owned();
+                let entry_path = fields.next()?.to_owned();
+                let folder = fields.next()?.to_owned();
+                if fields.next().is_some() || name.is_empty() || entry_path.is_empty() {
+                    return None;
+                }
+                entries.push((name, entry_path, folder));
+            }
+            "H" => {
+                let hidden = fields.next()?;
+                if fields.next().is_some() || hidden.is_empty() {
+                    return None;
+                }
+                hidden_tools.insert(hidden.to_owned());
+            }
+            _ => return None,
+        }
+    }
+    let grouped: Vec<_> = entries
+        .iter()
+        .filter(|(_, path, _)| !hidden_tools.contains(path))
+        .cloned()
+        .collect();
+    let groups = launcher_groups(&grouped);
+    let recent = resolve_recent_paths(&entries, data_dir);
+    Some(CatalogData {
+        entries,
+        hidden_tools,
+        groups,
+        recent,
+    })
+}
+
+fn write_catalog_cache(data_dir: &str, data: &CatalogData) {
+    let cache_file = Path::new(data_dir).join(CATALOG_CACHE);
+    let language = macdock_native::shell_com::user_ui_language();
+    let stamp = catalog_stamp(data_dir);
+    let mut text = format!("{CATALOG_CACHE_VERSION}\t{language}\t{stamp}\n");
+    for (name, path, folder) in &data.entries {
+        if [name, path, folder]
+            .iter()
+            .any(|value| value.contains(['\t', '\n', '\r']))
+        {
+            let _ = std::fs::remove_file(&cache_file);
+            return;
+        }
+        let _ = writeln!(text, "E\t{name}\t{path}\t{folder}");
+    }
+    for hidden in &data.hidden_tools {
+        if hidden.contains(['\t', '\n', '\r']) {
+            let _ = std::fs::remove_file(&cache_file);
+            return;
+        }
+        let _ = writeln!(text, "H\t{hidden}");
+    }
+    if text.len() as u64 > CATALOG_CACHE_MAX {
+        let _ = std::fs::remove_file(&cache_file);
+        return;
+    }
+    let pending = Path::new(data_dir).join("lanzador-catalogo.tmp");
+    if std::fs::write(&pending, text).is_ok() {
+        let _ = std::fs::rename(&pending, &cache_file);
+    }
+}
+
 fn load_catalog(data_dir: &str, show_system_tools: bool, write_cache: bool) -> CatalogData {
     let mut entries = crate::collect_shortcuts(data_dir);
     if !crate::stability_fixture() {
@@ -1772,12 +1986,16 @@ fn load_catalog(data_dir: &str, show_system_tools: bool, write_cache: bool) -> C
         .collect();
     let groups = launcher_groups(&grouped);
     let recent = resolve_recent_paths(&entries, data_dir);
-    CatalogData {
+    let data = CatalogData {
         entries,
         hidden_tools,
         groups,
         recent,
+    };
+    if write_cache && !crate::stability_fixture() {
+        write_catalog_cache(data_dir, &data);
     }
+    data
 }
 
 /// Recientes resueltos contra el catálogo conocido (o el archivo si
@@ -1806,6 +2024,45 @@ fn resolve_recent_paths(
             }
         })
         .collect()
+}
+
+fn preload_cached_icons(
+    st: &mut LauncherState,
+    data_dir: &str,
+    width: i32,
+    height: i32,
+    scale: f32,
+) {
+    let directory = Path::new(data_dir).join("lanzador-iconos");
+    let size = (48.0 * scale).round().clamp(48.0, 96.0) as i32;
+    let top = grid_top(st, width, scale);
+    let cols = grid_cols(width, scale);
+    for vi in 0..st.filtered.len() {
+        let (cy0, ch0) = if st.list_view {
+            (
+                top + (vi - st.scroll_row) as f32 * 44.0 * scale,
+                44.0 * scale,
+            )
+        } else {
+            let row = vi / cols;
+            (
+                top + (row - st.scroll_row) as f32 * 108.0 * scale,
+                108.0 * scale,
+            )
+        };
+        if cy0 + ch0 > height as f32 - (FOOTER_H + 8.0) * scale {
+            break;
+        }
+        let path = st.entries[st.filtered[vi]].1.clone();
+        if st.icons.contains_key(&path) {
+            continue;
+        }
+        if let Some((w, h, pixels)) = icon_cache::load(&directory, &path, size, false, || None) {
+            if let Some(image) = BitmapImage::from_argb_pixels(w, h, &pixels) {
+                st.icons.insert(path, Some(image));
+            }
+        }
+    }
 }
 
 /// Lanzador del runtime: panel centrado (`layout_bounds` del
@@ -1897,6 +2154,8 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         scroll_row: 0,
         icons: HashMap::new(),
         icon_requests: Vec::new(),
+        #[cfg(feature = "test-harness")]
+        frame_icons: (0, 0),
         catalog_failed: false,
         pending_catalog_retry: false,
         light,
@@ -1924,7 +2183,18 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         pending_options_menu: None,
         pending_item_menu: None,
     };
+    if !crate::stability_fixture() && !crate::game_mode::effects().active {
+        if let Some(data) = read_catalog_cache(data_dir) {
+            state.entries = data.entries;
+            state.hidden_tools = data.hidden_tools;
+            state.groups = data.groups;
+            state.recent = data.recent;
+        }
+    }
     state.refilter();
+    if !state.entries.is_empty() {
+        preload_cached_icons(&mut state, data_dir, width, height, scale);
+    }
     let state = Rc::new(RefCell::new(state));
     let state_handler = state.clone();
     #[cfg(feature = "test-harness")]
@@ -2318,6 +2588,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         );
     }
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let pause_warm = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let request_catalog = || {
         let dd = data_dir.to_string();
         let write_cache = !crate::game_mode::effects().active;
@@ -2349,13 +2620,15 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         glass_rx = Some(glass_capture.request(window.hwnd(), rect, glass_profile));
         glass_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(1));
     }
-    type IconBatch = Vec<(String, i32, i32, Vec<u32>)>;
-    let mut icons_rx: Option<std::sync::mpsc::Receiver<IconBatch>> = None;
+    let mut icons_rx = None;
+    let mut warm_neighbors = true;
     loop {
         // Otra ventana modal pidió paso (Ola S): cerrar y ceder.
         if other_open() {
             break;
         }
+        let game_active = crate::game_mode::effects().active;
+        pause_warm.store(game_active, std::sync::atomic::Ordering::Relaxed);
         if entering {
             let elapsed = if crate::anim_engine::motion_allowed(&cfg) {
                 animation_clock.elapsed().as_millis()
@@ -2477,38 +2750,63 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
             glass_rx = Some(glass_capture.request(window.hwnd(), rect, glass_profile));
             glass_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(1));
         }
-        if let Some(rx) = &icons_rx {
-            match rx.try_recv() {
-                Ok(icons) => {
-                    let mut st = state.borrow_mut();
-                    for (path, iw, ih, pixels) in icons {
-                        if let Some(img) = BitmapImage::from_argb_pixels(iw, ih, &pixels) {
-                            st.icons.insert(path, Some(img));
-                            st.dirty = true;
-                        }
-                    }
-                    icons_rx = None;
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => icons_rx = None,
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            }
+        if let Some(rx) = icons_rx.take() {
+            icons_rx = accept_launcher_icons(rx, &mut state.borrow_mut());
         }
         if icons_rx.is_none() {
-            let paths = std::mem::take(&mut state.borrow_mut().icon_requests);
+            let write_cache = !game_active;
+            let (paths, display) = {
+                let mut st = state.borrow_mut();
+                let paths = std::mem::take(&mut st.icon_requests);
+                if paths.is_empty()
+                    && warm_neighbors
+                    && write_cache
+                    && !st.dirty
+                    && !st.filtered.is_empty()
+                {
+                    warm_neighbors = false;
+                    (neighbor_icons(&st, width, height, scale), false)
+                } else {
+                    (paths, true)
+                }
+            };
             if !paths.is_empty() {
                 let cancel = cancel.clone();
-                icons_rx = Some(crate::ui_worker::submit(move || {
-                    let mut batch = Vec::new();
-                    for path in paths {
-                        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                            break;
+                let pause_warm = pause_warm.clone();
+                let directory = Path::new(data_dir).join("lanzador-iconos");
+                let size = (48.0 * scale).round().clamp(48.0, 96.0) as i32;
+                let hwnd = window.hwnd();
+                let (send, receive) = std::sync::mpsc::channel();
+                let _done = crate::ui_worker::submit(move || {
+                    use std::sync::atomic::Ordering::Relaxed;
+                    let notify = || {
+                        if !cancel.load(Relaxed)
+                            && macdock_native::win32::window_process_id(hwnd) == std::process::id()
+                        {
+                            macdock_native::post_message(hwnd, 0, 0, 0);
                         }
-                        if let Some((w, h, pixels)) = launcher_icon(&path) {
-                            batch.push((path, w, h, pixels));
+                    };
+                    macdock_native::win32::with_lower_thread_priority(|| {
+                        for path in paths {
+                            let paused = pause_warm.load(Relaxed);
+                            if cancel.load(Relaxed) || (!display && paused) {
+                                break;
+                            }
+                            let icon = icon_cache::load(&directory, &path, size, !paused, || {
+                                launcher_icon(&path, size)
+                            });
+                            if display {
+                                if send.send((path, icon)).is_err() {
+                                    break;
+                                }
+                                notify();
+                            }
                         }
-                    }
-                    batch
-                }));
+                    });
+                    drop(send);
+                    notify();
+                });
+                icons_rx = Some(receive);
             }
         }
         // Menú Energía (modal propio, con la guarda del estado
@@ -2710,7 +3008,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         }
         #[cfg(feature = "test-harness")]
         launcher_probe::mark(|| "bucle modal".into());
-        let pending = catalog_rx.is_some() || icons_rx.is_some();
+        let pending = catalog_rx.is_some();
         if !crate::modal_loop::pump(if entering {
             16
         } else if pending {
@@ -2877,6 +3175,8 @@ mod tests {
             scroll_row: 0,
             icons: HashMap::new(),
             icon_requests: Vec::new(),
+            #[cfg(feature = "test-harness")]
+            frame_icons: (0, 0),
             catalog_failed: false,
             pending_catalog_retry: false,
             light: true,
@@ -3148,6 +3448,8 @@ mod tests {
             scroll_row: 0,
             icons: HashMap::new(),
             icon_requests: Vec::new(),
+            #[cfg(feature = "test-harness")]
+            frame_icons: (0, 0),
             catalog_failed: false,
             pending_catalog_retry: false,
             light: true,

@@ -827,6 +827,29 @@ instante en que se completa la página. El catálogo llega del
 trabajador antes de que el dibujo pueda encolar los iconos.
 Evidencia: `%TEMP%\opencode\validar-rust-20261224-165415-373`.
 
+**B2, caché en disco del Lanzador (medido):** con datos de prueba
+nuevos en seis combinaciones 100/125/150 % × claro/oscuro, la
+ejecución en frío presentó el esqueleto en 27–32 ms, el catálogo en
+824–858 ms, los primeros iconos en 842–858 ms y todos los iconos
+visibles en 1 116–1 187 ms; el primer fotograma tuvo 0 nombres y
+0 iconos. La segunda apertura con la misma carpeta de datos presentó
+97 nombres y 10–12 de 18 iconos ya almacenados en el primer
+fotograma, pero tardó 120–181 ms en crear la ventana y 144–211 ms
+en presentarla. **NO CUMPLE** el objetivo de ≤100 ms con nombres e
+iconos cálidos en el primer fotograma; sí cumple el esqueleto frío
+≤32 ms. El trabajador de iconos baja la prioridad del hilo, calienta
+primero los iconos visibles y luego páginas vecinas, y en Modo juego
+solo lee la caché sin escribir. La caché de catálogo incluye
+idioma de interfaz y huella de modificación de accesos directos y
+carpetas; la de iconos se indexa por ruta, sello de acceso directo
+o carpeta de paquete, tamaño y DPI. Evidencia:
+`%TEMP%\opencode\validar-rust-20261224-171718-072`; 211 pruebas
+unitarias de `macdock-app` con arnés en
+`%TEMP%\opencode\v16\b2-unitarias3.txt`.
+**NO VERIFICADO:** invalidación en un escritorio real tras instalar
+o desinstalar una aplicación mientras el proceso sigue vivo, y
+tiempo de apertura cálida con todas las páginas ya en disco.
+
 **B3, PASS en el arnés:** 210 pruebas de `macdock-app` y matriz
 del Lanzador a 100/125/150 %, claro y oscuro. El proveedor falso
 comprueba nombre visible, búsqueda por nombre de archivo,
