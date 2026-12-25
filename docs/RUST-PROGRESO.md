@@ -1151,3 +1151,6 @@ Se eliminaron los intermedios propios `macdock-v6-target` (756 030 159 B),
 `%TEMP%\opencode`. C: tenía **39 781 523 456 B** libres antes de la
 limpieza final y **40 526 282 752 B** después. El SHA-256 del candidato
 volvió a coincidir tras la limpieza.
+## Ronda v16
+
+Se incorporaron B1–B6; sus límites y resultados están en `RUST-PRUEBAS-FINAL.md`. El candidato de `dd65814` pasó el arranque desde el ZIP portable y BASE en tres ventanas. COMPLETO excedió tanto memoria como CPU en las tres y no se publicó. Los tiempos calientes de B2 superan el objetivo; la campaña interactiva tampoco cerró todas las puertas.

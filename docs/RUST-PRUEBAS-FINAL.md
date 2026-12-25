@@ -903,3 +903,13 @@ usa proveedores falsos y no sintetiza teclas.
 
 - **PASS parcial**: 260 ciclos completados de Lanzador, Centro clásico, Ajustes, Finder y Spotlight. La evidencia contiene 60 muestras de recursos después del ciclo 200 para cada uno. Quick Look completó 158 ciclos; periféricos, Cápsulas y el resto de la secuencia no llegaron a verificarse en esta prueba.
 - **NO VERIFICADA como campaña completa**: `Ciclos -CiclosPorVentana 260` se interrumpió al perder el escritorio de entrada. La guarda registró el incidente y no ordenó cerrar el objetivo. Evidencia: `%TEMP%\opencode\validar-rust-20261224-203348-217` y `%TEMP%\opencode\v16\c-ciclos-260.txt`.
+- **PASS**: `Ciclos -CiclosPorVentana 60 -Reentrada`, 0 fallos; 60 instancias verificadas por ventana principal, 120 en Centro (dos estilos), y 300 entradas al despachador por cada una de las 15 clases. Se registraron también ciclos de isla, widget, reproductor y selector. Evidencia: `%TEMP%\opencode\validar-rust-20261224-211707-435`.
+- **PASS**: `IslaCiclos`, 300 ciclos. Informe del arnés en `%TEMP%\opencode\v16\c-isla-300.txt`.
+- Pendientes de recursos parciales tras 200 aperturas: GDI y USER 0/ciclo en las cinco ventanas completadas; handles entre −0,00328 y +0,00322/ciclo. Valores por ventana y Private Bytes en `%TEMP%\opencode\v16\c-pendientes-partiales.csv`.
+
+### Puertas del candidato (D)
+
+- **PASS**: `cargo fmt --all --check` y Clippy de workspace con y sin `test-harness` (`--all-targets -D warnings`). **393 unitarias por configuración**, con escaneo por ruta; registros `d-suite-sin-arnes.txt` y `d-suite-con-arnes.txt` en `%TEMP%\opencode\v16`.
+- **PASS estático**: `%TEMP%\opencode\v16\candidato-final`, fuente `dd658145860603c2c4f06c6afeb2b955fc1b42be`; EXE x64 GUI, `asInvoker`, `PerMonitorV2`, VERSIONINFO 3.7.0.0 y sin `MACDOCK_TEST_` o `PERF_TEST_` en ASCII ni en UTF-16LE. Los ZIP se cotejaron entrada a entrada; los EXE sueltos y extraídos pasaron Defender por ruta. Manifiesto de hashes `SHA256SUMS.txt`.
+- **PASS**: humo sobre el portable extraído; abrió Ajustes, Lanzador y Spotlight, y cerró con código 0 (`%TEMP%\opencode\v16\humo-candidato\humo.csv`).
+- **PASS BASE** / **FAIL COMPLETO**: tres ventanas de al menos 193 s por perfil, sin reproducción externa activa. BASE 9,280–9,350 MiB / 0,000 % de CPU. COMPLETO 15,890–16,420 MiB / 0,14906–0,16433 %. Detalle por proceso en `RUST-MEMORIA.md`.

@@ -43,3 +43,8 @@ resolución y límite de fotogramas en las dos pasadas.
 
 Juegos y antitrampas reales, pantalla exclusiva, G-Sync/VRR y carga
 real de GPU: **NO VERIFICADA**.
+## Pendientes de v16
+
+- En un escritorio desbloqueado, recorrer ambas variantes del Centro y el Lanzador con ratón y teclado. Comprobar el engranaje, la ayuda «Ajustes de MacDock» y que se enfoca una única instancia.
+- Comprobar las tarjetas con sesiones de audio reales, Wi-Fi/Bluetooth, brillo, volumen, DPI reales 100–200 %, cambio de monitor y reducción de movimiento. Estos resultados no se infieren del banco de dibujo ni del backend simulado.
+- Desbordamiento real de Explorer, cambio de distribución del teclado, juegos, antitrampas, pantalla completa exclusiva, VRR y flujos reales de instalación y Startup quedan **NO VERIFICADOS** en la ronda automatizada.

@@ -166,3 +166,9 @@ en pruebas. La lista de configuración se contrastó campo a campo con
   arneses `MACDOCK_TEST_*`); `main` sin bandera sale con código 3 (Ola 0).
 - Puerta visual: solo Dock (reposo/lupa) superada. El resto de superficies
   usa capturas del arnés sin comparador todavía.
+## Ronda v16
+
+- Dock: se añadieron el acceso al desbordamiento y el selector de distribución de teclado. El proveedor simulado pasó. Desbordamiento y cambio de distribución de Windows: **NO VERIFICADOS**.
+- Lanzador: se muestran nombres localizados del Shell conservando la búsqueda por nombre de archivo. La caché de catálogo e iconos funciona, pero los 120–181 ms de creación en caliente no cumplen los 100 ms solicitados.
+- Centro: Cápsulas agrupa Wi-Fi, medios, acciones y sesiones de Aplicaciones; el Centro clásico comparte los controles verticales de brillo y sonido. Hay accesos a Ajustes en ambos estilos y en el Lanzador. La entrega de foco de esos accesos en escritorio queda **NO VERIFICADA**.
+- Movimiento: tiempos compartidos para Centro, Lanzador, volumen, botón propio de bandeja, Finder y Spotlight. La reapertura reversible de la misma instancia está conectada en el volumen por aplicación y en el realce del botón de bandeja. El banco fuera de pantalla no acredita suavidad de DWM ni cada ventana.

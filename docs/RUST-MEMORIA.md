@@ -1670,3 +1670,13 @@ Las siete DLL adicionales de COMPLETO fueron `AUDIOSES.DLL`,
 `d3d11.dll` ni `dxgi.dll`. Informes:
 `%TEMP%\opencode\v11\reposo-v11\medicion-release-20261223-154729-136`
 y `medicion-release-20261223-164814-246`.
+## Ronda v16: portable extraído
+
+Tres procesos por perfil, en primer plano, sin reproducción externa activa. Cada resultado de Private Bytes es la mediana de las tres medianas de 60 s del mismo proceso. CPU como porcentaje de todos los procesadores lógicos.
+
+| Perfil | Private MiB, por ventana | CPU %, por ventana | Estado |
+|---|---|---|---|
+| BASE | 9,295 / 9,350 / 9,280 | 0,000 / 0,000 / 0,000 | PASS (≤10 MiB; CPU cero) |
+| COMPLETO | 15,890 / 16,420 / 15,975 | 0,15930 / 0,16433 / 0,14906 | FAIL (≤13,5 MiB; ≤0,1 %) |
+
+En las dos primeras ventanas COMPLETO, el hilo más antiguo acumuló 2 234 y 2 281 ms de CPU. Los CSV no traen nombres de hilos ni atribuyen el tiempo a una tarea. Evidencia: `%TEMP%\opencode\v16\reposo-{1,2,3}\medicion-release-*`.

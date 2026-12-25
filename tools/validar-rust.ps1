@@ -217,9 +217,7 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
     if ($ActivarCandidato) { $argsMedir += '--primer-plano' }
     $proc = Start-ValidationMacDock $Binary $argsMedir $started
     $hwnd = [IntPtr]::Zero
-    $parked = $false
     $originalCursor = New-Object 'MacDockValidationInput+Point'
-    $restCursor = New-Object 'MacDockValidationInput+Point'
     try {
         if ($env:MACDOCK_TEST_REPOSO -in 'medicion', 'medicion-selector') {
             Write-Host "${Label}: deja el Dock del arnés en primer plano."
@@ -243,11 +241,7 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
                 $point.Y -ge $dockRect.Top -and $point.Y -le $dockRect.Bottom
         }
         if (& $overDock $originalCursor) {
-            $parked = [MacDockValidationInput]::SetCursorPos([int](($dockRect.Left + $dockRect.Right) / 2), $dockRect.Top - 64)
-            if (!$parked -or ![MacDockValidationInput]::GetCursorPos([ref]$restCursor) -or (& $overDock $restCursor)) {
-                throw 'NO VERIFICADA: el puntero quedó dentro del área de la lupa.'
-            }
-            Start-Sleep -Seconds 2
+            throw 'NO VERIFICADA: el puntero está dentro del área de la lupa.'
         }
         $proc.Refresh()
         $threadsBefore = @{}
@@ -345,14 +339,8 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
         }
     } finally {
         Assert-ValidationDefender $started @($Binary.Path)
-        if ($parked) {
-            $point = New-Object 'MacDockValidationInput+Point'
-            if ([MacDockValidationInput]::GetCursorPos([ref]$point) -and
-                $point.X -eq $restCursor.X -and $point.Y -eq $restCursor.Y) {
-                [void][MacDockValidationInput]::SetCursorPos($originalCursor.X, $originalCursor.Y)
-            }
-        }
         if (!$proc.HasExited) {
+            Assert-ValidationSession $data
             if ($hwnd -eq [IntPtr]::Zero) { $hwnd = [MacDockValidationInput]::OwnedWindow($proc.Id, '') }
             if ($hwnd -eq [IntPtr]::Zero -or
                 ![MacDockValidationInput]::PostMessageW($hwnd, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) -or
