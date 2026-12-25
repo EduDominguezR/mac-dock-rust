@@ -16,6 +16,10 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   El arnés de v16 puede verificar cada clase en su HWND real
   enviando mensajes síncronos controlados; ello no identifica el
   mensaje histórico.
+- El acceso actual al área de iconos ocultos usa teclas simuladas.
+  B1 puede reutilizar la detección y la colocación de la ventana,
+  pero necesita otra forma de invocar el botón nativo sin simular
+  teclas. Esa alternativa queda pendiente de verificar.
 
 ## Ronda v15
 

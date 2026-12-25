@@ -9,6 +9,12 @@ BASE y **12,630–13,190 MiB** en COMPLETO. BASE consumió
 tercera ventana el primer hilo sumó 46,875 ms. En la segunda los
 hilos presentes en ambas muestras sumaron 0 ms: la atribución
 de los 62,5 ms queda **NO VERIFICADA**.
+En `medir.txt` solo hubo CPU distinta de cero en la muestra 23
+de la segunda pasada y en las muestras 30 y 32 de la tercera.
+El proceso pasó de diez hilos a dos en las muestras 21, 23 y 23,
+respectivamente. Ese cambio coincide con la actividad de la
+segunda pasada; en la tercera, la actividad fue posterior. Las
+muestras no establecen un intervalo periódico compartido.
 
 [Resultados por pasada](RUST-PRUEBAS-FINAL.md#ronda-v16).
 
