@@ -2621,16 +2621,28 @@ pub fn run_launcher_window(
     let request_catalog = |use_cache: bool| {
         let dd = data_dir.to_string();
         let write_cache = !crate::game_mode::effects().active;
-        crate::ui_worker::submit(move || {
-            if use_cache && write_cache && !crate::stability_fixture() {
-                if let Some(cached) = read_catalog_cache(&dd, show_system_tools) {
-                    return (cached, true);
-                }
+        let hwnd = window.hwnd();
+        let cancel = cancel.clone();
+        let (send, receive) = std::sync::mpsc::channel();
+        let _ = crate::ui_worker::submit(move || {
+            let cached = (use_cache && write_cache && !crate::stability_fixture())
+                .then(|| read_catalog_cache(&dd, show_system_tools))
+                .flatten();
+            let data = match cached {
+                Some(data) => (data, true),
+                None => (load_catalog(&dd, show_system_tools, write_cache), false),
+            };
+            if send.send(data).is_ok()
+                && !cancel.load(std::sync::atomic::Ordering::Relaxed)
+                && macdock_native::win32::window_process_id(hwnd) == std::process::id()
+            {
+                macdock_native::post_message(hwnd, 0, 0, 0);
             }
-            (load_catalog(&dd, show_system_tools, write_cache), false)
-        })
+        });
+        receive
     };
     let mut catalog_rx = Some(request_catalog(true));
+    let mut reconcile_catalog = false;
     let optics = crate::glass_engine::optics(&cfg, macdock_core::glass::Surface::Launcher);
     let glass_profile = GlassProfile {
         mode,
@@ -2671,6 +2683,7 @@ pub fn run_launcher_window(
         if state.borrow().pending_catalog_retry {
             state.borrow_mut().pending_catalog_retry = false;
             state.borrow_mut().catalog_failed = false;
+            reconcile_catalog = false;
             catalog_rx = Some(request_catalog(false));
         }
         // Catálogo del trabajador (Ola S): aplicar y repintar.
@@ -2713,7 +2726,8 @@ pub fn run_launcher_window(
                             ),
                         );
                     }
-                    catalog_rx = cached.then(|| request_catalog(false));
+                    catalog_rx = None;
+                    reconcile_catalog = cached;
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     catalog_rx = None;
@@ -2784,7 +2798,12 @@ pub fn run_launcher_window(
             let (paths, display) = {
                 let mut st = state.borrow_mut();
                 let paths = std::mem::take(&mut st.icon_requests);
-                if paths.is_empty()
+                if paths.is_empty() && reconcile_catalog && !st.dirty {
+                    // Los iconos visibles preceden al rescan en el trabajador compartido.
+                    reconcile_catalog = false;
+                    catalog_rx = Some(request_catalog(false));
+                    (paths, true)
+                } else if paths.is_empty()
                     && warm_neighbors
                     && write_cache
                     && !st.dirty
