@@ -46,8 +46,10 @@ pub fn keyboard_layout_name(hkl: isize) -> Option<String> {
         let (kind, bytes) = crate::registry::read_hklm_value_raw(&subkey, name)?;
         let raw = if kind == 1 || kind == 2 {
             let units: Vec<u16> = bytes
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
                 .collect();
             let end = units.iter().position(|&u| u == 0).unwrap_or(units.len());
             String::from_utf16_lossy(&units[..end]).trim().to_string()

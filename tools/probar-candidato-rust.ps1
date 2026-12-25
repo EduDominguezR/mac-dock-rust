@@ -26,7 +26,6 @@ $config = @(
 )
 [IO.File]::WriteAllLines((Join-Path $Datos 'config.ini'), [string[]]$config)
 $report = Join-Path $Datos 'humo.csv'
-$previous = [MacDockValidationInput]::GetForegroundWindow()
 $proc = Start-ValidationMacDock $binary @('--datos', $Datos) $started
 $clock = [Diagnostics.Stopwatch]::StartNew()
 
@@ -91,6 +90,7 @@ try {
             if (![MacDockValidationInput]::Responds($dock)) {
                 throw "El Dock no respondió con $($panel.Class) abierto."
             }
+            Assert-ValidationSession $Datos
             if (![MacDockValidationInput]::PostMessageW($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)) {
                 throw "No se pudo cerrar $($panel.Class)."
             }
@@ -103,13 +103,11 @@ try {
 } finally {
     Assert-ValidationDefender $started @($binary.Path)
     if (!$proc.HasExited) {
+        Assert-ValidationSession $Datos
         $dock = [MacDockValidationInput]::OwnedWindow($proc.Id, '')
         if ($dock -eq [IntPtr]::Zero -or
             ![MacDockValidationInput]::PostMessageW($dock, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) -or
             !$proc.WaitForExit(10000)) { throw 'No se confirmó el cierre normal del candidato.' }
-    }
-    if ($previous -ne [IntPtr]::Zero -and [MacDockValidationInput]::Owner($previous)) {
-        [void][MacDockValidationInput]::SetForegroundWindow($previous)
     }
     Assert-ValidationDefender $started @($binary.Path)
 }

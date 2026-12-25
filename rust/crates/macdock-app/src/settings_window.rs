@@ -1241,7 +1241,9 @@ struct SettingsState {
     pending_power: Option<PowerKind>,
     query: String,
     search_focus: bool,
+    #[cfg(feature = "herramientas-elevadas")]
     admin_elevated: bool,
+    #[cfg(feature = "herramientas-elevadas")]
     admin_same: bool,
     confirm_admin: Option<bool>,
     confirm_shell_icons: bool,
@@ -2870,7 +2872,9 @@ pub fn run_settings_window(
         pending_power: None,
         query: String::new(),
         search_focus: false,
+        #[cfg(feature = "herramientas-elevadas")]
         admin_elevated: macdock_native::sys::is_elevated(),
+        #[cfg(feature = "herramientas-elevadas")]
         admin_same: macdock_native::sys::same_user(),
         confirm_admin: None,
         confirm_shell_icons: false,
@@ -3698,7 +3702,9 @@ mod tests {
             pending_power: None,
             query: String::new(),
             search_focus: false,
+            #[cfg(feature = "herramientas-elevadas")]
             admin_elevated: false,
+            #[cfg(feature = "herramientas-elevadas")]
             admin_same: true,
             confirm_admin: None,
             confirm_shell_icons: false,

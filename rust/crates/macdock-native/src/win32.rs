@@ -2304,25 +2304,6 @@ pub fn drain_win_events() -> Vec<(u32, Hwnd)> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn input_sizes() {
-        // sizeof(INPUT) en x64 debe ser 40 para SendInput.
-        assert_eq!(std::mem::size_of::<Input>(), 40);
-        assert_eq!(std::mem::size_of::<MemoryStatusEx>(), 64);
-    }
-
-    #[test]
-    fn foreground_query_works() {
-        let _ = foreground_window();
-        let _ = memory_status();
-        let _ = client_area_animation();
-    }
-}
-
 // --- Teclado: distribuciones instaladas y del hilo en primer plano (B1) ---
 extern "system" {
     fn GetKeyboardLayout(id_thread: u32) -> isize;
@@ -2372,4 +2353,23 @@ pub fn keyboard_layout_abbrev(hkl: isize) -> String {
     }
     let name = String::from_utf16_lossy(&buf[..len as usize - 1]);
     locale_abbrev(&name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_sizes() {
+        // sizeof(INPUT) en x64 debe ser 40 para SendInput.
+        assert_eq!(std::mem::size_of::<Input>(), 40);
+        assert_eq!(std::mem::size_of::<MemoryStatusEx>(), 64);
+    }
+
+    #[test]
+    fn foreground_query_works() {
+        let _ = foreground_window();
+        let _ = memory_status();
+        let _ = client_area_animation();
+    }
 }

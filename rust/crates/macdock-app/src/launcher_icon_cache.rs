@@ -89,8 +89,10 @@ fn read(path: &Path, header: &[u8]) -> Option<Pixels> {
     let mut bytes = vec![0; 4 * count];
     file.read_exact(&mut bytes).ok()?;
     let pixels = bytes
-        .chunks_exact(4)
-        .map(|pixel| u32::from_le_bytes(pixel.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pixel| u32::from_le_bytes(*pixel))
         .collect();
     Some((w, h, pixels))
 }
