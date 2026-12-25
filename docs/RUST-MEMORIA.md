@@ -1680,3 +1680,5 @@ Tres procesos por perfil, en primer plano, sin reproducción externa activa. Cad
 | COMPLETO | 15,890 / 16,420 / 15,975 | 0,15930 / 0,16433 / 0,14906 | FAIL (≤13,5 MiB; ≤0,1 %) |
 
 En las dos primeras ventanas COMPLETO, el hilo más antiguo acumuló 2 234 y 2 281 ms de CPU. Los CSV no traen nombres de hilos ni atribuyen el tiempo a una tarea. Evidencia: `%TEMP%\opencode\v16\reposo-{1,2,3}\medicion-release-*`.
+
+Modo juego, con el mismo EXE y la configuración BASE más `ModoJuego=2`: **9,285 MiB, 0,000 % de CPU en 204,09 s** con carga GDI/CPU separada. La mediana BASE fue 9,295 MiB; los 0,010 MiB de diferencia no demuestran ahorro. Evidencia: `%TEMP%\opencode\v16\reposo-juego` y `%TEMP%\opencode\v16\reposo-juego-carga\fotogramas.txt`.

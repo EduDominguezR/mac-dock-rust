@@ -2515,3 +2515,7 @@ no encontró otros archivos fuera de `macdock-native`. No se dividieron archivos
 
 - Duraciones compartidas de 200 ms al abrir y 160 ms al cerrar, con desaceleración, fundido y desplazamiento breve desde el lado de salida. El desplazamiento deja intactas las coordenadas locales y evita remuestrear el contenido. Se presenta el contenido ya dibujado y las transiciones dejan de pedir pasos al terminar; se respeta `AnimVentanas` y el permiso de animación de Windows.
 - La bandeja anima el realce del botón de la barra de MacDock, a partir del estado que ya comunica la bandeja. No se anima una ventana ajena. La reapertura reversible de una instancia que está cerrando se conecta en el volumen por aplicación; los cuatro paneles modales restantes todavía crean una instancia nueva al reabrir.
+
+### Cierre de v16
+
+- El candidato se retuvo en TEMP por el fallo reproducido de COMPLETO y el tiempo cálido de B2. Los pasos sometidos a guarda se interrumpen si falta el escritorio de entrada; ni la medición ni la prueba Interaction reposicionan el puntero o cierran un objetivo bloqueado. Los paquetes extraídos y cachés regenerables se retiraron al cerrar; las pruebas se conservan en sus rutas citadas.
