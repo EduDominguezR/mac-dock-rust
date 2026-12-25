@@ -204,6 +204,8 @@ enum ItemKind {
     Stack,
     Clock,
     Peripheral,
+    HiddenIcons,
+    KeyboardLanguage,
 }
 
 fn layout_kind(kind: &ItemKind) -> DockItemKind {
@@ -439,6 +441,10 @@ struct DockState {
     stack: Option<StackWin>,
     menu: Option<MenuWin>,
     open_menu: Option<(Option<usize>, i32, i32)>,
+    open_layouts: Option<(i32, i32)>,
+    layout_menu_targets: Option<Vec<isize>>,
+    layout_menu_window: isize,
+    utilities: std::rc::Rc<dyn crate::dock_utilities::DockUtilitiesBackend>,
     island: Option<crate::island_window::IslandRuntime>,
     menubar: Option<crate::menubar_window::MenuBarWin>,
     caps_scratch: Option<BitmapImage>,
@@ -525,6 +531,7 @@ fn load_items(
     data_dir: &str,
     scale: f32,
     peripherals: &[PeripheralEntry],
+    utilities: &dyn crate::dock_utilities::DockUtilitiesBackend,
 ) -> Vec<DockEntry> {
     let mut items = Vec::new();
     if cfg.barra_minima {
@@ -679,6 +686,46 @@ fn load_items(
         launch_at_ms: 0,
         aumid: String::new(),
     });
+    // Utilidades con la barra superior apagada (B1): solo tras el
+    // separador existente y antes del reloj; con MenuBar activa no
+    // cambia ni un elemento del Dock.
+    if !cfg.menu_bar {
+        if crate::dock_utilities::overflow_item_visible(cfg.mostrar_iconos_ocultos, false) {
+            items.push(DockEntry {
+                name: "Mostrar iconos ocultos".into(),
+                target: String::new(),
+                args: String::new(),
+                lnk_name: None,
+                lnk_path: None,
+                kind: ItemKind::HiddenIcons,
+                icon: None,
+                running: false,
+                windows: Vec::new(),
+                badge: 0,
+                launch_at_ms: 0,
+                aumid: String::new(),
+            });
+        }
+        let layouts = utilities.installed_layouts();
+        if crate::dock_utilities::language_item_visible(cfg.idioma_teclado, false, layouts.len()) {
+            let (abbrev, name) = crate::dock_utilities::current_label(utilities)
+                .unwrap_or_else(|| (layouts[0].abbrev.clone(), "Idioma del teclado".into()));
+            items.push(DockEntry {
+                name,
+                target: abbrev,
+                args: String::new(),
+                lnk_name: None,
+                lnk_path: None,
+                kind: ItemKind::KeyboardLanguage,
+                icon: None,
+                running: false,
+                windows: Vec::new(),
+                badge: 0,
+                launch_at_ms: 0,
+                aumid: String::new(),
+            });
+        }
+    }
     // Reloj / Centro de control.
     items.push(DockEntry {
         name: "Centro de control".into(),
@@ -924,7 +971,8 @@ fn apply_settings(
         macdock_core::glass::Surface::Dock,
         window.hwnd(),
     );
-    let items = load_items(&cfg, data_dir, scale, &peripherals);
+    let utilities = state.borrow().utilities.clone();
+    let items = load_items(&cfg, data_dir, scale, &peripherals, utilities.as_ref());
     let motion_allowed = crate::anim_engine::motion_allowed(&cfg);
     let (wl, wt, ww, wh, _scale) = crate::primary_work();
     let mut st = state.borrow_mut();
@@ -1896,6 +1944,84 @@ fn draw_dock(
                     }
                 }
             }
+            ItemKind::HiddenIcons => {
+                let r = RectF {
+                    x: ix + size * 0.06,
+                    y: iy + size * 0.08,
+                    width: size * 0.88,
+                    height: size * 0.84,
+                };
+                let (fill, stroke, ink) = if light {
+                    (
+                        argb(255, 250, 250, 252),
+                        argb(46, 0, 0, 0),
+                        argb(255, 30, 30, 34),
+                    )
+                } else {
+                    (
+                        argb(255, 54, 54, 60),
+                        argb(50, 255, 255, 255),
+                        argb(255, 240, 240, 244),
+                    )
+                };
+                canvas.fill_rounded_rect(fill, r, size * 0.22);
+                canvas.stroke_rounded_rect(stroke, 1.0, r, size * 0.22);
+                canvas.draw_text(
+                    "^",
+                    FontKind::SemiBold,
+                    size * 0.5,
+                    RectF {
+                        x: ix,
+                        y: iy - size * 0.02,
+                        width: size,
+                        height: size,
+                    },
+                    ink,
+                    true,
+                );
+            }
+            ItemKind::KeyboardLanguage => {
+                let r = RectF {
+                    x: ix + size * 0.06,
+                    y: iy + size * 0.08,
+                    width: size * 0.88,
+                    height: size * 0.84,
+                };
+                let (fill, stroke, ink) = if light {
+                    (
+                        argb(255, 250, 250, 252),
+                        argb(46, 0, 0, 0),
+                        argb(255, 30, 30, 34),
+                    )
+                } else {
+                    (
+                        argb(255, 54, 54, 60),
+                        argb(50, 255, 255, 255),
+                        argb(255, 240, 240, 244),
+                    )
+                };
+                canvas.fill_rounded_rect(fill, r, size * 0.22);
+                canvas.stroke_rounded_rect(stroke, 1.0, r, size * 0.22);
+                let short = state.items[i].target.as_str();
+                let font = if short.chars().count() > 2 {
+                    size * 0.24
+                } else {
+                    size * 0.32
+                };
+                canvas.draw_text(
+                    if short.is_empty() { "?" } else { short },
+                    FontKind::SemiBold,
+                    font,
+                    RectF {
+                        x: ix,
+                        y: iy,
+                        width: size,
+                        height: size,
+                    },
+                    ink,
+                    true,
+                );
+            }
             ItemKind::Clock => {
                 let Some(path) = canvas.rounded_rect_path(rect, size * 0.225) else {
                     continue;
@@ -2485,7 +2611,8 @@ fn pin_drop(state: &Rc<RefCell<DockState>>, data_dir: &str, paths: &[String], mu
         }
     }
     let _ = std::fs::write(Path::new(data_dir).join("order.txt"), order.join("\r\n"));
-    let items = load_items(&cfg, data_dir, scale, &peripherals);
+    let utilities = state.borrow().utilities.clone();
+    let items = load_items(&cfg, data_dir, scale, &peripherals, utilities.as_ref());
     let mut st = state.borrow_mut();
     st.items = items;
     st.last_cursor = (i32::MIN, i32::MIN);
@@ -2534,6 +2661,28 @@ fn root_owner(hwnd: Hwnd) -> Hwnd {
     }
 }
 
+fn refresh_language_item(state: &mut DockState) -> bool {
+    if crate::game_mode::effects().pause_updates {
+        return false;
+    }
+    let Some((abbrev, name)) = crate::dock_utilities::current_label(state.utilities.as_ref())
+    else {
+        return false;
+    };
+    if let Some(item) = state
+        .items
+        .iter_mut()
+        .find(|it| it.kind == ItemKind::KeyboardLanguage)
+    {
+        if item.target != abbrev || item.name != name {
+            item.target = abbrev;
+            item.name = name;
+            return true;
+        }
+    }
+    false
+}
+
 fn activate(state: &mut DockState, index: usize, win_x: i32, win_y: i32, data_dir: &str) {
     let Some(kind) = state.items.get(index).map(|it| it.kind.clone()) else {
         return;
@@ -2563,6 +2712,16 @@ fn activate(state: &mut DockState, index: usize, win_x: i32, win_y: i32, data_di
         }
         ItemKind::Peripheral => {
             state.open_battery = true;
+        }
+        ItemKind::HiddenIcons => {
+            if !crate::game_mode::effects().pause_updates {
+                state.utilities.open_overflow();
+            }
+        }
+        ItemKind::KeyboardLanguage => {
+            if !crate::game_mode::effects().pause_updates {
+                state.open_layouts = Some(dock_item_anchor(state, index, win_x, win_y, 6.0));
+            }
         }
         ItemKind::Trash => {
             macdock_native::shell_execute_open_args(
@@ -2732,7 +2891,8 @@ pub fn dock_geometry(data_dir: &str) -> (i32, i32, i32, i32, f32, i32, i32) {
     let cfg = crate::load_or_create_config(data_dir);
     let (wl, wt, ww, wh, scale) = crate::primary_work();
     let metrics = dock_metrics(cfg.icon_size as f32, scale);
-    let items = load_items(&cfg, data_dir, scale, &[]);
+    let utilities = crate::dock_utilities::new_backend();
+    let items = load_items(&cfg, data_dir, scale, &[], utilities.as_ref());
     let rest: f32 = items
         .iter()
         .map(|it| slot_width(layout_kind(&it.kind), &metrics, 0, 0.0))
@@ -4917,10 +5077,16 @@ fn draw_menu(
     }
 }
 
-fn open_menu_window(state: &DockState, hit: Option<usize>, sx: i32, sy: i32) -> Option<MenuWin> {
+fn open_menu_window(
+    state: &DockState,
+    items: Vec<MenuItem>,
+    sx: i32,
+    sy: i32,
+    keyboard: bool,
+    focus: Option<usize>,
+) -> Option<MenuWin> {
     let s = state.scale;
     let light = state.light;
-    let items = build_menu_items(state, hit);
     if items.is_empty() {
         return None;
     }
@@ -4964,7 +5130,13 @@ fn open_menu_window(state: &DockState, hit: Option<usize>, sx: i32, sy: i32) -> 
     let py = (wt + 8).max((wt + wh - ph - 8).min(sy));
     let ui = Rc::new(RefCell::new(MenuUi {
         closed: false,
-        hover: -1,
+        hover: focus
+            .filter(|&i| items.get(i).is_some_and(|it| it.enabled && !it.separator))
+            .or_else(|| {
+                keyboard.then(|| items.iter().position(|it| it.enabled && !it.separator))?
+            })
+            .map(|i| i as i32)
+            .unwrap_or(-1),
         dirty: true,
         result: None,
     }));
@@ -5014,8 +5186,52 @@ fn open_menu_window(state: &DockState, hit: Option<usize>, sx: i32, sy: i32) -> 
                     Some(0)
                 }
                 0x0100 => {
-                    if w == 0x1B {
-                        ui.closed = true;
+                    let count = items_handler.len();
+                    match w {
+                        0x1B => ui.closed = true,
+                        0x26 | 0x28 if count > 0 => {
+                            let step: i32 = if w == 0x26 { -1 } else { 1 };
+                            let mut idx = if ui.hover >= 0 {
+                                ui.hover
+                            } else if step > 0 {
+                                -1
+                            } else {
+                                count as i32
+                            };
+                            for _ in 0..count {
+                                idx = (idx + step + count as i32) % count as i32;
+                                let i = idx as usize;
+                                if items_handler[i].enabled && !items_handler[i].separator {
+                                    ui.hover = idx;
+                                    ui.dirty = true;
+                                    break;
+                                }
+                            }
+                        }
+                        0x24 | 0x23 if count > 0 => {
+                            let forward: Vec<usize> = if w == 0x24 {
+                                (0..count).collect()
+                            } else {
+                                (0..count).rev().collect()
+                            };
+                            for i in forward {
+                                if items_handler[i].enabled && !items_handler[i].separator {
+                                    ui.hover = i as i32;
+                                    ui.dirty = true;
+                                    break;
+                                }
+                            }
+                        }
+                        0x0D => {
+                            if ui.hover >= 0 && (ui.hover as usize) < count {
+                                let i = ui.hover as usize;
+                                if items_handler[i].enabled && !items_handler[i].separator {
+                                    ui.result = Some(i);
+                                }
+                                ui.closed = true;
+                            }
+                        }
+                        _ => {}
                     }
                     Some(0)
                 }
@@ -5048,7 +5264,11 @@ fn open_menu_window(state: &DockState, hit: Option<usize>, sx: i32, sy: i32) -> 
             }
         }),
     )?;
-    window.show_no_activate();
+    if keyboard {
+        window.activate();
+    } else {
+        window.show_no_activate();
+    }
     macdock_native::window::invalidate(window.hwnd());
     Some(MenuWin {
         window,
@@ -5124,7 +5344,8 @@ fn execute_menu_action(
             if let Some(name) = lnk_name {
                 let _ = std::fs::remove_file(Path::new(data_dir).join("Apps").join(name));
             }
-            let items2 = load_items(&cfg, data_dir, scale, &peripherals);
+            let utilities = state.borrow().utilities.clone();
+            let items2 = load_items(&cfg, data_dir, scale, &peripherals, utilities.as_ref());
             state.borrow_mut().items = items2;
         }
         MenuAction::KeepInDock(i) => {
@@ -5163,7 +5384,8 @@ fn execute_menu_action(
                     .unwrap_or_default();
                 lines.push(lnk_name);
                 let _ = std::fs::write(&order_path, format!("{}\r\n", lines.join("\r\n")));
-                let items2 = load_items(&cfg, data_dir, scale, &peripherals);
+                let utilities = state.borrow().utilities.clone();
+                let items2 = load_items(&cfg, data_dir, scale, &peripherals, utilities.as_ref());
                 state.borrow_mut().items = items2;
             }
         }
@@ -5704,7 +5926,11 @@ fn burst_loop_inner(
         } else {
             st.mouse_x = -1000.0;
         }
+        let was_inside = st.pointer_inside;
         st.pointer_inside = inside;
+        if inside && !was_inside {
+            refresh_language_item(&mut st);
+        }
         let frame_ms = crate::anim_engine::now_ms();
         let mut bounce_frame = false;
         let mut bouncing = false;
@@ -6050,8 +6276,41 @@ fn burst_loop_inner(
             let flag = state.borrow_mut().open_menu.take();
             if let Some((hit, sx, sy)) = flag {
                 state.borrow_mut().preview = None;
-                let opened = open_menu_window(&state.borrow(), hit, sx, sy);
+                let menu_items = build_menu_items(&state.borrow(), hit);
+                let opened = open_menu_window(&state.borrow(), menu_items, sx, sy, false, None);
                 state.borrow_mut().menu = opened;
+                state.borrow_mut().layout_menu_targets = None;
+                state.borrow_mut().layout_menu_window = 0;
+            }
+            let layouts_flag = state.borrow_mut().open_layouts.take();
+            if let Some((sx, sy)) = layouts_flag {
+                let (layout_items, targets, target_hwnd, focus) = {
+                    let st = state.borrow();
+                    let target_hwnd = st.utilities.foreground_window();
+                    let (rows, targets) =
+                        crate::dock_utilities::layout_menu_for(st.utilities.as_ref(), target_hwnd);
+                    let focus = rows.iter().position(|(_, current)| *current);
+                    let menu_items = rows
+                        .iter()
+                        .map(|(name, current)| {
+                            let mark = if *current { "  \u{2713}" } else { "" };
+                            let mut item =
+                                MenuItem::new(&format!("{}{}", name, mark), MenuAction::None);
+                            item.bold = *current;
+                            item
+                        })
+                        .collect::<Vec<_>>();
+                    (menu_items, targets, target_hwnd, focus)
+                };
+                if !layout_items.is_empty() {
+                    state.borrow_mut().preview = None;
+                    let opened =
+                        open_menu_window(&state.borrow(), layout_items, sx, sy, true, focus);
+                    let mut st = state.borrow_mut();
+                    st.menu = opened;
+                    st.layout_menu_targets = Some(targets);
+                    st.layout_menu_window = target_hwnd;
+                }
             }
             let mut mw_opt = state.borrow_mut().menu.take();
             if mw_opt.is_some() {
@@ -6069,9 +6328,32 @@ fn burst_loop_inner(
                 };
                 if closed || outside {
                     let items_take = mw_opt.as_ref().unwrap().items.clone();
+                    let targets = state.borrow_mut().layout_menu_targets.take();
+                    let target_hwnd = state.borrow_mut().layout_menu_window;
+                    state.borrow_mut().layout_menu_window = 0;
                     mw_opt = None;
                     if let Some(act) = result {
-                        execute_menu_action(state, window, data_dir, &items_take, act);
+                        if let Some(hkls) = targets {
+                            if let Some(hkl) = hkls.get(act).copied() {
+                                let changed = {
+                                    let mut st = state.borrow_mut();
+                                    st.utilities.post_layout_change(target_hwnd, hkl);
+                                    refresh_language_item(&mut st)
+                                };
+                                if changed {
+                                    let mut st2 = state.borrow_mut();
+                                    draw_dock(canvas, window, &mut st2, stats);
+                                    let m2 = dock_metrics(st2.cfg.icon_size as f32, st2.scale);
+                                    let spy = (st2.slide
+                                        * (m2.bottom_m + m2.bar_h + 8.0 * st2.scale))
+                                        as i32;
+                                    drop(st2);
+                                    present(x, y + spy);
+                                }
+                            }
+                        } else {
+                            execute_menu_action(state, window, data_dir, &items_take, act);
+                        }
                     }
                 } else {
                     let down_now = win32::key_down(0x01);
@@ -6313,6 +6595,7 @@ fn burst_loop_inner(
             }
             let effects = crate::game_mode::effects();
             let mut st = state.borrow_mut();
+            let language_changed = foreground_changed && refresh_language_item(&mut st);
             let mut animation_config =
                 macdock_dock::animations::WindowAnimationConfig::from_config(&st.cfg);
             animation_config.anim_ventanas &= st.motion_allowed;
@@ -6336,7 +6619,7 @@ fn burst_loop_inner(
                 st.window_animations = None;
             }
             if !events.is_empty() {
-                let mut changed = false;
+                let mut changed = language_changed;
                 for item in st.items.iter_mut().filter(|it| it.kind == ItemKind::App) {
                     if entry_is_explorer(item) {
                         let related = foreground_changed
@@ -6956,7 +7239,8 @@ fn setup_dock(
     }
     let peripherals = visible_peripherals(&pstate.entries, &cfg);
     let metrics = dock_metrics(cfg.icon_size as f32, scale);
-    let items = load_items(&cfg, data_dir, scale, &peripherals);
+    let utilities = crate::dock_utilities::new_backend();
+    let items = load_items(&cfg, data_dir, scale, &peripherals, utilities.as_ref());
     let peripheral_count = if cfg.perifericos_dock {
         peripherals.len().min(4)
     } else {
@@ -7068,6 +7352,10 @@ fn setup_dock(
         stack: None,
         menu: None,
         open_menu: None,
+        open_layouts: None,
+        layout_menu_targets: None,
+        layout_menu_window: 0,
+        utilities,
         island,
         menubar,
         caps_scratch: None,
@@ -10367,7 +10655,8 @@ mod tests {
             barra_minima: false,
             ..Config::default()
         };
-        let items = load_items(&cfg, &dir.to_string_lossy(), 1.0, &[]);
+        let utils = crate::dock_utilities::RealUtilities;
+        let items = load_items(&cfg, &dir.to_string_lossy(), 1.0, &[], &utils);
         let explorer = items
             .iter()
             .find(|it| it.lnk_name.as_deref() == Some("File Explorer.lnk"))
@@ -10387,6 +10676,84 @@ mod tests {
             plan_app_action(explorer, &[], false, false),
             AppAction::LaunchLnk(explorer_lnk.to_string_lossy().into_owned())
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn utility_items_only_show_without_menubar_and_hide_single_layout() {
+        let dir =
+            std::env::temp_dir().join(format!("macdock-utility-items-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let utils = crate::dock_utilities::FakeUtilities::new(
+            vec![
+                crate::dock_utilities::LayoutInfo {
+                    hkl: 0x0409_0409,
+                    abbrev: "EN".into(),
+                    name: "Inglés (Estados Unidos)".into(),
+                },
+                crate::dock_utilities::LayoutInfo {
+                    hkl: 0x0C0A_0C0A,
+                    abbrev: "ES".into(),
+                    name: "Español (España)".into(),
+                },
+            ],
+            1,
+            0x0409_0409,
+        );
+        let base = Config {
+            inicio_en_dock: false,
+            lanzador_en_dock: false,
+            barra_minima: false,
+            ..Config::default()
+        };
+        let items = load_items(&base, &dir.to_string_lossy(), 1.0, &[], &utils);
+        assert!(items
+            .iter()
+            .all(|it| !matches!(it.kind, ItemKind::HiddenIcons | ItemKind::KeyboardLanguage)));
+        let off = Config {
+            menu_bar: false,
+            ..base.clone()
+        };
+        let items = load_items(&off, &dir.to_string_lossy(), 1.0, &[], &utils);
+        let first_util = items
+            .iter()
+            .position(|it| it.kind == ItemKind::HiddenIcons)
+            .expect("^");
+        assert_eq!(items[first_util - 1].kind, ItemKind::Separator);
+        let idx_lang = items
+            .iter()
+            .position(|it| it.kind == ItemKind::KeyboardLanguage)
+            .expect("idioma");
+        assert_eq!(idx_lang, first_util + 1);
+        assert_eq!(items[idx_lang].target, "EN");
+        assert_eq!(
+            items[idx_lang].name,
+            "Idioma del teclado: Inglés (Estados Unidos)"
+        );
+        assert_eq!(items[idx_lang + 1].kind, ItemKind::Clock);
+        let toggles_off = Config {
+            menu_bar: false,
+            mostrar_iconos_ocultos: false,
+            idioma_teclado: false,
+            ..base.clone()
+        };
+        let items = load_items(&toggles_off, &dir.to_string_lossy(), 1.0, &[], &utils);
+        assert!(items
+            .iter()
+            .all(|it| !matches!(it.kind, ItemKind::HiddenIcons | ItemKind::KeyboardLanguage)));
+        let single = crate::dock_utilities::FakeUtilities::new(
+            vec![crate::dock_utilities::LayoutInfo {
+                hkl: 0x0409_0409,
+                abbrev: "EN".into(),
+                name: "Inglés (Estados Unidos)".into(),
+            }],
+            1,
+            0x0409_0409,
+        );
+        let items = load_items(&off, &dir.to_string_lossy(), 1.0, &[], &single);
+        assert!(items.iter().any(|it| it.kind == ItemKind::HiddenIcons));
+        assert!(!items.iter().any(|it| it.kind == ItemKind::KeyboardLanguage));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

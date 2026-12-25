@@ -16,6 +16,7 @@ mod context_menu;
 #[cfg(feature = "test-harness")]
 mod crash_stack;
 mod desktop_menu;
+mod dock_utilities;
 mod dock_window;
 mod finder_window;
 mod game_mode;
@@ -505,6 +506,10 @@ fn main() {
     if args.iter().any(|a| a == "--version") {
         out("MacDock 3.7.0 (Rust)");
         return;
+    }
+    #[cfg(feature = "test-harness")]
+    if std::env::var("MACDOCK_TEST_DOCK_UTILS").as_deref() == Ok("probe") {
+        exit(dock_utilities::run_harness_probe(&data_dir));
     }
     if !args.is_empty() && args[0] == "--battery-probe" {
         exit(battery_probe());

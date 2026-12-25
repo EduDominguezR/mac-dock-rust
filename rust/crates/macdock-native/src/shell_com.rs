@@ -37,6 +37,35 @@ pub fn user_ui_language() -> u16 {
     unsafe { GetUserDefaultUILanguage() }
 }
 
+/// Nombre localizado de una distribuci��n de teclado por su identificador
+/// (`Layout Id`, los 16 bits bajos del HKL) le��do de HKLM.
+pub fn keyboard_layout_name(hkl: isize) -> Option<String> {
+    let layout_id = (hkl as usize & 0xFFFF) as u32;
+    let subkey = format!("SYSTEM\\CurrentControlSet\\Control\\Keyboard Layouts\\{layout_id:08X}");
+    let text_of = |name: &str| -> Option<String> {
+        let (kind, bytes) = crate::registry::read_hklm_value_raw(&subkey, name)?;
+        let raw = if kind == 1 || kind == 2 {
+            let units: Vec<u16> = bytes
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect();
+            let end = units.iter().position(|&u| u == 0).unwrap_or(units.len());
+            String::from_utf16_lossy(&units[..end]).trim().to_string()
+        } else {
+            String::new()
+        };
+        if raw.is_empty() {
+            return None;
+        }
+        if raw.starts_with('@') {
+            indirect_display_name(&raw)
+        } else {
+            Some(raw)
+        }
+    };
+    text_of("Layout Display Name").or_else(|| text_of("Layout Text"))
+}
+
 fn indirect_display_name(resource: &str) -> Option<String> {
     use windows::Win32::UI::Shell::SHLoadIndirectString;
 

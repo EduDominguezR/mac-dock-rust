@@ -161,6 +161,8 @@ pub struct Config {
     pub hot_corners: bool,
     pub menu_bar: bool,
     pub menu_bar_auto_hide: bool,
+    pub mostrar_iconos_ocultos: bool,
+    pub idioma_teclado: bool,
     pub barra_minima: bool,
     pub menu_sistema_compacto: bool,
     pub auto_theme: bool,
@@ -294,6 +296,8 @@ impl Default for Config {
             hot_corners: false,
             menu_bar: true,
             menu_bar_auto_hide: false,
+            mostrar_iconos_ocultos: true,
+            idioma_teclado: true,
             barra_minima: false,
             menu_sistema_compacto: true,
             auto_theme: false,
@@ -906,6 +910,16 @@ impl Config {
                 "hotcorners" => cfg.hot_corners = is1,
                 "menubar" => cfg.menu_bar = is1,
                 "menubarautohide" => cfg.menu_bar_auto_hide = is1,
+                "mostrariconosocultos" => {
+                    if v == "0" || v == "1" {
+                        cfg.mostrar_iconos_ocultos = is1
+                    }
+                }
+                "idiomateclado" => {
+                    if v == "0" || v == "1" {
+                        cfg.idioma_teclado = is1
+                    }
+                }
                 "barraminima" => cfg.barra_minima = is1,
                 "menusistemacompacto" => cfg.menu_sistema_compacto = is1,
                 "autotheme" => cfg.auto_theme = is1,
@@ -1027,6 +1041,11 @@ impl Config {
         line("HotCorners", b(self.hot_corners).to_string());
         line("MenuBar", b(self.menu_bar).to_string());
         line("MenuBarAutoHide", b(self.menu_bar_auto_hide).to_string());
+        line(
+            "MostrarIconosOcultos",
+            b(self.mostrar_iconos_ocultos).to_string(),
+        );
+        line("IdiomaTeclado", b(self.idioma_teclado).to_string());
         line("BarraMinima", b(self.barra_minima).to_string());
         line(
             "MenuSistemaCompacto",

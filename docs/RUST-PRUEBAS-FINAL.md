@@ -858,3 +858,28 @@ directo. Evidencia: `%TEMP%\opencode\validar-rust-20261224-165710-622`
 y `%TEMP%\opencode\validar-rust-20261224-165749-801`.
 **NO VERIFICADA:** comparación en escritorios reales con Windows
 configurado en dos idiomas.
+
+### Utilidades del Dock (B1)
+
+**PASS en pruebas unitarias y de arnés:** la barra superior activa sigue
+sin añadir ningún elemento; al apagarla se añaden solo `^` («Mostrar
+iconos ocultos») e Idioma del teclado tras el separador existente y
+antes del reloj, con los ajustes `MostrarIconosOcultos` e
+`IdiomaTeclado` (activos por defecto, persistidos y con interruptor en
+Ajustes). El idioma se oculta con menos de dos distribuciones instaladas
+y muestra la abreviatura y el nombre localizado de la distribución del
+hilo de la ventana en primer plano; el botón abre el menú de
+distribuciones con la actual marcada y publica
+`WM_INPUTLANGCHANGEREQUEST` a la ventana que tenía el primer plano al
+abrir el menú. El menú admite teclado (flechas, Inicio, Fin, Intro y
+Esc) y ambos elementos usan las ranuras, el cristal, el resaltado y la
+tipografía existentes. Todo se detiene en Modo juego. Proveedores
+falsos en la sonda `UtilidadesDock`
+(`%TEMP%\opencode\validar-rust-20261224-173601-890\MACDOCK_TEST_DOCK_UTILS\b1-utilidades.txt`,
+resultado PASS, teclas sintéticas 0) y 217 pruebas unitarias de
+`macdock-app` con arnés (`%TEMP%\opencode\v16\b1-unitarias2.txt`).
+**NO VERIFICADO:** el desbordamiento nativo real (`^` muestra y enfoca
+la ventana oculta `TopLevelWindowForOverflowXamlIsland` o
+`NotifyIconOverflowWindow`), el cambio real de distribución y el
+idioma de una ventana de otro proceso en un escritorio real; la prueba
+usa proveedores falsos y no sintetiza teclas.

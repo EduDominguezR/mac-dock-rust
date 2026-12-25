@@ -2472,3 +2472,32 @@ no encontró otros archivos fuera de `macdock-native`. No se dividieron archivos
 - La medición cálida no alcanza el objetivo de ≤100 ms ni cubre todos
   los iconos visibles en el primer fotograma; se documenta como
   incumplimiento medido, sin rebajar el objetivo.
+
+## B1: utilidades del Dock
+
+- `^` e Idioma del teclado solo existen con `MenuBar=0`; con la barra
+  superior activa el conjunto de elementos no cambia. Se insertan tras
+  el separador posterior a las apps y antes del reloj. El idioma se
+  oculta si hay menos de dos distribuciones instaladas.
+- El nombre de la distribución se lee de
+  `HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\<Id>` con
+  `Layout Display Name` (`SHLoadIndirectString` si empieza por `@`) o
+  `Layout Text`; la abreviatura sale de `LCIDToLocaleName` (primer
+  subtag en mayúsculas). La distribución activa es la del hilo de la
+  ventana en primer plano (`GetWindowThreadProcessId` +
+  `GetKeyboardLayout`), no la del hilo del Dock.
+- El menú de distribuciones se abre activado para permitir teclado y
+  enfoca la distribución actual; guarda la ventana que tenía el primer
+  plano al abrirse y publica `WM_INPUTLANGCHANGEREQUEST` en ella, no en
+  el propio menú. La etiqueta se actualiza al entrar el puntero y con
+  los eventos WinEvent de primer plano ya existentes, sin temporizadores
+  ni ganchos nuevos, y no se actualiza en Modo juego.
+- `^` no usa la tecla Win+B ni entrada sintética: muestra y enfoca la
+  ventana oculta de desbordamiento nativa que exista. **NO VERIFICADO**
+  en un escritorio real si esa ventana muestra el panel de iconos
+  ocultos de Windows 11/10; la prueba usa el proveedor falso.
+- `MostrarIconosOcultos` e `IdiomaTeclado` se guardan en `config.ini` con
+  valor por defecto activo y tienen interruptor en la sección «Barra
+  superior» de Ajustes. La prueba de cableado de Ajustes recorre ambos.
+- El teclado del menú admite flechas Arriba/Abajo, Inicio/Fin, Intro y
+  Esc; el ratón conserva el comportamiento de `MenuWin`.

@@ -2,7 +2,7 @@
 param(
     [string]$Candidato,
     [string]$Datos,
-    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'AjustesIsla', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'FinderOperaciones', 'Isla', 'IslaCiclos', 'AnimVentanas', 'AnimFueraPantalla', 'VistaPreviaDock', 'ReordenarDock', 'LupaDpi', 'CristalPaneles', 'MedirBase', 'MedirCompleto', 'MedirSelector', 'ModulosCaptura', 'TaskbarCreated', 'ModoJuego', 'CiclosJuego')]
+    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'AjustesIsla', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'FinderOperaciones', 'Isla', 'IslaCiclos', 'AnimVentanas', 'AnimFueraPantalla', 'VistaPreviaDock', 'ReordenarDock', 'LupaDpi', 'CristalPaneles', 'MedirBase', 'MedirCompleto', 'MedirSelector', 'ModulosCaptura', 'TaskbarCreated', 'ModoJuego', 'CiclosJuego', 'UtilidadesDock')]
     [string]$CasoArnes,
     [switch]$SoloArnes,
     [string[]]$PaqueteUnitario,
@@ -534,6 +534,11 @@ if ($CasoArnes -eq 'AjustesIsla') {
     Invoke-ArnesEnv $harness @{ MACDOCK_TEST_SETTINGS_ISLAND = '1'; RUST_BACKTRACE = '1' } @(
         'Isla=1', 'IslaClima=0', 'AutoRefresh=0', 'AutoTheme=0'
     ) 300000
+}
+if ($CasoArnes -eq 'UtilidadesDock') {
+    Invoke-ArnesEnv $harness @{ MACDOCK_TEST_DOCK_UTILS = 'probe' } @(
+        'MenuBar=0', 'AutoRefresh=0', 'HideTaskbar=0', 'Isla=0'
+    ) 15000
 }
 if ($CasoArnes -eq 'ModoJuego') {
     Invoke-ArnesEnv $harness @{ MACDOCK_TEST_DOCK_WINDOW = '1'; MACDOCK_TEST_GAME_MODE = '1' } @(

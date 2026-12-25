@@ -2322,3 +2322,54 @@ mod tests {
         let _ = client_area_animation();
     }
 }
+
+// --- Teclado: distribuciones instaladas y del hilo en primer plano (B1) ---
+extern "system" {
+    fn GetKeyboardLayout(id_thread: u32) -> isize;
+    fn GetKeyboardLayoutList(n_buff: i32, list: *mut isize) -> i32;
+}
+
+pub fn window_thread_id(hwnd: Hwnd) -> u32 {
+    unsafe { GetWindowThreadProcessId(hwnd, std::ptr::null_mut()) }
+}
+
+pub fn thread_keyboard_layout(thread_id: u32) -> isize {
+    unsafe { GetKeyboardLayout(thread_id) }
+}
+
+pub fn keyboard_layout_list() -> Vec<isize> {
+    let mut out = Vec::new();
+    let mut probe = 0isize;
+    let n = unsafe { GetKeyboardLayoutList(0, &mut probe) };
+    if n <= 0 {
+        return out;
+    }
+    let mut list = vec![0isize; n as usize];
+    let got = unsafe { GetKeyboardLayoutList(n, list.as_mut_ptr()) };
+    if got > 0 {
+        list.truncate(got as usize);
+        out = list;
+    }
+    out
+}
+
+pub fn locale_abbrev(locale: &str) -> String {
+    locale
+        .split('-')
+        .next()
+        .unwrap_or(locale)
+        .trim()
+        .to_uppercase()
+}
+
+/// Abreviatura del idioma de una distribuci??n (p. ej. 0x0C0A -> "ES").
+pub fn keyboard_layout_abbrev(hkl: isize) -> String {
+    let langid = (hkl as usize & 0xFFFF) as u32;
+    let mut buf = [0u16; 85];
+    let len = unsafe { LCIDToLocaleName(langid, buf.as_mut_ptr(), buf.len() as i32, 0) };
+    if len <= 1 {
+        return "?".to_string();
+    }
+    let name = String::from_utf16_lossy(&buf[..len as usize - 1]);
+    locale_abbrev(&name)
+}
