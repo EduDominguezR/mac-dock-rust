@@ -1,5 +1,17 @@
 # RUST-MEMORIA — Presupuesto y desglose de memoria (MacDock Rust)
 
+## Ronda v16: reposo del v15 corregido
+
+El portable extraído de `a681b45` dio **8,895–9,130 MiB** en
+BASE y **12,630–13,190 MiB** en COMPLETO. BASE consumió
+0 / 62,5 / 46,875 ms de CPU de proceso en ventanas de más de
+180 s; falló el objetivo de 0,000 % en las dos últimas. En la
+tercera ventana el primer hilo sumó 46,875 ms. En la segunda los
+hilos presentes en ambas muestras sumaron 0 ms: la atribución
+de los 62,5 ms queda **NO VERIFICADA**.
+
+[Resultados por pasada](RUST-PRUEBAS-FINAL.md#ronda-v16).
+
 ## Ronda v15: bisect de BASE
 
 Las tres revisiones se exportaron con `git archive` y se compilaron

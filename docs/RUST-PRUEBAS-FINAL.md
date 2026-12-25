@@ -769,10 +769,24 @@ se modificaron.
 
 Se mide el EXE extraído del ZIP portable, SHA-256
 `5D94AA2CD39E9C71377FC11E707E70909F6D5D17F47735AE26F31447F189F7ED`.
-La primera ventana BASE registró **8,895 MiB** de Private y
-**0,000 %** de CPU del equipo en **203,97 s**. Evidencia:
-`%TEMP%\opencode\v16\v15-BASE-1\medicion-release-20261224-162154-779`.
-La puerta completa requiere las tres ventanas.
+Cada ejecución pasó el escaneo estático por ruta exacta. No hubo
+reproducción activa en los registros GSMTC de inicio y fin.
+
+| Perfil | Pasada | Private (MiB) | CPU del equipo (%) | Segundos |
+|---|---:|---:|---:|---:|
+| BASE | 1 | 8,895 | 0,00000 | 203,97 |
+| BASE | 2 | 9,130 | 0,00403 | 193,66 |
+| BASE | 3 | 8,990 | 0,00303 | 193,58 |
+| COMPLETO | 1 | 13,190 | 0,04148 | 193,05 |
+| COMPLETO | 2 | 12,830 | 0,03789 | 201,02 |
+| COMPLETO | 3 | 12,630 | 0,04955 | 193,16 |
+
+Evidencia: `%TEMP%\opencode\v16\v15-BASE-{1,2,3}` y
+`%TEMP%\opencode\v16\v15-COMPLETO-{1,2,3}`. **BASE: FAIL**
+por el requisito exacto de CPU cero; las tres ventanas cumplieron
+el límite de memoria. **COMPLETO: PASS** para memoria y CPU.
+La guarda de despertares usa el arnés instrumentado y no se midió
+en estas seis ejecuciones del EXE de distribución.
 
 **E13: NO VERIFICADA** la identidad del mensaje histórico. Se
 confirmó que el préstamo se tomaba antes de examinar el mensaje,
