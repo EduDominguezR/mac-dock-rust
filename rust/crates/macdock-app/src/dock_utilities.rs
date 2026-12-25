@@ -119,7 +119,10 @@ fn find_taskbar_for_anchor(anchor: Option<(i32, i32)>) -> Option<isize> {
     macdock_native::find_window(Some("Shell_TrayWnd"), None)
 }
 
-fn work_area_for_anchor(anchor: Option<(i32, i32)>, hwnd: isize) -> (i32, i32, i32, i32) {
+pub(crate) fn work_area_for_anchor(
+    anchor: Option<(i32, i32)>,
+    hwnd: isize,
+) -> (i32, i32, i32, i32) {
     let monitors = macdock_native::monitors();
     if let Some((ax, ay)) = anchor {
         if let Some(m) = monitors.iter().find(|m| {
@@ -175,6 +178,14 @@ use std::sync::Mutex;
 static FIRST_INVOKE_DONE: AtomicBool = AtomicBool::new(false);
 static PENDING_OVERFLOW_ANCHOR: Mutex<Option<(i32, i32)>> = Mutex::new(None);
 
+fn pending_placement(
+    anchor: &mut Option<(i32, i32)>,
+    visible: impl FnOnce() -> Option<isize>,
+) -> Option<(isize, (i32, i32))> {
+    anchor.as_ref()?;
+    Some((visible()?, anchor.take()?))
+}
+
 /// Duración del saludo acotado (4 s en la primera invocación fría, 1,5 s después).
 pub fn overflow_handshake_timeout(is_first_invoke: bool) -> std::time::Duration {
     if is_first_invoke {
@@ -187,14 +198,11 @@ pub fn overflow_handshake_timeout(is_first_invoke: bool) -> std::time::Duration 
 /// Si una apertura anterior agotó el saludo acotado, recoloca el flyout en
 /// cuanto aparezca (llamado desde eventos de primer plano, sin temporizador).
 pub fn reposition_pending_overflow(data_dir: &str) {
-    let anchor = PENDING_OVERFLOW_ANCHOR.lock().ok().and_then(|g| *g);
-    let Some(pt) = anchor else {
-        return;
-    };
-    if let Some(ov) = find_visible_overflow() {
-        if let Ok(mut g) = PENDING_OVERFLOW_ANCHOR.lock() {
-            *g = None;
-        }
+    let placement = PENDING_OVERFLOW_ANCHOR
+        .lock()
+        .ok()
+        .and_then(|mut pending| pending_placement(&mut pending, find_visible_overflow));
+    if let Some((ov, pt)) = placement {
         position_overflow_window(ov, pt, data_dir);
     }
 }
@@ -689,6 +697,25 @@ mod tests {
             overflow_handshake_timeout(false),
             std::time::Duration::from_millis(1500)
         );
+    }
+
+    #[test]
+    fn late_overflow_keeps_its_anchor_until_a_visible_window_is_found() {
+        let mut anchor = None;
+        for round in 0..300 {
+            assert_eq!(
+                pending_placement(&mut anchor, || panic!("unexpected lookup")),
+                None
+            );
+            let point = (-1800 + round, 950);
+            anchor = Some(point);
+            assert_eq!(pending_placement(&mut anchor, || None), None);
+            assert_eq!(anchor, Some(point));
+            assert_eq!(
+                pending_placement(&mut anchor, || Some(21)),
+                Some((21, point))
+            );
+        }
     }
 
     #[test]

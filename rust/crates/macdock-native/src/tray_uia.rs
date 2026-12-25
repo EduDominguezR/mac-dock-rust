@@ -42,9 +42,6 @@ pub const CHEVRON_NAMES: &[&str] = &[
     "顯示隱藏的圖示",
 ];
 
-/// Identificadores `AutomationId` conocidos (Win 11 XAML Island y Win 10 clásico).
-pub const CHEVRON_AUTOMATION_IDS: &[&str] = &["1502", "SystemTrayIcon"];
-
 /// Candidato leído de UI Automation (para selección pura y pruebas con dobles).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChevronCandidate {
@@ -63,13 +60,9 @@ pub fn is_chevron_element(automation_id: &str, name: &str) -> bool {
         return true;
     }
     let name_low = name.trim().to_lowercase();
-    let name_match = CHEVRON_NAMES
+    CHEVRON_NAMES
         .iter()
-        .any(|cand| name_low == cand.to_lowercase());
-    if id_trim.eq_ignore_ascii_case("SystemTrayIcon") {
-        return name_match;
-    }
-    name_match
+        .any(|cand| name_low == cand.to_lowercase())
 }
 
 /// Selecciona el mejor candidato chevron en orden de prioridad:
@@ -195,7 +188,7 @@ unsafe fn find_chevron_in_root(
             .CurrentName()
             .map(|b| bstr_to_string(&b))
             .unwrap_or_default();
-        if aid != "1502" && !is_chevron_element(&aid, &name) && aid != "SystemTrayIcon" {
+        if !is_chevron_element(&aid, &name) && !aid.trim().eq_ignore_ascii_case("SystemTrayIcon") {
             continue;
         }
         let class_name = el
@@ -398,5 +391,11 @@ mod tests {
             ),
         ];
         assert_eq!(select_chevron_candidate(&none), None);
+
+        let mut ambiguous = vec![by_struct[0].clone(), by_struct[3].clone()];
+        ambiguous[0].left = ambiguous[1].left;
+        assert_eq!(select_chevron_candidate(&ambiguous), None);
+        ambiguous[0].left = i32::MAX;
+        assert_eq!(select_chevron_candidate(&ambiguous), None);
     }
 }

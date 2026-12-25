@@ -6713,6 +6713,9 @@ fn burst_loop_inner(
                 crate::widgets::reassert_desktop();
                 crate::player_window::reassert_desktop();
             }
+            if !effects.active && events.iter().any(|(ev, _)| matches!(ev, 0x0003 | 0x8002)) {
+                crate::dock_utilities::reposition_pending_overflow(data_dir);
+            }
             if st.taskbar.is_active() {
                 let hide = st.cfg.hide_taskbar;
                 let diag = st.cfg.diagnostico;
@@ -6723,9 +6726,6 @@ fn burst_loop_inner(
                 }
                 for (ev, hwnd) in events {
                     st.taskbar.trace_win_event(ev, hwnd);
-                    if matches!(ev, 0x0003 | 0x8002) {
-                        crate::dock_utilities::reposition_pending_overflow(data_dir);
-                    }
                     if ev == 0x0003 {
                         st.taskbar.on_foreground_event(hide, diag, full);
                         continue;
@@ -8388,7 +8388,9 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
         return 1;
     };
     if std::env::var_os("MACDOCK_TEST_TRAY_DESKTOP").is_some() {
-        use crate::dock_utilities::{find_visible_overflow, toggle_native_overflow};
+        use crate::dock_utilities::{
+            find_visible_overflow, toggle_native_overflow, work_area_for_anchor,
+        };
         if win32::session_locked() || find_visible_overflow().is_some() {
             return 2;
         }
@@ -8418,10 +8420,12 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
             let started = std::time::Instant::now();
             let opened = toggle_native_overflow(Some(anchor), data_dir) == Ok(true);
             let elapsed = started.elapsed().as_millis();
-            let rect = find_visible_overflow().and_then(win32::get_window_rect);
-            if win32::session_locked() {
-                return 2;
-            }
+            let rect = find_visible_overflow().and_then(|hwnd| {
+                Some((
+                    win32::get_window_rect(hwnd)?,
+                    work_area_for_anchor(Some(anchor), hwnd),
+                ))
+            });
             let closed = find_visible_overflow().is_some()
                 && toggle_native_overflow(Some(anchor), data_dir) == Ok(false)
                 && find_visible_overflow().is_none();
@@ -8430,7 +8434,18 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                 report,
                 "{name};{anchor:?};{rect:?};{elapsed};{opened};{closed}"
             );
-            passed &= opened && closed && rect.is_some_and(|r| r.bottom <= anchor.1);
+            passed &= !win32::session_locked()
+                && opened
+                && closed
+                && rect.is_some_and(|(r, (l, t, right, bottom))| {
+                    r.left >= l
+                        && r.top >= t
+                        && r.right <= right
+                        && r.bottom <= bottom
+                        && r.bottom <= anchor.1
+                        && r.left <= anchor.0
+                        && r.right >= anchor.0
+                });
             if !closed {
                 break;
             }
