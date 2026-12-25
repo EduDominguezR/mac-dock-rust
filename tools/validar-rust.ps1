@@ -2,7 +2,7 @@
 param(
     [string]$Candidato,
     [string]$Datos,
-    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'AjustesIsla', 'Descargas', 'Lanzador', 'LanzadorTiempos', 'FinderVisual', 'FinderRueda', 'FinderOperaciones', 'Isla', 'IslaCiclos', 'AnimVentanas', 'AnimFueraPantalla', 'VistaPreviaDock', 'ReordenarDock', 'LupaDpi', 'CristalPaneles', 'CentroEsquinas', 'ReversionPaneles', 'AuditarLecturas', 'MedirBase', 'MedirCompleto', 'MedirSelector', 'ModulosCaptura', 'TaskbarCreated', 'ModoJuego', 'CiclosJuego', 'UtilidadesDock')]
+    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'AjustesIsla', 'Descargas', 'Lanzador', 'LanzadorTiempos', 'FinderVisual', 'FinderRueda', 'FinderOperaciones', 'Isla', 'IslaCiclos', 'AnimVentanas', 'AnimFueraPantalla', 'VistaPreviaDock', 'ReordenarDock', 'LupaDpi', 'CristalPaneles', 'CentroEsquinas', 'ReversionPaneles', 'AuditarLecturas', 'MedirBase', 'MedirCompleto', 'MedirSelector', 'ModulosCaptura', 'TaskbarCreated', 'ModoJuego', 'CiclosJuego', 'UtilidadesDock', 'BandejaReal')]
     [string]$CasoArnes,
     [switch]$SoloArnes,
     [string[]]$PaqueteUnitario,
@@ -488,7 +488,7 @@ Push-Location (Join-Path $root 'rust')
 try {
     $buildArgs = @($tc) + @('test', '--locked', '-p', 'macdock-app', '--features', 'test-harness',
         '--test', 'macdock_desktop', '--no-run', '--message-format=json')
-    if ($CasoArnes -eq 'LupaDpi') { $buildArgs += '--release' }
+    if ($CasoArnes -in 'LupaDpi', 'LanzadorTiempos') { $buildArgs += '--release' }
     $json = @(& cargo @buildArgs)
     $buildExit = $LASTEXITCODE
     Assert-ValidationDefender $started @()
@@ -686,17 +686,30 @@ if ($CasoArnes -eq 'AuditarLecturas') {
         throw 'FALLIDA: una lectura del producto difiere de Windows.'
     }
 }
+if ($CasoArnes -eq 'BandejaReal') {
+    Invoke-ArnesEnv $harness @{
+        MACDOCK_TEST_DOCK_WINDOW = '1'
+        MACDOCK_TEST_TRAY_DESKTOP = '1'
+    } @('MostrarIconosOcultos=1', 'AutoRefresh=0', 'VolumeHud=0', 'ModoJuego=0') 25000
+}
 if ($CasoArnes -eq 'LanzadorTiempos') {
-    $vars = @{ MACDOCK_TEST_LAUNCHER_STEPS = 'tiempos' }
     $options = @('AutoRefresh=0', 'VolumeHud=0', 'LanzadorVidrio=0', 'ModoJuego=0')
-    for ($i = 1; $i -le 30; $i++) {
-        $label = 'apertura-{0:D2}' -f $i
-        Invoke-ArnesEnv $harness $vars $options 20000 $label
-        $data = Join-Path $run "MACDOCK_TEST_LAUNCHER_STEPS-$label"
-        Assert-ValidationDefender $started @($harness.Path)
-        Copy-Item -LiteralPath (Join-Path $data 'launcher-tiempos.txt') -Destination (Join-Path $data 'launcher-frio.txt')
-        Assert-ValidationDefender $started @($harness.Path)
-        Invoke-ArnesEnv $harness $vars $options 20000 $label -ReusarDatos
+    foreach ($dpi in 100, 125, 150) {
+        foreach ($theme in 'claro', 'oscuro') {
+            $vars = @{
+                MACDOCK_TEST_LAUNCHER_STEPS = 'tiempos'
+                MACDOCK_TEST_LAUNCHER_MATRIX = "$dpi,$theme"
+            }
+            for ($i = 1; $i -le 30; $i++) {
+                $label = '{0}-{1}-apertura-{2:D2}' -f $dpi, $theme, $i
+                Invoke-ArnesEnv $harness $vars $options 20000 $label
+                $data = Join-Path $run "MACDOCK_TEST_LAUNCHER_MATRIX-MACDOCK_TEST_LAUNCHER_STEPS-$label"
+                Assert-ValidationDefender $started @($harness.Path)
+                Copy-Item -LiteralPath (Join-Path $data 'launcher-tiempos.txt') -Destination (Join-Path $data 'launcher-frio.txt')
+                Assert-ValidationDefender $started @($harness.Path)
+                Invoke-ArnesEnv $harness $vars $options 20000 $label -ReusarDatos
+            }
+        }
     }
 }
 if ($CasoArnes -eq 'FinderVisual') {
