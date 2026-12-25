@@ -11,7 +11,9 @@ param(
     [switch]$RastrearModulos,
     [ValidateRange(1, 3)][int]$PasadasLupa = 3,
     [switch]$ActivarCandidato,
+    [switch]$CandidatoAnterior,
     [switch]$LupaJuego,
+    [switch]$Reentrada,
     [ValidateSet('BASE', 'COMPLETO', 'JUEGO')][string[]]$PerfilCandidato = @('BASE', 'COMPLETO'),
     [ValidateSet(60, 260)][int]$CiclosPorVentana = 60
 )
@@ -62,7 +64,9 @@ function Invoke-Arnes($Binary, [string]$Flag, [string]$Value, [int]$TimeoutMs) {
             Assert-ValidationNoMacDock
             $attemptData = Join-Path $data "intento-$attempt"
             New-Item -ItemType Directory -Path $attemptData | Out-Null
+            Assert-ValidationDefender $started @($Binary.Path)
             Copy-Item -LiteralPath (Join-Path $data 'config.ini') -Destination (Join-Path $attemptData 'config.ini')
+            Assert-ValidationDefender $started @($Binary.Path)
             $proc = Start-ValidationMacDock $Binary @('--datos', $attemptData) $started
             if (!(Wait-ScannedTest $proc $Binary $TimeoutMs -Interactive)) {
                 throw "FALLIDA: $Flag no terminó; PID de prueba $($proc.Id)."
@@ -186,7 +190,29 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
         'LanzadorTeclaWin=0', 'QuickLookExplorer=0')
     if ($Label -eq 'JUEGO') { $config += 'ModoJuego=2' }
     [IO.File]::WriteAllLines((Join-Path $data 'config.ini'), [string[]]$config)
-    & $CheckMedia
+    $mediaLog = $null
+    $foreignPlayback = $false
+    if ($Candidato) {
+        $mediaLog = Join-Path $data 'sesiones-gsmtc.jsonl'
+        $snapshot = {
+            param($Moment, $Sessions)
+            [pscustomobject]@{ Momento = $Moment; Hora = (Get-Date -Format o); Sesiones = @($Sessions) } |
+                ConvertTo-Json -Depth 4 -Compress | Add-Content -LiteralPath $mediaLog -Encoding UTF8
+        }
+        $sessions = @(& $CheckMedia)
+        if ($Label -eq 'COMPLETO' -and ($sessions.Estado -contains 'Playing')) {
+            $wait = [Diagnostics.Stopwatch]::StartNew()
+            while ($sessions.Estado -contains 'Playing' -and $wait.Elapsed.TotalSeconds -lt 600) {
+                Start-Sleep -Seconds 5
+                Assert-ValidationSession $data
+                Assert-ValidationDefender $started @($Binary.Path)
+                $sessions = @(& $CheckMedia)
+            }
+        }
+        $foreignPlayback = $sessions.Estado -contains 'Playing'
+    } else {
+        & $CheckMedia
+    }
     $argsMedir = @('--datos', $data)
     if ($ActivarCandidato) { $argsMedir += '--primer-plano' }
     $proc = Start-ValidationMacDock $Binary $argsMedir $started
@@ -200,7 +226,7 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
         } else {
             Write-Host "${Label}: deja MacDock en primer plano."
         }
-        $foreground = Wait-StableForeground $proc $Binary 60 $CheckMedia
+        $foreground = Wait-StableForeground $proc $Binary 60 $(if ($Candidato) { {} } else { $CheckMedia })
         $hwnd = [MacDockValidationInput]::OwnedWindow($proc.Id, '')
         if ($proc.HasExited -or $hwnd -eq [IntPtr]::Zero) { throw "FALLIDA: no apareció el Dock en $Label." }
         if ([MacDockValidationInput]::Owner([MacDockValidationInput]::GetForegroundWindow()) -ne $proc.Id) {
@@ -230,12 +256,17 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
                 $threadsBefore["$($thread.Id):$($thread.StartTime.Ticks)"] = $thread.TotalProcessorTime.TotalMilliseconds
             } catch [System.ComponentModel.Win32Exception] {}
         }
+        if ($mediaLog) {
+            $sessions = @(& $CheckMedia)
+            & $snapshot 'Inicio' $sessions
+            $foreignPlayback = $foreignPlayback -or ($sessions.Estado -contains 'Playing')
+        }
         $cpu = $proc.TotalProcessorTime.TotalSeconds
         $clock = [Diagnostics.Stopwatch]::StartNew()
         $check = {
             Assert-ValidationDefender $started @($Binary.Path)
             Assert-ValidationSession $data
-            & $CheckMedia
+            if (!$Candidato) { & $CheckMedia }
             if ([MacDockValidationInput]::GetForegroundWindow() -ne $foreground) {
                 throw "NO VERIFICADA (se perdió el foco durante el muestreo): $(Get-Date -Format o)"
             }
@@ -252,6 +283,11 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
         $seconds = $clock.Elapsed.TotalSeconds
         $proc.Refresh()
         $cpuPct = 100 * ($proc.TotalProcessorTime.TotalSeconds - $cpu) / $seconds
+        if ($mediaLog) {
+            $sessions = @(& $CheckMedia)
+            & $snapshot 'Fin' $sessions
+            $foreignPlayback = $foreignPlayback -or ($sessions.Estado -contains 'Playing')
+        }
         $threadDeltas = foreach ($thread in $proc.Threads) {
             try {
                 $key = "$($thread.Id):$($thread.StartTime.Ticks)"
@@ -304,7 +340,8 @@ function Measure-Profile($Binary, [string]$Label, [string]$ConfigPath, [scriptbl
             Perfil = $Label; PrivateMiB = ($windowMedians | Sort-Object)[1]
             PrivateMedianas60s = $windowMedians; CPUUnNucleoPct = $cpuPct
             CPUMaquinaPct = $cpuPct / [Environment]::ProcessorCount; Segundos = $seconds
-            SHA256 = $Binary.Hash; DespertaresPorPlazoMin = $wakes; Detalle = @($measure | Select-Object -Last 8)
+            SHA256 = $Binary.Hash; DespertaresPorPlazoMin = $wakes; ReproduccionAjenaActiva = $foreignPlayback
+            Detalle = @($measure | Select-Object -Last 8)
         }
     } finally {
         Assert-ValidationDefender $started @($Binary.Path)
@@ -333,6 +370,8 @@ if ($RastrearModulos -and $CasoArnes -notin 'MedirBase', 'MedirCompleto') {
     throw '-RastrearModulos requiere -CasoArnes MedirBase o MedirCompleto.'
 }
 if ($LupaJuego -and $CasoArnes -ne 'LupaDpi') { throw '-LupaJuego requiere -CasoArnes LupaDpi.' }
+if ($Reentrada -and $CasoArnes -ne 'Ciclos') { throw '-Reentrada requiere -CasoArnes Ciclos.' }
+if ($CandidatoAnterior -and !$Candidato) { throw '-CandidatoAnterior requiere -Candidato.' }
 if ($Candidato -or $Datos) {
     if (!$Candidato -or !$Datos -or $PaqueteUnitario -or $CasoArnes -or $SoloArnes -or $UnitariasConArnes) {
         throw 'La medición requiere exclusivamente -Candidato y -Datos.'
@@ -346,9 +385,9 @@ if ($Candidato -or $Datos) {
     }
     Assert-ValidationDataArguments @('--datos', $Datos)
     $expected = if ($SHA256) { $SHA256 } else { 'B940A6938FBFC5846FAE1C109DE298669783F39410F49E83E1CF47E59833AC9D' }
-    $candidate = Test-ValidationBinary $Candidato $incidentCutoff $expected
-    $checkMedia = New-MediaCheck
-    & $checkMedia
+    if ($CandidatoAnterior) { $started = [datetime]::MaxValue }
+    $candidate = Test-ValidationBinary $Candidato $started $expected
+    $checkMedia = New-MediaCheck -ListSessions
     $run = Join-Path $Datos ('medicion-release-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
     New-Item -ItemType Directory -Path $run | Out-Null
     Write-Host "Resultados: $run"
@@ -400,6 +439,7 @@ if ($PaqueteUnitario) {
     foreach ($binary in $scanned) {
         $binary | Format-List | Out-Host
         Assert-ValidationNoMacDock
+        Assert-ValidationDefender $started @($binary.Path)
         if ((Get-FileHash -LiteralPath $binary.Path -Algorithm SHA256).Hash -ne $binary.Hash) {
             throw 'El ejecutable unitario cambió después del escaneo.'
         }
@@ -561,7 +601,14 @@ if ($CasoArnes -eq 'AnimFueraPantalla') {
 }
 if (!$CasoArnes -or $CasoArnes -eq 'Ciclos') {
     $timeout = if ($CiclosPorVentana -eq 260) { 1800000 } else { 300000 }
-    Invoke-Arnes $harness 'MACDOCK_TEST_STABILITY_CYCLES' $CiclosPorVentana $timeout
+    if ($Reentrada) {
+        Invoke-ArnesEnv $harness @{
+            MACDOCK_TEST_STABILITY_CYCLES = [string]$CiclosPorVentana
+            MACDOCK_TEST_REENTRY_ALL = '1'
+        } @('IslaMedia=0','MusicaCentro=0','MusicaVisualizador=0') $timeout
+    } else {
+        Invoke-Arnes $harness 'MACDOCK_TEST_STABILITY_CYCLES' $CiclosPorVentana $timeout
+    }
 }
 if (!$CasoArnes -or $CasoArnes -eq 'Cesion') { Invoke-Arnes $harness 'MACDOCK_TEST_STABILITY_SWITCH' '1' 90000 }
 if (!$CasoArnes -or $CasoArnes -eq 'Ticks') { Invoke-Arnes $harness 'MACDOCK_TEST_Q2_TICKS' '1' 30000 }

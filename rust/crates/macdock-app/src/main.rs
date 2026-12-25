@@ -2088,6 +2088,10 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         return 2;
     }
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
+    let reentry = std::env::var_os("MACDOCK_TEST_REENTRY_ALL").is_some();
+    if reentry {
+        macdock_native::window::begin_reentry_probe();
+    }
     let log_path = std::path::Path::new(data_dir).join("stability.txt");
     let emit = |line: &str| {
         out(line);
@@ -2489,6 +2493,43 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     ));
     done.store(true, Ordering::Relaxed);
     let _ = closer.join();
+    if reentry {
+        let bar = crate::menubar_window::MenuBarWin::create(
+            &cfg,
+            scale,
+            light,
+            (screen.0, screen.1, screen.2),
+        );
+        drop(bar);
+        let _ = crate::context_menu::run_context_menu(
+            screen.0 + 100,
+            screen.1 + 100,
+            &[crate::context_menu::CtxItem::new("Prueba")],
+            light,
+        );
+        let classes = macdock_native::window::finish_reentry_probe();
+        for class in [
+            "MacDockSettings",
+            "MacDockLauncher",
+            "MacDockCentro",
+            "MacDockCentroCapsulas",
+            "MacDockFinder",
+            "MacDockSpotlight",
+            "MacDockQuickLook",
+            "MacDockIsland",
+            "MacDockMenuBar",
+            "MacDockVolume",
+            "MacDockAppVolume",
+            "MacDockBatteryPopupRt",
+            "MacDockPlayer",
+            "MacDockWidget",
+            "MacDockContextMenu",
+        ] {
+            let count = classes.get(class).copied().unwrap_or_default();
+            emit(&format!("REENTRADA,{class},{count}"));
+            failures += usize::from(count != 300);
+        }
+    }
     if let Some(load) = load_worker {
         if !matches!(load.join(), Ok(true)) {
             failures += 1;

@@ -762,3 +762,19 @@ El respaldo de publicación no aplica a una puerta sin verificar.
 **Decisión: no publicado.** Las puertas de reposo y la cobertura
 indicada siguen sin verificar. `dist-rust` y `Releases-rust` no
 se modificaron.
+
+## Ronda v16
+
+### Pendientes del candidato v15 (`a681b45`)
+
+Se mide el EXE extraído del ZIP portable, SHA-256
+`5D94AA2CD39E9C71377FC11E707E70909F6D5D17F47735AE26F31447F189F7ED`.
+La primera ventana BASE registró **8,895 MiB** de Private y
+**0,000 %** de CPU del equipo en **203,97 s**. Evidencia:
+`%TEMP%\opencode\v16\v15-BASE-1\medicion-release-20261224-162154-779`.
+La puerta completa requiere las tres ventanas.
+
+**E13: NO VERIFICADA** la identidad del mensaje histórico. Se
+confirmó que el préstamo se tomaba antes de examinar el mensaje,
+y se identificaron las rutas síncronas de captura y activación.
+Véase [el informe forense](RUST-FORENSE-V14.md#comprobación-de-v16).

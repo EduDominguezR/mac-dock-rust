@@ -2,6 +2,21 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v16
+
+- La sesión no ofrece `TaskCreate`; lista de trabajo en
+  `%TEMP%\opencode\v16\tareas-v16.md`. Se abrieron solo las dos
+  imágenes de referencia indicadas. La dirección visual conserva
+  el Dock y la paleta neutra del Centro.
+- El reposo del candidato registra aplicación y estado de GSMTC,
+  sin leer títulos ni controlar reproductores. BASE no espera por
+  reproducción ajena; COMPLETO espera como máximo 600 s por
+  ventana y etiqueta el resultado si sigue habiendo reproducción.
+- El evento histórico de E13 no incluyó identificador de mensaje.
+  El arnés de v16 puede verificar cada clase en su HWND real
+  enviando mensajes síncronos controlados; ello no identifica el
+  mensaje histórico.
+
 ## Ronda v15
 
 - La línea base de Defender tiene los 14 identificadores presentes

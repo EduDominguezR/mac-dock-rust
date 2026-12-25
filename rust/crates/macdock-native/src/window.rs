@@ -329,6 +329,18 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> 
         }
         return DefWindowProcW(hwnd, msg, w, l);
     };
+    #[cfg(feature = "test-harness")]
+    if msg == REENTRY_PROBE {
+        send_reentry_messages(hwnd);
+        let mut deferred = dispatch.deferred.borrow_mut();
+        let captured = deferred
+            .iter()
+            .filter(|(message, _, _)| REENTRY_NOTIFICATIONS.contains(message))
+            .count();
+        // Los avisos ficticios no deben cambiar el foco ni el arrastre del caso real.
+        deferred.clear();
+        return captured as isize;
+    }
     let result = handler(hwnd, msg, w, l);
     drop(handler);
     if crate::win32::get_window_long_ptr(hwnd, GWLP_USERDATA) != data {
@@ -343,6 +355,73 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> 
 }
 
 static CLASS_COUNTER: AtomicU32 = AtomicU32::new(1);
+
+#[cfg(any(test, feature = "test-harness"))]
+const REENTRY_NOTIFICATIONS: [u32; 4] = [0x0006, 0x0007, 0x0008, 0x0215];
+
+#[cfg(any(test, feature = "test-harness"))]
+fn send_reentry_messages(hwnd: Hwnd) {
+    use crate::win32::{send_message, set_window_pos};
+    for notification in REENTRY_NOTIFICATIONS {
+        send_message(hwnd, notification, 0, 0);
+    }
+    set_window_pos(hwnd, 0, 0, 0, 0, 0, 0x0017);
+    send_message(hwnd, 0x0086, 0, -1);
+    send_message(hwnd, 0x0021, hwnd as usize, (0x0201 << 16) | 1);
+    send_message(hwnd, 0x0020, hwnd as usize, (0x0200 << 16) | 1);
+}
+
+#[cfg(feature = "test-harness")]
+const REENTRY_PROBE: u32 = 0x8000 + 0x72a;
+
+#[cfg(feature = "test-harness")]
+thread_local! {
+    static REENTRY_CLASSES: std::cell::RefCell<Option<std::collections::BTreeMap<String, usize>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(feature = "test-harness")]
+pub fn begin_reentry_probe() {
+    REENTRY_CLASSES.with_borrow_mut(|classes| *classes = Some(Default::default()));
+}
+
+#[cfg(feature = "test-harness")]
+pub fn finish_reentry_probe() -> std::collections::BTreeMap<String, usize> {
+    REENTRY_CLASSES.with_borrow_mut(|classes| classes.take().unwrap_or_default())
+}
+
+#[cfg(feature = "test-harness")]
+fn probe_window_class(base: &str, hwnd: Hwnd) {
+    let name = if base == "MacDockCentro" && std::env::var_os("MACDOCK_TEST_CENTRO_MIXER").is_some()
+    {
+        "MacDockCentroCapsulas"
+    } else {
+        base
+    };
+    let first = REENTRY_CLASSES.with_borrow_mut(|state| {
+        state.as_mut().is_some_and(|classes| {
+            if classes.contains_key(name) {
+                false
+            } else {
+                classes.insert(name.to_owned(), 0);
+                true
+            }
+        })
+    });
+    if first {
+        let passed = (0..300)
+            .take_while(|_| crate::win32::send_message(hwnd, REENTRY_PROBE, 0, 0) == 4)
+            .count();
+        REENTRY_CLASSES.with_borrow_mut(|state| {
+            if let Some(classes) = state {
+                classes.insert(name.to_owned(), passed);
+            }
+        });
+        if base == "MacDockContextMenu" {
+            crate::post_message(hwnd, WM_CLOSE, 0, 0);
+        }
+    }
+}
 
 /// Ventana en capa propia con su superficie DIBSection.
 pub struct LayeredWindow {
@@ -506,6 +585,8 @@ impl LayeredWindow {
                 deferred: Default::default(),
             }));
             crate::win32::set_window_long_ptr(hwnd, GWLP_USERDATA, ptr as isize);
+            #[cfg(feature = "test-harness")]
+            probe_window_class(base_class, hwnd);
             let surface = if layered {
                 LayeredSurface::create(hwnd, width, height)
             } else {
@@ -664,8 +745,6 @@ mod tests {
         use std::rc::Rc;
 
         const RELEASE: u32 = 0x0202;
-        const CAPTURE_CHANGED: u32 = 0x0215;
-        const NOTIFICATIONS: [u32; 4] = [0x0006, 0x0007, 0x0008, CAPTURE_CHANGED];
 
         let legacy = RefCell::new(());
         let old_entry = || drop(legacy.borrow_mut());
@@ -689,17 +768,11 @@ mod tests {
             Box::new(move |hwnd, msg, _, _| match msg {
                 RELEASE => {
                     let mut value = handler_state.borrow_mut();
-                    for notification in NOTIFICATIONS {
-                        crate::win32::send_message(hwnd, notification, 0, 0);
-                    }
-                    crate::win32::set_window_pos(hwnd, 0, 0, 0, 0, 0, 0x0017);
-                    crate::win32::send_message(hwnd, 0x0086, 0, -1);
-                    crate::win32::send_message(hwnd, 0x0021, hwnd as usize, (0x0201 << 16) | 1);
-                    crate::win32::send_message(hwnd, 0x0020, hwnd as usize, (0x0200 << 16) | 1);
+                    send_reentry_messages(hwnd);
                     *value += 1;
                     Some(0)
                 }
-                event if NOTIFICATIONS.contains(&event) => {
+                event if REENTRY_NOTIFICATIONS.contains(&event) => {
                     assert!(*handler_state.borrow_mut() > notifications.get() / 4);
                     notifications.set(notifications.get() + 1);
                     Some(0)

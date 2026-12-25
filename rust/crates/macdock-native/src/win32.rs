@@ -973,13 +973,62 @@ pub fn unregister_hot_key(hwnd: Hwnd, id: i32) -> bool {
     unsafe { UnregisterHotKey(hwnd, id) != 0 }
 }
 pub fn set_timer(hwnd: Hwnd, id: usize, interval_ms: u32) -> usize {
-    unsafe { SetTimer(hwnd, id, interval_ms, None) }
+    register_timer(hwnd, id, interval_ms, None)
 }
 
 pub type TimerCallback = extern "system" fn(Hwnd, u32, usize, u32);
 
 pub fn set_timer_callback(hwnd: Hwnd, id: usize, interval_ms: u32, callback: TimerCallback) {
-    unsafe { SetTimer(hwnd, id, interval_ms, Some(callback)) };
+    register_timer(hwnd, id, interval_ms, Some(callback));
+}
+
+fn register_timer(
+    hwnd: Hwnd,
+    id: usize,
+    interval_ms: u32,
+    callback: Option<TimerCallback>,
+) -> usize {
+    let timer = unsafe { SetTimer(hwnd, id, interval_ms, callback) };
+    #[cfg(feature = "test-harness")]
+    if timer != 0 {
+        TIMER_PROBE.with_borrow_mut(|probe| {
+            if let Some(timers) = probe {
+                timers.insert((hwnd, if hwnd == 0 { timer } else { id }), interval_ms);
+            }
+        });
+    }
+    timer
+}
+
+#[cfg(feature = "test-harness")]
+type TimerProbe = std::collections::BTreeMap<(Hwnd, usize), u32>;
+
+#[cfg(feature = "test-harness")]
+thread_local! {
+    static TIMER_PROBE: std::cell::RefCell<Option<TimerProbe>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(feature = "test-harness")]
+pub fn begin_timer_probe() {
+    TIMER_PROBE.with_borrow_mut(|probe| *probe = Some(TimerProbe::new()));
+}
+
+#[cfg(feature = "test-harness")]
+pub fn timer_probe_counts() -> (usize, usize) {
+    TIMER_PROBE.with_borrow(|probe| {
+        probe.as_ref().map_or((0, 0), |timers| {
+            (
+                timers.len(),
+                timers.values().filter(|&&ms| ms < 1_000).count(),
+            )
+        })
+    })
+}
+
+#[cfg(feature = "test-harness")]
+pub fn finish_timer_probe() {
+    TIMER_PROBE.with_borrow_mut(|probe| *probe = None);
 }
 
 pub fn popup_menu<'a>(
@@ -1002,7 +1051,16 @@ pub fn popup_menu<'a>(
     }
 }
 pub fn kill_timer(hwnd: Hwnd, id: usize) -> bool {
-    unsafe { KillTimer(hwnd, id) != 0 }
+    let removed = unsafe { KillTimer(hwnd, id) != 0 };
+    #[cfg(feature = "test-harness")]
+    if removed {
+        TIMER_PROBE.with_borrow_mut(|probe| {
+            if let Some(timers) = probe {
+                timers.remove(&(hwnd, id));
+            }
+        });
+    }
+    removed
 }
 pub fn set_cursor_pos(x: i32, y: i32) -> bool {
     unsafe { SetCursorPos(x, y) != 0 }

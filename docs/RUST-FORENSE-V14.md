@@ -96,3 +96,14 @@ si era su primera ejecución quedan **NO VERIFICADAS**; la fecha del
 manifiesto de hashes no es la fecha de escritura del ejecutable.
 
 Evidencia de solo lectura: `%TEMP%\opencode\v14\forense\`.
+
+## Comprobación de v16
+
+`44248a6:rust/crates/macdock-app/src/settings_window.rs:2696` toma
+`state_handler.borrow_mut()` antes de examinar el mensaje. Con ese
+préstamo vivo, `WM_LBUTTONUP` podía llamar a `ReleaseCapture` y
+recibir `WM_CAPTURECHANGED`; `WM_LBUTTONDOWN` también podía
+recibir avisos de activación al llamar a `activate_window`.
+La copia del log registra el fallo del préstamo, sin traza de
+mensajes ni identificador del mensaje entrante. El mensaje
+concreto de E13 sigue **NO VERIFICADO**.

@@ -7846,6 +7846,7 @@ fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
 
 #[cfg(feature = "test-harness")]
 fn run_game_transitions(setup: &DockSetup, data_dir: &str) -> i32 {
+    use crate::glass_engine::GlassMode;
     use macdock_core::game_mode::{Detector, Mode, Options, Process, ShellState};
     use std::fmt::Write as _;
 
@@ -7897,6 +7898,14 @@ fn run_game_transitions(setup: &DockSetup, data_dir: &str) -> i32 {
 
     let original = setup.state.borrow().cfg.game_mode.clone();
     let original_style = win32::get_window_long_ptr(setup.window.hwnd(), -20);
+    let original_effects = crate::game_mode::effects();
+    let glass_mode = || {
+        crate::glass_engine::mode(
+            &setup.state.borrow().cfg,
+            macdock_core::glass::Surface::Dock,
+        )
+    };
+    let original_glass = glass_mode();
     let mut stats = macdock_render::FrameStats::new();
     let mut last_draw = std::time::Instant::now();
     let mut last_mag = -1.0;
@@ -7922,6 +7931,7 @@ fn run_game_transitions(setup: &DockSetup, data_dir: &str) -> i32 {
     };
     let mut report = String::new();
     let mut valid = true;
+    let mut max_restore = std::time::Duration::ZERO;
     for round in 1..=300 {
         {
             let mut st = setup.state.borrow_mut();
@@ -7937,12 +7947,20 @@ fn run_game_transitions(setup: &DockSetup, data_dir: &str) -> i32 {
             && effects.remove_hooks == original.remove_hooks
             && effects.pause_updates == original.pause_updates
             && effects.static_glass == original.static_glass
+            && (!effects.static_glass || glass_mode() == GlassMode::Static)
+            && {
+                let st = setup.state.borrow();
+                !effects.remove_hooks || (st.keyboard_hook.is_none() && st.desktop_hook.is_none())
+            }
             && setup.state.borrow().full_app == original.hide_fullscreen
             && win32::get_window_long_ptr(setup.window.hwnd(), -20) & 0x08000000 != 0;
+        let restoring = std::time::Instant::now();
         setup.state.borrow_mut().cfg.game_mode = original.clone();
         update_game_mode(&setup.state, &setup.window, data_dir);
         step();
-        valid &= !crate::game_mode::effects().active
+        max_restore = max_restore.max(restoring.elapsed());
+        valid &= crate::game_mode::effects() == original_effects
+            && glass_mode() == original_glass
             && !setup.state.borrow().full_app
             && win32::get_window_long_ptr(setup.window.hwnd(), -20) == original_style;
         pump_for(0, &mut || {});
@@ -7962,7 +7980,45 @@ fn run_game_transitions(setup: &DockSetup, data_dir: &str) -> i32 {
         .zip(warm)
         .is_some_and(|((_, end), (_, start))| end == start);
     let saved = std::fs::write(Path::new(data_dir).join("modo-juego-ciclos.csv"), report).is_ok();
-    i32::from(!valid || !saved)
+
+    let mut widget_config = setup.state.borrow().cfg.clone();
+    for widget in &mut widget_config.widgets {
+        widget.enabled = false;
+    }
+    let clock = &mut widget_config.widgets[macdock_core::widgets::Widget::Clock.index()];
+    clock.enabled = true;
+    clock.glass = GlassMode::Static;
+    widget_config.widget_clock.seconds = true;
+    widget_config.widgets_above = false;
+    win32::begin_timer_probe();
+    crate::widgets::apply(&widget_config, data_dir, &[]);
+    let before = win32::timer_probe_counts();
+    setup.state.borrow_mut().cfg.game_mode.mode = Mode::Always;
+    update_game_mode(&setup.state, &setup.window, data_dir);
+    let during = win32::timer_probe_counts();
+    let hooks = {
+        let st = setup.state.borrow();
+        usize::from(st.keyboard_hook.is_some()) + usize::from(st.desktop_hook.is_some())
+    };
+    let restoring = std::time::Instant::now();
+    setup.state.borrow_mut().cfg.game_mode = original;
+    update_game_mode(&setup.state, &setup.window, data_dir);
+    let after = win32::timer_probe_counts();
+    max_restore = max_restore.max(restoring.elapsed());
+    crate::widgets::close();
+    win32::finish_timer_probe();
+
+    valid &= before.0 > 0 && during == (0, 0) && after.0 == before.0 && hooks == 0;
+    let latency_saved = std::fs::write(
+        Path::new(data_dir).join("modo-juego-restauracion-us.txt"),
+        format!(
+            "max_us={}\ntemporizadores_antes={before:?}\ntemporizadores_durante={during:?}\n\
+             temporizadores_despues={after:?}\nganchos_durante={hooks}\n",
+            max_restore.as_micros()
+        ),
+    )
+    .is_ok();
+    i32::from(!valid || !saved || !latency_saved || max_restore > std::time::Duration::from_secs(2))
 }
 
 #[cfg(feature = "test-harness")]

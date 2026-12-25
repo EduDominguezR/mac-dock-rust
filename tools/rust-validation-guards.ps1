@@ -297,24 +297,19 @@ function Invoke-ValidationScan([string]$Path, [datetime]$Since, [string]$Expecte
         $script:ValidationBinaryHashes[$exe] = $hash
         Write-Host "SHA-256 previo: $hash $exe"
     }
+    $mp = Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform" -Directory |
+        Sort-Object LastWriteTime -Descending |
+        ForEach-Object { Join-Path $_.FullName 'MpCmdRun.exe' } |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if (!$mp) { throw 'No se encuentra MpCmdRun.exe.' }
+    Write-Host "Escaneo estático por ruta exacta: $exe"
     try {
-        Start-MpScan -ScanType CustomScan -ScanPath $exe -ErrorAction Stop | Out-Host
-    } catch {
-        Assert-ValidationDefender $Since @($exe)
-        if ($_ -notmatch '0x80070002' -and $_.Exception.HResult -ne -2147024894) { throw }
-        Get-MpComputerStatus | Select-Object AMServiceEnabled,AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureVersion |
-            Format-List | Out-Host
-        $mp = Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform" -Directory |
-            Sort-Object LastWriteTime -Descending |
-            ForEach-Object { Join-Path $_.FullName 'MpCmdRun.exe' } |
-            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-        if (!$mp) { throw 'No se encuentra MpCmdRun.exe.' }
         & $mp -Scan -ScanType 3 -File $exe | Out-Host
         $scanExit = $LASTEXITCODE
+    } finally {
         Assert-ValidationDefender $Since @($exe)
-        if ($scanExit -ne 0) { throw "MpCmdRun devolvió $scanExit para $exe" }
     }
-    Assert-ValidationDefender $Since @($exe)
+    if ($scanExit -ne 0) { throw "MpCmdRun devolvió $scanExit para $exe" }
     [pscustomobject]@{ Path = $exe; Hash = $hash }
 }
 
@@ -324,7 +319,7 @@ function Assert-ValidationNoMacDock {
     }
 }
 
-function New-MediaCheck {
+function New-MediaCheck([switch]$ListSessions) {
     Add-Type -AssemblyName System.Runtime.WindowsRuntime
     $managerType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]
     $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
@@ -337,7 +332,10 @@ function New-MediaCheck {
     $manager = $task.Result
     {
         foreach ($session in $manager.GetSessions()) {
-            if ($session.GetPlaybackInfo().PlaybackStatus.ToString() -eq 'Playing') {
+            $status = $session.GetPlaybackInfo().PlaybackStatus.ToString()
+            if ($ListSessions) {
+                [pscustomobject]@{ Aplicacion = $session.SourceAppUserModelId; Estado = $status }
+            } elseif ($status -eq 'Playing') {
                 throw 'NO VERIFICADA: hay reproducción activa en GSMTC.'
             }
         }
