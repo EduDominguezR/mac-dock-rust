@@ -2,7 +2,7 @@
 param(
     [string]$Candidato,
     [string]$Datos,
-    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'AjustesIsla', 'Descargas', 'Lanzador', 'FinderVisual', 'FinderRueda', 'FinderOperaciones', 'Isla', 'IslaCiclos', 'AnimVentanas', 'AnimFueraPantalla', 'VistaPreviaDock', 'ReordenarDock', 'LupaDpi', 'CristalPaneles', 'MedirBase', 'MedirCompleto', 'MedirSelector', 'ModulosCaptura', 'TaskbarCreated', 'ModoJuego', 'CiclosJuego', 'UtilidadesDock')]
+    [ValidateSet('Ciclos', 'Cesion', 'Ticks', 'WinTap', 'Ajustes', 'AjustesIsla', 'Descargas', 'Lanzador', 'LanzadorTiempos', 'FinderVisual', 'FinderRueda', 'FinderOperaciones', 'Isla', 'IslaCiclos', 'AnimVentanas', 'AnimFueraPantalla', 'VistaPreviaDock', 'ReordenarDock', 'LupaDpi', 'CristalPaneles', 'CentroEsquinas', 'ReversionPaneles', 'AuditarLecturas', 'MedirBase', 'MedirCompleto', 'MedirSelector', 'ModulosCaptura', 'TaskbarCreated', 'ModoJuego', 'CiclosJuego', 'UtilidadesDock')]
     [string]$CasoArnes,
     [switch]$SoloArnes,
     [string[]]$PaqueteUnitario,
@@ -15,7 +15,8 @@ param(
     [switch]$LupaJuego,
     [switch]$Reentrada,
     [ValidateSet('BASE', 'COMPLETO', 'JUEGO')][string[]]$PerfilCandidato = @('BASE', 'COMPLETO'),
-    [ValidateSet(60, 260)][int]$CiclosPorVentana = 60
+    [ValidateSet(60, 260, 320)][int]$CiclosPorVentana = 60,
+    [string]$ReanudarCiclos
 )
 
 $ErrorActionPreference = 'Stop'
@@ -88,7 +89,7 @@ function Invoke-Arnes($Binary, [string]$Flag, [string]$Value, [int]$TimeoutMs) {
     }
 }
 
-function Invoke-ArnesEnv($Binary, [hashtable]$Vars, [string[]]$ExtraConfig, [int]$TimeoutMs, [string]$Etiqueta = '', [switch]$ReusarDatos) {
+function Invoke-ArnesEnv($Binary, [hashtable]$Vars, [string[]]$ExtraConfig, [int]$TimeoutMs, [string]$Etiqueta = '', [switch]$ReusarDatos, [string]$Reanudar) {
     Assert-ValidationSession
     Assert-ValidationNoMacDock
     Assert-ValidationDefender $started @($Binary.Path)
@@ -96,9 +97,20 @@ function Invoke-ArnesEnv($Binary, [hashtable]$Vars, [string[]]$ExtraConfig, [int
     $name = ($Vars.Keys | Sort-Object) -join '-'
     if ($Etiqueta) { $name = "$name-$Etiqueta" }
     $data = Join-Path $run ($name -replace '[^A-Za-z0-9_.-]', '_')
-    New-Item -ItemType Directory -Path $data -Force:$ReusarDatos | Out-Null
-    @('HideTaskbar=0', 'AppNap=0', 'DesktopMenu=0', 'MenuBar=0', 'Isla=0') + $ExtraConfig |
-        Set-Content -Encoding ASCII -LiteralPath (Join-Path $data 'config.ini')
+    if ($Reanudar) {
+        $data = $Reanudar
+        Assert-ValidationDataArguments @('--datos', $data)
+        if ((Get-Content -LiteralPath (Join-Path $data 'arnes-ciclos.sha256') -Raw).Trim() -ne $Binary.Hash) {
+            throw 'La reanudación requiere el mismo arnés que inició los ciclos.'
+        }
+    } else {
+        New-Item -ItemType Directory -Path $data -Force:$ReusarDatos | Out-Null
+        @('HideTaskbar=0', 'AppNap=0', 'DesktopMenu=0', 'MenuBar=0', 'Isla=0') + $ExtraConfig |
+            Set-Content -Encoding ASCII -LiteralPath (Join-Path $data 'config.ini')
+        if ($Vars.MACDOCK_TEST_STABILITY_CYCLES -eq '320') {
+            Set-Content -Encoding ASCII -LiteralPath (Join-Path $data 'arnes-ciclos.sha256') -Value $Binary.Hash
+        }
+    }
     $saved = @{}
     try {
         foreach ($key in $Vars.Keys) {
@@ -359,6 +371,9 @@ if ($RastrearModulos -and $CasoArnes -notin 'MedirBase', 'MedirCompleto') {
 }
 if ($LupaJuego -and $CasoArnes -ne 'LupaDpi') { throw '-LupaJuego requiere -CasoArnes LupaDpi.' }
 if ($Reentrada -and $CasoArnes -ne 'Ciclos') { throw '-Reentrada requiere -CasoArnes Ciclos.' }
+if ($ReanudarCiclos -and ($CasoArnes -ne 'Ciclos' -or $CiclosPorVentana -ne 320 -or $Reentrada)) {
+    throw '-ReanudarCiclos requiere -CasoArnes Ciclos -CiclosPorVentana 320 sin -Reentrada.'
+}
 if ($CandidatoAnterior -and !$Candidato) { throw '-CandidatoAnterior requiere -Candidato.' }
 if ($Candidato -or $Datos) {
     if (!$Candidato -or !$Datos -or $PaqueteUnitario -or $CasoArnes -or $SoloArnes -or $UnitariasConArnes) {
@@ -593,8 +608,12 @@ if ($CasoArnes -eq 'AnimFueraPantalla') {
     Invoke-ArnesEnv $harness @{ MACDOCK_TEST_ANIM_WINDOW = 'fuera' } @() 30000
 }
 if (!$CasoArnes -or $CasoArnes -eq 'Ciclos') {
-    $timeout = if ($CiclosPorVentana -eq 260) { 1800000 } else { 300000 }
-    if ($Reentrada) {
+    $timeout = if ($CiclosPorVentana -ge 260) { 1800000 } else { 300000 }
+    if ($CiclosPorVentana -eq 320 -and !$Reentrada) {
+        Invoke-ArnesEnv $harness @{ MACDOCK_TEST_STABILITY_CYCLES = '320' } @(
+            'IslaMedia=0', 'MusicaCentro=0', 'MusicaVisualizador=0'
+        ) $timeout -Reanudar $ReanudarCiclos
+    } elseif ($Reentrada) {
         Invoke-ArnesEnv $harness @{
             MACDOCK_TEST_STABILITY_CYCLES = [string]$CiclosPorVentana
             MACDOCK_TEST_REENTRY_ALL = '1'
@@ -632,6 +651,52 @@ if ($CasoArnes -eq 'Lanzador') {
             Assert-ValidationDefender $started @($harness.Path)
             Invoke-ArnesEnv $harness $vars $options 20000 $label -ReusarDatos
         }
+    }
+}
+if ($CasoArnes -eq 'CentroEsquinas') {
+    Invoke-ArnesEnv $harness @{ MACDOCK_TEST_CENTER_CORNERS = '1' } @() 30000
+}
+if ($CasoArnes -eq 'ReversionPaneles') {
+    Invoke-ArnesEnv $harness @{ MACDOCK_TEST_PANEL_REVERSALS = '1' } @(
+        'AutoRefresh=0', 'VolumeHud=0', 'LanzadorVidrio=0', 'MusicaCentro=0',
+        'MusicaVentana=0', 'MusicaVisualizador=0', 'ModoJuego=0'
+    ) 60000
+}
+if ($CasoArnes -eq 'AuditarLecturas') {
+    Invoke-ArnesEnv $harness @{ MACDOCK_TEST_READ_ONLY = '1' } @() 30000
+    $report = Join-Path $run 'MACDOCK_TEST_READ_ONLY\lecturas.txt'
+    $rows = ConvertFrom-StringData (Get-Content -LiteralPath $report -Raw -Encoding UTF8)
+    $scheme = [regex]::Match((powercfg /getactivescheme | Out-String), '[0-9a-f-]{36}', 'IgnoreCase').Value.ToLowerInvariant()
+    $brightness = @(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction SilentlyContinue |
+        Where-Object Active | Select-Object -ExpandProperty CurrentBrightness)
+    $batteries = @(Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue)
+    $powerResult = if (!$scheme) { 'NO VERIFICADA' } elseif ($rows.energia -eq $scheme) { 'PASS' } else { 'FAIL' }
+    $brightnessResult = if (!$brightness.Count) {
+        'NO VERIFICADA (sin panel WMI activo)'
+    } elseif ($brightness | Where-Object { $rows.brillo_panel -eq "Some($_)" }) { 'PASS' } else { 'FAIL' }
+    $batteryResult = if ($batteries.Count -ne 1) {
+        'NO VERIFICADA (sin una batería única)'
+    } elseif ($rows.bateria -match '^Some\(\((\d+),' -and
+        [Math]::Abs([int]$Matches[1] - $batteries[0].EstimatedChargeRemaining) -le 1) { 'PASS' } else { 'FAIL' }
+    @("Plan activo frente a powercfg: $powerResult", "Brillo frente a WMI: $brightnessResult",
+      "Porcentaje frente a Win32_Battery: $batteryResult",
+      'Volumen, salidas y radios: lectura del producto; comparación independiente NO VERIFICADA.') |
+        Set-Content -LiteralPath (Join-Path $run 'comparacion-lecturas.txt') -Encoding UTF8
+    if ('FAIL' -in @($powerResult, $brightnessResult, $batteryResult)) {
+        throw 'FALLIDA: una lectura del producto difiere de Windows.'
+    }
+}
+if ($CasoArnes -eq 'LanzadorTiempos') {
+    $vars = @{ MACDOCK_TEST_LAUNCHER_STEPS = 'tiempos' }
+    $options = @('AutoRefresh=0', 'VolumeHud=0', 'LanzadorVidrio=0', 'ModoJuego=0')
+    for ($i = 1; $i -le 30; $i++) {
+        $label = 'apertura-{0:D2}' -f $i
+        Invoke-ArnesEnv $harness $vars $options 20000 $label
+        $data = Join-Path $run "MACDOCK_TEST_LAUNCHER_STEPS-$label"
+        Assert-ValidationDefender $started @($harness.Path)
+        Copy-Item -LiteralPath (Join-Path $data 'launcher-tiempos.txt') -Destination (Join-Path $data 'launcher-frio.txt')
+        Assert-ValidationDefender $started @($harness.Path)
+        Invoke-ArnesEnv $harness $vars $options 20000 $label -ReusarDatos
     }
 }
 if ($CasoArnes -eq 'FinderVisual') {
