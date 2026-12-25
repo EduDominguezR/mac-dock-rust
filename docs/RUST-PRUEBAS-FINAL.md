@@ -740,3 +740,25 @@ ciclos normales y 60×12 con carga CPU/GDI sintética. Evidencia en
 **NO VERIFICADA, reposo del candidato corregido:** la comprobación
 de GSMTC indicó reproducción activa antes de medir COMPLETO.
 El respaldo de publicación no aplica a una puerta sin verificar.
+
+- **PASS, lupa Static con Modo juego y carga CPU/GDI sintética:** 36
+  pasadas, p95 máximo 11,3993 ms en Rápida y 11,3991 ms en Automática.
+  La ventana de carga produjo 15 787 fotogramas. Evidencia:
+  `%TEMP%\opencode\validar-rust-20261224-152844-435`.
+- **PASS, portable corregido extraído:** 321 ciclos por ventana
+  (Ajustes, Lanzador y Spotlight) en 1 812,31 s y salida 0. También
+  salieron con código 0 los dos EXE de mantenimiento en seco.
+  Evidencia: `%TEMP%\opencode\v15\candidato-final\pruebas-independientes-20261224-152843-815`.
+- **NO VERIFICADA:** cobertura de reentrada de 300 rondas por cada
+  ventana; contadores de ganchos y temporizadores con integración
+  real, restauración en menos de dos segundos y coste del candidato
+  corregido en reposo bajo carga. La CPU de 0,00097 % y 8,72 MiB
+  en Modo juego corresponden al primer candidato.
+- **PASS, guardas de salida:** 39/39 fuentes C# idénticas; 10 de
+  los 14 DetectionID autorizados todavía visibles, cuatro históricos
+  ausentes y cero identificadores nuevos. Los documentos y las
+  evidencias de ambos candidatos permanecen en TEMP.
+
+**Decisión: no publicado.** Las puertas de reposo y la cobertura
+indicada siguen sin verificar. `dist-rust` y `Releases-rust` no
+se modificaron.

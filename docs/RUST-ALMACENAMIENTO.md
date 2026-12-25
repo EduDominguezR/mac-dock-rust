@@ -33,3 +33,29 @@ borraron candidatos v10–v13 porque v14b no superó BASE.
 C: tenía **37 347 758 080 B** libres antes de retirar las copias
 y **37 353 684 992 B** después: **5 926 912 B** más. Evidencia:
 `%TEMP%\opencode\v14\almacenamiento-cierre.json`.
+
+## Ronda v15
+
+C: tenía **37 359 529 984 B** libres al entrar y **35 018 694 656 B**
+al cierre de las guardas. **Recuperado: 0 MiB.** La limpieza
+condicionada a verificar el candidato no se ejecutó: el reposo
+del EXE corregido quedó sin medición por reproducción activa.
+Inventario previo en `%TEMP%\opencode\v15\inventario-previo.csv`.
+
+| Ruta inventariada en TEMP | Bytes antes de la decisión | Bytes retirados |
+|---|---:|---:|
+| `v14\target-check` | 1 034 034 038 | 0 |
+| `v14\target-tests` | 392 726 954 | 0 |
+| `v15\target-check` | 1 130 541 250 | 0 |
+| `v15\target-bisect` | 187 547 905 | 0 |
+| `v15\target-bisect-1b61c75` | 189 509 501 | 0 |
+| `v10\candidato-final` | 1 975 167 | 0 |
+| `v11\candidato-final` | 5 242 432 | 0 |
+| `v12\candidato-final` | 5 377 346 | 0 |
+
+Para liberar espacio desde OneDrive, «Liberar espacio» deja los
+archivos disponibles en línea. El tamaño lógico inventariado de
+`Releases` fue 678 362 B; `dist`, 15 686 B; `prueba`, 0 B. No se
+midió cuánto ocupan físicamente. Storage Sense y la Papelera
+también permiten recuperar espacio según su configuración y
+contenido; sus tamaños no se midieron ni se modificaron.
