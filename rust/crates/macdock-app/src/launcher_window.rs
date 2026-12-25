@@ -2598,7 +2598,10 @@ pub fn run_launcher_window(
     let icon_dir = Path::new(data_dir).join("lanzador-iconos");
     let mut current_catalog_stamp = String::new();
     let mut pack_saved_once = false;
-    if !crate::stability_fixture() && icon_cache::pack_path(&icon_dir, icon_size).is_file() {
+    if !crate::game_mode::effects().active
+        && !crate::stability_fixture()
+        && icon_cache::pack_path(&icon_dir, icon_size).is_file()
+    {
         if let Some((data, stamp)) = read_catalog_cache_fast(data_dir, show_system_tools) {
             if let Some((_, icons)) = icon_cache::read_pack(
                 &icon_dir,
@@ -3261,6 +3264,23 @@ mod tests {
         assert_eq!(cache_stamp_from_header(header, 3082, true), None);
         assert_eq!(cache_stamp_from_header(header, 1033, false), None);
         assert_eq!(cache_stamp_from_header("1\t3082\tstamp", 3082, false), None);
+    }
+
+    #[test]
+    fn catalog_stamp_changes_when_an_isolated_shortcut_is_added_or_removed() {
+        let dir =
+            std::env::temp_dir().join(format!("macdock-catalog-stamp-{}", std::process::id()));
+        let apps = dir.join("Apps");
+        std::fs::create_dir_all(&apps).unwrap();
+        let data_dir = dir.to_str().unwrap();
+        let before = catalog_stamp(data_dir);
+        let shortcut = apps.join("MacDock-prueba.lnk");
+        std::fs::write(&shortcut, b"fixture").unwrap();
+        let installed = catalog_stamp(data_dir);
+        assert_ne!(installed, before);
+        std::fs::remove_file(shortcut).unwrap();
+        assert_ne!(catalog_stamp(data_dir), installed);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
