@@ -1,5 +1,20 @@
 # RUST-MEMORIA — Presupuesto y desglose de memoria (MacDock Rust)
 
+## Ronda v18: medición válida intercalada (`v15` / `v16` / `v17`)
+
+Protocolo de escritorio quieto: puntero aparcado en `(768, 10)` sobre pantalla `1536×864` (8 procesadores lógicos), `GetLastInputInfo` sin cambios, foco estable, sin sesiones SMTC activas y sin eventos nuevos de Defender. **18/18 ventanas válidas de 181 s, 0 descartadas.** Ejecutables release extraídos de los ZIP portables.
+
+| Versión | Perfil | Private mediana (rango, MiB) | CPU máquina mediana (rango, %) | Hilos | Handles | GDI / USER | Módulos | EXE (B) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| v15 (`a681b45`) | BASE | **9,395** (9,266–9,430) | **0,00211** (0,00105–0,00632) | 6 | 376 | 48 / 10 | 60–61 | 1 980 416 |
+| v16 (`dd65814`) | BASE | **9,203** (9,195–9,234) | **0,00105** (0,00105–0,00316) | 6 | 376 | 48 / 10 | 60 | 2 032 640 |
+| v17 (`7ee69d9`) | BASE | **9,211** (9,188–9,215) | **0,00211** (0,00000–0,00527) | 6 | 376 | 48 / 10 | 60 | 2 058 240 |
+| v15 (`a681b45`) | COMPLETO | **12,148** (12,078–12,758) | **0,07899** (0,07264–0,10111) | 8 | 416 | 58 / 18 | 65 | 1 980 416 |
+| v16 (`dd65814`) | COMPLETO | **12,062** (12,027–12,758) | **0,07897** (0,07159–0,08635) | 8 | 416 | 58 / 18 | 65 | 2 032 640 |
+| v17 (`7ee69d9`) | COMPLETO | **12,211** (12,035–12,402) | **0,08849** (0,08741–0,09901) | 8 | 416 | 58 / 18 | 65 | 2 058 240 |
+
+**Veredicto:** **NO hubo regresión de `COMPLETO` en v16 ni v17.** Las tres ventanas de v17 `COMPLETO` cumplen `≤ 13,5 MiB` y `≤ 0,1 %` CPU. Se omite la bisección. Evidencia: `%TEMP%\opencode\v18\reposo\resultados.csv`.
+
 ## Ronda v16: reposo del v15 corregido
 
 El portable extraído de `a681b45` dio **8,895–9,130 MiB** en

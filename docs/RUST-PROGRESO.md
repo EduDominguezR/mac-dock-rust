@@ -2,6 +2,12 @@
 
 ## Estado actual
 
+**v18 publicado en `dist-rust\` y `Releases-rust\`** (EXE `2 071 552 B`, SHA-256 `8062DA1F6D83A7638C7A137FD891D1292EA1BD1E3EB67ED5E9B237D262090AB6`):
+- **Reposo válido (18/18, 0 descartadas):** v17 `BASE` 9,211 MiB / 0,00211 %, `COMPLETO` 12,211 MiB / 0,08849 % (sin regresión respecto a v15 12,148 MiB / 0,07899 %).
+- **Lanzador (`4533159`):** paquete secuencial de iconos `pack-{size}.bin` + lectura rápida de catálogo.
+- **Iconos ocultos `^` y bandeja (`af30751`):** `IUIAutomation` perezoso sin teclas sintéticas, verificado en Windows 11 Build `26300.10251`.
+- **Calidad y disco:** `fmt`, `clippy -D warnings`, **397/397 pruebas unitarias**, 0 DetectionID nuevos, 39/39 `src/*.cs` idénticos, **+5,76 MiB netos** libres tras limpieza (869,11 MiB recuperados). Detalle en [Ronda v18](RUST-PRUEBAS-FINAL.md#ronda-v18).
+
 v15 parte de `1b61c75`, cierre documental `04390c9`. El bisect no
 reprodujo el salto de BASE. El despacho Win32 común difiere las
 notificaciones que pueden reenviarse y conserva la clausura si

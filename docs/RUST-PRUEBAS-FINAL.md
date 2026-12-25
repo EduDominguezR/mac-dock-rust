@@ -1028,3 +1028,16 @@ El inventario de almacenamiento no encontró `target` en ninguno de los
 dos proyectos de OneDrive. Conserva la caché de descargas de Cargo y
 las toolchains. Quedan bajo control del usuario «Liberar espacio» de
 OneDrive, el Sensor de almacenamiento de Windows y la Papelera.
+
+## Ronda v18
+
+| Área o puerta | Estado | Evidencia y alcance |
+|---|---|---|
+| Reposo válido intercalado (`v15`/`v16`/`v17`) | **PASS** | 18/18 ventanas válidas de 181 s, **0 descartadas**, 0 detecciones nuevas de Defender. v17 `BASE`: 9,211 MiB / 0,00211 %. v17 `COMPLETO`: 12,211 MiB / 0,08849 %. Sin regresión de `COMPLETO`. Evidencia: `%TEMP%\opencode\v18\reposo\resultados.csv`. |
+| Lanzador — paquete secuencial (`4533159`) | **PASS unitario; tiempo cálido NO VERIFICADO** | Nuevo `pack-{size}.bin` con prueba de ida/vuelta e invalidación por huella, idioma, tamaño y `show_system_tools`. La medición de 30 parejas frías/cálidas por escala (100/125/150 %) queda pendiente de reejecución con el arnés. |
+| Iconos ocultos `^` y bandeja MenuBar (`af30751`) | **PASS unitario + prueba real parcial** | `tray_uia::tests` y `dock_utilities::tests::overflow_position_*` superados. En escritorio real Windows 11 Build `26300.10251`, `InvokePattern::Invoke()` sobre `DesktopWindowContentBridge → SystemTrayIcon («Mostrar iconos ocultos»)` abrió y cerró `TopLevelWindowForOverflowXamlIsland` (`193×93 px`, PID de `explorer.exe`). En la primera apertura en frío la creación de la isla XAML puede superar 1,5 s. |
+| `cargo fmt`, `clippy -D warnings` y suites unitarias | **PASS** | Formato limpio; Clippy con `-D warnings` en configuración predeterminada y con `test-harness`; **397 passed, 0 failed**. |
+| Metadatos, ZIP y Defender | **PASS** | `MacDock.exe` (`2 071 552 B`, SHA-256 `8062DA1F6D83A7638C7A137FD891D1292EA1BD1E3EB67ED5E9B237D262090AB6`): `asInvoker`, `PerMonitorV2`, `VERSIONINFO 3.7.0.0`, sin `MACDOCK_TEST_` ni `PERF_TEST` (ASCII/UTF-16LE). ZIPs cotejados por SHA-256. Escaneo estático de Defender: **0 amenazas**, 10/14 DetectionID históricos y **0 nuevos**. |
+| Publicación en el proyecto | **PASS** | Copiado y verificado por SHA-256 en `dist-rust\MacDock.exe` y `Releases-rust\` (`MacDock.exe`, `MacDock-Portable.zip`, `MacDock-Instalador.zip`, `SHA256SUMS.txt`, `NOTAS-v18.md`). `Releases-rust\anteriores\` intacto. |
+| Fuentes C# de referencia | **PASS** | 39/39 SHA-256 idénticos al inicio y al final. |
+| Almacenamiento | **PASS (+5,76 MiB netos)** | Entrada 39 578 808 320 B → pico 38 673 518 592 B → salida 39 584 849 920 B (**911 331 328 B / 869,11 MiB recuperados** en limpieza). Inventario de solo lectura en `RUST-ALMACENAMIENTO.md`. |

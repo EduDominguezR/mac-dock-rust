@@ -2,6 +2,18 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v18
+
+- **Sin regresión de `COMPLETO`:** al aparcar el puntero en `(768, 10)` lejos de la zona de lupa durante 18 ventanas intercaladas de 181 s (`v15`/`v16`/`v17` × `BASE`/`COMPLETO`), se obtuvieron **18/18 ventanas válidas y 0 descartadas**. Las medianas de `COMPLETO` fueron 12,148 MiB / 0,07899 % (v15), 12,062 MiB / 0,07897 % (v16) y 12,211 MiB / 0,08849 % (v17). Se omitió la bisección de la sección 2.
+- **Lanzador — paquete secuencial (`4533159`):** el arnés anterior caminaba recursivamente Menú Inicio/Escritorio/Apps (`catalog_stamp`) antes de entregar los nombres y abría un `{slot}.bin` con `metadata()` por cada icono. Se añadió `pack-{size}.bin` (lectura secuencial única, preescalado, invalidación por idioma, tamaño/DPI, `show_system_tools` y huella de catálogo) junto con `read_catalog_cache_fast` y reconciliación de huella diferida al trabajador en segundo plano.
+- **Diagnóstico del botón `^` (Windows 11 Build `26300.10251`, 26H2):**
+  - La enumeración UIA de solo lectura sobre `Shell_TrayWnd` (`65768`) devolvió solo 3 descendientes en la vista predeterminada porque el área de iconos en Windows 11 reside en el hijo `Windows.UI.Composition.DesktopWindowContentBridge` (`66052`).
+  - Dentro de ese puente hay 6 botones que comparten `AutomationId = 'SystemTrayIcon'` y `ClassName = 'SystemTray.AccentButton'`; el chevron se distingue por `Name = 'Mostrar iconos ocultos'` (`InvokePattern` + `ScrollItemPattern`). En Windows 10 el `AutomationId` invariante es `'1502'`.
+  - Antes de invocar el chevron, `TopLevelWindowForOverflowXamlIsland` y `NotifyIconOverflowWindow` **no existen** (`0`). Tras `InvokePattern::Invoke()`, apareció `TopLevelWindowForOverflowXamlIsland` (`1377878`, título `'Ventana de desbordamiento de la bandeja del sistema.'`, PID de `explorer.exe`, `193×93 px`).
+  - Se reemplazó el `find_window` + `show_window` de `dock_utilities.rs` y las teclas sintéticas de `RealTaskbarBackend::show_tray` (`Win+B`/Enter/Esc) por la invocación perezosa de `IUIAutomation` en `macdock-native::tray_uia` (sin objetos COM residentes, sin teclas sintéticas, sin nuevos ganchos ni hilos).
+  - En fallback (chevron ausente o ventana no visible en el plazo acotado de 1,5 s), se registra una línea en `error.log` y el tooltip del botón `^` muestra «No se pudo abrir los iconos ocultos» sin dejarlo atascado.
+- **Publicación y limpieza:** las puertas estáticas, unitarias (397/397), de reposo válido y de Defender (0 ID nuevos) pasaron. Se publicó `v18` (`8062DA1F...0AB6`) en `dist-rust\` y `Releases-rust\` sin tocar `Releases-rust\anteriores\`.
+
 ## Ronda v17
 
 - No hay herramienta `TaskCreate` disponible. La lista de trabajo y

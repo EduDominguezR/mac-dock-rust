@@ -62,3 +62,12 @@ real de GPU: **NO VERIFICADA**.
 - En un escritorio desbloqueado, recorrer ambas variantes del Centro y el Lanzador con ratón y teclado. Comprobar el engranaje, la ayuda «Ajustes de MacDock» y que se enfoca una única instancia.
 - Comprobar las tarjetas con sesiones de audio reales, Wi-Fi/Bluetooth, brillo, volumen, DPI reales 100–200 %, cambio de monitor y reducción de movimiento. Estos resultados no se infieren del banco de dibujo ni del backend simulado.
 - Desbordamiento real de Explorer, cambio de distribución del teclado, juegos, antitrampas, pantalla completa exclusiva, VRR y flujos reales de instalación y Startup quedan **NO VERIFICADOS** en la ronda automatizada.
+
+## Comprobaciones manuales de v18
+
+| Caso | Pasos | Qué registrar |
+|---|---|---|
+| Botón `^` del Dock (MenuBar apagada) | Con `MenuBar=0` y `MostrarIconosOcultos=1`, haz clic en `^` y luego otro clic o `Esc`. | Si aparece la ventana nativa encima de `^`, si se cierra al repetir el clic y si el tooltip muestra «No se pudo abrir los iconos ocultos» ante un fallo. |
+| Bandeja de MenuBar (MenuBar encendida) | Con `MenuBar=1`, haz clic en el botón de bandeja. | Comprueba que usa UI Automation sin teclas sintéticas y que se oculta al repetir clic o perder foco. |
+| Windows 10 y monitores secundarios | En Windows 10 (`NotifyIconOverflowWindow`) o con un segundo monitor y distinto DPI, repite el clic en `^`. | Build de Windows, DPI, posición final y si el flyout queda acotado al área de trabajo. |
+| Lanzador cálido | Abre y cierra el Lanzador dos veces seguidas tras iniciar MacDock. | Si en la segunda apertura aparecen nombres e iconos juntos en el primer fotograma y si al instalar/desinstalar una app se actualiza el catálogo. |

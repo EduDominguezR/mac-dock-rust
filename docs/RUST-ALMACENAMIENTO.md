@@ -89,3 +89,37 @@ No existía candidato v13. Se conservaron los informes y manifiestos de los cand
 Detalle por ruta: `%TEMP%\opencode\v16\almacenamiento-cambios.csv`.
 
 Tras los 30 minutos de Interaction, se retiró `v16\MacDock-Portable-extraido` (**2 042 560 → 0 B**). El volumen pasó de **40 625 741 824** a **40 627 802 112 B** libres (**2 060 288 B** más). Total de los dos intervalos de limpieza: **6 598 950 912 B** de espacio libre recuperado; **6 661 887 729 B** lógicos retirados. Se comprobó `SHA256SUMS.txt` después de borrar el duplicado. Evidencia complementaria: `%TEMP%\opencode\v16\almacenamiento-portable-extraido.json`.
+
+## Ronda v18
+
+Espacio libre en C: al entrar: **39 578 808 320 B**. Punto más bajo (pico de uso durante la compilación release con destino compartido único): **38 673 518 592 B** (~905 MB de pico). Espacio libre al cierre tras limpieza: **39 584 849 920 B** (**+6 041 600 B / +5,76 MiB de ganancia neta** frente a la entrada).
+
+Se usó un único `CARGO_TARGET_DIR` fuera de OneDrive (`%TEMP%\opencode\v18\shared-target`) con `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0` y `CARGO_INCREMENTAL=0`.
+
+| Ruta retirada | Bytes lógicos |
+|---|---:|
+| `%TEMP%\opencode\v18\shared-target` | 789 420 465 |
+| `%USERPROFILE%\.cargo\registry\src` | 117 940 971 |
+| **Recuperado medido en C:** | **911 331 328 (869,11 MiB)** |
+
+Se conservaron `v18\candidato-final`, las cachés comprimidas `%USERPROFILE%\.cargo\registry\cache`, las toolchains de `.rustup`, `.git`, fuentes, `referencias\`, `README*`, `capturas\` y `Releases-rust\anteriores\`.
+
+### Inventario de solo lectura para el usuario (sin borrados)
+
+| Ruta | Tamaño (MiB) | ¿Seguro para limpiar? | Cómo limpiarla |
+|---|---:|---|---|
+| `C:\Users\reyes\AppData\Roaming` | 16 685,3 | Revisar por subcarpeta | Inspeccionar cachés de apps; no borrar datos de perfil ni licencias. |
+| `C:\Users\reyes\AppData\Local\Temp` | 11 392,9 | Sí (archivos antiguos) | Sensor de almacenamiento de Windows o Liberador de espacio en disco. |
+| `C:\Users\reyes\OneDrive` | 7 013,0 | Sí (sin borrar en la nube) | Clic derecho → **Liberar espacio** (deja los archivos solo en línea). |
+| `C:\Users\reyes\AppData\Local\Packages` | 2 984,2 | Parcial | Usar Configuración → Aplicaciones instaladas para restablecer/desinstalar apps UWP. |
+| `C:\Users\reyes\AppData\Local\Microsoft` | 2 910,2 | Parcial | Cachés de Edge/Teams/Windows mediante Sensor de almacenamiento. |
+| `C:\Users\reyes\AppData\Local\BraveSoftware` | 2 903,0 | Parcial (solo caché) | Borrar caché desde la configuración de Brave (no borrar contraseñas/marcadores). |
+| `C:\Users\reyes\Downloads` | 1 887,6 | Revisar manualmente | Eliminar instaladores o ZIP ya no necesarios y vaciar la Papelera. |
+| `C:\Users\reyes\.rustup` | 1 681,1 | No (toolchains activas) | Conservar para compilar MacDock Rust. |
+| `C:\Users\reyes\AppData\Local\npm-cache` | 1 078,3 | Sí | Ejecutar `npm cache clean --force`. |
+| `C:\Users\reyes\.cargo\registry\cache` | 128,8 | Conservar | Evita descargas repetidas de Cargo. |
+| `C:\Users\reyes\.cache` | 37,1 | Sí (regenerable) | Borrar subcarpetas de herramientas sin uso. |
+| `C:\Users\reyes\Documents` | 11,0 | Revisar manualmente | Documentos del usuario. |
+| `C:\Users\reyes\.gemini` | 9,9 | No | Datos de conversación/configuración del agente. |
+| `C:\Users\reyes\AppData\Local\Docker` | 1,7 | Revisar | `docker system prune` si aplica. |
+| `hiberfil.sys`, `pagefile.sys`, `Windows.old`, Delivery Optimization | No presente o no legible | — | Requieren privilegios o no existen en la ruta consultada. |
