@@ -5,6 +5,12 @@ Base: commit `f4c4760`. Juez: `src/*.cs` (39 ficheros, SHA-256 idénticos a
 probado), **PARCIAL** (parte sin integrar o sin validar), **PENDIENTE**,
 **VALIDADO** = MIGRADO + prueba de paridad/visual en verde.
 
+**v16, nombres del Lanzador:** los accesos directos y sus categorías
+usan nombres de presentación del Shell. La búsqueda también coincide
+con el nombre de archivo. La caché de nombres se invalida por idioma
+de interfaz y cambios en el acceso directo o su `desktop.ini`.
+El Shell sigue enumerando las aplicaciones empaquetadas.
+
 **v15, Modo juego (solo Rust):** C# no tiene esta función. Rust persiste
 Desactivado, Automático o Siempre y reconoce señales de Windows y
 nombres de ejecutables elegidos por el usuario. La comprobación de

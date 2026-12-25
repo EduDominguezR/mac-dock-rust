@@ -492,7 +492,7 @@ impl LauncherState {
                 (if q.is_empty() {
                     !self.hidden_tools.contains(path)
                 } else {
-                    t.to_lowercase().contains(&q)
+                    app_name_matches(t, path, &q)
                 }) && chip_matches(&self.chip, folder, &groups)
             })
             .map(|(i, _)| i)
@@ -1636,8 +1636,94 @@ fn system_tool(folder: &str, target: &str, windows: &str) -> bool {
                 || target == format!("{windows}\\explorer.exe")))
 }
 
-fn load_catalog(data_dir: &str, show_system_tools: bool) -> CatalogData {
+fn app_name_matches(display: &str, path: &str, query: &str) -> bool {
+    display.to_lowercase().contains(query)
+        || path
+            .rsplit(['\\', '/'])
+            .next()
+            .is_some_and(|name| name.to_lowercase().contains(query))
+}
+
+fn shortcut_name_stamp(path: &Path) -> Option<String> {
+    let stamp = |metadata: std::fs::Metadata| {
+        let modified = metadata
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        Some(format!("{}:{}", metadata.len(), modified.as_nanos()))
+    };
+    let link = stamp(path.metadata().ok()?)?;
+    let folder = path.parent()?.join("desktop.ini");
+    let resources = folder.metadata().ok().and_then(stamp).unwrap_or_default();
+    Some(format!("{link}:{resources}"))
+}
+
+fn localize_shortcuts(
+    entries: &mut [(String, String, String)],
+    cache_file: &Path,
+    ui_language: u16,
+    write_cache: bool,
+    shell_name: impl Fn(&str) -> Option<String>,
+) {
+    const MAX_CACHE: u64 = 512 * 1024;
+    let header = format!("1:{ui_language}");
+    let raw = cache_file
+        .metadata()
+        .ok()
+        .filter(|file| file.len() <= MAX_CACHE)
+        .and_then(|_| std::fs::read_to_string(cache_file).ok())
+        .unwrap_or_default();
+    let mut lines = raw.lines();
+    let cached: HashMap<_, _> = if lines.next() == Some(header.as_str()) {
+        lines
+            .filter_map(|line| {
+                let mut fields = line.splitn(3, '\t');
+                let (path, stamp, name) = (fields.next()?, fields.next()?, fields.next()?);
+                (!name.is_empty()).then_some((path, (stamp, name)))
+            })
+            .collect()
+    } else {
+        HashMap::new()
+    };
+    let mut updated = header + "\n";
+    for (display, path, _) in entries {
+        let stamp = shortcut_name_stamp(Path::new(path));
+        let resolved = cached
+            .get(path.as_str())
+            .filter(|(saved, _)| stamp.as_deref() == Some(*saved))
+            .map(|(_, name)| (*name).to_owned())
+            .or_else(|| shell_name(path));
+        let Some(name) = resolved.filter(|name| !name.trim().is_empty()) else {
+            continue;
+        };
+        *display = name;
+        if let Some(stamp) = stamp.filter(|_| {
+            write_cache
+                && !path.chars().any(char::is_control)
+                && !display.chars().any(char::is_control)
+        }) {
+            use std::fmt::Write;
+            let _ = writeln!(updated, "{path}\t{stamp}\t{display}");
+        }
+    }
+    if write_cache && updated.len() as u64 <= MAX_CACHE && updated != raw {
+        let _ = std::fs::write(cache_file, updated);
+    }
+}
+
+fn load_catalog(data_dir: &str, show_system_tools: bool, write_cache: bool) -> CatalogData {
     let mut entries = crate::collect_shortcuts(data_dir);
+    if !crate::stability_fixture() {
+        use macdock_native::shell_com::{shortcut_display_name, user_ui_language};
+        localize_shortcuts(
+            &mut entries,
+            &Path::new(data_dir).join("lanzador-nombres.txt"),
+            user_ui_language(),
+            write_cache,
+            shortcut_display_name,
+        );
+    }
     let windows = std::env::var("WINDIR").unwrap_or_default();
     let hidden_tools = if show_system_tools {
         HashSet::new()
@@ -1653,6 +1739,26 @@ fn load_catalog(data_dir: &str, show_system_tools: bool) -> CatalogData {
             })
             .collect()
     };
+    let mut category_names = HashMap::new();
+    for (_, path, folder) in entries
+        .iter_mut()
+        .filter(|(_, _, folder)| !folder.is_empty())
+    {
+        let Some(directory) = Path::new(path).ancestors().skip(1).find(|ancestor| {
+            ancestor
+                .file_name()
+                .is_some_and(|name| name == folder.as_str())
+        }) else {
+            continue;
+        };
+        let name = category_names
+            .entry(directory.to_owned())
+            .or_insert_with(|| {
+                macdock_native::shell_com::shortcut_display_name(&directory.to_string_lossy())
+                    .unwrap_or_else(|| folder.clone())
+            });
+        folder.clone_from(name);
+    }
     let packaged = if crate::stability_fixture() {
         Vec::new()
     } else {
@@ -2214,7 +2320,8 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let request_catalog = || {
         let dd = data_dir.to_string();
-        crate::ui_worker::submit(move || load_catalog(&dd, show_system_tools))
+        let write_cache = !crate::game_mode::effects().active;
+        crate::ui_worker::submit(move || load_catalog(&dd, show_system_tools, write_cache))
     };
     let mut catalog_rx = Some(request_catalog());
     let optics = crate::glass_engine::optics(&cfg, macdock_core::glass::Surface::Launcher);
@@ -2669,12 +2776,42 @@ mod tests {
         // el catálogo del sistema de esta máquina.
         let dir = std::env::temp_dir().join(format!("macdock-s-catalog-{}", std::process::id()));
         let dir_s = dir.to_string_lossy().into_owned();
-        let rx = crate::ui_worker::submit(move || load_catalog(&dir_s, true));
+        let rx = crate::ui_worker::submit(move || load_catalog(&dir_s, true, false));
         let data = rx
             .recv_timeout(std::time::Duration::from_secs(30))
             .expect("catalogo sin entregar en 30 s");
         assert!(!data.entries.is_empty(), "sin entradas del catálogo");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn localized_names_are_cached_per_language_and_original_filenames_are_searchable() {
+        let dir = std::env::temp_dir().join(format!("macdock-nombres-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let shortcut = dir.join("Calculator.lnk");
+        std::fs::write(&shortcut, b"fixture").unwrap();
+        let path = shortcut.to_string_lossy().into_owned();
+        let cache = dir.join("names.txt");
+        let mut entries = [("Calculator".to_owned(), path.clone(), String::new())];
+        localize_shortcuts(&mut entries, &cache, 0x0c0a, true, |_| {
+            Some("Calculadora".to_owned())
+        });
+        assert_eq!(entries[0].0, "Calculadora");
+        assert!(app_name_matches(&entries[0].0, &path, "calculadora"));
+        assert!(app_name_matches(&entries[0].0, &path, "calculator"));
+        localize_shortcuts(&mut entries, &cache, 0x0c0a, true, |_| {
+            panic!("se debía reutilizar el nombre del mismo idioma")
+        });
+        localize_shortcuts(&mut entries, &cache, 0x0409, true, |_| {
+            Some("Calculator".to_owned())
+        });
+        assert_eq!(entries[0].0, "Calculator");
+        std::fs::write(&shortcut, b"fixture modificado").unwrap();
+        localize_shortcuts(&mut entries, &cache, 0x0409, true, |_| {
+            Some("Calculator 2".to_owned())
+        });
+        assert_eq!(entries[0].0, "Calculator 2");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

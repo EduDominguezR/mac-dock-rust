@@ -792,3 +792,46 @@ en estas seis ejecuciones del EXE de distribución.
 confirmó que el préstamo se tomaba antes de examinar el mensaje,
 y se identificaron las rutas síncronas de captura y activación.
 Véase [el informe forense](RUST-FORENSE-V14.md#comprobación-de-v16).
+
+- **PASS, reentrada sintética:** 300 rondas por HWND de prueba
+  para Ajustes, Lanzador, ambos Centros, Finder, Spotlight,
+  Quick Look, Isla, MenuBar, volumen general y por aplicación,
+  Periféricos, reproductor, widgets y menú contextual. El proceso
+  terminó sin pánico. Cada ronda verifica el despacho compartido
+  ocupado; no vuelve a ejecutar las notificaciones ficticias
+  de foco y captura. Evidencia:
+  `%TEMP%\opencode\validar-rust-20261224-164901-911`.
+- **PASS, CPU de Modo juego en el portable:** 0,000 % en 193,67 s
+  con 14 300 fotogramas de carga sintética CPU/GDI. Private:
+  9,110 MiB frente a una mediana BASE de 8,990 (+0,120 MiB,
+  dentro del ruido de ±1,5 MiB). No se acredita que Private sea
+  estrictamente menor o igual. Evidencia:
+  `%TEMP%\opencode\v16\a-restante-20261224-164437-470`.
+- **PASS, arnés de integración de Modo juego:** 300 transiciones,
+  27,964 ms de latencia máxima medida al restaurar. Se restauró
+  el modo de cristal y volvió el temporizador de reloj; había
+  uno antes, cero durante y uno después. Cero ganchos de bajo
+  nivel durante la prueba; **NO VERIFICADA** la reinstalación
+  de ganchos preexistentes porque la prueba no instala ganchos
+  globales. Juegos reales, antitrampas, pantalla exclusiva real
+  y VRR siguen **NO VERIFICADOS**. Evidencia:
+  `%TEMP%\opencode\validar-rust-20261224-164827-067`.
+
+### Lanzador
+
+**B2, medición de partida:** en seis aperturas con datos de prueba
+nuevos, la ventana se creó en 0–1 ms, el esqueleto se presentó en
+17–20 ms, los nombres en 322–341 ms y los primeros iconos en
+621–737 ms. El arnés de partida mide el primer lote, no el
+instante en que se completa la página. El catálogo llega del
+trabajador antes de que el dibujo pueda encolar los iconos.
+Evidencia: `%TEMP%\opencode\validar-rust-20261224-165415-373`.
+
+**B3, PASS en el arnés:** 210 pruebas de `macdock-app` y matriz
+del Lanzador a 100/125/150 %, claro y oscuro. El proveedor falso
+comprueba nombre visible, búsqueda por nombre de archivo,
+reutilización por idioma e invalidación por cambios del acceso
+directo. Evidencia: `%TEMP%\opencode\validar-rust-20261224-165710-622`
+y `%TEMP%\opencode\validar-rust-20261224-165749-801`.
+**NO VERIFICADA:** comparación en escritorios reales con Windows
+configurado en dos idiomas.

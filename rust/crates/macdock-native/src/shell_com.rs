@@ -29,6 +29,52 @@ use windows::Win32::UI::Shell::{
 /// Prefijo de rutas empaquetadas (`LauncherPackaged.Prefix`).
 pub const PACKAGED_PREFIX: &str = "shell:AppsFolder\\";
 
+pub fn user_ui_language() -> u16 {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetUserDefaultUILanguage() -> u16;
+    }
+    unsafe { GetUserDefaultUILanguage() }
+}
+
+fn indirect_display_name(resource: &str) -> Option<String> {
+    use windows::Win32::UI::Shell::SHLoadIndirectString;
+
+    let mut buffer = [0u16; 512];
+    unsafe { SHLoadIndirectString(&HSTRING::from(resource), &mut buffer, None).ok()? };
+    let end = buffer.iter().position(|&unit| unit == 0)?;
+    let value = String::from_utf16(&buffer[..end]).ok()?;
+    let value = value.trim();
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+pub fn shortcut_display_name(path: &str) -> Option<String> {
+    use windows::Win32::UI::Shell::SHGetLocalizedName;
+
+    if !ensure_com() {
+        return None;
+    }
+    let path = HSTRING::from(path);
+    let mut module = [0u16; 1024];
+    let mut resource = 0i32;
+    unsafe {
+        if SHGetLocalizedName(&path, &mut module, &mut resource).is_ok() {
+            let end = module.iter().position(|&unit| unit == 0)?;
+            let module = String::from_utf16(&module[..end]).ok()?;
+            if let Some(name) =
+                indirect_display_name(&format!("@{module},-{}", resource.unsigned_abs()))
+            {
+                return Some(name);
+            }
+        }
+        let item: IShellItem = SHCreateItemFromParsingName(&path, None::<&IBindCtx>).ok()?;
+        let name = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?;
+        let result = name.to_string().ok();
+        CoTaskMemFree(Some(name.0.cast()));
+        result.filter(|value| !value.trim().is_empty())
+    }
+}
+
 pub fn explorer_selected_path(hwnd: Hwnd) -> Option<String> {
     use windows::Win32::System::Com::CLSCTX_ALL;
     use windows::Win32::System::Variant::{VARIANT, VT_I4};
@@ -152,7 +198,12 @@ pub fn packaged_apps() -> Option<Vec<(String, String)>> {
             CoTaskMemFree(Some(name_pw.0 as *const std::ffi::c_void));
             let name = name.trim();
             if !name.is_empty() {
-                out.push((name.to_string(), format!("{PACKAGED_PREFIX}{id}")));
+                let name = if name.starts_with('@') {
+                    indirect_display_name(name).unwrap_or_else(|| id.clone())
+                } else {
+                    name.to_owned()
+                };
+                out.push((name, format!("{PACKAGED_PREFIX}{id}")));
             }
         }
         Some(out)
