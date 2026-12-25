@@ -15,6 +15,20 @@ Para cada fallo, anota hora, SHA-256, opción, escala, monitor, tema y
 fondo; adjunta una captura si se puede y las líneas cercanas de
 `error.log` de esa instancia. No incluyas datos personales.
 
+### Comprobaciones pendientes de v17
+
+Para el diagnóstico aislado de v17, añade `--primer-plano` después de
+`--datos` y de la carpeta de prueba en `%TEMP%\opencode`. Este modo
+omite la integración de la barra de tareas y los observadores globales.
+
+| Caso | Evidencia que falta |
+|---|---|
+| Clásico y Cápsulas | En 100/150 % y ambos temas, captura el contorno sobre fondos claros y oscuros en Static, Frosted y Live. Revisa el nombre de red y el título multimedia cortados, la indicación de silencio, la salida de audio, el foco por Tab y el pie. |
+| Reapertura | Con las animaciones de Windows activas, cierra y vuelve a abrir Centro, Lanzador, Finder, Spotlight, Volumen por aplicación y Periféricos durante el fundido. Registra el HWND, si aparece algún fotograma vacío y el instante de fin de la animación. |
+| Volumen por aplicación | Abre desde Clásico, Cápsulas y Ajustes. Compara el nombre de la salida y las sesiones con el mezclador de Windows. Para comprobar los picos, usa solo una sesión de tono del arnés. Prueba nivel y silencio con el proveedor falso. |
+| Periféricos | Compara una lectura del panel con Windows cuando aparezca un cambio de dispositivo. Registra alias/ocultación y los estados de carga, batería baja y desconexión con el proveedor falso. Revisa rueda, flechas, AvPág, RePág, Inicio, Fin y Esc. |
+| Ajustes | En datos temporales, comprueba la persistencia y aplicación tras reabrir cada sección. Usa los backends falsos para energía, radio, audio, brillo, registro y barra de tareas. |
+
 | Caso | Pasos | Resultado esperado y qué registrar | Riesgo y cómo deshacer |
 |---|---|---|---|
 | **Primero:** halo | Prueba Static, Frosted y Live. En cada modo maximiza una ventana de prueba, prueba Win+D y cambia a un fondo de prueba; repite con ocultación automática. | Sin franjas claras ni restos tras cada transición. Registra el modo y qué transición los provoca. | La ocultación afecta al escritorio; anota los ajustes originales y restáuralos al terminar. |

@@ -919,3 +919,75 @@ usa proveedores falsos y no sintetiza teclas.
 - **PASS**: Interaction del portable extraído durante 30 minutos. 101 aperturas y cierres por ventana, en orden aleatorio (Ajustes, Lanzador y Spotlight; 303 en total). Última muestra a los **1 810,79 s**: 13 664 256 B privados, 466 handles, 49 GDI, 20 USER. Cierre normal con código 0. Evidencia: `%TEMP%\opencode\v16\interaccion-candidato\humo.csv`.
 - **NO VERIFICADA**: revisión visual y accesibilidad con hardware/DPI reales, todos los efectos de cada opción de Ajustes en escritorio, conmutación de radios y salida de audio, los permisos de Explorer y juegos reales. B2 sigue en **FAIL** de tiempo cálido. No se publicaron binarios en `dist-rust\` ni `Releases-rust\`.
 - **Guardas finales**: 10 ID observados tanto al entrar como al salir, de 14 admitidos, cero nuevos. Los 39 archivos C# coinciden con el SHA-256 de entrada y con `..\mac-os-main\src`. Se volvieron a comprobar los hashes del candidato tras retirar sus duplicados. Registros `defender-salida.json` y `csharp-salida.csv` en `%TEMP%\opencode\v16`.
+
+## Ronda v17
+
+| Función o puerta | Estado | Evidencia y alcance |
+|---|---|---|
+| Reposo BASE y COMPLETO; bisección de v16 | **NO VERIFICADA** | Diez releases históricos compilados desde Git (`v17\serie-release-limpia\binarios.csv`). El primer arnés optimizado, `a681b45`, pasó el escaneo estático y obtuvo primer plano. Se descartó antes de medir porque el puntero estaba en el área que activa la lupa. La lectura posterior seguía a 97 px del borde inferior. No se reprodujeron el exceso ni su causa. |
+| Bordes de Clásico y Cápsulas | **PASS en DIB** | A 100/125/150/200 %, claro/oscuro y tres fondos de prueba, había en total 15 696 píxeles pintados fuera del contorno (tolerancia de 1,5 px). Con la máscara quedan 0 de 48 casos. `validar-rust-20261225-104202-944\MACDOCK_TEST_CENTER_CORNERS\centro-esquinas.csv`. El compositor, la textura real y las demás ventanas no se acreditan con esta sonda. |
+| Reapertura de Centro, Lanzador, Finder, Spotlight, Aplicaciones y Periféricos | **PASS de instancia** | 18 aperturas, tres demoras de cierre (30/80/130 ms) por ventana, mismo HWND y contenido visible después de reabrir. `validar-rust-20261225-104853-202\MACDOCK_TEST_PANEL_REVERSALS\reversiones.csv`. El arnés habilita el movimiento en su proceso. No sintetiza ratón ni teclado. La sonda no mide el p95 por ventana ni certifica todos los fotogramas intermedios. |
+| Ciclos y reentrada | **PASS, 60 ciclos** | Cero fallos en los ciclos de ventana. 300 entradas síncronas al despachador por cada una de 15 clases. Es una prueba del despachador ocupado, no 300 ejecuciones de cada acción de hardware. `validar-rust-20261225-110427-303`, arnés `A4B3AEA4…2EE0B3`. |
+| Clásico: brillo, sonido, conexión, multimedia y pie | **PASS de modelo; NO VERIFICADA en hardware** | El ajuste de brillo, el nivel y el silencio pasan por pruebas con destino falso; geometría y foco se comprueban a varias escalas. Los cambios reales de radio, salida de audio y reproducción requieren verificación independiente. |
+| Volumen por aplicación | **PASS de agrupación y reversión en arnés** | El pico agregado toma el máximo de los PID de esa fila. El hardware WASAPI, el pico de una sesión real y la escucha de un dispositivo concreto siguen **NO VERIFICADOS**. |
+| Periféricos | **PASS de estado y reversión en arnés** | Alias, ocultación, porcentaje, obsolescencia, desconexión y selección se prueban con entradas preparadas. La recepción de eventos de un periférico real y su tiempo de refresco siguen **NO VERIFICADOS**. |
+| Ajustes, opciones configurables | **PASS de persistencia unitaria** | `all_controls_are_wired_and_no_numeric_slider_for_choices` recorre cada interruptor, deslizador, elección y campo de texto de la configuración de prueba. Comprueba cambio y vuelta desde el INI. `Windows y energía`, inicio y restauración usan pruebas de backend aisladas. No se ha acreditado toda la aplicación en caliente ni todos los botones desde escritorio. |
+| Lecturas de Windows | **PASS parcial** | El plan activo coincidió con `powercfg`, el panel marcó 33 % como WMI y la batería 100 % como `Win32_Battery`. La primera comparación de batería falló por el paréntesis de la tupla en el comparador; se corrigió la sonda. Audio, salidas y radios se leyeron sin escritura, pero su cotejo independiente queda **NO VERIFICADO**. `validar-rust-20261225-111421-410`. |
+| Dock, barra, Isla, Finder, Spotlight, Quick Look, widgets, reproductor, menús e instalador | **PASS de suites unitarias; NO VERIFICADA la matriz de escritorio completa** | Las suites cubren los modelos y sus proveedores falsos. Para límites de hardware y pasos manuales, véase `RUST-VERIFICACION-MANUAL.md`. |
+| Candidato y ambos ZIP | **PASS estático** | Fuente `7ee69d9`, EXE x64 GUI, versión 3.7.0.0, `asInvoker` y `PerMonitorV2`. Sin cadenas de arnés en ASCII ni UTF-16LE. SHA-256 verificado para cada entrada y escaneo por ruta del EXE suelto y de los tres EXE extraídos. Paquetes y `SHA256SUMS.txt` en `v17\candidato-final`. |
+| Publicación | **BLOQUEADA** | No hay datos válidos de reposo v17 para certificar BASE, COMPLETO ni la excepción de memoria. No se promovió ningún archivo a `dist-rust\` ni a `Releases-rust\`. |
+
+Rutas de evidencia relativas a `%TEMP%\opencode`. Las comprobaciones
+unitarias arrojaron 395 pruebas por configuración y 0 fallos en
+`v17\unitarias-candidato-arnes.txt` y `v17\unitarias-candidato-sin-arnes.txt`.
+`cargo fmt --all --check` y Clippy con `-D warnings` pasaron en ambas
+configuraciones. El SHA-256 del ejecutable candidato es
+`DEA1B44351486CA6317D58AAE52015601E6A88CCC24B06AA49DAC63B08E8D87F`.
+La matriz de lupa, la campaña de 320 ciclos por ventana y la prueba larga
+del portable se registran aparte; el resultado estático no las sustituye.
+
+Las ocho [capturas de Clásico](capturas-ronda) muestran Static,
+claro y oscuro a 100/150 %. Son lecturas del DIB de prueba. En la
+primera comparación se detectó además que «Pantalla (Monitor)» se
+solapaba con el porcentaje; se acortó la etiqueta a «Brillo».
+
+#### Lanzador: primera medición después de sacar la caché del hilo de UI
+
+30 aperturas por estado, mismos datos entre cada pareja fría/cálida.
+Milisegundos, mediana / p95. Serie `validar-rust-20261225-105902-683`,
+resumen en `v17\lanzador-fases.csv`.
+
+| Fase | Frío | Cálido |
+|---|---:|---:|
+| Creación | 0 / 1 | 0 / 1 |
+| Esqueleto | 17 / 18 | 17 / 18 |
+| Catálogo | 807,5 / 926 | 83 / 84 |
+| Primeros resultados | 815,5 / 935 | 92,5 / 97 |
+| Primer icono | 831,5 / 951 | 519,5 / 602 |
+| Página de iconos completa | 1 108 / 1 230 | 779 / 904 |
+
+El primer fotograma cálido mostró el esqueleto. Los nombres llegaron
+antes de 100 ms en las 30 aperturas; los iconos seguían pendientes.
+El catálogo de actualización quedaba por delante de los iconos visibles
+en el trabajador compartido. Se cambió el orden de esa cola y se añadió
+un aviso por mensaje al terminar el catálogo.
+
+#### Lanzador: comprobación del orden de la cola
+
+Otras 30 parejas, `validar-rust-20261225-111058-085`; referencia en
+`v17\lanzador-fases-candidato.csv`.
+
+| Fase | Frío, mediana / p95 (ms) | Cálido, mediana / p95 (ms) |
+|---|---:|---:|
+| Creación | 0 / 1 | 0 / 1 |
+| Esqueleto | 17 / 19 | 17 / 18 |
+| Catálogo | 803 / 957 | 44 / 51 |
+| Primeros resultados | 812 / 965 | 52 / 58 |
+| Primer icono | 828 / 981 | 64 / 71 |
+| Página de iconos completa | 1 106,5 / 1 258 | 339 / 355 |
+
+En caliente el primer icono llegó en ≤72 ms en las 30 aperturas.
+La página completa sigue por encima de 100 ms. La última matriz de
+esquinas volvió a dejar 0 píxeles fuera de la máscara en los 48 casos;
+las cuatro imágenes «con máscara» corresponden a esta segunda sonda,
+`validar-rust-20261225-111446-763`.

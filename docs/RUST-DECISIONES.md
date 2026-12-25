@@ -2,6 +2,41 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v17
+
+- No hay herramienta `TaskCreate` disponible. La lista de trabajo y
+  los manifiestos de las compilaciones comparables quedan en
+  `%TEMP%\opencode\v17`. Se consultaron solo `centro-clasico.png` y
+  `dock-utilidades.png` de `referencias\`.
+- Se compilaron las revisiones históricas desde `git archive`. Se
+  actualizó la fecha local de los archivos exportados para que Cargo
+  recompile los crates propios al cambiar de revisión: la primera serie
+  reutilizó `macdock-core` sin los campos que añadió B1.
+- No iniciar los releases históricos para medir: su ruta `--datos`
+  conserva la integración de la barra de tareas y registra observadores
+  globales de WinEvent. El comparador seguro usa arneses optimizados de
+  las mismas revisiones, en el modo `medicion` sin integración. En v17,
+  `--primer-plano` con datos temporales desactiva esa integración y la
+  restauración gamma. Los datos de ese modo no acreditan el arranque
+  normal con Explorer.
+- Se respeta la posición física del puntero. Si está dentro del área
+  donde el código activa la lupa, se descarta la ventana de reposo.
+  Un relanzamiento no convierte ese intento en una medición válida.
+- El ciclo largo registra 260 aperturas de calentamiento y 60 medidas.
+  La reanudación valida el mismo hash del arnés y conserva las fases
+  completas. Una fase que se interrumpa vuelve a calentarse en el nuevo
+  proceso; una pendiente de memoria no mezcla PID distintos.
+- Ambos Centros y Ajustes abren la ventana de Volumen por aplicación.
+  Periféricos reutiliza la entrada del Dock y se puede abrir desde
+  Cápsulas y Ajustes. Las muestras de pico solo se solicitan con el
+  mezclador abierto; Periféricos usa el trabajador existente al abrir
+  y al recibir cambios de dispositivo. En las pruebas se usan datos
+  aislados y comparaciones de lectura; las operaciones de hardware se
+  verifican con proveedores falsos donde existe ese punto de prueba.
+  El mezclador conserva el ámbito del servicio de audio actual:
+  sesiones de la salida predeterminada. El nombre de salida se lee
+  al abrir; la ventana no cambia el dispositivo asignado a cada app.
+
 ## Ronda v16
 
 - La sesión no ofrece `TaskCreate`; lista de trabajo en
