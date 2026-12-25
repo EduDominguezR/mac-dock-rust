@@ -6723,6 +6723,9 @@ fn burst_loop_inner(
                 }
                 for (ev, hwnd) in events {
                     st.taskbar.trace_win_event(ev, hwnd);
+                    if matches!(ev, 0x0003 | 0x8002) {
+                        crate::dock_utilities::reposition_pending_overflow(data_dir);
+                    }
                     if ev == 0x0003 {
                         st.taskbar.on_foreground_event(hide, diag, full);
                         continue;
@@ -8384,6 +8387,57 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
     let Some(setup) = setup_dock(data_dir, !real_inputs, false, "MacDockDockTest") else {
         return 1;
     };
+    if std::env::var_os("MACDOCK_TEST_TRAY_DESKTOP").is_some() {
+        use crate::dock_utilities::{find_visible_overflow, toggle_native_overflow};
+        if win32::session_locked() || find_visible_overflow().is_some() {
+            return 2;
+        }
+        let anchor = {
+            let mut state = setup.state.borrow_mut();
+            draw_dock(
+                &setup.canvas,
+                &setup.window,
+                &mut state,
+                &mut Default::default(),
+            );
+            let Some(index) = state
+                .items
+                .iter()
+                .position(|item| item.kind == ItemKind::HiddenIcons)
+            else {
+                return 1;
+            };
+            dock_item_anchor(&state, index, setup.x, setup.y, 6.0)
+        };
+        let mut report = String::from("apertura;ancla;rect_final;tiempo_total_ms;abrió;cerró\n");
+        let mut passed = true;
+        for name in ["fría", "cálida"] {
+            if win32::session_locked() {
+                return 2;
+            }
+            let started = std::time::Instant::now();
+            let opened = toggle_native_overflow(Some(anchor), data_dir) == Ok(true);
+            let elapsed = started.elapsed().as_millis();
+            let rect = find_visible_overflow().and_then(win32::get_window_rect);
+            if win32::session_locked() {
+                return 2;
+            }
+            let closed = find_visible_overflow().is_some()
+                && toggle_native_overflow(Some(anchor), data_dir) == Ok(false)
+                && find_visible_overflow().is_none();
+            use std::fmt::Write;
+            let _ = writeln!(
+                report,
+                "{name};{anchor:?};{rect:?};{elapsed};{opened};{closed}"
+            );
+            passed &= opened && closed && rect.is_some_and(|r| r.bottom <= anchor.1);
+            if !closed {
+                break;
+            }
+        }
+        let saved = std::fs::write(Path::new(data_dir).join("tray-escritorio.csv"), report).is_ok();
+        return i32::from(!passed || !saved);
+    }
     if std::env::var_os("MACDOCK_TEST_GAME_MODE").is_some() {
         return run_game_transitions(&setup, data_dir);
     }

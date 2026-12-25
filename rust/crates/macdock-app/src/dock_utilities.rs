@@ -59,8 +59,9 @@ pub fn overflow_position(
     let mut y = anchor.1 - h - gap;
     x = x.clamp(wl + 4, (wr - w - 4).max(wl + 4));
     if y < wt + 4 {
-        y = (anchor.1 + gap).min((wb - h - 4).max(wt + 4));
+        y = anchor.1 + gap;
     }
+    y = y.clamp(wt + 4, (wb - h - 4).max(wt + 4));
     Some((x, y))
 }
 
@@ -140,7 +141,7 @@ fn work_area_for_anchor(anchor: Option<(i32, i32)>, hwnd: isize) -> (i32, i32, i
     (wl, wt, wl + ww, wt + wh)
 }
 
-fn position_overflow_window(hwnd: isize, anchor: (i32, i32)) {
+fn position_overflow_window(hwnd: isize, anchor: (i32, i32), data_dir: &str) {
     const SWP_NOSIZE: u32 = 0x0001;
     const SWP_NOZORDER: u32 = 0x0004;
     const SWP_NOACTIVATE: u32 = 0x0010;
@@ -150,7 +151,7 @@ fn position_overflow_window(hwnd: isize, anchor: (i32, i32)) {
     let dpi = macdock_native::dpi_for_window(hwnd);
     let work = work_area_for_anchor(Some(anchor), hwnd);
     if let Some((x, y)) = overflow_position((r.left, r.top, r.right, r.bottom), dpi, work, anchor) {
-        win32::set_window_pos(
+        let positioned = win32::set_window_pos(
             hwnd,
             0,
             x,
@@ -159,6 +160,42 @@ fn position_overflow_window(hwnd: isize, anchor: (i32, i32)) {
             0,
             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
         );
+        if !data_dir.is_empty() {
+            let after = win32::get_window_rect(hwnd);
+            crate::log_error(data_dir, &format!(
+                "iconos ocultos: posición antes={r:?} después={after:?} destino=({x},{y}) ancla={anchor:?} área={work:?} dpi={dpi} llamada={positioned:?}"
+            ));
+        }
+    }
+}
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+static FIRST_INVOKE_DONE: AtomicBool = AtomicBool::new(false);
+static PENDING_OVERFLOW_ANCHOR: Mutex<Option<(i32, i32)>> = Mutex::new(None);
+
+/// Duración del saludo acotado (4 s en la primera invocación fría, 1,5 s después).
+pub fn overflow_handshake_timeout(is_first_invoke: bool) -> std::time::Duration {
+    if is_first_invoke {
+        std::time::Duration::from_millis(4000)
+    } else {
+        std::time::Duration::from_millis(1500)
+    }
+}
+
+/// Si una apertura anterior agotó el saludo acotado, recoloca el flyout en
+/// cuanto aparezca (llamado desde eventos de primer plano, sin temporizador).
+pub fn reposition_pending_overflow(data_dir: &str) {
+    let anchor = PENDING_OVERFLOW_ANCHOR.lock().ok().and_then(|g| *g);
+    let Some(pt) = anchor else {
+        return;
+    };
+    if let Some(ov) = find_visible_overflow() {
+        if let Ok(mut g) = PENDING_OVERFLOW_ANCHOR.lock() {
+            *g = None;
+        }
+        position_overflow_window(ov, pt, data_dir);
     }
 }
 
@@ -166,6 +203,9 @@ fn position_overflow_window(hwnd: isize, anchor: (i32, i32)) {
 /// (sin teclas ni ratón sintéticos). Si se pide `anchor`, recoloca la
 /// ventana encima del botón `^` (o bajo el ancla si no cabe arriba) con
 /// un reaplicado acotado por si Explorer la devuelve a su esquina.
+/// En la primera invocación en frío usa un plazo mayor (4 s); si aún no
+/// aparece, deja el ancla pendiente para el próximo evento sin mostrar un
+/// error prematuro.
 pub fn toggle_native_overflow(anchor: Option<(i32, i32)>, data_dir: &str) -> Result<bool, String> {
     let was_visible = find_visible_overflow();
     let Some(tray_hwnd) = find_taskbar_for_anchor(anchor) else {
@@ -174,16 +214,27 @@ pub fn toggle_native_overflow(anchor: Option<(i32, i32)>, data_dir: &str) -> Res
         return Err(msg);
     };
 
-    if let Err(err) = macdock_native::tray_uia::invoke_tray_chevron(tray_hwnd) {
-        crate::log_error(data_dir, &format!("iconos ocultos: {err}"));
-        return Err(err);
+    let started = std::time::Instant::now();
+    let is_first = was_visible.is_none() && !FIRST_INVOKE_DONE.load(Ordering::Relaxed);
+    let match_kind = match macdock_native::tray_uia::invoke_tray_chevron(tray_hwnd) {
+        Ok(kind) => kind,
+        Err(err) => {
+            crate::log_error(data_dir, &format!("iconos ocultos: {err}"));
+            return Err(err);
+        }
+    };
+    if was_visible.is_none() {
+        FIRST_INVOKE_DONE.store(true, Ordering::Relaxed);
     }
 
-    // Espera acotada (<= 1,5 s) sin temporizadores permanentes.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+    let timeout = overflow_handshake_timeout(is_first);
+    let deadline = started + timeout;
     if was_visible.is_some() {
         while std::time::Instant::now() < deadline {
             if find_visible_overflow().is_none() {
+                if let Ok(mut g) = PENDING_OVERFLOW_ANCHOR.lock() {
+                    *g = None;
+                }
                 return Ok(false);
             }
             std::thread::sleep(std::time::Duration::from_millis(25));
@@ -199,18 +250,40 @@ pub fn toggle_native_overflow(anchor: Option<(i32, i32)>, data_dir: &str) -> Res
         }
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
-    let Some(ov) = found else {
-        let msg = "la ventana de iconos ocultos no apareció tras invocar el chevron".to_string();
-        crate::log_error(data_dir, &format!("iconos ocultos: {msg}"));
-        return Err(msg);
+    let Some(ov) = found.or_else(find_visible_overflow) else {
+        // Sin error prematuro en frío: dejamos el ancla pendiente para recolocar
+        // en el próximo evento de primer plano si la isla XAML aparece tarde.
+        if let Ok(mut g) = PENDING_OVERFLOW_ANCHOR.lock() {
+            *g = anchor;
+        }
+        crate::log_error(
+            data_dir,
+            &format!(
+                "iconos ocultos: espera acotada agotada ({} ms, first={is_first}, match={match_kind}); queda pendiente sin error prematuro",
+                started.elapsed().as_millis()
+            ),
+        );
+        return Ok(false);
     };
+    if !data_dir.is_empty() {
+        crate::log_error(
+            data_dir,
+            &format!(
+                "iconos ocultos: visible en {} ms, primera={is_first}, selección={match_kind}",
+                started.elapsed().as_millis()
+            ),
+        );
+    }
 
+    if let Ok(mut g) = PENDING_OVERFLOW_ANCHOR.lock() {
+        *g = None;
+    }
     if let Some(pt) = anchor {
-        position_overflow_window(ov, pt);
+        position_overflow_window(ov, pt, data_dir);
         // Reaplicar una sola vez por si Windows reubica el flyout tras su primer layout.
         std::thread::sleep(std::time::Duration::from_millis(80));
         if win32::is_window(ov) && win32::is_window_visible(ov) {
-            position_overflow_window(ov, pt);
+            position_overflow_window(ov, pt, data_dir);
         }
     }
     Ok(true)
@@ -604,5 +677,34 @@ mod tests {
             overflow_position((10, 10, 10, 10), 96, (0, 0, 1920, 1040), (500, 500)),
             None
         );
+    }
+
+    #[test]
+    fn handshake_timeout_is_longer_on_first_cold_invoke() {
+        assert_eq!(
+            overflow_handshake_timeout(true),
+            std::time::Duration::from_millis(4000)
+        );
+        assert_eq!(
+            overflow_handshake_timeout(false),
+            std::time::Duration::from_millis(1500)
+        );
+    }
+
+    #[test]
+    fn overflow_stays_in_negative_work_area_at_each_scale() {
+        let work = (-1920, -120, 0, 920);
+        for dpi in [96, 120, 144, 192] {
+            let width = 2 * dpi as i32;
+            let height = dpi as i32;
+            for anchor in [(-1919, -119), (-1919, 918), (-1, 919)] {
+                let (x, y) = overflow_position((0, 0, width, height), dpi, work, anchor).unwrap();
+                assert!(x >= work.0 && x + width <= work.2);
+                assert!(y >= work.1 && y + height <= work.3);
+                if anchor.1 == 919 {
+                    assert!(y + height < anchor.1);
+                }
+            }
+        }
     }
 }

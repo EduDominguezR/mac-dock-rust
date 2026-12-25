@@ -11,50 +11,144 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
-    TreeScope_Descendants, UIA_InvokePatternId,
+    TreeScope_Descendants, UIA_ButtonControlTypeId, UIA_InvokePatternId,
 };
 
-/// Nombres localizados conocidos del botón «Mostrar iconos ocultos» en Windows 10/11.
+/// Nombres localizados conocidos del botón «Mostrar iconos ocultos» en Windows 10/11
+/// (es, en, pt, fr, de, it, ja, zh).
 pub const CHEVRON_NAMES: &[&str] = &[
+    // Español
     "Mostrar iconos ocultos",
-    "Show hidden icons",
     "Notificación de Chevron",
+    // Inglés
+    "Show hidden icons",
     "Notification Chevron",
     "Chevron",
+    // Portugués
+    "Mostrar ícones ocultos",
+    "Mostrar ícones escondidos",
+    // Francés
+    "Afficher les icônes cachées",
+    "Chevron de notification",
+    // Alemán
+    "Ausgeblendete Symbole einblenden",
+    "Benachrichtigungschevron",
+    // Italiano
+    "Mostra icone nascoste",
+    // Japonés
+    "隠れているインジケーターを表示します",
+    // Chino (simplificado y tradicional)
+    "显示隐藏的图标",
+    "顯示隱藏的圖示",
 ];
 
 /// Identificadores `AutomationId` conocidos (Win 11 XAML Island y Win 10 clásico).
 pub const CHEVRON_AUTOMATION_IDS: &[&str] = &["1502", "SystemTrayIcon"];
 
-/// Decide si un elemento UIA corresponde al botón chevron de la bandeja.
-/// En Windows 11 todos los iconos del sistema comparten `AutomationId = "SystemTrayIcon"`,
-/// por lo que se comprueba además el nombre localizado. En Windows 10 el `AutomationId`
-/// `"1502"` es invariante.
+/// Candidato leído de UI Automation (para selección pura y pruebas con dobles).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChevronCandidate {
+    pub automation_id: String,
+    pub name: String,
+    pub class_name: String,
+    pub is_button: bool,
+    pub has_invoke: bool,
+    pub left: i32,
+}
+
+/// Decide si un elemento UIA corresponde al botón chevron por ID o nombre localizado.
 pub fn is_chevron_element(automation_id: &str, name: &str) -> bool {
     let id_trim = automation_id.trim();
-    let name_low = name.trim().to_lowercase();
     if id_trim == "1502" {
         return true;
     }
-    let name_match = CHEVRON_NAMES.iter().any(|cand| {
-        let c = cand.to_lowercase();
-        name_low == c || name_low.contains(&c)
-    });
+    let name_low = name.trim().to_lowercase();
+    let name_match = CHEVRON_NAMES
+        .iter()
+        .any(|cand| name_low == cand.to_lowercase());
     if id_trim.eq_ignore_ascii_case("SystemTrayIcon") {
         return name_match;
     }
     name_match
 }
 
+/// Selecciona el mejor candidato chevron en orden de prioridad:
+/// 1. `AutomationId == "1502"` (Win 10 invariante) -> `"id"`
+/// 2. Coincidencia por nombre localizado (es/en/pt/fr/de/it/ja/zh) -> `"name"`
+/// 3. Respaldo estructural (Win 11): botón `SystemTrayIcon` con `InvokePattern`
+///    situado más a la izquierda en el área de notificación (excluye `ShowDesktopButton`)
+///    -> `"structure"`.
+pub fn select_chevron_candidate(candidates: &[ChevronCandidate]) -> Option<(usize, &'static str)> {
+    // 1. Invariant ID (Win 10).
+    if let Some((i, _)) = candidates
+        .iter()
+        .enumerate()
+        .find(|(_, c)| c.is_button && c.has_invoke && c.automation_id.trim() == "1502")
+    {
+        return Some((i, "id"));
+    }
+    // 2. Localized name match (prefer SystemTrayIcon if multiple).
+    let mut name_fallback = None;
+    for (i, c) in candidates.iter().enumerate() {
+        if !c.is_button || !c.has_invoke {
+            continue;
+        }
+        if is_chevron_element(&c.automation_id, &c.name) {
+            if c.automation_id
+                .trim()
+                .eq_ignore_ascii_case("SystemTrayIcon")
+            {
+                return Some((i, "name"));
+            }
+            if name_fallback.is_none() {
+                name_fallback = Some((i, "name"));
+            }
+        }
+    }
+    if name_fallback.is_some() {
+        return name_fallback;
+    }
+    // 3. Structural fallback (language-independent Win 11): leftmost SystemTrayIcon
+    // button with InvokePattern that is not the ShowDesktopButton.
+    let mut buttons = candidates.iter().enumerate().filter(|(_, c)| {
+        c.is_button
+            && c.has_invoke
+            && c.left != i32::MAX
+            && c.automation_id
+                .trim()
+                .eq_ignore_ascii_case("SystemTrayIcon")
+            && !c
+                .class_name
+                .eq_ignore_ascii_case("SystemTray.ShowDesktopButton")
+    });
+    let first = buttons.next()?;
+    let second = buttons.next()?;
+    let leading = buttons.chain([second]).fold(first, |best, next| {
+        if next.1.left < best.1.left {
+            next
+        } else {
+            best
+        }
+    });
+    if candidates.iter().enumerate().any(|(i, c)| {
+        i != leading.0
+            && c.left == leading.1.left
+            && c.automation_id.eq_ignore_ascii_case("SystemTrayIcon")
+    }) {
+        return None;
+    }
+    Some((leading.0, "structure"))
+}
+
 /// Busca el botón «Mostrar iconos ocultos» bajo `Shell_TrayWnd` (o
 /// `Shell_SecondaryTrayWnd`), recorriendo también los hijos
 /// `Windows.UI.Composition.DesktopWindowContentBridge` usados por Windows 11,
-/// y ejecuta `InvokePattern::Invoke`.
-pub fn invoke_tray_chevron(tray_hwnd: isize) -> Result<(), String> {
+/// y ejecuta `InvokePattern::Invoke`. Devuelve la estrategia usada (`"id"`,
+/// `"name"` o `"structure"`).
+pub fn invoke_tray_chevron(tray_hwnd: isize) -> Result<&'static str, String> {
     if tray_hwnd == 0 {
         return Err("hwnd de barra de tareas vacío".into());
     }
-    // Enumerar los HWND candidatos: primero los puentes XAML Island (Win 11), luego la propia barra.
     let mut roots = Vec::new();
     crate::win32::enum_child_windows_of(tray_hwnd, |child| {
         if crate::win32::class_name(child) == "Windows.UI.Composition.DesktopWindowContentBridge" {
@@ -79,12 +173,16 @@ unsafe fn bstr_to_string(b: &BSTR) -> String {
     b.to_string()
 }
 
-unsafe fn find_chevron_in_root(uia: &IUIAutomation, hwnd: isize) -> Option<IUIAutomationElement> {
+unsafe fn find_chevron_in_root(
+    uia: &IUIAutomation,
+    hwnd: isize,
+) -> Option<(IUIAutomationElement, &'static str)> {
     let root = uia.ElementFromHandle(HWND(hwnd as *mut _)).ok()?;
     let cond = uia.CreateTrueCondition().ok()?;
     let array = root.FindAll(TreeScope_Descendants, &cond).ok()?;
     let len = array.Length().ok()?;
-    let mut name_fallback: Option<IUIAutomationElement> = None;
+    let mut elements = Vec::with_capacity(len.max(0) as usize);
+    let mut candidates = Vec::with_capacity(len.max(0) as usize);
     for i in 0..len {
         let Ok(el) = array.GetElement(i) else {
             continue;
@@ -97,30 +195,62 @@ unsafe fn find_chevron_in_root(uia: &IUIAutomation, hwnd: isize) -> Option<IUIAu
             .CurrentName()
             .map(|b| bstr_to_string(&b))
             .unwrap_or_default();
-        if !is_chevron_element(&aid, &name) {
+        if aid != "1502" && !is_chevron_element(&aid, &name) && aid != "SystemTrayIcon" {
             continue;
         }
-        if aid.trim() == "1502" || aid.trim().eq_ignore_ascii_case("SystemTrayIcon") {
-            return Some(el);
-        }
-        if name_fallback.is_none() {
-            name_fallback = Some(el);
-        }
+        let class_name = el
+            .CurrentClassName()
+            .map(|b| bstr_to_string(&b))
+            .unwrap_or_default();
+        let is_button = el
+            .CurrentControlType()
+            .map(|ct| ct == UIA_ButtonControlTypeId)
+            .unwrap_or(false);
+        let has_invoke = el.GetCurrentPattern(UIA_InvokePatternId).is_ok();
+        let left = el
+            .CurrentBoundingRectangle()
+            .map(|r| {
+                if r.right > r.left && r.bottom > r.top {
+                    r.left
+                } else {
+                    i32::MAX
+                }
+            })
+            .unwrap_or(i32::MAX);
+        elements.push(el);
+        candidates.push(ChevronCandidate {
+            automation_id: aid,
+            name,
+            class_name,
+            is_button,
+            has_invoke,
+            left,
+        });
     }
-    name_fallback
+    let (idx, kind) = select_chevron_candidate(&candidates)?;
+    Some((elements.swap_remove(idx), kind))
 }
 
-unsafe fn invoke_in_roots(roots: &[isize]) -> Result<(), String> {
+unsafe fn invoke_in_roots(roots: &[isize]) -> Result<&'static str, String> {
     let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
         .map_err(|e| format!("CoCreateInstance(CUIAutomation) falló: {e}"))?;
-    let mut found: Option<IUIAutomationElement> = None;
+    let mut found: Option<(IUIAutomationElement, &'static str)> = None;
     for &hwnd in roots {
-        if let Some(el) = find_chevron_in_root(&uia, hwnd) {
-            found = Some(el);
-            break;
+        if let Some(pair) = find_chevron_in_root(&uia, hwnd) {
+            match pair.1 {
+                "id" => {
+                    found = Some(pair);
+                    break;
+                }
+                "name" if found.as_ref().is_none_or(|(_, kind)| *kind == "structure") => {
+                    found = Some(pair);
+                }
+                _ if found.is_none() => found = Some(pair),
+                _ => {}
+            }
         }
     }
-    let Some(el) = found else {
+    let Some((el, kind)) = found else {
         return Err("no se encontró el botón chevron en la barra de tareas".into());
     };
     let pat_obj = el
@@ -132,20 +262,49 @@ unsafe fn invoke_in_roots(roots: &[isize]) -> Result<(), String> {
     invoke
         .Invoke()
         .map_err(|e| format!("InvokePattern::Invoke falló: {e}"))?;
-    Ok(())
+    Ok(kind)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn cand(
+        id: &str,
+        name: &str,
+        cls: &str,
+        is_button: bool,
+        has_invoke: bool,
+        left: i32,
+    ) -> ChevronCandidate {
+        ChevronCandidate {
+            automation_id: id.into(),
+            name: name.into(),
+            class_name: cls.into(),
+            is_button,
+            has_invoke,
+            left,
+        }
+    }
+
     #[test]
-    fn matches_win11_chevron_and_rejects_other_tray_buttons() {
-        assert!(is_chevron_element(
-            "SystemTrayIcon",
-            "Mostrar iconos ocultos"
-        ));
-        assert!(is_chevron_element("SystemTrayIcon", "Show hidden icons"));
+    fn matches_win11_chevron_and_all_supported_languages() {
+        for name in [
+            "Mostrar iconos ocultos",
+            "Show hidden icons",
+            "Mostrar ícones ocultos",
+            "Afficher les icônes cachées",
+            "Ausgeblendete Symbole einblenden",
+            "Mostra icone nascoste",
+            "隠れているインジケーターを表示します",
+            "显示隐藏的图标",
+            "顯示隱藏的圖示",
+        ] {
+            assert!(
+                is_chevron_element("SystemTrayIcon", name),
+                "failed for {name}"
+            );
+        }
         assert!(!is_chevron_element(
             "SystemTrayIcon",
             "Red Totalplay\nAcceso a Internet"
@@ -153,6 +312,91 @@ mod tests {
         assert!(!is_chevron_element("SystemTrayIcon", "Volumen 100%"));
         assert!(!is_chevron_element("SystemTrayIcon", "Mostrar escritorio"));
         assert!(is_chevron_element("1502", ""));
-        assert!(is_chevron_element("", "Notification Chevron"));
+    }
+
+    #[test]
+    fn selects_by_id_then_localized_name_then_structure() {
+        let by_id = vec![
+            cand(
+                "SystemTrayIcon",
+                "Show hidden icons",
+                "SystemTray.AccentButton",
+                true,
+                true,
+                1698,
+            ),
+            cand("1502", "", "Button", true, true, 1600),
+        ];
+        assert_eq!(select_chevron_candidate(&by_id), Some((1, "id")));
+
+        let by_name = vec![
+            cand(
+                "SystemTrayIcon",
+                "Volumen 100%",
+                "SystemTray.AccentButton",
+                true,
+                true,
+                1758,
+            ),
+            cand(
+                "SystemTrayIcon",
+                "Mostra icone nascoste",
+                "SystemTray.AccentButton",
+                true,
+                true,
+                1698,
+            ),
+        ];
+        assert_eq!(select_chevron_candidate(&by_name), Some((1, "name")));
+
+        // Unknown language -> falls back to leftmost SystemTrayIcon button with InvokePattern
+        let by_struct = vec![
+            cand(
+                "SystemTrayIcon",
+                "Net",
+                "SystemTray.AccentButton",
+                true,
+                true,
+                1728,
+            ),
+            cand(
+                "SystemTrayIcon",
+                "Desktop",
+                "SystemTray.ShowDesktopButton",
+                true,
+                true,
+                100,
+            ),
+            cand(
+                "SystemTrayIcon",
+                "NoInvoke",
+                "SystemTray.AccentButton",
+                true,
+                false,
+                1500,
+            ),
+            cand(
+                "SystemTrayIcon",
+                "UnknownChevron",
+                "SystemTray.AccentButton",
+                true,
+                true,
+                1698,
+            ),
+        ];
+        assert_eq!(select_chevron_candidate(&by_struct), Some((3, "structure")));
+
+        let none = vec![
+            cand("StartButton", "Inicio", "ToggleButton", true, true, 800),
+            cand(
+                "SystemTrayIcon",
+                "Desktop",
+                "SystemTray.ShowDesktopButton",
+                true,
+                true,
+                1905,
+            ),
+        ];
+        assert_eq!(select_chevron_candidate(&none), None);
     }
 }

@@ -643,9 +643,11 @@ fn main() {
             let reorder = std::env::var_os("MACDOCK_TEST_DOCK_REORDER").is_some();
             let taskbar = std::env::var_os("MACDOCK_TEST_DOCK_TASKBAR").is_some();
             let game = std::env::var_os("MACDOCK_TEST_GAME_MODE").is_some();
+            let overflow = std::env::var_os("MACDOCK_TEST_TRAY_DESKTOP").is_some();
             if (reorder
                 || taskbar
                 || game
+                || overflow
                 || std::env::var_os("MACDOCK_TEST_DOCK_REAL_INPUTS").is_some()
                 || std::env::var_os("MACDOCK_TEST_DOCK_GLASS_BENCH").is_some())
                 && raw_args.first().map(String::as_str) != Some("--datos")
@@ -655,6 +657,7 @@ fn main() {
             if (reorder
                 || taskbar
                 || game
+                || overflow
                 || std::env::var_os("MACDOCK_TEST_DOCK_GLASS_BENCH").is_some()
                 || std::env::var_os("MACDOCK_TEST_DOCK_PREVIEW_TARGET").is_some())
                 && isolated_diagnostic_dir(&data_dir).is_none()
