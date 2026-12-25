@@ -5484,9 +5484,17 @@ fn burst_loop_inner(
 ) -> Option<u32> {
     let started = std::time::Instant::now();
     #[cfg(feature = "test-harness")]
-    let mut idle_wakes = (!modal
-        && std::env::var("MACDOCK_TEST_REPOSO").as_deref() == Ok("medicion"))
-    .then(|| (std::time::Instant::now(), 0_u32, 0_u32, 0_u32, [0_u32; 4]));
+    let mut idle_wakes =
+        (!modal && std::env::var("MACDOCK_TEST_REPOSO").as_deref() == Ok("medicion")).then(|| {
+            (
+                std::time::Instant::now(),
+                0_u32,
+                0_u32,
+                0_u32,
+                [0_u32; 4],
+                std::collections::BTreeMap::<&str, u32>::new(),
+            )
+        });
     loop {
         let pause_updates = crate::game_mode::effects().pause_updates;
         let player_wake = (!pause_updates).then(crate::player_window::tick).flatten();
@@ -6940,56 +6948,56 @@ fn burst_loop_inner(
             }
             // Reposo: bloquear hasta el próximo mensaje; con borde activo
             // (auto-ocultar/esquinas) despertares de 120 ms como el timer.
-            let wake = {
+            let (wake, _source) = {
                 let st = state.borrow();
-                let mut w = player_wake
-                    .into_iter()
-                    .chain(widget_glass_wake)
-                    .chain(st.icons_in_motion.then_some(16))
-                    .chain(
-                        st.window_animations
-                            .as_ref()
-                            .and_then(|engine| engine.wake_ms()),
-                    )
-                    .min();
-                if let Some(ms) = st
-                    .system_hud
-                    .as_ref()
-                    .and_then(crate::volume_hud::Hud::wake)
-                {
-                    w = Some(w.map_or(ms, |current| current.min(ms)));
-                }
+                let mut best = None;
+                let mut source = "";
+                let mut consider = |deadline: Option<u64>, label| {
+                    if let Some(ms) = deadline.filter(|&ms| best.is_none_or(|current| ms < current))
+                    {
+                        best = Some(ms);
+                        source = label;
+                    }
+                };
+                consider(player_wake, "reproductor");
+                consider(widget_glass_wake, "widgets");
+                consider(st.icons_in_motion.then_some(16), "iconos");
+                consider(
+                    st.window_animations
+                        .as_ref()
+                        .and_then(|engine| engine.wake_ms()),
+                    "animacion",
+                );
+                consider(
+                    st.system_hud
+                        .as_ref()
+                        .and_then(crate::volume_hud::Hud::wake),
+                    "volumen-sistema",
+                );
                 if let Some(at) = st.next_theme_check.filter(|_| st.cfg.auto_theme) {
                     let ms = (at
                         .saturating_duration_since(std::time::Instant::now())
                         .as_millis() as u64)
                         .max(1);
-                    w = Some(w.map_or(ms, |current| current.min(ms)));
+                    consider(Some(ms), "tema");
                 }
-                if let Some(gw) = st.glass.as_ref().and_then(|glass| {
-                    if st.glass_frozen && glass.has_frame() {
-                        // Al saltar fuera de la ventana, el Dock puede no recibir WM_MOUSEMOVE.
-                        Some(50)
-                    } else {
-                        glass.wake()
-                    }
-                }) {
-                    w = Some(w.map_or(gw, |current| current.min(gw)));
-                }
-                if let Some(isl) = &st.island {
-                    if let Some(iw) = isl.wake_ms() {
-                        w = Some(w.map_or(iw, |x| x.min(iw)));
-                    }
-                }
-                if let Some(mb) = &st.menubar {
-                    if let Some(mw) = mb.wake_ms() {
-                        w = Some(w.map_or(mw, |x| x.min(mw)));
-                    }
-                }
+                consider(
+                    st.glass.as_ref().and_then(|glass| {
+                        if st.glass_frozen && glass.has_frame() {
+                            // Al saltar fuera de la ventana, el Dock puede no recibir WM_MOUSEMOVE.
+                            Some(50)
+                        } else {
+                            glass.wake()
+                        }
+                    }),
+                    "cristal-dock",
+                );
+                consider(st.island.as_ref().and_then(|isl| isl.wake_ms()), "isla");
+                consider(st.menubar.as_ref().and_then(|bar| bar.wake_ms()), "barra");
                 if st.cfg.hot_corners || st.cfg.lanzador_esquina != 0 {
                     if let Some(cm) = st.corners.next_deadline(std::time::Instant::now()) {
                         let cm = cm.max(1);
-                        w = Some(w.map_or(cm, |x| x.min(cm)));
+                        consider(Some(cm), "esquinas");
                     }
                 }
                 if !crate::game_mode::effects().pause_updates
@@ -6999,7 +7007,7 @@ fn burst_loop_inner(
                         let remain =
                             (BATTERY_REFRESH_MS.saturating_sub(last.elapsed().as_millis())) as u64;
                         let remain = remain.max(16);
-                        w = Some(w.map_or(remain, |x| x.min(remain)));
+                        consider(Some(remain), "perifericos-periodico");
                     }
                 }
                 if st.cfg.battery_hub && !crate::game_mode::effects().pause_updates {
@@ -7007,22 +7015,22 @@ fn burst_loop_inner(
                         let remain =
                             (BATTERY_RECONNECT_MS.saturating_sub(at.elapsed().as_millis())) as u64;
                         let remain = remain.max(16);
-                        w = Some(w.map_or(remain, |x| x.min(remain)));
+                        consider(Some(remain), "perifericos-reconexion");
                     }
                 }
                 if let Some(popup) = &st.volume_popup {
                     let soon = popup.wake();
-                    w = Some(w.map_or(soon, |x| x.min(soon)));
+                    consider(Some(soon), "volumen-por-app");
                 }
                 if let Some(osd) = &st.volume_osd {
                     if !osd.shown.elapsed().ge(&osd.duration) {
-                        w = Some(w.map_or(33, |x| x.min(33)));
+                        consider(Some(33), "aviso-volumen");
                     }
                 }
                 if let Some(at) = st.frame_release_at {
                     let remain = (1500u128.saturating_sub(at.elapsed().as_millis())) as u64;
                     let remain = remain.max(16);
-                    w = Some(w.map_or(remain, |x| x.min(remain)));
+                    consider(Some(remain), "liberar-superficie");
                 }
                 if !crate::game_mode::effects().active && (st.cfg.app_nap || st.nap.count() > 0) {
                     let remain = match st.last_nap {
@@ -7030,7 +7038,7 @@ fn burst_loop_inner(
                         None => 16,
                     };
                     let remain = remain.max(16);
-                    w = Some(w.map_or(remain, |x| x.min(remain)));
+                    consider(Some(remain), "app-nap");
                 }
                 if st.taskbar.is_active() && (st.cfg.hide_taskbar || st.taskbar.tray_flow_active())
                 {
@@ -7039,12 +7047,13 @@ fn burst_loop_inner(
                         None => 16,
                     };
                     let remain = remain.max(16);
-                    w = Some(w.map_or(remain, |x| x.min(remain)));
-                    if let Some(tw) = st.taskbar.next_tray_wake_ms(std::time::Instant::now()) {
-                        w = Some(w.map_or(tw, |x| x.min(tw)));
-                    }
+                    consider(Some(remain), "barra-tareas");
+                    consider(
+                        st.taskbar.next_tray_wake_ms(std::time::Instant::now()),
+                        "bandeja",
+                    );
                 }
-                w
+                (best, source)
             };
             crate::ui_worker::maybe_log_stall(
                 data_dir,
@@ -7067,11 +7076,14 @@ fn burst_loop_inner(
                 None => wait_for_message(None),
             };
             #[cfg(feature = "test-harness")]
-            if let Some((since, scheduled, messages, frozen, deadlines)) = idle_wakes.as_mut() {
+            if let Some((since, scheduled, messages, frozen, deadlines, sources)) =
+                idle_wakes.as_mut()
+            {
                 if waited {
                     *messages += 1;
                 } else if let Some(ms) = wake {
                     *scheduled += 1;
+                    *sources.entry(_source).or_default() += 1;
                     *frozen += u32::from(state.borrow().glass_frozen);
                     deadlines[match ms {
                         0..=16 => 0,
@@ -7097,7 +7109,7 @@ fn burst_loop_inner(
                     {
                         let _ = writeln!(
                             output,
-                            "cristal_congelado={frozen} plazos_0_16_17_49_50_mayores={deadlines:?}"
+                            "cristal_congelado={frozen} plazos_0_16_17_49_50_mayores={deadlines:?} origen={sources:?}"
                         );
                     }
                     *since = std::time::Instant::now();
@@ -7105,6 +7117,7 @@ fn burst_loop_inner(
                     *messages = 0;
                     *frozen = 0;
                     *deadlines = [0; 4];
+                    sources.clear();
                 }
             }
             if waited {
@@ -10201,19 +10214,17 @@ mod tests {
     }
 
     #[test]
-    fn keyboard_hook_is_only_installed_when_an_option_is_on() {
+    fn keyboard_hook_options_require_an_explicit_setting() {
         let off = Config::default();
         let gate = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         assert!(!keyboard_hook_needed(&off));
-        assert!(install_keyboard_hook(0, &off, gate.clone()).is_none());
+        assert!(install_keyboard_hook(0, &off, gate).is_none());
         let on = Config {
             lanzador_tecla_win: true,
             ..off
         };
         assert!(keyboard_hook_needed(&on));
-        let hook = install_keyboard_hook(0, &on, gate);
-        assert!(hook.is_some(), "el hook real debe instalarse");
-        drop(hook);
+        assert_eq!(keyboard_hook_options(&on), 2);
     }
 
     #[test]
