@@ -177,6 +177,7 @@ extern "system" {
     fn mouse_event_ffi(flags: u32, dx: i32, dy: i32, data: u32, extra: usize);
     fn keybd_event(vk: u8, scan: u8, flags: u32, extra: usize);
     fn EnumWindows(callback: Option<EnumWindowsProc>, state: isize) -> i32;
+    fn EnumChildWindows(parent: Hwnd, callback: Option<EnumWindowsProc>, state: isize) -> i32;
     fn IsWindowVisible(hwnd: Hwnd) -> i32;
     fn IsWindow(hwnd: Hwnd) -> i32;
     fn IsIconic(hwnd: Hwnd) -> i32;
@@ -267,6 +268,26 @@ pub fn enum_windows<F: FnMut(Hwnd) -> bool>(f: F) {
     let mut s = S(&mut boxed);
     unsafe {
         EnumWindows(Some(tr), &mut s as *mut S as isize);
+    }
+}
+
+/// EnumChildWindows con clausura (por ejemplo para encontrar hijos
+/// `DesktopWindowContentBridge` de `Shell_TrayWnd`).
+pub fn enum_child_windows_of<F: FnMut(Hwnd) -> bool>(parent: Hwnd, f: F) {
+    struct S<'a>(&'a mut (dyn FnMut(Hwnd) -> bool + 'a));
+    unsafe extern "system" fn tr(hwnd: Hwnd, state: isize) -> i32 {
+        let s = &mut *(state as *mut S);
+        let cb: &mut dyn FnMut(Hwnd) -> bool = s.0;
+        if cb(hwnd) {
+            1
+        } else {
+            0
+        }
+    }
+    let mut boxed: Box<dyn FnMut(Hwnd) -> bool> = Box::new(f);
+    let mut s = S(&mut boxed);
+    unsafe {
+        EnumChildWindows(parent, Some(tr), &mut s as *mut S as isize);
     }
 }
 

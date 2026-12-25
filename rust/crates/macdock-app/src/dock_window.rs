@@ -2718,7 +2718,19 @@ fn activate(state: &mut DockState, index: usize, win_x: i32, win_y: i32, data_di
         }
         ItemKind::HiddenIcons => {
             if !crate::game_mode::effects().pause_updates {
-                state.utilities.open_overflow();
+                let anchor = dock_item_anchor(state, index, win_x, win_y, 6.0);
+                match state.utilities.toggle_overflow_at(Some(anchor), data_dir) {
+                    Ok(_) => {
+                        state.items[index].name = "Mostrar iconos ocultos".into();
+                    }
+                    Err(err) => {
+                        crate::log_error(
+                            data_dir,
+                            &format!("No se pudo abrir los iconos ocultos: {err}"),
+                        );
+                        state.items[index].name = "No se pudo abrir los iconos ocultos".into();
+                    }
+                }
             }
         }
         ItemKind::KeyboardLanguage => {

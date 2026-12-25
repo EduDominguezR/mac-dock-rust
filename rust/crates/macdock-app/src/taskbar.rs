@@ -246,6 +246,13 @@ pub trait TaskbarBackend {
     fn set_window_pos(&self, hwnd: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32);
     fn set_foreground_window(&self, hwnd: isize) -> bool;
     fn press_keys(&self, keys: &[u8]);
+    fn toggle_overflow_uia(
+        &self,
+        _anchor: (i32, i32),
+        _data_dir: &str,
+    ) -> Option<Result<bool, String>> {
+        None
+    }
     fn set_win_event_hook(&self, min_event: u32, max_event: u32) -> isize;
     fn unhook_win_event(&self, hook: isize);
     fn local_time(&self) -> (u16, u16, u16, u16, u16, u16, u16);
@@ -341,6 +348,16 @@ impl TaskbarBackend for RealTaskbarBackend {
     }
     fn press_keys(&self, keys: &[u8]) {
         win32::press_keys(keys);
+    }
+    fn toggle_overflow_uia(
+        &self,
+        anchor: (i32, i32),
+        data_dir: &str,
+    ) -> Option<Result<bool, String>> {
+        Some(crate::dock_utilities::toggle_native_overflow(
+            Some(anchor),
+            data_dir,
+        ))
     }
     fn set_win_event_hook(&self, min_event: u32, max_event: u32) -> isize {
         win32::set_win_event_queue_hook(min_event, max_event)
@@ -1131,6 +1148,20 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
             return;
         }
         self.log_tray(&format!("Tray: solicitud anchor={anchor:?}"), diag);
+        if let Some(res) = self
+            .backend
+            .toggle_overflow_uia(anchor, &self.data_dir.to_string_lossy())
+        {
+            match res {
+                Ok(visible) => {
+                    self.log_tray(&format!("Tray: UIA overflow visible={visible}"), diag);
+                }
+                Err(err) => {
+                    self.log(&format!("No se pudo abrir los iconos ocultos: {err}"));
+                }
+            }
+            return;
+        }
         if let Some(open) = find_overflow_with(&self.backend, true) {
             self.backend.set_foreground_window(open);
             self.backend.press_keys(&[0x1B]);
