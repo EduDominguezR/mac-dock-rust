@@ -2594,6 +2594,39 @@ pub fn run_launcher_window(
     };
     let glass_wda = mode != GlassMode::Static
         && macdock_native::win32::set_window_display_affinity(window.hwnd(), 0x11);
+    let icon_size = (48.0 * scale).round().clamp(48.0, 96.0) as i32;
+    let icon_dir = Path::new(data_dir).join("lanzador-iconos");
+    let mut current_catalog_stamp = String::new();
+    let mut pack_saved_once = false;
+    if !crate::stability_fixture() && icon_cache::pack_path(&icon_dir, icon_size).is_file() {
+        if let Some((data, stamp)) = read_catalog_cache_fast(data_dir, show_system_tools) {
+            if let Some((_, icons)) = icon_cache::read_pack(
+                &icon_dir,
+                icon_size,
+                macdock_native::shell_com::user_ui_language(),
+                show_system_tools,
+                Some(&stamp),
+            ) {
+                #[cfg(feature = "test-harness")]
+                if let Some(probe) = &probe {
+                    probe.catalog_ready();
+                }
+                let mut st = state.borrow_mut();
+                st.entries = data.entries;
+                st.groups = data.groups;
+                st.hidden_tools = data.hidden_tools;
+                st.recent = data.recent;
+                for (path, (w, h, pixels)) in icons {
+                    if let Some(image) = BitmapImage::from_argb_pixels(w, h, &pixels) {
+                        st.icons.insert(path, Some(image));
+                    }
+                }
+                st.refilter();
+                current_catalog_stamp = stamp;
+                pack_saved_once = true;
+            }
+        }
+    }
     #[cfg(feature = "test-harness")]
     launcher_probe::mark(|| "dibujar y presentar ventana".into());
     draw_launcher(
@@ -2627,8 +2660,6 @@ pub fn run_launcher_window(
     }
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let pause_warm = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let icon_size = (48.0 * scale).round().clamp(48.0, 96.0) as i32;
-    let icon_dir = Path::new(data_dir).join("lanzador-iconos");
     let request_catalog = |use_cache: bool| {
         let dd = data_dir.to_string();
         let icon_dir = icon_dir.clone();
@@ -2672,11 +2703,9 @@ pub fn run_launcher_window(
         });
         receive
     };
-    let mut catalog_rx = Some(request_catalog(true));
-    let mut reconcile_catalog = false;
-    let mut current_catalog_stamp = String::new();
+    let mut catalog_rx = (!pack_saved_once).then(|| request_catalog(true));
+    let mut reconcile_catalog = pack_saved_once;
     let mut pack_dirty = false;
-    let mut pack_saved_once = false;
     let optics = crate::glass_engine::optics(&cfg, macdock_core::glass::Surface::Launcher);
     let glass_profile = GlassProfile {
         mode,
@@ -2760,8 +2789,9 @@ pub fn run_launcher_window(
                     if let Some(probe) = &probe {
                         probe.catalog_ready();
                     }
-                    let same_as_current = cached
-                        || (!current_catalog_stamp.is_empty() && stamp == current_catalog_stamp);
+                    let catalog_changed = !cached
+                        && (stamp != current_catalog_stamp
+                            || state.borrow().entries != data.entries);
                     if !stamp.is_empty() {
                         current_catalog_stamp = stamp;
                     }
@@ -2773,7 +2803,8 @@ pub fn run_launcher_window(
                             }
                         }
                         pack_saved_once = true;
-                    } else if !cached && !same_as_current {
+                    } else if catalog_changed {
+                        state.borrow_mut().icons.clear();
                         pack_dirty = true;
                         pack_saved_once = false;
                     }
