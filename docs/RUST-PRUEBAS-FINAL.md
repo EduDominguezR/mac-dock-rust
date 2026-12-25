@@ -1008,15 +1008,20 @@ de retorno.
 | Modo juego | **PASS en arnés** | Restauración máxima de 25,272 ms, temporizadores `(1,1) → (0,0) → (1,1)` y cero ganchos durante Modo juego. `validar-rust-20261225-112638-170`. Juegos reales: **NO VERIFICADOS**. |
 | Lupa en Modo juego | **PASS** | 12 casos Static. p95 máximo Exacta/Rápida/Automática: 14,777 / 10,240 / 9,923 ms. `validar-rust-20261225-112712-144`. |
 | Lupa general, serie inicial | **FAIL de paridad en reposo** | 86 de 108 casos. Rápida y Automática dieron p95 máximos de 10,365 y 10,768 ms. El caso 125 % Frosted, Rápida, tercera pasada, tuvo p95 de 7,161 ms y un delta de reposo de 311 píxeles. Los contadores de captura durante el barrido fueron cero. El origen del delta no está identificado. `validar-rust-20261225-113056-420`. |
+| Lupa general, serie consolidada | **PASS de tiempo; el delta inicial no se reprodujo** | 108 de 108 casos. p95 máximo Exacta/Rápida/Automática: 15,822 / 11,752 / 11,436 ms. La única repetición del caso con delta dio 0 píxeles distintos y p95 de 7,695 ms. Se conserva el fallo inicial; no se le atribuye una causa. `validar-rust-20261225-122817-622` y `v17\lupa-v17-consolidada.csv`. |
 | Ciclos largos | **PASS de apertura y cierre** | 320 aperturas por perfil, 260 de calentamiento y 60 muestras, cero fallos, nueve perfiles principales completos. Handles y USER sin aumento al final de las fases principales. GDI en Cápsulas osciló entre 49 y 52; volvió a 49 entre picos y en la fase siguiente. Finder osciló entre 9,86 y 13,42 MiB, sin crecimiento sostenido. `validar-rust-20261225-114003-734` y `v17\pendientes-320.csv`. |
 | Portable extraído | **PASS en diagnóstico aislado** | 1 800,76 s y 101 aperturas por ventana de Ajustes, Lanzador y Spotlight, cierre con salida 0. Última muestra: 14 323 712 B privados, 579 handles, 50 GDI, 20 USER. No es una medición de reposo. `v17\interaccion-candidato\humo.csv`. |
 
-La segunda limpieza recuperó otros 725 516 288 bytes libres. Las dos
-limpiezas confirmaron la retirada de los temporales enumerados; parte de
-la caché y del target se regeneró entre ellas, por lo que los deltas no
-equivalen a espacio neto de toda la ronda. Se conservaron los paquetes,
-el archivo `SHA256SUMS.txt` y las evidencias. A la salida: 39/39 SHA-256
-de C# idénticos, SHA-256 del candidato confirmado, 10 identificadores
+La segunda y tercera limpieza recuperaron 725 516 288 y 481 587 200
+bytes libres respectivamente. En total, los tres intervalos de borrado
+liberaron 2 592 129 024 bytes. Se retiraron 2 105 618 749 B de
+`target-v17`, 353 822 913 B de `Cargo\registry\src` y 162 701 007 B de
+las exportaciones y copias extraídas, contando lo regenerado entre
+pruebas. Frente a la entrada de la ronda quedaron 94 003 200 B menos
+libres; no hubo ganancia neta de espacio. El detalle por carpeta está en
+`v17\{primera-,segunda-,}limpieza-v17.csv`. Se conservaron los paquetes,
+`SHA256SUMS.txt` y las evidencias. A la salida: 39/39 SHA-256 de C#
+idénticos, hashes del candidato confirmados, 10 identificadores
 observados de 14 admitidos y ninguno nuevo en Defender.
 
 El inventario de almacenamiento no encontró `target` en ninguno de los
