@@ -875,17 +875,22 @@ fn main() {
         None => return, // ya hay una instancia, como el Mutex de Program.Main
     };
     install_crash_log(&data_dir);
-    macdock_native::sys::gamma_init(&data_dir);
+    if !foreground {
+        macdock_native::sys::gamma_init(&data_dir);
+    }
     append_log(&data_dir, "arranque.log", "arranque");
-    let code = dock_window::run_dock_window(&data_dir, true, foreground);
-    macdock_native::sys::restore_gamma();
+    let code = dock_window::run_dock_window(&data_dir, !foreground, foreground);
+    if !foreground {
+        macdock_native::sys::restore_gamma();
+    }
     exit(code);
 }
 
 fn stability_fixture() -> bool {
     #[cfg(feature = "test-harness")]
     return std::env::var_os("MACDOCK_TEST_STABILITY_CYCLES").is_some()
-        || std::env::var_os("MACDOCK_TEST_GLASS_PANELS").is_some();
+        || std::env::var_os("MACDOCK_TEST_GLASS_PANELS").is_some()
+        || std::env::var_os("MACDOCK_TEST_PANEL_REVERSALS").is_some();
     #[cfg(not(feature = "test-harness"))]
     false
 }

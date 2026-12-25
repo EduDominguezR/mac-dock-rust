@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$SHA256,
     [Parameter(Mandatory)][string]$Datos,
     [ValidateRange(0, 1800)][int]$Segundos = 0,
-    [ValidateRange(0, 1000)][int]$Ciclos = 0
+    [ValidateRange(0, 1000)][int]$Ciclos = 0,
+    [switch]$PrimerPlanoAislado
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,7 +27,9 @@ $config = @(
 )
 [IO.File]::WriteAllLines((Join-Path $Datos 'config.ini'), [string[]]$config)
 $report = Join-Path $Datos 'humo.csv'
-$proc = Start-ValidationMacDock $binary @('--datos', $Datos) $started
+$arguments = @('--datos', $Datos)
+if ($PrimerPlanoAislado) { $arguments += '--primer-plano' }
+$proc = Start-ValidationMacDock $binary $arguments $started
 $clock = [Diagnostics.Stopwatch]::StartNew()
 
 function Wait-OwnedWindow([string]$Class, [bool]$Visible) {
