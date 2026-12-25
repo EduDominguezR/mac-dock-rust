@@ -2263,7 +2263,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     };
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
-        let rc = launcher_window::run_launcher_window(data_dir, &|| false);
+        let rc = launcher_window::run_launcher_window(data_dir, &|| false, &|| {});
         collect("Lanzador", i, "");
         let ms = t0.elapsed().as_millis();
         worst_l = worst_l.max(ms);
@@ -2287,6 +2287,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
             &|| false,
             data_dir,
             &|| false,
+            &|| {},
         );
         collect("Centro de Control", i, "Centro clásico");
         let ms = t0.elapsed().as_millis();
@@ -2373,6 +2374,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
             &|| false,
             data_dir,
             &|| false,
+            &|| {},
         );
         collect("Centro de Control", i, "Cápsulas");
         let ms = t0.elapsed().as_millis();
@@ -2637,7 +2639,7 @@ fn test_stability_switch(data_dir: &str) -> i32 {
     let dd = data_dir.to_string();
     let t0 = std::time::Instant::now();
     let h = std::thread::spawn(move || {
-        launcher_window::run_launcher_window(&dd, &move || f2.load(Ordering::Relaxed))
+        launcher_window::run_launcher_window(&dd, &move || f2.load(Ordering::Relaxed), &|| {})
     });
     std::thread::sleep(std::time::Duration::from_millis(600));
     flag.store(true, Ordering::Relaxed);
@@ -2666,6 +2668,7 @@ fn test_stability_switch(data_dir: &str) -> i32 {
             &|| false,
             &dd,
             &move || f2.load(Ordering::Relaxed),
+            &|| {},
         )
     });
     std::thread::sleep(std::time::Duration::from_millis(600));

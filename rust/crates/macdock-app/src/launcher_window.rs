@@ -361,19 +361,22 @@ fn user_initials(name: &str) -> String {
 /// Rectángulo (x, y, ancho, alto) en px de ventana.
 type Rect4 = (f32, f32, f32, f32);
 
-/// Rectángulos del pie: (perfil, bloquear, energía).
-fn footer_rects(width: i32, height: i32, s: f32) -> (Rect4, Rect4, Rect4) {
+/// Rectángulos del pie: (perfil, bloquear, ajustes, energía).
+fn footer_rects(width: i32, height: i32, s: f32) -> (Rect4, Rect4, Rect4, Rect4) {
     let fy = height as f32 - FOOTER_H * s;
     let action = 112.0 * s;
     let right = width as f32 - 24.0 * s;
+    let gear_x = right - action - 44.0 * s;
+    let lock_x = gear_x - action - 8.0 * s;
     (
-        (24.0 * s, fy + 6.0 * s, 180.0 * s, 36.0 * s),
         (
-            right - 2.0 * action - 8.0 * s,
+            24.0 * s,
             fy + 6.0 * s,
-            action,
+            (lock_x - 32.0 * s).clamp(0.0, 180.0 * s),
             36.0 * s,
         ),
+        (lock_x, fy + 6.0 * s, action, 36.0 * s),
+        (gear_x, fy + 6.0 * s, 36.0 * s, 36.0 * s),
         (right - action, fy + 6.0 * s, action, 36.0 * s),
     )
 }
@@ -475,6 +478,9 @@ struct LauncherState {
     // Sin catálogo tras 3 s (Ola S/P2): aviso «no disponible».
     catalog_failed: bool,
     pending_catalog_retry: bool,
+    settings_hover: bool,
+    settings_focus: bool,
+    pending_settings: bool,
 }
 
 impl LauncherState {
@@ -1418,7 +1424,7 @@ fn draw_launcher(
         width,
         1,
     );
-    let ((prx, pry, _prw, prh), (lrx, lry, lrw, lrh), (erx, ery, erw, erh)) =
+    let ((prx, pry, prw, prh), (lrx, lry, lrw, lrh), (gx, gy, gw, gh), (erx, ery, erw, erh)) =
         footer_rects(width, height, s);
     let d = 32.0 * s;
     canvas.fill_ellipse(
@@ -1448,7 +1454,7 @@ fn draw_launcher(
         RectF {
             x: prx + d + 10.0 * s,
             y: pry + 9.0 * s,
-            width: 160.0 * s,
+            width: (prw - d - 10.0 * s).max(1.0),
             height: 20.0 * s,
         },
         fg,
@@ -1481,6 +1487,36 @@ fn draw_launcher(
             fg,
             true,
         );
+    }
+    let gear = RectF {
+        x: gx,
+        y: gy,
+        width: gw,
+        height: gh,
+    };
+    canvas.fill_rounded_rect(box_bg, gear, 10.0 * s);
+    if st.settings_hover {
+        canvas.fill_rounded_rect(
+            macdock_core::tokens::hover(st.light).to_u32_argb(),
+            gear,
+            10.0 * s,
+        );
+    }
+    if st.settings_focus {
+        canvas.stroke_rounded_rect(fg, 2.0 * s, gear, 10.0 * s);
+    }
+    canvas.draw_text_named_styled(
+        crate::settings_window::SHORTCUT_GLYPH,
+        "Segoe MDL2 Assets",
+        15.0 * s,
+        0,
+        gear,
+        fg,
+        true,
+        true,
+    );
+    if st.confirm.is_none() && (st.settings_hover || st.settings_focus) {
+        crate::settings_window::draw_shortcut_hint(canvas, gear, width, s, st.light);
     }
     // Confirmación de energía (overlay, como en Ajustes).
     if let Some(kind) = st.confirm {
@@ -2067,7 +2103,11 @@ fn preload_cached_icons(
 
 /// Lanzador del runtime: panel centrado (`layout_bounds` del
 /// modelo) con buscador y cuadrícula; Enter/clic abre y cierra.
-pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32 {
+pub fn run_launcher_window(
+    data_dir: &str,
+    other_open: &dyn Fn() -> bool,
+    request_settings: &dyn Fn(),
+) -> i32 {
     let opened_at = std::time::Instant::now();
     let _ = std::fs::create_dir_all(data_dir);
     let monitors: Vec<macdock_core::geometry::MonitorGeometry> = macdock_native::monitors()
@@ -2177,6 +2217,9 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         list_view: false,
         reverse_order: false,
         user: std::env::var("USERNAME").unwrap_or_else(|_| "Usuario".into()),
+        settings_hover: false,
+        settings_focus: false,
+        pending_settings: false,
         confirm: None,
         pending_power: None,
         pending_power_menu: None,
@@ -2257,8 +2300,24 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                     st.closed = true;
                     Some(0)
                 }
+                0x0200 | 0x02A3 => {
+                    let (_, _, (gx, gy, gw, gh), _) = footer_rects(width, height, scale);
+                    let hover = msg == 0x0200
+                        && st.confirm.is_none()
+                        && px >= gx
+                        && px < gx + gw
+                        && py >= gy
+                        && py < gy + gh;
+                    if hover && !st.settings_hover {
+                        macdock_native::window::track_mouse_leave(hwnd);
+                    }
+                    st.dirty |= hover != st.settings_hover;
+                    st.settings_hover = hover;
+                    Some(0)
+                }
                 WM_LBUTTONDOWN => {
                     st.dirty = true;
+                    st.settings_focus = false;
                     // Aviso «no disponible» (P2): clic reintenta.
                     if st.catalog_failed {
                         let cx0 = width as f32 / 2.0 - 180.0 * scale;
@@ -2319,8 +2378,12 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                     }
                     // Pie: perfil, Bloquear, Energía.
                     {
-                        let ((prx, pry, prw, prh), (lrx, lry, lrw, lrh), (erx, ery, erw, erh)) =
-                            footer_rects(width, height, scale);
+                        let (
+                            (prx, pry, prw, prh),
+                            (lrx, lry, lrw, lrh),
+                            (gx, gy, gw, gh),
+                            (erx, ery, erw, erh),
+                        ) = footer_rects(width, height, scale);
                         let in_r = |rx: f32, ry: f32, rw: f32, rh: f32| {
                             px >= rx && px < rx + rw && py >= ry && py < ry + rh
                         };
@@ -2330,6 +2393,11 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                         }
                         if in_r(lrx, lry, lrw, lrh) {
                             st.pending_power = Some(PowerKind::Lock);
+                            return Some(0);
+                        }
+                        if in_r(gx, gy, gw, gh) {
+                            st.pending_settings = true;
+                            st.closed = true;
                             return Some(0);
                         }
                         if in_r(erx, ery, erw, erh) {
@@ -2451,11 +2519,26 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                     // Confirmación modal: Esc y Enter cancelan
                     // (Enter sobre Cancelar es el valor por defecto
                     // del diálogo del juez); el resto no pasa.
-                    if st.confirm.is_some() {
+                    if st.confirm.is_some() || st.closed {
                         if w == 0x1B || w == 0x0D {
                             st.confirm = None;
                         }
                         return Some(0);
+                    }
+                    if w == 9 {
+                        st.settings_focus = !st.settings_focus;
+                        return Some(0);
+                    }
+                    if st.settings_focus {
+                        if matches!(w, 13 | 32) {
+                            st.pending_settings = true;
+                            st.closed = true;
+                            return Some(0);
+                        }
+                        st.settings_focus = false;
+                        if w == 0x1B {
+                            return Some(0);
+                        }
                     }
                     let cols = if st.list_view { 1 } else { cols0.max(1) };
                     let rows_visible =
@@ -2518,7 +2601,7 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
                 }
                 WM_CHAR => {
                     st.dirty = true;
-                    if st.confirm.is_some() {
+                    if st.confirm.is_some() || st.closed {
                         return Some(0);
                     }
                     let c = char::from_u32(w as u32).unwrap_or('\0');
@@ -3035,6 +3118,9 @@ pub fn run_launcher_window(data_dir: &str, other_open: &dyn Fn() -> bool) -> i32
         }
     }
     window.destroy();
+    if state.borrow().pending_settings {
+        request_settings();
+    }
     #[cfg(feature = "test-harness")]
     if let Some(probe) = probe {
         return probe.finish();
@@ -3198,6 +3284,9 @@ mod tests {
             list_view: false,
             reverse_order: false,
             user: "Test".into(),
+            settings_hover: false,
+            settings_focus: false,
+            pending_settings: false,
             confirm: None,
             pending_power: None,
             pending_power_menu: None,
@@ -3348,10 +3437,12 @@ mod tests {
         assert_eq!(user_initials(""), "?");
         assert_eq!(user_initials(" . _ - "), "?");
         // Pie: energía pegado al borde derecho, sin solapar.
-        let ((_px0, py0, _pw0, ph0), (lx, ly, lw, lh), (ex, ey, ew, eh)) =
+        let ((_px0, py0, _pw0, ph0), (lx, ly, lw, lh), (gx, gy, gw, gh), (ex, ey, ew, eh)) =
             footer_rects(820, 640, 1.0);
         assert!((ex + ew - 796.0).abs() < 0.01);
-        assert!(lx < ex && ex < lx + lw + 8.0 + 0.01);
+        assert_eq!(lx + lw + 8.0, gx);
+        assert_eq!(gx + gw + 8.0, ex);
+        assert_eq!((gy, gh), (ey, eh));
         assert!(py0 >= 640.0 - FOOTER_H && ph0 > 0.0);
         assert!(ly == ey && lh == eh);
     }
@@ -3471,6 +3562,9 @@ mod tests {
             list_view: false,
             reverse_order: false,
             user: "Test".into(),
+            settings_hover: false,
+            settings_focus: false,
+            pending_settings: false,
             confirm: None,
             pending_power: None,
             pending_power_menu: None,

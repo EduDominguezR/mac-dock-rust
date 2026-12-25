@@ -2506,3 +2506,7 @@ no encontró otros archivos fuera de `macdock-native`. No se dividieron archivos
 - Energía 1, ritmo 2, movimiento 1 en B4: jerarquía de `centro-clasico.png`, con dos tarjetas de estado, niveles verticales y acciones compactas. El contraste del nivel ocupa el lugar del acento de color; se reutilizan los glifos de Windows, Inter y una captura de cristal compartida. Música muestra metadatos de la sesión y un estado en pausa o sin sesión, sin carátulas ni marcas en Cápsulas. El transporte del Centro usa GSMTC en el trabajador existente.
 - Cápsulas conserva la visibilidad guardada; las tarjetas principales tienen posiciones fijas. El orden y ancho heredados se conservan en las acciones secundarias. «Editar controles» marca las piezas visibles y «Listo» guarda por sustitución del archivo. Escape descarta la edición. Aplicaciones empieza expandido si está habilitado y reduce las filas visibles cuando falta altura; se puede cerrar y reabrir sin salir del Centro.
 - Clásico conserva su distribución, con brillo y volumen en dos tarjetas verticales lado a lado. La altura prevista crece 11 px lógicos. La prueba de dispositivos usa una cola simulada; no acredita cambios físicos.
+
+### Acceso a Ajustes v16 (B5)
+
+- El mosaico de Cápsulas y los engranajes de Clásico y Lanzador emiten la misma solicitud al Dock tras destruir su ventana. El bucle del Dock consume una sola solicitud de apertura y enfoca una ventana de Ajustes propia si ya existe. Dibujo de ayuda «Ajustes de MacDock» compartido para ratón y foco de teclado.

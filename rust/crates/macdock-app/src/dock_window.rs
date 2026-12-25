@@ -5700,9 +5700,14 @@ fn burst_loop_inner(
             drop(st);
             let t0 = std::time::Instant::now();
             let state_l = state.clone();
-            let _launcher_rc = crate::launcher_window::run_launcher_window(data_dir, &move || {
-                state_l.borrow().open_centro
-            });
+            let _launcher_rc = crate::launcher_window::run_launcher_window(
+                data_dir,
+                &move || {
+                    let st = state_l.borrow();
+                    st.open_centro || st.open_settings || st.closed
+                },
+                &|| request_panel_settings(state),
+            );
             #[cfg(feature = "test-harness")]
             if std::env::var_os("MACDOCK_TEST_LAUNCHER_STEPS").is_some() {
                 std::process::exit(_launcher_rc);
@@ -5754,6 +5759,9 @@ fn burst_loop_inner(
         if !modal && st.open_settings {
             st.open_settings = false;
             drop(st);
+            if crate::settings_window::focus_existing() {
+                continue;
+            }
             let state_s = state.clone();
             let pending_config = std::cell::Cell::new(None);
             let settings_rc = crate::settings_window::run_settings_window(
@@ -5849,7 +5857,11 @@ fn burst_loop_inner(
                 &peripherals,
                 &move || state_for_centro.borrow().closed,
                 data_dir,
-                &move || state_for_centro2.borrow().open_launcher,
+                &move || {
+                    let st = state_for_centro2.borrow();
+                    st.open_launcher || st.open_settings
+                },
+                &|| request_panel_settings(state),
             );
             crate::ui_worker::maybe_log_stall(data_dir, diag_c, "centro-modal", t0.elapsed());
             {
@@ -7105,6 +7117,13 @@ fn burst_loop_inner(
         }
     }
     None
+}
+
+fn request_panel_settings(state: &RefCell<DockState>) {
+    let mut st = state.borrow_mut();
+    if !st.closed {
+        st.open_settings = true;
+    }
 }
 
 fn modal_switch_requested(st: &DockState) -> bool {
@@ -8862,7 +8881,7 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                     if settings {
                         crate::settings_window::run_settings_window(data_dir, &requested, &|_| {});
                     } else {
-                        crate::launcher_window::run_launcher_window(data_dir, &requested);
+                        crate::launcher_window::run_launcher_window(data_dir, &requested, &|| {});
                     }
                     let routed = driver.join().unwrap_or(false);
                     crate::log_error(

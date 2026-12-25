@@ -888,3 +888,8 @@ usa proveedores falsos y no sintetiza teclas.
 - **PASS**: 218 unitarias de `macdock-app` con arnés. Defender escaneó el ejecutable de pruebas por ruta exacta; la comparación antes y después no encontró ID nuevos. Registro: `%TEMP%\opencode\v16\b4-unitarias.txt`.
 - **PASS fuera de pantalla**: Cápsulas claro y oscuro a 100/125/150/200 %, tarjeta de Aplicaciones y desplazamiento de filas cuando no caben todas. A 200 % y con área de trabajo de 1920 × 1040 px se comprobó que los controles inferiores caben y que Tab entra y sale del mezclador. El backend simulado recibió brillo mínimo de 10 %, volumen cero con silencio y recuperación al 50 %, sin escribir en dispositivos reales.
 - **NO VERIFICADA**: revisión visual interactiva en escritorio, transporte multimedia con una aplicación externa, cambios de brillo, audio y radios reales. Las pruebas de B4 no los accionaron.
+
+### Acceso a Ajustes (B5)
+
+- **PASS**: 219 unitarias con arnés (`%TEMP%\opencode\v16\b5-unitarias.txt`), con escaneo Defender por ruta exacta y sin ID nuevos. La prueba comprueba el área de clic y el recorrido por Tab en ambos Centros a 100/125/150/200 %. El test del pie del Lanzador comprueba separación entre Bloquear, Ajustes y Energía.
+- **NO VERIFICADA**: activación interactiva por clic, Enter y Espacio y traspaso de foco hasta la instancia de Ajustes en escritorio. Las pruebas unitarias de geometría y foco lógico no prueban esa secuencia.

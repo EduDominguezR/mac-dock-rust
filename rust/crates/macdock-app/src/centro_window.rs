@@ -50,6 +50,7 @@ const PIECE_LABELS: [&str; 10] = [
 ];
 const EDIT_DONE: i32 = 100;
 const EDIT_FIRST_PIECE: i32 = 200;
+const OPEN_SETTINGS: i32 = 120;
 
 #[derive(Clone, Copy)]
 struct R {
@@ -96,12 +97,14 @@ struct ClassicLayout {
     next_btn: R,
     foot_power: R,
     foot_snip: R,
+    settings: R,
 }
 
 struct CapsuleLayout {
     pieces: [Option<R>; 10],
     edit_pill: R,
     apps: Option<R>,
+    settings: Option<R>,
     bright_track: Option<R>,
     sound_track: Option<R>,
     mute_btn: R,
@@ -713,16 +716,21 @@ fn layout_classic(
         y += media_h + gap;
     }
     let foot_power = R {
-        x: width_f - p - 154.0 * s,
+        x: width_f - p - 181.0 * s,
         y: y + 1.0 * s,
         w: 88.0 * s,
         h: 25.0 * s,
     };
     let foot_snip = R {
-        x: width_f - p - 60.0 * s,
+        x: width_f - p - 87.0 * s,
         y: y + 1.0 * s,
         w: 60.0 * s,
         h: 25.0 * s,
+    };
+    let settings = R {
+        x: width_f - p - 25.0 * s,
+        w: 25.0 * s,
+        ..foot_snip
     };
     ClassicLayout {
         conn,
@@ -748,6 +756,7 @@ fn layout_classic(
         next_btn,
         foot_power,
         foot_snip,
+        settings,
     }
 }
 
@@ -1464,13 +1473,21 @@ fn draw_classic(canvas: &Canvas, st: &CentroState) {
             st.ram_used_gb,
             st.ram_total_gb.round() as i32
         );
-        canvas.draw_text_named_point(
+        canvas.draw_text_named_default(
             &foot,
             REG,
             10.5 * s,
-            14.0 * s,
-            l.foot_snip.y + 5.0 * s,
+            R {
+                x: 14.0 * s,
+                y: l.foot_snip.y,
+                w: l.foot_power.x - 18.0 * s,
+                h: l.foot_snip.h,
+            }
+            .rectf(),
             pal.sub,
+            false,
+            true,
+            true,
         );
         draw_pill_button(
             canvas,
@@ -1505,13 +1522,21 @@ fn draw_classic(canvas: &Canvas, st: &CentroState) {
         } else {
             "Modo Laptop".into()
         };
-        canvas.draw_text_named_point(
+        canvas.draw_text_named_default(
             &bat_txt,
             REG,
             10.5 * s,
-            14.0 * s,
-            l.foot_snip.y + 5.0 * s,
+            R {
+                x: 14.0 * s,
+                y: l.foot_snip.y,
+                w: l.foot_power.x - 18.0 * s,
+                h: l.foot_snip.h,
+            }
+            .rectf(),
             pal.sub,
+            false,
+            true,
+            true,
         );
         draw_pill_button(
             canvas,
@@ -1533,6 +1558,14 @@ fn draw_classic(canvas: &Canvas, st: &CentroState) {
         pal.card_border,
         pal.fg,
         st.hover_part == 12,
+        &pal,
+        s,
+    );
+    draw_circle_btn(
+        canvas,
+        l.settings,
+        crate::settings_window::SHORTCUT_GLYPH,
+        st.hover_part == OPEN_SETTINGS,
         &pal,
         s,
     );
@@ -1630,13 +1663,14 @@ fn layout_capsules(
             pieces[i] = Some(tile(column, 0, middle_h));
         }
     }
-    for (column, row_index, i) in [(2, 0, P_SNIP), (2, 1, P_BLUETOOTH), (3, 1, P_DEVICES)] {
+    for (column, row_index, i) in [(2, 0, P_SNIP), (2, 1, P_BLUETOOTH)] {
         if enabled(i) {
             pieces[i] = Some(tile(column, row_index, row));
         }
     }
     let mute = enabled(P_SOUND).then(|| tile(3, 0, row));
-    if pieces.iter().flatten().any(|r| r.y >= y) || mute.is_some() {
+    let settings = (!editing).then(|| tile(3, 1, row));
+    if settings.is_some() {
         y += middle_h + gap;
     }
     let mut slot = 0usize;
@@ -1646,7 +1680,7 @@ fn layout_capsules(
         .filter_map(|c| c.checked_sub(b'0'))
         .map(usize::from)
     {
-        if !matches!(i, P_PROJECT | P_THEME | P_FOCUS) || !enabled(i) {
+        if !matches!(i, P_DEVICES | P_PROJECT | P_THEME | P_FOCUS) || !enabled(i) {
             continue;
         }
         let span = if cfg.centro_tamanos.as_bytes().get(i) == Some(&b'1') {
@@ -1767,6 +1801,7 @@ fn layout_capsules(
         pieces,
         edit_pill,
         apps,
+        settings,
         bright_track,
         sound_track,
         mute_btn,
@@ -2041,6 +2076,16 @@ fn draw_capsules(canvas: &Canvas, st: &CentroState) {
                 "Silenciar"
             },
             20,
+        );
+    }
+    if let Some(r) = l.settings {
+        draw_action_tile(
+            canvas,
+            st,
+            r,
+            crate::settings_window::SHORTCUT_GLYPH,
+            "Ajustes",
+            OPEN_SETTINGS,
         );
     }
     if let Some(r) = l.apps {
@@ -2496,6 +2541,16 @@ fn draw_centro(canvas: &Canvas, st: &CentroState) {
             canvas.stroke_rounded_rect(palette(st.light).fg, 2.0 * st.s, r.rectf(), 6.0 * st.s);
         }
     }
+    if st.hover_part == OPEN_SETTINGS || st.focus_part == Some(OPEN_SETTINGS) {
+        let button = st
+            .classic
+            .as_ref()
+            .map(|l| l.settings)
+            .or_else(|| st.capsule_layout.as_ref().and_then(|l| l.settings));
+        if let Some(r) = button {
+            crate::settings_window::draw_shortcut_hint(canvas, r.rectf(), st.width, st.s, st.light);
+        }
+    }
 }
 
 fn focus_controls(st: &CentroState) -> Vec<(i32, R)> {
@@ -2525,6 +2580,7 @@ fn focus_controls(st: &CentroState) -> Vec<(i32, R)> {
         }
         controls.extend([(20, l.mute_btn), (10, l.audio_out), (100, l.edit_pill)]);
         controls.extend(l.apps.map(|r| (110, r)));
+        controls.extend(l.settings.map(|r| (OPEN_SETTINGS, r)));
         if media_available(st) {
             controls.extend([(104, l.prev_btn), (105, l.play_btn), (106, l.next_btn)]);
         }
@@ -2541,6 +2597,7 @@ fn focus_controls(st: &CentroState) -> Vec<(i32, R)> {
             (10, l.audio_out),
             (11, l.foot_power),
             (12, l.foot_snip),
+            (OPEN_SETTINGS, l.settings),
         ]);
         controls.extend(l.dnd.map(|r| (8, r)));
         if media_available(st) {
@@ -2602,6 +2659,9 @@ fn failed_rect(st: &CentroState) -> Option<R> {
 
 fn classic_hit(st: &CentroState, px: f32, py: f32) -> i32 {
     let Some(l) = &st.classic else { return -1 };
+    if l.settings.contains(px, py) {
+        return OPEN_SETTINGS;
+    }
     if st.data_failed {
         if let Some(r) = failed_rect(st) {
             if r.contains(px, py) {
@@ -2685,6 +2745,9 @@ fn capsule_hit(st: &CentroState, px: f32, py: f32) -> i32 {
     if l.apps.is_some_and(|r| r.contains(px, py)) {
         return 110;
     }
+    if l.settings.is_some_and(|r| r.contains(px, py)) {
+        return OPEN_SETTINGS;
+    }
     if l.mute_btn.contains(px, py) {
         return 20;
     }
@@ -2739,6 +2802,7 @@ pub fn run_centro_window(
     dock_closed: &dyn Fn() -> bool,
     data_dir: &str,
     other_open: &dyn Fn() -> bool,
+    request_settings: &dyn Fn(),
 ) -> bool {
     use macdock_native::window::{begin_paint, end_paint};
     let opened_at = Instant::now();
@@ -3042,6 +3106,7 @@ pub fn run_centro_window(
                     Some(0)
                 }
                 0x0200 => {
+                    macdock_native::window::track_mouse_leave(hwnd);
                     let mut st = shared_h.borrow_mut();
                     let mix_drag = ui_h.borrow().mixer_drag;
                     if let Some(idx) = mix_drag {
@@ -3083,6 +3148,11 @@ pub fn run_centro_window(
                     if hover_changed || changed {
                         invalidate_h(hwnd);
                     }
+                    Some(0)
+                }
+                0x02A3 => {
+                    shared_h.borrow_mut().hover_part = -1;
+                    invalidate_h(hwnd);
                     Some(0)
                 }
                 0x0201 => {
@@ -3289,6 +3359,7 @@ pub fn run_centro_window(
     let mut paint_sample_at = cfg.diagnostico.then(Instant::now);
     let mut media_rx: Option<std::sync::mpsc::Receiver<(u64, MediaData)>> = None;
     let mut was_down = false;
+    let mut open_settings = false;
     let mut layout_sig = {
         let st = shared.borrow();
         (
@@ -3516,6 +3587,11 @@ pub fn run_centro_window(
         // Drenar acciones.
         let click = ui.borrow_mut().click.take();
         if let Some(part) = click {
+            if part == OPEN_SETTINGS {
+                open_settings = true;
+                ui.borrow_mut().closed = true;
+                break;
+            }
             if capsules && part == EDIT_DONE {
                 let mut st = shared.borrow_mut();
                 if !st.editing_pieces {
@@ -3757,6 +3833,9 @@ pub fn run_centro_window(
     }
     win32::release_capture_for(window.hwnd());
     window.destroy();
+    if open_settings {
+        request_settings();
+    }
     changed
 }
 
@@ -4204,6 +4283,34 @@ mod tests {
         assert!(controls.iter().any(|(part, _)| *part == 101));
         assert!(controls.iter().any(|(part, _)| *part == 102));
         assert!(!controls.iter().any(|(part, _)| *part == 105));
+    }
+
+    #[test]
+    fn settings_is_hit_and_focusable_in_both_styles() {
+        let mut cfg = Config::default();
+        cfg.centro_piezas = 0;
+        for s in [1.0, 1.25, 1.5, 2.0] {
+            for capsules in [false, true] {
+                let mut st = skeleton_state(&cfg, s, true, capsules, 0);
+                let (r, hit) = if capsules {
+                    let l = layout_capsules(&cfg, s, (1920, 1040), false, false, false, 0);
+                    let r = l.settings.unwrap();
+                    st.capsule_layout = Some(l);
+                    (r, capsule_hit as fn(&CentroState, f32, f32) -> i32)
+                } else {
+                    let l = layout_classic((332.0 * s) as i32, s, true, true, true);
+                    let r = l.settings;
+                    st.classic = Some(l);
+                    (r, classic_hit as fn(&CentroState, f32, f32) -> i32)
+                };
+                assert_eq!(hit(&st, r.x + r.w / 2.0, r.y + r.h / 2.0), OPEN_SETTINGS);
+                let count = focus_controls(&st).len();
+                assert!((0..count).any(|_| {
+                    move_focus(&mut st, false);
+                    st.focus_part == Some(OPEN_SETTINGS)
+                }));
+            }
+        }
     }
 
     fn mixer_rows(n: usize) -> Vec<macdock_media::volume::AudioRow> {

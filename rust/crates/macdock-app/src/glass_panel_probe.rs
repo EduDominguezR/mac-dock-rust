@@ -119,7 +119,11 @@ pub(crate) fn run(data_dir: &str) -> i32 {
         return 1;
     };
     let launcher = compare("Lanzador", mode(&cfg, Surface::Launcher), scale, |done| {
-        crate::launcher_window::run_launcher_window(data_dir, &|| done.load(Ordering::Relaxed));
+        crate::launcher_window::run_launcher_window(
+            data_dir,
+            &|| done.load(Ordering::Relaxed),
+            &|| {},
+        );
     });
     let center_profile = mode(&cfg, Surface::Center);
     let center = compare("Centro de Control", center_profile, scale, |done| {
@@ -135,6 +139,7 @@ pub(crate) fn run(data_dir: &str) -> i32 {
             &|| done.load(Ordering::Relaxed),
             data_dir,
             &|| false,
+            &|| {},
         );
     });
     anchor.show_no_activate();

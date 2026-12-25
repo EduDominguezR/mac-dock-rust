@@ -2795,6 +2795,49 @@ fn request_shell_icons(data_dir: &str) -> Result<(), String> {
 }
 
 /// Ventana de Ajustes del runtime (Ola G).
+pub(crate) fn focus_existing() -> bool {
+    let Some(hwnd) = macdock_native::find_window(Some("MacDockSettings"), None) else {
+        return false;
+    };
+    if macdock_native::win32::window_process_id(hwnd) != std::process::id() {
+        return false;
+    }
+    macdock_native::window::activate_window(hwnd);
+    true
+}
+
+pub(crate) const SHORTCUT_GLYPH: &str = "\u{E713}";
+
+pub(crate) fn draw_shortcut_hint(
+    canvas: &Canvas,
+    anchor: RectF,
+    width: i32,
+    scale: f32,
+    light: bool,
+) {
+    let pal = crate::mixer::palette(light);
+    let width = width as f32;
+    let w = (152.0 * scale).min(width);
+    let r = RectF {
+        x: (anchor.x + (anchor.width - w) / 2.0).clamp(0.0, width - w),
+        y: (anchor.y - 31.0 * scale).max(0.0),
+        width: w,
+        height: 26.0 * scale,
+    };
+    canvas.fill_rounded_rect(pal.bg, r, 6.0 * scale);
+    canvas.stroke_rounded_rect(pal.border, scale.max(1.0), r, 6.0 * scale);
+    canvas.draw_text_named_styled(
+        "Ajustes de MacDock",
+        "Inter",
+        11.5 * scale,
+        0,
+        r,
+        pal.ink,
+        true,
+        true,
+    );
+}
+
 pub fn run_settings_window(
     data_dir: &str,
     other_open: &dyn Fn() -> bool,
