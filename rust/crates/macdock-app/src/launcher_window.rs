@@ -1882,7 +1882,10 @@ fn cache_stamp_from_header(header: &str, language: u16, show_system_tools: bool)
     (fields.next()? == tools && fields.next().is_none()).then_some(stamp)
 }
 
-fn read_catalog_cache(data_dir: &str, show_system_tools: bool) -> Option<CatalogData> {
+fn read_catalog_cache_fast(
+    data_dir: &str,
+    show_system_tools: bool,
+) -> Option<(CatalogData, String)> {
     let language = macdock_native::shell_com::user_ui_language();
     let path = Path::new(data_dir).join(CATALOG_CACHE);
     let meta = std::fs::metadata(&path).ok()?;
@@ -1891,11 +1894,7 @@ fn read_catalog_cache(data_dir: &str, show_system_tools: bool) -> Option<Catalog
     }
     let text = std::fs::read_to_string(&path).ok()?;
     let mut lines = text.lines();
-    if cache_stamp_from_header(lines.next()?, language, show_system_tools)?
-        != catalog_stamp(data_dir)
-    {
-        return None;
-    }
+    let stamp = cache_stamp_from_header(lines.next()?, language, show_system_tools)?.to_owned();
     let mut entries = Vec::new();
     let mut hidden_tools = HashSet::new();
     for line in lines {
@@ -1927,12 +1926,21 @@ fn read_catalog_cache(data_dir: &str, show_system_tools: bool) -> Option<Catalog
         .collect();
     let groups = launcher_groups(&grouped);
     let recent = resolve_recent_paths(&entries, data_dir);
-    Some(CatalogData {
-        entries,
-        hidden_tools,
-        groups,
-        recent,
-    })
+    Some((
+        CatalogData {
+            entries,
+            hidden_tools,
+            groups,
+            recent,
+        },
+        stamp,
+    ))
+}
+
+#[allow(dead_code)]
+fn read_catalog_cache(data_dir: &str, show_system_tools: bool) -> Option<CatalogData> {
+    let (data, stamp) = read_catalog_cache_fast(data_dir, show_system_tools)?;
+    (stamp == catalog_stamp(data_dir)).then_some(data)
 }
 
 fn write_catalog_cache(data_dir: &str, data: &CatalogData, show_system_tools: bool) {
@@ -2619,19 +2627,41 @@ pub fn run_launcher_window(
     }
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let pause_warm = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let icon_size = (48.0 * scale).round().clamp(48.0, 96.0) as i32;
+    let icon_dir = Path::new(data_dir).join("lanzador-iconos");
     let request_catalog = |use_cache: bool| {
         let dd = data_dir.to_string();
+        let icon_dir = icon_dir.clone();
         let write_cache = !crate::game_mode::effects().active;
         let hwnd = window.hwnd();
         let cancel = cancel.clone();
         let (send, receive) = std::sync::mpsc::channel();
         let _ = crate::ui_worker::submit(move || {
             let cached = (use_cache && write_cache && !crate::stability_fixture())
-                .then(|| read_catalog_cache(&dd, show_system_tools))
+                .then(|| read_catalog_cache_fast(&dd, show_system_tools))
                 .flatten();
             let data = match cached {
-                Some(data) => (data, true),
-                None => (load_catalog(&dd, show_system_tools, write_cache), false),
+                Some((data, stamp)) => {
+                    let language = macdock_native::shell_com::user_ui_language();
+                    let pack = icon_cache::read_pack(
+                        &icon_dir,
+                        icon_size,
+                        language,
+                        show_system_tools,
+                        Some(&stamp),
+                    )
+                    .map(|(_, items)| items);
+                    (data, true, stamp, pack)
+                }
+                None => {
+                    let fresh = load_catalog(&dd, show_system_tools, write_cache);
+                    let stamp = if write_cache && !crate::stability_fixture() {
+                        catalog_stamp(&dd)
+                    } else {
+                        String::new()
+                    };
+                    (fresh, false, stamp, None)
+                }
             };
             if send.send(data).is_ok()
                 && !cancel.load(std::sync::atomic::Ordering::Relaxed)
@@ -2644,6 +2674,9 @@ pub fn run_launcher_window(
     };
     let mut catalog_rx = Some(request_catalog(true));
     let mut reconcile_catalog = false;
+    let mut current_catalog_stamp = String::new();
+    let mut pack_dirty = false;
+    let mut pack_saved_once = false;
     let optics = crate::glass_engine::optics(&cfg, macdock_core::glass::Surface::Launcher);
     let glass_profile = GlassProfile {
         mode,
@@ -2720,12 +2753,29 @@ pub fn run_launcher_window(
         // Catálogo del trabajador (Ola S): aplicar y repintar.
         if let Some(rx) = &catalog_rx {
             match rx.try_recv() {
-                Ok((data, cached)) => {
+                Ok((data, cached, stamp, pack_icons)) => {
                     #[cfg(feature = "test-harness")]
                     launcher_probe::mark(|| "aplicar catálogo".into());
                     #[cfg(feature = "test-harness")]
                     if let Some(probe) = &probe {
                         probe.catalog_ready();
+                    }
+                    let same_as_current = cached
+                        || (!current_catalog_stamp.is_empty() && stamp == current_catalog_stamp);
+                    if !stamp.is_empty() {
+                        current_catalog_stamp = stamp;
+                    }
+                    if let Some(items) = pack_icons {
+                        let mut st = state.borrow_mut();
+                        for (p, (w, h, pixels)) in items {
+                            if let Some(image) = BitmapImage::from_argb_pixels(w, h, &pixels) {
+                                st.icons.insert(p, Some(image));
+                            }
+                        }
+                        pack_saved_once = true;
+                    } else if !cached && !same_as_current {
+                        pack_dirty = true;
+                        pack_saved_once = false;
                     }
                     let seeded_pins = {
                         let mut st = state.borrow_mut();
@@ -2849,9 +2899,19 @@ pub fn run_launcher_window(
             if !paths.is_empty() {
                 let cancel = cancel.clone();
                 let pause_warm = pause_warm.clone();
-                let directory = Path::new(data_dir).join("lanzador-iconos");
-                let size = (48.0 * scale).round().clamp(48.0, 96.0) as i32;
+                let directory = icon_dir.clone();
+                let size = icon_size;
                 let hwnd = window.hwnd();
+                let save_pack_stamp = (display
+                    && write_cache
+                    && !crate::stability_fixture()
+                    && (pack_dirty || !pack_saved_once)
+                    && !current_catalog_stamp.is_empty())
+                .then(|| current_catalog_stamp.clone());
+                if save_pack_stamp.is_some() {
+                    pack_dirty = false;
+                    pack_saved_once = true;
+                }
                 let (send, receive) = std::sync::mpsc::channel();
                 let _done = crate::ui_worker::submit(move || {
                     use std::sync::atomic::Ordering::Relaxed;
@@ -2862,6 +2922,12 @@ pub fn run_launcher_window(
                             macdock_native::post_message(hwnd, 0, 0, 0);
                         }
                     };
+                    let mut pack_buf: Vec<(String, icon_cache::Pixels)> =
+                        if save_pack_stamp.is_some() {
+                            Vec::with_capacity(paths.len())
+                        } else {
+                            Vec::new()
+                        };
                     macdock_native::win32::with_lower_thread_priority(|| {
                         for path in paths {
                             let paused = pause_warm.load(Relaxed);
@@ -2871,11 +2937,29 @@ pub fn run_launcher_window(
                             let icon = icon_cache::load(&directory, &path, size, !paused, || {
                                 launcher_icon(&path, size)
                             });
+                            if save_pack_stamp.is_some() && !paused {
+                                if let Some(ref px) = icon {
+                                    pack_buf.push((path.clone(), px.clone()));
+                                }
+                            }
                             if display {
                                 if send.send((path, icon)).is_err() {
                                     break;
                                 }
                                 notify();
+                            }
+                        }
+                        if let Some(stamp) = save_pack_stamp {
+                            if !pack_buf.is_empty() && !pause_warm.load(Relaxed) {
+                                let language = macdock_native::shell_com::user_ui_language();
+                                let _ = icon_cache::write_pack(
+                                    &directory,
+                                    size,
+                                    language,
+                                    show_system_tools,
+                                    &stamp,
+                                    &pack_buf,
+                                );
                             }
                         }
                     });
