@@ -30,6 +30,7 @@ const WM_CHAR: u32 = 0x0102;
 #[derive(Clone, PartialEq)]
 enum Row {
     Toggle(&'static str, &'static str),
+    ToggleOwned(String, String),
     Slider(&'static str, &'static str, f32, f32),
     Choice(&'static str, &'static str, &'static [&'static str]),
     Text(String, String),
@@ -44,6 +45,8 @@ enum Act {
     OpenDataDir,
     SetStartup(bool),
     OpenWindowsSettings,
+    OpenAppVolume,
+    OpenPeripherals,
     Power(u8),
     #[cfg(feature = "herramientas-elevadas")]
     AdminRestart,
@@ -921,6 +924,7 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 Toggle("Rueda en el Dock", "volumen_app_dock"),
                 Toggle("Rueda en la barra superior", "volumen_app_menu"),
                 Toggle("Mezclador en el Centro", "volumen_app_centro"),
+                Button("Abrir volumen por aplicación", Act::OpenAppVolume),
                 Slider("Paso de la rueda (%)", "volumen_app_paso", 1.0, 10.0),
                 Toggle("Aviso flotante", "volumen_app_osd"),
                 Slider("Duración del aviso (s)", "volumen_app_osd_seg", 0.5, 5.0),
@@ -1141,20 +1145,15 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
         .find(|(name, _)| name == "Volumen por aplicación")
     {
         for (key, display) in apps {
-            let hidden = cfg
-                .volumen_app_ocultas
-                .iter()
-                .any(|item| item.eq_ignore_ascii_case(&key));
-            let label = Box::leak(
-                format!("{} {display}", if hidden { "Mostrar" } else { "Ocultar" })
-                    .into_boxed_str(),
-            );
-            let field = Box::leak(format!("hidden:{key}").into_boxed_str());
-            rows.push(Row::Toggle(label, field));
+            rows.push(Row::ToggleOwned(
+                format!("Ocultar {display}"),
+                format!("hidden:{key}"),
+            ));
         }
     }
     let mut peripheral_rows = vec![
         Button("Restablecer", Act::ResetSection(sections.len())),
+        Button("Abrir Periféricos", Act::OpenPeripherals),
         Toggle("Periféricos en la Isla", "perifericos_isla"),
         Toggle("Porcentaje de periféricos", "perifericos_porcentaje"),
         Choice("Forma del anillo", "perifericos_forma", &["270°", "360°"]),
@@ -1175,17 +1174,15 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
         ),
         Info("Nombres guardados de periféricos. Escribe un nombre para editar el alias.".into()),
     ];
-    for (id, name) in &cfg.battery_names {
+    for (id, _) in &cfg.battery_names {
         peripheral_rows.push(Row::Text(
             format!("Nombre de {id}"),
             format!("battery_alias:{id}"),
         ));
-        let hidden = name.is_empty();
-        let label = Box::leak(
-            format!("{} {id}", if hidden { "Mostrar" } else { "Ocultar" }).into_boxed_str(),
-        );
-        let field = Box::leak(format!("battery_hidden:{id}").into_boxed_str());
-        peripheral_rows.push(Row::Toggle(label, field));
+        peripheral_rows.push(Row::ToggleOwned(
+            format!("Ocultar {id}"),
+            format!("battery_hidden:{id}"),
+        ));
     }
     sections.push(("Periféricos".into(), peripheral_rows));
     sections
@@ -1219,8 +1216,16 @@ fn settings_matches(text: &str, query: &str) -> bool {
 fn row_label_of(row: &Row) -> &str {
     match row {
         Row::Toggle(l, _) | Row::Slider(l, _, _, _) | Row::Choice(l, _, _) | Row::Button(l, _) => l,
-        Row::Text(l, _) => l,
+        Row::Text(l, _) | Row::ToggleOwned(l, _) => l,
         Row::Info(_) | Row::PlayerPreview | Row::GlassPreview(_) => "",
+    }
+}
+
+fn toggle_field(row: &Row) -> Option<&str> {
+    match row {
+        Row::Toggle(_, field) => Some(field),
+        Row::ToggleOwned(_, field) => Some(field),
+        _ => None,
     }
 }
 
@@ -1239,6 +1244,7 @@ struct SettingsState {
     dirty: bool,
     confirm: Option<PowerKind>,
     pending_power: Option<PowerKind>,
+    pending_panel: Option<Act>,
     query: String,
     search_focus: bool,
     #[cfg(feature = "herramientas-elevadas")]
@@ -1291,7 +1297,8 @@ impl SettingsState {
         }
         for row in &self.sections[index].1 {
             match row {
-                Row::Toggle(_, field) => {
+                Row::Toggle(..) | Row::ToggleOwned(..) => {
+                    let field = toggle_field(row).unwrap();
                     set_cfg_bool(&mut self.cfg, field, cfg_bool(&defaults, field))
                 }
                 Row::Slider(_, field, ..) => {
@@ -1461,12 +1468,16 @@ impl SettingsState {
                             Row::Slider(_, "isla_expandir_hover_ms" | "isla_aviso_seg", _, _)
                                 | Row::Toggle(_, "anim_abrir_scale")
                                 | Row::Choice(_, "anim_genie_vel" | "volume_hud_duration_ms", _)
-                                | Row::Button(_, Act::SetStartup(_))
+                                | Row::Button(
+                                    _,
+                                    Act::SetStartup(_) | Act::OpenAppVolume | Act::OpenPeripherals
+                                )
                         )
                         || (name == "Periféricos"
                             && matches!(
                                 row,
                                 Row::Toggle(..)
+                                    | Row::ToggleOwned(..)
                                     | Row::Choice(..)
                                     | Row::Button(_, Act::ResetSection(_))
                             )))
@@ -1495,9 +1506,20 @@ impl SettingsState {
             return false;
         };
         match row {
-            Row::Toggle(_, field) if matches!(key, 13 | 32) => {
+            Row::Toggle(..) | Row::ToggleOwned(..) if matches!(key, 13 | 32) => {
+                let field = toggle_field(row).unwrap();
                 let next = !cfg_bool(&self.cfg, field);
-                set_cfg_bool(&mut self.cfg, field, next);
+                if let Some(name) = field.strip_prefix("hidden:") {
+                    set_hidden_app(&mut self.cfg, name, next);
+                } else {
+                    set_cfg_bool(&mut self.cfg, field, next);
+                }
+            }
+            Row::Button(_, action @ (Act::OpenAppVolume | Act::OpenPeripherals))
+                if matches!(key, 13 | 32) =>
+            {
+                self.pending_panel = Some(*action);
+                return true;
             }
             Row::Choice(_, field, options) if matches!(key, 13 | 32 | 0x25 | 0x27) => {
                 let step = if key == 0x25 { -1 } else { 1 };
@@ -2252,7 +2274,7 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
             Row::Toggle(l, _) => l,
             Row::Slider(l, _, _, _) => l,
             Row::Choice(l, _, _) => l,
-            Row::Text(ref l, _) => l.as_str(),
+            Row::Text(ref l, _) | Row::ToggleOwned(ref l, _) => l.as_str(),
             Row::Button(l, _) => l,
             Row::PlayerPreview => {
                 crate::player_window::draw_preview(
@@ -2339,7 +2361,8 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
             false,
         );
         match row {
-            Row::Toggle(_, field) => {
+            Row::Toggle(..) | Row::ToggleOwned(..) => {
+                let field = toggle_field(&row).unwrap();
                 let on = cfg_bool(&st.cfg, field);
                 let (tw, th) = (44.0 * s, 24.0 * s);
                 let tx = ctrl_x - tw;
@@ -2870,6 +2893,7 @@ pub fn run_settings_window(
         dirty: true,
         confirm: None,
         pending_power: None,
+        pending_panel: None,
         query: String::new(),
         search_focus: false,
         #[cfg(feature = "herramientas-elevadas")]
@@ -3090,7 +3114,8 @@ pub fn run_settings_window(
                         return Some(0);
                     };
                     match row {
-                        Row::Toggle(_, field) => {
+                        Row::Toggle(..) | Row::ToggleOwned(..) => {
+                            let field = toggle_field(&row).unwrap();
                             let v = !cfg_bool(&st.cfg, field);
                             if let Some(key) = field.strip_prefix("hidden:") {
                                 set_hidden_app(&mut st.cfg, key, v);
@@ -3154,6 +3179,9 @@ pub fn run_settings_window(
                         Row::Button(_, Act::SetStartup(enabled)) => st.set_startup(enabled),
                         Row::Button(_, Act::OpenWindowsSettings) => {
                             macdock_native::shell_execute_open(Path::new("ms-settings:"));
+                        }
+                        Row::Button(_, action @ (Act::OpenAppVolume | Act::OpenPeripherals)) => {
+                            st.pending_panel = Some(action);
                         }
                         Row::Button(_, Act::Power(code)) => {
                             let kind = power_kind(code);
@@ -3463,9 +3491,7 @@ pub fn run_settings_window(
                 let display = st.display_rows();
                 layout_rows(&display, 0.0, height, scale)
                     .into_iter()
-                    .find(|(_, row, _, _)| {
-                        matches!(row, Row::Toggle(_, field) if *field == "battery_hidden:mouse-1")
-                    })
+                    .find(|(_, row, _, _)| toggle_field(row) == Some("battery_hidden:mouse-1"))
                     .map(|(_, _, y, h)| y + h / 2.0)
             };
             if let Some(hide_y) = hide_y {
@@ -3570,6 +3596,53 @@ pub fn run_settings_window(
         }
         if let Some(dir) = reset_layout {
             crate::widgets::reset_layout(&dir);
+        }
+        let panel = state.borrow_mut().pending_panel.take();
+        if let Some(panel) = panel {
+            let light = state.borrow().light;
+            let cfg = state.borrow().cfg.clone();
+            let anchor = macdock_native::Rect {
+                left: x + width / 2,
+                top: y + height / 2,
+                right: x + width / 2 + 8,
+                bottom: y + height / 2 + 8,
+            };
+            let owner_closed = || state.borrow().closed || other_open();
+            let take_reopen = || {
+                let mut st = state.borrow_mut();
+                if st.pending_panel == Some(panel) {
+                    st.pending_panel = None;
+                    true
+                } else {
+                    false
+                }
+            };
+            match panel {
+                Act::OpenAppVolume => {
+                    crate::volume_popup::run_volume_window(
+                        anchor,
+                        light,
+                        &cfg,
+                        &owner_closed,
+                        &take_reopen,
+                    );
+                }
+                Act::OpenPeripherals => {
+                    crate::battery_popup::run_peripherals_window(
+                        &[],
+                        scale,
+                        light,
+                        (anchor.left, anchor.top),
+                        &cfg,
+                        &owner_closed,
+                        &take_reopen,
+                    );
+                }
+                _ => {}
+            }
+            if !owner_closed() {
+                window.activate();
+            }
         }
         let pending_power = state.borrow_mut().pending_power.take();
         if let Some(kind) = pending_power {
@@ -3700,6 +3773,7 @@ mod tests {
             dirty: false,
             confirm: None,
             pending_power: None,
+            pending_panel: None,
             query: String::new(),
             search_focus: false,
             #[cfg(feature = "herramientas-elevadas")]
@@ -4130,12 +4204,10 @@ mod tests {
             .unwrap();
         let row = rows
             .iter()
-            .find(|row| matches!(row, Row::Toggle(label, _) if label.contains("Vieja")))
+            .find(|row| row_label_of(row).contains("Vieja"))
             .expect("fila individual para app oculta sin sonido");
-        let Row::Toggle(label, field) = row else {
-            unreachable!()
-        };
-        assert!(label.starts_with("Mostrar"));
+        let field = toggle_field(row).unwrap();
+        assert!(row_label_of(row).starts_with("Ocultar"));
         let mut cfg = Config {
             volumen_app_ocultas: vec!["C:\\Vieja.exe".into()],
             ..Config::default()
@@ -4185,9 +4257,17 @@ mod tests {
         for (name, rows) in &list {
             for row in rows {
                 match row {
-                    Row::Toggle(_, field) => {
+                    Row::Toggle(..) | Row::ToggleOwned(..) => {
+                        let field = toggle_field(row).unwrap();
                         let before = cfg_bool(&cfg, field);
-                        set_cfg_bool(&mut cfg, field, !before);
+                        let set = |cfg: &mut Config, value| {
+                            if let Some(key) = field.strip_prefix("hidden:") {
+                                set_hidden_app(cfg, key, value);
+                            } else {
+                                set_cfg_bool(cfg, field, value);
+                            }
+                        };
+                        set(&mut cfg, !before);
                         assert_eq!(
                             cfg_bool(&cfg, field),
                             !before,
@@ -4196,7 +4276,7 @@ mod tests {
                         if cfg_bool(&Config::parse(&cfg.to_ini_text()), field) == before {
                             persistence_failures.push(format!("{name}/{field}"));
                         }
-                        set_cfg_bool(&mut cfg, field, before);
+                        set(&mut cfg, before);
                     }
                     Row::Slider(label, field, min, max) => {
                         assert!(
