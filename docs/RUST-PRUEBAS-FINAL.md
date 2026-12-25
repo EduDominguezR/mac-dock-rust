@@ -893,3 +893,13 @@ usa proveedores falsos y no sintetiza teclas.
 
 - **PASS**: 219 unitarias con arnés (`%TEMP%\opencode\v16\b5-unitarias.txt`), con escaneo Defender por ruta exacta y sin ID nuevos. La prueba comprueba el área de clic y el recorrido por Tab en ambos Centros a 100/125/150/200 %. El test del pie del Lanzador comprueba separación entre Bloquear, Ajustes y Energía.
 - **NO VERIFICADA**: activación interactiva por clic, Enter y Espacio y traspaso de foco hasta la instancia de Ajustes en escritorio. Las pruebas unitarias de geometría y foco lógico no prueban esa secuencia.
+
+### Movimiento de paneles (B6)
+
+- **PASS en el banco fuera de pantalla**: p95 de envío de una superficie en capa ya dibujada a 100/125/150/200 %: **0,143 / 0,173 / 0,237 / 0,676 ms** (1 440 envíos por escala). Registro `anim-fuera-frames.txt` en `%TEMP%\opencode\validar-rust-20261224-203052-767`; mide el envío a Win32, no la presentación física de DWM ni la pintura de cada panel. El arnés pasó el escaneo por ruta con SHA-256 `6622E1F4971E60310672E1E72192056EF24C33661D979B2216E18D797D6C515D`.
+- **NO VERIFICADA**: animación visible, foco y p95 individual en escritorio. La inversión del movimiento está conectada al retarget del volumen por aplicación y al botón propio de bandeja. El Centro, Lanzador, Finder y Spotlight pueden empezar a cerrar desde una apertura parcial; reabrir el mismo panel durante su desaparición no invierte esa instancia. La apariencia del cuadro de bandeja de Explorer queda fuera del alcance de las pruebas.
+
+### Campaña de ventanas (C)
+
+- **PASS parcial**: 260 ciclos completados de Lanzador, Centro clásico, Ajustes, Finder y Spotlight. La evidencia contiene 60 muestras de recursos después del ciclo 200 para cada uno. Quick Look completó 158 ciclos; periféricos, Cápsulas y el resto de la secuencia no llegaron a verificarse en esta prueba.
+- **NO VERIFICADA como campaña completa**: `Ciclos -CiclosPorVentana 260` se interrumpió al perder el escritorio de entrada. La guarda registró el incidente y no ordenó cerrar el objetivo. Evidencia: `%TEMP%\opencode\validar-rust-20261224-203348-217` y `%TEMP%\opencode\v16\c-ciclos-260.txt`.

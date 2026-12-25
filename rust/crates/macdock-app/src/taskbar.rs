@@ -1116,6 +1116,10 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
             .set_window_pos(h, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
+    pub(crate) fn tray_active(&self) -> bool {
+        self.tray_wait_until.is_some() || self.tray_wnd != 0
+    }
+
     pub fn show_tray(
         &mut self,
         anchor: (i32, i32),

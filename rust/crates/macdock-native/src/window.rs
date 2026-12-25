@@ -86,6 +86,7 @@ extern "system" {
     fn PostMessageW(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> i32;
     fn GetModuleHandleW(name: *const u16) -> isize;
     fn ShowWindow(hwnd: Hwnd, cmd: i32) -> i32;
+    fn UpdateWindow(hwnd: Hwnd) -> i32;
     fn GetMessageW(msg: *mut Msg, hwnd: Hwnd, min_filter: u32, max_filter: u32) -> i32;
     fn GetCurrentThreadId() -> u32;
     fn PostThreadMessageW(thread_id: u32, msg: u32, w: usize, l: isize) -> i32;
@@ -110,6 +111,10 @@ extern "system" {
 
 /// WM_DROPFILES (shell32): soltada de archivos sobre la ventana.
 pub const WM_DROPFILES: u32 = 0x0233;
+
+pub fn paint_now(hwnd: Hwnd) {
+    unsafe { UpdateWindow(hwnd) };
+}
 
 /// Activa una ventana propia (Finder/QuickLook): quita el
 /// WS_EX_NOACTIVATE con el que nacen todas las ventanas en capa,

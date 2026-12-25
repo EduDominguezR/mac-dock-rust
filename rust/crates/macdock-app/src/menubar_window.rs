@@ -303,6 +303,9 @@ pub struct MenuBarWin {
     last_key: String,
     last_connectivity: (i32, bool, bool),
     hover_part: i32,
+    tray_emphasized: bool,
+    tray_motion: crate::panel_motion::PanelMotion,
+    tray_frame: crate::panel_motion::Frame,
     full: bool,
     slide: f32,
     slide_target: f32,
@@ -361,6 +364,9 @@ impl MenuBarWin {
                         let mut u = ui_handler.try_borrow_mut().ok()?;
                         let part = u.hit(px, py);
                         if u.hover != part {
+                            if u.hover == -1 {
+                                macdock_native::window::track_mouse_leave(hwnd);
+                            }
                             u.hover = part;
                         }
                         Some(0)
@@ -384,6 +390,8 @@ impl MenuBarWin {
         )?;
         let dc = window.dc()?;
         let canvas = Canvas::from_hdc(dc)?;
+        let mut tray_motion = crate::panel_motion::PanelMotion::opening(false, 2.0 * scale);
+        tray_motion.snap(false);
         let mut mb = MenuBarWin {
             window,
             canvas,
@@ -405,6 +413,9 @@ impl MenuBarWin {
             last_key: String::new(),
             last_connectivity: (-1, false, false),
             hover_part: -1,
+            tray_emphasized: false,
+            tray_frame: tray_motion.frame(),
+            tray_motion,
             full: false,
             slide: 0.0,
             slide_target: 0.0,
@@ -471,7 +482,14 @@ impl MenuBarWin {
     }
 
     fn draw_hover(&self, canvas: &Canvas, part: i32, r: (f32, f32, f32, f32)) {
-        if !self.hover(part) {
+        let opacity = if part == PART_TRAY {
+            self.tray_frame.alpha
+        } else if self.hover(part) {
+            255
+        } else {
+            0
+        };
+        if opacity == 0 {
             return;
         }
         let s = self.s;
@@ -485,6 +503,7 @@ impl MenuBarWin {
             return;
         }
         let hv = macdock_core::tokens::hover(self.light).to_u32_argb();
+        let hv = (hv & 0x00ff_ffff) | ((hv >> 24) * u32::from(opacity) / 255) << 24;
         let rad = (6.0 * s).min(bounds.2.min(bounds.3) / 2.0);
         canvas.fill_rounded_rect(
             hv,
@@ -503,7 +522,7 @@ impl MenuBarWin {
         if self.full || self.auto_hidden || self.w <= 0 {
             return;
         }
-        if !crate::game_mode::effects().pause_updates {
+        if !crate::game_mode::effects().pause_updates && self.tray_motion.wake().is_none() {
             let (pct, online) = match macdock_native::sys::system_battery() {
                 Some((pct, charging, present)) if present && pct >= 0 => (pct, charging),
                 _ => (-1, false),
@@ -513,8 +532,15 @@ impl MenuBarWin {
         let (bat_pct, bat_online, net) = self.last_connectivity;
         let clock = clock_text(self.clock12);
         let key = format!(
-            "{}|{}|{}|{}|{}|{}|{}",
-            self.app_name, self.title, clock, bat_pct, bat_online, net, self.hover_part
+            "{}|{}|{}|{}|{}|{}|{}|{}",
+            self.app_name,
+            self.title,
+            clock,
+            bat_pct,
+            bat_online,
+            net,
+            self.hover_part,
+            self.tray_frame.alpha
         );
         if !force && key == self.last_key {
             return;
@@ -751,7 +777,12 @@ impl MenuBarWin {
             let r = (rx - 6.0 * s, 0.0, tr_w + 12.0 * s, h);
             rects.insert(PART_TRAY, r);
             self.draw_hover(canvas, PART_TRAY, r);
-            canvas.draw_text_named_point("\u{E70E}", ICON, fs, rx, cy - tr_h / 2.0, fg);
+            let dy = if self.tray_frame.alpha == 0 {
+                0
+            } else {
+                self.tray_frame.dy
+            };
+            canvas.draw_text_named_point("\u{E70E}", ICON, fs, rx, cy - tr_h / 2.0 + dy as f32, fg);
             rx -= 24.0 * s;
             if !self.minimal
                 && !self.title.is_empty()
@@ -1164,7 +1195,12 @@ impl MenuBarWin {
 
     /// Un paso: hover/clic, app activa, auto-ocultación, deslizamiento,
     /// `FixUnderMenuBar` (2 s) y repintado si cambió la clave.
-    pub(crate) fn tick(&mut self, cursor: (i32, i32)) -> Option<MenuRequest> {
+    pub(crate) fn tick(
+        &mut self,
+        cursor: (i32, i32),
+        tray_active: bool,
+        animate_tray: bool,
+    ) -> Option<MenuRequest> {
         if let Some(glass) = &mut self.glass {
             let rect = (!self.full && !self.auto_hidden && self.slide == 0.0).then_some(
                 macdock_native::Rect {
@@ -1185,10 +1221,15 @@ impl MenuBarWin {
             let u = self.ui.borrow();
             (u.hover, u.click)
         };
-        if hover != self.hover_part {
-            self.hover_part = hover;
-            self.redraw(true);
+        self.hover_part = hover;
+        let emphasize = hover == PART_TRAY || tray_active || click == Some(PART_TRAY);
+        if !animate_tray {
+            self.tray_motion.snap(emphasize);
+        } else if emphasize != self.tray_emphasized {
+            self.tray_motion.target(emphasize);
         }
+        self.tray_emphasized = emphasize;
+        self.tray_frame = self.tray_motion.frame();
         let menu = click.and_then(|part| {
             self.ui.borrow_mut().click = None;
             self.handle_click(part)
@@ -1225,6 +1266,9 @@ impl MenuBarWin {
         };
         if let Some(wake) = self.glass.as_ref().and_then(|glass| glass.wake()) {
             consider(wake);
+        }
+        if let Some(wake) = self.tray_motion.wake() {
+            consider(u64::from(wake));
         }
         if self.slide != self.slide_target {
             consider(16);

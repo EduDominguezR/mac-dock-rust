@@ -5222,14 +5222,12 @@ fn open_menu_window(
                                 }
                             }
                         }
-                        0x0D => {
-                            if ui.hover >= 0 && (ui.hover as usize) < count {
-                                let i = ui.hover as usize;
-                                if items_handler[i].enabled && !items_handler[i].separator {
-                                    ui.result = Some(i);
-                                }
-                                ui.closed = true;
+                        0x0D if ui.hover >= 0 && (ui.hover as usize) < count => {
+                            let i = ui.hover as usize;
+                            if items_handler[i].enabled && !items_handler[i].separator {
+                                ui.result = Some(i);
                             }
+                            ui.closed = true;
                         }
                         _ => {}
                     }
@@ -6556,9 +6554,11 @@ fn burst_loop_inner(
                         std::fs::write(Path::new(data_dir).join("config.ini"), cfg.to_ini_text());
                 }
             }
+            let tray_active = st.taskbar.tray_active();
+            let animate_tray = st.motion_allowed && !crate::game_mode::effects().active;
             let (want_centro, want_launcher, want_settings, want_tray, menu, volume_wheel) =
                 if let Some(mb) = st.menubar.as_mut() {
-                    let menu = mb.tick(cursor);
+                    let menu = mb.tick(cursor, tray_active, animate_tray);
                     (
                         mb.take_open_centro(),
                         mb.take_open_launcher(),

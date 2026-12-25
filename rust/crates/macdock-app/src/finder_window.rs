@@ -5643,9 +5643,6 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
         window.destroy();
         return 1;
     };
-    window.show_no_activate();
-    window.activate();
-    macdock_native::window::accept_dropped_files(window.hwnd(), true);
     let mut bitmaps: HashMap<String, BitmapImage> = HashMap::new();
     let mut stats = cfg
         .diagnostico
@@ -5661,11 +5658,21 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
         &mut bitmaps,
     );
     state.borrow_mut().dirty = false;
-    window.present(x, y, 255);
+    let animate = crate::anim_engine::motion_allowed(&cfg);
+    let mut motion = crate::panel_motion::PanelMotion::opening(animate, 8.0 * scale);
+    let mut frame = motion.frame();
+    let present = |frame: crate::panel_motion::Frame| {
+        window.present(x, y + frame.dy, frame.alpha);
+    };
+    present(frame);
+    window.show_no_activate();
+    window.activate();
+    macdock_native::window::accept_dropped_files(window.hwnd(), true);
     if let (Some(stats), Some(started)) = (&mut stats, started) {
         stats.push(started.elapsed().as_secs_f64() * 1000.0);
     }
     loop {
+        motion.advance(&cfg, &mut frame, present);
         state.borrow_mut().poll_search();
         state.borrow_mut().poll_load();
         state.borrow_mut().poll_columns();
@@ -6052,7 +6059,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                     scale,
                     &mut bitmaps,
                 );
-                window.present(x, y, 255);
+                present(frame);
                 if let (Some(stats), Some(started)) = (&mut stats, started) {
                     stats.push(started.elapsed().as_secs_f64() * 1000.0);
                 }
@@ -6068,7 +6075,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
                 || !st.icon_pending.is_empty()
                 || st.gallery_thumb.is_none() && st.gallery_loaded.is_some()
         };
-        let timeout = if busy { 40 } else { 250 };
+        let timeout = motion.wake().unwrap_or(if busy { 40 } else { 250 });
         if !crate::modal_loop::pump(timeout) {
             break;
         }
@@ -6079,6 +6086,9 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
             macdock_native::dpi_for_window(window.hwnd()),
         );
         crate::log_error(data_dir, &format!("Finder fotogramas {summary}"));
+    }
+    if animate && state.borrow().closed {
+        motion.close(|| crate::anim_engine::motion_allowed(&cfg), present);
     }
     window.destroy();
     0

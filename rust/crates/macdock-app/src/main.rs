@@ -26,6 +26,7 @@ mod launcher_window;
 mod menubar_window;
 mod mixer;
 mod modal_loop;
+mod panel_motion;
 mod player_window;
 mod power_ui;
 mod settings_window;
@@ -1806,6 +1807,7 @@ pub fn run_spotlight_window(data_dir: &str) -> i32 {
     use macdock_native::window::message_key_down as key_down;
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let _ = std::fs::create_dir_all(data_dir);
+    let cfg = load_or_create_config(data_dir);
     let (wl, wt, ww, wh, scale) = primary_work();
     let width = (680.0 * scale).min(ww as f32) as i32;
     let height = (425.0 * scale) as i32;
@@ -1955,13 +1957,20 @@ pub fn run_spotlight_window(data_dir: &str) -> i32 {
         window.destroy();
         return 1;
     };
-    window.show_no_activate();
-    window.activate();
     draw_spotlight_full(&canvas, &state.borrow(), width, height, scale);
     state.borrow_mut().dirty = false;
-    window.present(x, y, 255);
+    let animate = anim_engine::motion_allowed(&cfg);
+    let mut motion = panel_motion::PanelMotion::opening(animate, -8.0 * scale);
+    let mut frame = motion.frame();
+    let present = |frame: panel_motion::Frame| {
+        window.present(x, y + frame.dy, frame.alpha);
+    };
+    present(frame);
+    window.show_no_activate();
+    window.activate();
     let mut quicklook_path: Option<String> = None;
     loop {
+        motion.advance(&cfg, &mut frame, present);
         // Resultados de archivos del hilo corto (si siguen vigentes).
         let arrived = {
             let mut st = state.borrow_mut();
@@ -2033,14 +2042,17 @@ pub fn run_spotlight_window(data_dir: &str) -> i32 {
             if st.dirty {
                 drop(st);
                 draw_spotlight_full(&canvas, &state.borrow(), width, height, scale);
-                window.present(x, y, 255);
+                present(frame);
                 state.borrow_mut().dirty = false;
                 continue;
             }
         }
-        if !crate::modal_loop::pump(120) {
+        if !crate::modal_loop::pump(motion.wake().unwrap_or(120)) {
             break;
         }
+    }
+    if animate {
+        motion.close(|| anim_engine::motion_allowed(&cfg), present);
     }
     window.destroy();
     if let Some(p) = quicklook_path {
@@ -2148,6 +2160,11 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         std::thread::spawn(move || {
             let mut seen: Option<(macdock_native::Hwnd, std::time::Instant, &'static str)> = None;
             while !done.load(Ordering::Relaxed) {
+                if macdock_native::win32::session_locked() {
+                    seen = None;
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    continue;
+                }
                 let titles = [
                     "Lanzador",
                     "Centro de Control",
@@ -2172,7 +2189,9 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
                                 let (visible, nonzero, drawn) = verify_window_surface(h);
                                 let _ =
                                     verify_tx.send((title.to_string(), visible, nonzero, drawn));
-                                macdock_native::post_message(h, 0x0010, 0, 0);
+                                if !macdock_native::win32::session_locked() {
+                                    macdock_native::post_message(h, 0x0010, 0, 0);
+                                }
                                 seen = None;
                             }
                         }
@@ -3018,6 +3037,9 @@ fn test_anim_offscreen(data_dir: &str) -> i32 {
             frames[(95 * n).div_ceil(100) - 1],
             frames[n - 1]
         );
+    }
+    if panel_motion::measure_presentation(&mut report).is_none() {
+        return 1;
     }
     let path = std::path::Path::new(data_dir).join("anim-fuera-frames.txt");
     i32::from(std::fs::write(path, report).is_err())

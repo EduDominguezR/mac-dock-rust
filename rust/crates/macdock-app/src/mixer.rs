@@ -545,10 +545,6 @@ pub(crate) fn draw_card_for(
     }
 }
 
-pub(crate) fn scroll_limit(rows: usize) -> usize {
-    rows.saturating_sub(VISIBLE)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -638,8 +634,11 @@ mod tests {
             width: 260.0 * s,
             height: card_height(0, s),
         };
-        assert_eq!(scroll_limit(9), 3);
-        assert_eq!(scroll_limit(3), 0);
+        let mut scroll = 0;
+        ensure_visible(8, &mut scroll, 9);
+        assert_eq!(scroll, 3);
+        ensure_visible(2, &mut scroll, 3);
+        assert_eq!(scroll, 0);
         let surface =
             macdock_native::LayeredSurface::create(0, card.width as i32, card.height as i32)
                 .unwrap();

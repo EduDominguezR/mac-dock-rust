@@ -2631,8 +2631,6 @@ pub fn run_launcher_window(
         && macdock_native::win32::set_window_display_affinity(window.hwnd(), 0x11);
     #[cfg(feature = "test-harness")]
     launcher_probe::mark(|| "dibujar y presentar ventana".into());
-    window.show_no_activate();
-    window.activate();
     draw_launcher(
         &canvas,
         &mut state.borrow_mut(),
@@ -2643,20 +2641,12 @@ pub fn run_launcher_window(
         glass_alpha,
     );
     state.borrow_mut().dirty = false;
-    use macdock_dock::animations::{
-        launcher_offset, AlphaMotion, LAUNCHER_FADE_MS, LAUNCHER_SETTLE_MS,
-    };
     let animate = crate::anim_engine::motion_allowed(&cfg);
-    let animation_clock = std::time::Instant::now();
-    let mut entering = animate;
-    let opening = AlphaMotion::new(if animate { 190 } else { 255 }, 255, 0, LAUNCHER_FADE_MS);
-    let mut alpha = opening.value(0);
-    let mut present_y = if animate {
-        y + (8.0 * scale).round() as i32
-    } else {
-        y
-    };
-    window.present(x, present_y, alpha);
+    let mut motion = crate::panel_motion::PanelMotion::opening(animate, 8.0 * scale);
+    let mut frame = motion.frame();
+    window.present(x, y + frame.dy, frame.alpha);
+    window.show_no_activate();
+    window.activate();
     #[cfg(feature = "test-harness")]
     if let Some(probe) = &probe {
         probe.presented(&state.borrow());
@@ -2712,20 +2702,9 @@ pub fn run_launcher_window(
         }
         let game_active = crate::game_mode::effects().active;
         pause_warm.store(game_active, std::sync::atomic::Ordering::Relaxed);
-        if entering {
-            let elapsed = if crate::anim_engine::motion_allowed(&cfg) {
-                animation_clock.elapsed().as_millis()
-            } else {
-                LAUNCHER_SETTLE_MS
-            };
-            let next_alpha = opening.value(elapsed);
-            let next_y = y + (launcher_offset(elapsed) * 8.0 * scale).round() as i32;
-            if (next_alpha, next_y) != (alpha, present_y) {
-                (alpha, present_y) = (next_alpha, next_y);
-                window.present(x, present_y, alpha);
-            }
-            entering = elapsed < LAUNCHER_SETTLE_MS;
-        }
+        motion.advance(&cfg, &mut frame, |frame| {
+            window.present(x, y + frame.dy, frame.alpha);
+        });
         if state.borrow().pending_catalog_retry {
             state.borrow_mut().pending_catalog_retry = false;
             state.borrow_mut().catalog_failed = false;
@@ -2819,6 +2798,7 @@ pub fn run_launcher_window(
             && (mode == GlassMode::Live || glass_img.is_none())
             && macdock_native::win32::is_window_visible(window.hwnd())
             && glass_rx.is_none()
+            && motion.wake().is_none()
             && (mode == GlassMode::Live && glass_capture.hinted()
                 || glass_at
                     .map(|t| std::time::Instant::now() >= t)
@@ -3072,7 +3052,7 @@ pub fn run_launcher_window(
                     glass_img.as_ref(),
                     glass_alpha,
                 );
-                window.present(x, present_y, alpha);
+                window.present(x, y + frame.dy, frame.alpha);
                 #[cfg(feature = "test-harness")]
                 crate::glass_panel_probe::painted(paint_started);
                 #[cfg(feature = "test-harness")]
@@ -3092,30 +3072,18 @@ pub fn run_launcher_window(
         #[cfg(feature = "test-harness")]
         launcher_probe::mark(|| "bucle modal".into());
         let pending = catalog_rx.is_some();
-        if !crate::modal_loop::pump(if entering {
-            16
-        } else if pending {
-            50
-        } else {
-            250
-        }) {
+        if !crate::modal_loop::pump(motion.wake().unwrap_or(if pending { 50 } else { 250 })) {
             break;
         }
     }
     cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-    if animate && state.borrow().closed {
-        let closing_at = std::time::Instant::now();
-        let closing = AlphaMotion::new(alpha, 0, 0, LAUNCHER_FADE_MS);
-        while !other_open() && crate::anim_engine::motion_allowed(&cfg) {
-            let elapsed = closing_at.elapsed().as_millis();
-            window.present(x, present_y, closing.value(elapsed));
-            if !closing
-                .wake_ms(elapsed)
-                .is_some_and(crate::modal_loop::pump)
-            {
-                break;
-            }
-        }
+    if animate && (state.borrow().closed || other_open()) {
+        motion.close(
+            || crate::anim_engine::motion_allowed(&cfg),
+            |frame| {
+                window.present(x, y + frame.dy, frame.alpha);
+            },
+        );
     }
     window.destroy();
     if state.borrow().pending_settings {

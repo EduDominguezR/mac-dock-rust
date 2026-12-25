@@ -2,7 +2,7 @@
 
 use crate::mixer::{self, CardStatus, Hit, Icons};
 use macdock_core::Config;
-use macdock_dock::animations::{approach, AlphaMotion, CAPSULE_FADE_MS};
+use macdock_dock::animations::approach;
 use macdock_media::volume::{group_sessions, AudioRow, RawSession};
 use macdock_native::gdiplus::RectF;
 use macdock_native::sys::AudioSessionInfo;
@@ -263,7 +263,7 @@ pub fn run_volume_popup(anchor_x: i32, light: bool, cfg: &Config) -> i32 {
     let Some(mut popup) = VolumePopup::open(anchor_x, light, cfg, None) else {
         return 1;
     };
-    while popup.tick() && crate::modal_loop::pump(100) {}
+    while popup.tick() && crate::modal_loop::pump(popup.motion.wake().unwrap_or(100)) {}
     0
 }
 
@@ -285,11 +285,10 @@ pub(crate) struct VolumePopup {
     foreground: macdock_native::Hwnd,
     captured: bool,
     watch: Option<macdock_native::audio_service::SnapshotWatch>,
-    motion: bool,
-    clock: Instant,
+    motion_enabled: bool,
+    motion: crate::panel_motion::PanelMotion,
     frame_at: Instant,
-    alpha: AlphaMotion,
-    shown_alpha: u8,
+    shown: Option<(i32, i32, i32, u8)>,
     closing: bool,
     levels: Vec<f32>,
     smoothing: bool,
@@ -550,7 +549,7 @@ impl VolumePopup {
         let classic = st.app.is_none();
         let watch = (!classic && st._lease.is_some())
             .then(|| macdock_native::audio_service::SnapshotWatch::new(window.hwnd()));
-        let motion = !classic && crate::anim_engine::motion_allowed(&st.cfg);
+        let motion_enabled = crate::anim_engine::motion_allowed(&st.cfg);
         let mut glass = None;
         if !classic {
             crate::glass_engine::Layer::apply(
@@ -561,10 +560,6 @@ impl VolumePopup {
             );
         }
         drop(st);
-        window.show_no_activate();
-        if classic {
-            window.activate();
-        }
         let now = Instant::now();
         let mut popup = Self {
             canvas,
@@ -584,11 +579,10 @@ impl VolumePopup {
             foreground: macdock_native::win32::foreground_window(),
             captured: false,
             watch,
-            motion,
-            clock: now,
+            motion_enabled,
+            motion: crate::panel_motion::PanelMotion::opening(motion_enabled, 6.0 * scale),
             frame_at: now,
-            alpha: AlphaMotion::new(if motion { 97 } else { 255 }, 255, 0, CAPSULE_FADE_MS),
-            shown_alpha: 255,
+            shown: None,
             closing: false,
             levels: Vec::new(),
             smoothing: false,
@@ -598,6 +592,10 @@ impl VolumePopup {
                 && std::env::var("MACDOCK_TEST_REPOSO").as_deref() == Ok("medicion-selector"),
         };
         popup.tick();
+        popup.window.show_no_activate();
+        if classic {
+            popup.window.activate();
+        }
         Some(popup)
     }
 
@@ -613,9 +611,7 @@ impl VolumePopup {
                 ._lease
                 .as_ref()
                 .map(|_| macdock_native::audio_service::SnapshotWatch::new(self.window.hwnd()));
-            self.alpha =
-                self.alpha
-                    .retarget(255, self.clock.elapsed().as_millis(), CAPSULE_FADE_MS);
+            self.motion.target(true);
             self.closing = false;
             self.foreground = macdock_native::win32::foreground_window();
         }
@@ -651,12 +647,8 @@ impl VolumePopup {
     pub(crate) fn tick(&mut self) -> bool {
         use macdock_native::win32;
         let now = Instant::now();
-        let elapsed = now.duration_since(self.clock).as_millis();
         let (activate, capture) = {
             let mut st = self.state.borrow_mut();
-            if st.closed && self.anchor.is_none() {
-                return false;
-            }
             (
                 std::mem::take(&mut st.input.activate),
                 st.input.capture.take(),
@@ -696,6 +688,7 @@ impl VolumePopup {
             .height
             .ceil() as i32)
             .min(self.work.bottom - self.work.top);
+        let mut close = st.closed;
         if let Some(anchor) = self.anchor {
             let cursor = macdock_native::cursor_pos();
             let hovering = win32::window_from_point(cursor) == self.window.hwnd();
@@ -715,27 +708,8 @@ impl VolumePopup {
             if self.hold_for_measurement {
                 self.inactive_at = now + INACTIVITY;
             }
-            if st.closed
-                || outside
-                || now >= self.inactive_at
-                || win32::foreground_window() != self.foreground
-            {
-                if !self.motion {
-                    return false;
-                }
-                if !self.closing {
-                    self.closing = true;
-                    st.closed = true;
-                    st._lease = None;
-                    self.watch = None;
-                    st.input.capture = Some(false);
-                    self.alpha = self.alpha.retarget(0, elapsed, CAPSULE_FADE_MS);
-                }
-            }
-            let alpha = self.alpha.value(elapsed);
-            if self.closing && alpha == 0 {
-                return false;
-            }
+            close |=
+                outside || now >= self.inactive_at || win32::foreground_window() != self.foreground;
             let (x, y) = st.input.manual_pos.map_or_else(
                 || app_position(anchor, self.work, self.width, height, self.scale),
                 |(x, y)| {
@@ -745,12 +719,12 @@ impl VolumePopup {
                     )
                 },
             );
-            let offset = (4.0 * self.scale * (1.0 - f32::from(alpha) / 255.0)) as i32;
-            let shown_y = (y + offset).min(self.work.bottom - height);
-            st.dirty |= (self.x, self.y) != (x, shown_y) || self.shown_alpha != alpha;
-            (self.x, self.y) = (x, shown_y);
-            self.shown_alpha = alpha;
-            if let Some(glass) = self.glass.as_mut().filter(|_| !self.closing) {
+            (self.x, self.y) = (x, y);
+            if let Some(glass) = self
+                .glass
+                .as_mut()
+                .filter(|_| !close && self.motion.wake().is_none())
+            {
                 let rect = Rect {
                     left: x,
                     top: y,
@@ -764,7 +738,7 @@ impl VolumePopup {
             if self.levels.len() != st.rows.len() {
                 self.levels = st.rows.iter().map(|row| row.volume).collect();
             }
-            let smooth = self.motion && st.drag.is_none();
+            let smooth = self.motion_enabled && st.drag.is_none();
             let mut moved = false;
             for (shown, row) in self.levels.iter_mut().zip(&st.rows) {
                 let next = approach(*shown, row.volume, dt, 0.045, 0.002, smooth);
@@ -775,7 +749,31 @@ impl VolumePopup {
             st.dirty |= moved;
             self.frame_at = now;
         }
-        if std::mem::take(&mut st.dirty) {
+        if close && !self.closing {
+            if !self.motion_enabled || !crate::anim_engine::motion_allowed(&st.cfg) {
+                return false;
+            }
+            self.closing = true;
+            st.closed = true;
+            st._lease = None;
+            self.watch = None;
+            st.input.capture = Some(false);
+            self.motion.target(false);
+        }
+        if self.motion.wake().is_some() && !crate::anim_engine::motion_allowed(&st.cfg) {
+            if self.closing {
+                return false;
+            }
+            self.motion.finish_open();
+        }
+        let frame = self.motion.frame();
+        if self.closing && frame.alpha == 0 {
+            return false;
+        }
+        let shown_y = (self.y + frame.dy).min(self.work.bottom - height);
+        let placement = (self.x, shown_y, height, frame.alpha);
+        let redraw = std::mem::take(&mut st.dirty);
+        if redraw {
             #[cfg(feature = "test-harness")]
             let paint_started = Instant::now();
             draw_popups(
@@ -787,22 +785,25 @@ impl VolumePopup {
                 self.glass.as_deref(),
                 &self.levels,
             );
-            drop(st);
-            if self.anchor.is_some() {
-                if let Some(surface) = &self.window.surface {
-                    surface.present_height(self.x, self.y, height, self.alpha.value(elapsed));
-                }
-            } else {
-                self.window.present(self.x, self.y, 255);
-            }
             #[cfg(feature = "test-harness")]
             crate::glass_panel_probe::painted(paint_started);
+        }
+        drop(st);
+        if redraw || self.shown != Some(placement) {
+            self.shown = Some(placement);
+            if self.anchor.is_some() {
+                if let Some(surface) = &self.window.surface {
+                    surface.present_height(self.x, shown_y, height, frame.alpha);
+                }
+            } else {
+                self.window.present(self.x, shown_y, frame.alpha);
+            }
         }
         true
     }
 
     pub(crate) fn wake(&self) -> u64 {
-        let alpha = self.alpha.wake_ms(self.clock.elapsed().as_millis());
+        let alpha = self.motion.wake();
         let glass = self.glass.as_ref().and_then(|glass| glass.wake());
         let deadline = self
             .inactive_at

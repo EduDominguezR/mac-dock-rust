@@ -3289,13 +3289,12 @@ pub fn run_centro_window(
     let profile = crate::glass_engine::center_profile(cfg);
     let mode = profile.mode;
     let optics = profile.optics;
-    use macdock_dock::animations::{AlphaMotion, CAPSULE_FADE_MS};
     let hwnd = window.hwnd();
     let mut animate = false;
-    if capsules && crate::anim_engine::motion_allowed(cfg) {
+    if crate::anim_engine::motion_allowed(cfg) {
         let style = win32::get_window_long_ptr(hwnd, -20);
         win32::set_window_long_ptr(hwnd, -20, style | 0x0008_0000);
-        animate = win32::set_layered_window_attributes(hwnd, 0, 97, 2);
+        animate = win32::set_layered_window_attributes(hwnd, 0, 0, 2);
         if !animate {
             win32::set_window_long_ptr(hwnd, -20, style);
         }
@@ -3311,10 +3310,22 @@ pub fn run_centro_window(
     };
     let mut capture = crate::glass_engine::CaptureStream::default();
     window.show_no_activate();
-    let animation_clock = Instant::now();
-    let opening = AlphaMotion::new(if animate { 97 } else { 255 }, 255, 0, CAPSULE_FADE_MS);
-    let mut alpha = opening.value(0);
-    let mut entering = animate;
+    invalidate(hwnd);
+    macdock_native::window::paint_now(hwnd);
+    let shift = if from_top { -8.0 * s } else { 8.0 * s };
+    let mut motion = crate::panel_motion::PanelMotion::opening(animate, shift);
+    let mut shown = crate::panel_motion::Frame {
+        alpha: if animate { 0 } else { 255 },
+        dy: 0,
+    };
+    let last_y = Cell::new(y);
+    let present = |frame: crate::panel_motion::Frame, y: i32, h: i32| {
+        let top = (y + frame.dy).clamp(sy, (sy + sh - h).max(sy));
+        if last_y.replace(top) != top {
+            win32::set_window_pos(hwnd, 0, x, top, 0, 0, 0x0001 | 0x0004 | 0x0010);
+        }
+        win32::set_layered_window_attributes(hwnd, 0, frame.alpha, 2);
+    };
     let mut glass_rx = glass_wda.then(|| capture.request(window.hwnd(), glass_rect, profile));
     let _ = win32::set_foreground_window(window.hwnd());
     #[cfg(feature = "test-harness")]
@@ -3370,19 +3381,7 @@ pub fn run_centro_window(
         )
     };
     loop {
-        if entering {
-            let now = if crate::anim_engine::motion_allowed(cfg) {
-                animation_clock.elapsed().as_millis()
-            } else {
-                CAPSULE_FADE_MS
-            };
-            let next = opening.value(now);
-            if next != alpha {
-                win32::set_layered_window_attributes(hwnd, 0, next, 2);
-                alpha = next;
-            }
-            entering = opening.wake_ms(now).is_some();
-        }
+        motion.advance(cfg, &mut shown, |frame| present(frame, y, height));
         if let (Some(at), Some(paints), Some(invalidations)) =
             (&mut paint_sample_at, &paints, &invalidations)
         {
@@ -3534,6 +3533,7 @@ pub fn run_centro_window(
             }
         }
         let glass_due = glass_wda
+            && motion.wake().is_none()
             && (mode == GlassMode::Live || shared.borrow().glass_bg.is_none())
             && win32::is_window_visible(window.hwnd())
             && glass_rx.is_none()
@@ -3647,9 +3647,13 @@ pub fn run_centro_window(
         // Clic fuera cierra.
         let cursor = macdock_native::cursor_pos();
         let down_now = win32::key_down(0x01);
+        let shown_y = (y + shown.dy).clamp(sy, (sy + sh - height).max(sy));
         let outside = down_now
             && !was_down
-            && !(cursor.x >= x && cursor.x < x + width && cursor.y >= y && cursor.y < y + height);
+            && !(cursor.x >= x
+                && cursor.x < x + width
+                && cursor.y >= shown_y
+                && cursor.y < shown_y + height);
         was_down = down_now;
         if outside {
             break;
@@ -3772,7 +3776,17 @@ pub fn run_centro_window(
                         y = anchor.1;
                     }
                     y = y.clamp(sy, (sy + sh - height).max(sy));
-                    win32::set_window_pos(window.hwnd(), 0, x, y, width, height, 0x0004 | 0x0010);
+                    let shown_y = (y + shown.dy).clamp(sy, (sy + sh - height).max(sy));
+                    last_y.set(shown_y);
+                    win32::set_window_pos(
+                        window.hwnd(),
+                        0,
+                        x,
+                        shown_y,
+                        width,
+                        height,
+                        0x0004 | 0x0010,
+                    );
                     *buffer.borrow_mut() =
                         macdock_native::LayeredSurface::create(0, width.max(1), height.max(1));
                     paint_size.set((width, height));
@@ -3805,31 +3819,19 @@ pub fn run_centro_window(
             .snip_at
             .map(|t| (180u128.saturating_sub(t.elapsed().as_millis())) as u32)
             .unwrap_or(250);
-        let wake = if entering {
-            16
-        } else if pending {
-            wake0.min(50)
-        } else {
-            wake0
-        };
+        let wake = motion
+            .wake()
+            .unwrap_or(if pending { wake0.min(50) } else { wake0 });
         if !crate::modal_loop::pump(wake.max(16)) {
             break;
         }
     }
     let changed = shared.borrow().theme_changed;
-    if animate && ui.borrow().closed {
-        let closing_at = Instant::now();
-        let closing = AlphaMotion::new(alpha, 0, 0, CAPSULE_FADE_MS);
-        while !dock_closed() && !other_open() && crate::anim_engine::motion_allowed(cfg) {
-            let elapsed = closing_at.elapsed().as_millis();
-            win32::set_layered_window_attributes(hwnd, 0, closing.value(elapsed), 2);
-            if !closing
-                .wake_ms(elapsed)
-                .is_some_and(crate::modal_loop::pump)
-            {
-                break;
-            }
-        }
+    if animate {
+        motion.close(
+            || !dock_closed() && crate::anim_engine::motion_allowed(cfg),
+            |frame| present(frame, y, height),
+        );
     }
     win32::release_capture_for(window.hwnd());
     window.destroy();
@@ -4287,8 +4289,10 @@ mod tests {
 
     #[test]
     fn settings_is_hit_and_focusable_in_both_styles() {
-        let mut cfg = Config::default();
-        cfg.centro_piezas = 0;
+        let cfg = Config {
+            centro_piezas: 0,
+            ..Config::default()
+        };
         for s in [1.0, 1.25, 1.5, 2.0] {
             for capsules in [false, true] {
                 let mut st = skeleton_state(&cfg, s, true, capsules, 0);

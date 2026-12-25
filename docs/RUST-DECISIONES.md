@@ -2510,3 +2510,8 @@ no encontró otros archivos fuera de `macdock-native`. No se dividieron archivos
 ### Acceso a Ajustes v16 (B5)
 
 - El mosaico de Cápsulas y los engranajes de Clásico y Lanzador emiten la misma solicitud al Dock tras destruir su ventana. El bucle del Dock consume una sola solicitud de apertura y enfoca una ventana de Ajustes propia si ya existe. Dibujo de ayuda «Ajustes de MacDock» compartido para ratón y foco de teclado.
+
+### Movimiento de paneles v16 (B6)
+
+- Duraciones compartidas de 200 ms al abrir y 160 ms al cerrar, con desaceleración, fundido y desplazamiento breve desde el lado de salida. El desplazamiento deja intactas las coordenadas locales y evita remuestrear el contenido. Se presenta el contenido ya dibujado y las transiciones dejan de pedir pasos al terminar; se respeta `AnimVentanas` y el permiso de animación de Windows.
+- La bandeja anima el realce del botón de la barra de MacDock, a partir del estado que ya comunica la bandeja. No se anima una ventana ajena. La reapertura reversible de una instancia que está cerrando se conecta en el volumen por aplicación; los cuatro paneles modales restantes todavía crean una instancia nueva al reabrir.
