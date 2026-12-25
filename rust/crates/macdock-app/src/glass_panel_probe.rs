@@ -123,8 +123,9 @@ pub(crate) fn run(data_dir: &str) -> i32 {
     });
     let center_profile = mode(&cfg, Surface::Center);
     let center = compare("Centro de Control", center_profile, scale, |done| {
+        let mut center_cfg = cfg.clone();
         crate::centro_window::run_centro_window(
-            &cfg,
+            &mut center_cfg,
             scale,
             light,
             (screen.0 + screen.2 - 10, screen.1 + 40),

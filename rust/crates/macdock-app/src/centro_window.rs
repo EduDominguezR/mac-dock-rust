@@ -36,6 +36,20 @@ const P_SNIP: usize = 6;
 const P_FOCUS: usize = 7;
 const P_SCREEN: usize = 8;
 const P_SOUND: usize = 9;
+const PIECE_LABELS: [&str; 10] = [
+    "Wi-Fi",
+    "Bluetooth",
+    "Música",
+    "Dispositivos",
+    "Proyectar",
+    "Tema",
+    "Captura",
+    "Concentración",
+    "Pantalla",
+    "Sonido",
+];
+const EDIT_DONE: i32 = 100;
+const EDIT_FIRST_PIECE: i32 = 200;
 
 #[derive(Clone, Copy)]
 struct R {
@@ -87,6 +101,7 @@ struct ClassicLayout {
 struct CapsuleLayout {
     pieces: [Option<R>; 10],
     edit_pill: R,
+    apps: Option<R>,
     bright_track: Option<R>,
     sound_track: Option<R>,
     mute_btn: R,
@@ -109,6 +124,8 @@ struct CentroState {
     classic: Option<ClassicLayout>,
     capsule_layout: Option<CapsuleLayout>,
     editing_pieces: bool,
+    edit_mask: i32,
+    edit_save_failed: bool,
     share_avail: bool,
     share_on: bool,
     // radios / red
@@ -154,6 +171,7 @@ struct CentroState {
     // tema cambiado durante la sesión (para sincronizar el Dock)
     theme_changed: bool,
     hover_part: i32,
+    focus_part: Option<i32>,
     // Sin datos tras 3 s (Ola S/P2): se muestra aviso con reintento.
     data_failed: bool,
     mixer_open: bool,
@@ -243,6 +261,8 @@ fn skeleton_state(
         classic: None,
         capsule_layout: None,
         editing_pieces: false,
+        edit_mask: cfg.centro_piezas,
+        edit_save_failed: false,
         wifi_state: -1,
         wifi_name: None,
         is_ethernet: false,
@@ -281,6 +301,7 @@ fn skeleton_state(
         share_avail: false,
         theme_changed: false,
         hover_part: -1,
+        focus_part: None,
         data_failed: false,
         mixer_open: false,
         mixer_status: crate::mixer::CardStatus::Ready,
@@ -439,10 +460,14 @@ fn media_label(st: &CentroState) -> &str {
     }
 }
 
+fn media_available(st: &CentroState) -> bool {
+    !st.media_title.trim().is_empty() || !st.media_app.trim().is_empty() || st.media_playing
+}
+
 fn apply_media(st: &mut CentroState, m: &MediaData) -> bool {
     let text_changed =
         st.media_title != m.title || st.media_app != m.app || st.media_playing != m.playing;
-    let art_changed = st.media_thumb != m.thumb;
+    let art_changed = !st.capsules && st.media_thumb != m.thumb;
     if !text_changed && !art_changed {
         return false;
     }
@@ -616,41 +641,30 @@ fn layout_classic(
     };
     let _ = is_desktop;
     let mut y = p + top_h + gap;
-    let sl_h = 66.0 * s;
+    let sl_h = 152.0 * s;
     let bright = R {
         x: p,
         y,
-        w: width_f - p * 2.0,
+        w: col_w,
         h: sl_h,
     };
-    let bright_track = R {
-        x: bright.x + 12.0 * s,
-        y: bright.y + 31.0 * s,
-        w: bright.w - 24.0 * s,
-        h: 24.0 * s,
-    };
-    y += sl_h + gap;
+    let bright_track = vertical_track(bright, s);
     let sound = R {
-        x: p,
+        x: rx,
         y,
-        w: width_f - p * 2.0,
+        w: col_w,
         h: sl_h,
     };
-    let sound_track = R {
-        x: sound.x + 12.0 * s,
-        y: sound.y + 31.0 * s,
-        w: sound.w - 54.0 * s,
-        h: 24.0 * s,
-    };
+    let sound_track = vertical_track(sound, s);
     let mute_btn = R {
-        x: sound_track.x,
-        y: sound_track.y,
-        w: 28.0 * s,
-        h: sound_track.h,
+        x: sound.x + 8.0 * s,
+        y: sound.y + sound.h - 34.0 * s,
+        w: 26.0 * s,
+        h: 26.0 * s,
     };
     let audio_out = R {
         x: sound.x + sound.w - 34.0 * s,
-        y: sound_track.y,
+        y: mute_btn.y,
         w: 24.0 * s,
         h: 24.0 * s,
     };
@@ -964,67 +978,41 @@ fn draw_mini_card(
     );
 }
 
-fn draw_slider_fill(canvas: &Canvas, track: R, width: f32, color: u32) {
-    if width > 0.0 {
-        let width = width.min(track.w);
-        canvas.fill_rounded_rect(
-            color,
-            R { w: width, ..track }.rectf(),
-            width.min(track.h) / 2.0,
-        );
+fn vertical_track(card: R, s: f32) -> R {
+    let w = 38.0 * s;
+    R {
+        x: card.x + (card.w - w) / 2.0,
+        y: card.y + 28.0 * s,
+        w,
+        h: card.h - 36.0 * s,
     }
 }
 
 fn draw_pill_slider(canvas: &Canvas, track: R, val: f32, glyph: &str, light: bool, s: f32) {
-    let rad = track.h / 2.0;
-    canvas.fill_rounded_rect(
-        if light {
-            argb(255, 222, 222, 230)
-        } else {
-            argb(255, 64, 64, 74)
-        },
-        track.rectf(),
-        rad,
-    );
-    draw_slider_fill(
-        canvas,
-        track,
-        track.w * val.clamp(0.0, 1.0),
-        if light {
-            argb(255, 255, 255, 255)
-        } else {
-            argb(255, 240, 240, 245)
-        },
-    );
-    canvas.stroke_rounded_rect(
-        if light {
-            argb(35, 0, 0, 0)
-        } else {
-            argb(40, 255, 255, 255)
-        },
-        1.0,
-        track.rectf(),
-        rad,
-    );
-    canvas.draw_text_named_styled(
-        glyph,
-        ICON,
-        13.5 * s,
-        0,
-        RectF {
-            x: track.x + 4.0 * s,
-            y: track.y,
-            width: 24.0 * s,
-            height: track.h,
-        },
-        if !light && val * track.w < 28.0 * s {
-            argb(255, 240, 240, 245)
-        } else {
-            argb(255, 95, 95, 105)
-        },
-        true,
-        true,
-    );
+    let rad = track.w / 2.0;
+    let (rail, fill) = if light {
+        (0xffd9d9d9, 0xff464646)
+    } else {
+        (0xff444444, 0xffe6e6e6)
+    };
+    canvas.fill_rounded_rect(rail, track.rectf(), rad);
+    let level = (1.0 - val.clamp(0.0, 1.0)) * track.h + track.y;
+    if let Some(path) = canvas.rounded_rect_path(track.rectf(), rad) {
+        let saved = canvas.save();
+        canvas.clip_path_intersect(&path);
+        canvas.fill_rect_f(fill, track.x, level, track.w, track.y + track.h - level);
+        canvas.restore(saved);
+    }
+    // A solid disc keeps the glyph readable even when the fill crosses it.
+    let d = 22.0 * s;
+    let icon = R {
+        x: track.x + (track.w - d) / 2.0,
+        y: track.y + track.h - d - 5.0 * s,
+        w: d,
+        h: d,
+    };
+    canvas.fill_ellipse_f(rail, icon.x, icon.y, d, d);
+    canvas.draw_text_named_styled(glyph, ICON, 13.5 * s, 0, icon.rectf(), fill, true, true);
 }
 
 #[allow(clippy::too_many_arguments)] // espejo de DrawConnRow/DrawMiniCard/DrawPillButton
@@ -1351,6 +1339,7 @@ fn draw_classic(canvas: &Canvas, st: &CentroState) {
         st.light,
         s,
     );
+    draw_circle_btn(canvas, l.mute_btn, v_glyph, st.hover_part == 20, &pal, s);
     canvas.fill_ellipse_f(
         pal.off,
         l.audio_out.x,
@@ -1593,13 +1582,10 @@ fn radio_label(state: i32) -> &'static str {
     }
 }
 
-/// Disposición de cápsulas (`LayoutCapsules`, sin cajones ni edición):
-/// rejilla de 2 columnas por orden de piezas, anchas a 2, música a 2
-/// filas y fila incompleta estirada a ancho completo.
 fn layout_capsules(
     cfg: &Config,
     s: f32,
-    screen_w: i32,
+    screen: (i32, i32),
     capsule_brightness: bool,
     editing: bool,
     mixer_open: bool,
@@ -1607,76 +1593,102 @@ fn layout_capsules(
 ) -> CapsuleLayout {
     let pad = 10.0 * s;
     let gap = 8.0 * s;
-    let row = 57.0 * s;
-    let width = (screen_w as f32).min((290.0 * s).round_ties_even());
-    let col = (width - 2.0 * pad - gap) / 2.0;
-    let mut occupied = [0u32; 12];
+    let row = 58.0 * s;
+    let width = (screen.0 as f32).min((388.0 * s).round_ties_even());
+    let full = width - 2.0 * pad;
+    let col = (full - 3.0 * gap) / 4.0;
+    let half = 2.0 * col + gap;
     let mut pieces: [Option<R>; 10] = [None; 10];
-    let mut rows = 0i32;
-    let mut slot = 0usize;
-    let order: Vec<usize> = cfg
-        .centro_orden
-        .chars()
-        .filter_map(|c| c.to_digit(10).map(|d| d as usize))
+    let enabled = |i: usize| {
+        !editing && cfg.centro_piezas & (1 << i) != 0 && (i != P_MUSIC || cfg.musica_centro)
+    };
+    let mut y = pad;
+    let top: Vec<_> = [P_WIFI, P_MUSIC]
+        .into_iter()
+        .filter(|&i| enabled(i))
         .collect();
-    for i in order {
-        if i >= 10 || (cfg.centro_piezas & (1 << i)) == 0 || (i == P_MUSIC && !cfg.musica_centro) {
+    for (column, &i) in top.iter().enumerate() {
+        pieces[i] = Some(R {
+            x: pad + column as f32 * (half + gap),
+            y,
+            w: if top.len() == 1 { full } else { half },
+            h: 120.0 * s,
+        });
+    }
+    if !top.is_empty() {
+        y += 120.0 * s + gap;
+    }
+    let middle_h = 2.0 * row + gap;
+    let tile = |column: usize, row_index: usize, h| R {
+        x: pad + column as f32 * (col + gap),
+        y: y + row_index as f32 * (row + gap),
+        w: col,
+        h,
+    };
+    for (column, i) in [(0, P_SCREEN), (1, P_SOUND)] {
+        if enabled(i) {
+            pieces[i] = Some(tile(column, 0, middle_h));
+        }
+    }
+    for (column, row_index, i) in [(2, 0, P_SNIP), (2, 1, P_BLUETOOTH), (3, 1, P_DEVICES)] {
+        if enabled(i) {
+            pieces[i] = Some(tile(column, row_index, row));
+        }
+    }
+    let mute = enabled(P_SOUND).then(|| tile(3, 0, row));
+    if pieces.iter().flatten().any(|r| r.y >= y) || mute.is_some() {
+        y += middle_h + gap;
+    }
+    let mut slot = 0usize;
+    for i in cfg
+        .centro_orden
+        .bytes()
+        .filter_map(|c| c.checked_sub(b'0'))
+        .map(usize::from)
+    {
+        if !matches!(i, P_PROJECT | P_THEME | P_FOCUS) || !enabled(i) {
             continue;
         }
-        let wide = cfg.centro_tamanos.chars().nth(i).is_some_and(|c| c == '1');
-        let depth = if i == P_MUSIC { 2 } else { 1 };
-        let mut cell = slot;
-        while cell < 11 * 2 {
-            let r = (cell / 2) as i32;
-            let c = cell % 2;
-            let mask: u32 = if wide { 3 } else { 1 << c };
-            let blocked = (wide && c != 0)
-                || (occupied[r as usize] & mask) != 0
-                || (depth == 2 && (occupied[(r + 1) as usize] & mask) != 0);
-            cell += 1;
-            if blocked {
-                continue;
-            }
-            occupied[r as usize] |= mask;
-            if depth == 2 {
-                occupied[(r + 1) as usize] |= mask;
-            }
-            pieces[i] = Some(R {
-                x: pad + c as f32 * (col + gap),
-                y: pad + r as f32 * (row + gap),
-                w: if wide { 2.0 * col + gap } else { col },
-                h: if depth == 2 { 2.0 * row + gap } else { row },
-            });
-            slot = cell + if wide { 1 } else { 0 };
-            rows = rows.max(r + depth);
-            break;
+        let span = if cfg.centro_tamanos.as_bytes().get(i) == Some(&b'1') {
+            2
+        } else {
+            1
+        };
+        if slot % 4 + span > 4 {
+            slot = slot.next_multiple_of(4);
         }
+        pieces[i] = Some(R {
+            x: pad + (slot % 4) as f32 * (col + gap),
+            y: y + (slot / 4) as f32 * (row + gap),
+            w: if span == 2 { half } else { col },
+            h: row,
+        });
+        slot += span;
     }
-    for (i, piece) in pieces.iter_mut().enumerate() {
-        if let Some(rc) = *piece {
-            let r = ((rc.y - pad) / (row + gap)).round_ties_even() as usize;
-            if i != P_MUSIC && occupied[r] != 3 {
-                *piece = Some(R {
-                    x: pad,
-                    y: rc.y,
-                    w: width - 2.0 * pad,
-                    h: row,
-                });
-            }
-        }
-    }
-    let foot_y = pad + rows as f32 * (row + gap);
-    let mixer = if mixer_open {
+    let foot_y = y + slot.div_ceil(4) as f32 * (row + gap);
+    let apps = (cfg.volumen_app_centro && !mixer_open && !editing).then_some(R {
+        x: pad,
+        y: foot_y,
+        w: full,
+        h: 32.0 * s,
+    });
+    let mixer = if mixer_open && !editing {
+        let available = screen.1 as f32 - foot_y - gap - 25.0 * s - pad;
+        let rows = crate::mixer::rows_at_height(available, s).min(mixer_rows);
         Some(R {
             x: pad,
             y: foot_y,
             w: width - 2.0 * pad,
-            h: crate::mixer::card_height(mixer_rows, s),
+            h: crate::mixer::card_height(rows, s),
         })
     } else {
         None
     };
-    let footer_y = mixer.map_or(foot_y, |m| m.y + m.h + gap);
+    let footer_y = if editing {
+        220.0 * s
+    } else {
+        mixer.or(apps).map_or(foot_y, |m| m.y + m.h + gap)
+    };
     let foot_w = if editing { 90.0 * s } else { 143.0 * s };
     let edit_pill = R {
         x: if editing { pad } else { (width - foot_w) / 2.0 },
@@ -1685,48 +1697,29 @@ fn layout_capsules(
         h: 25.0 * s,
     };
     let height = (edit_pill.y + edit_pill.h + pad).ceil() as i32;
-    let track = |card: Option<R>, extra: f32| -> Option<R> {
-        card.map(|c| R {
-            x: c.x + 10.0 * s,
-            y: c.y + 26.0 * s,
-            w: c.w - 20.0 * s - extra,
-            h: 24.0 * s,
-        })
-    };
     let bright_track = if capsule_brightness {
-        track(pieces[P_SCREEN], 0.0)
+        pieces[P_SCREEN].map(|r| vertical_track(r, s))
     } else {
         None
     };
-    let sound_track = track(pieces[P_SOUND], 34.0 * s);
-    let mute_btn = sound_track.map_or(
-        R {
-            x: 0.0,
-            y: 0.0,
-            w: 0.0,
-            h: 0.0,
-        },
-        |t| R {
-            x: t.x,
-            y: t.y,
-            w: 26.0 * s,
-            h: t.h,
-        },
-    );
-    let audio_out = pieces[P_SOUND].map_or(
-        R {
-            x: 0.0,
-            y: 0.0,
-            w: 0.0,
-            h: 0.0,
-        },
-        |c| R {
-            x: c.x + c.w - 34.0 * s,
-            y: sound_track.map_or(c.y, |t| t.y),
-            w: 24.0 * s,
-            h: 24.0 * s,
-        },
-    );
+    let sound_track = pieces[P_SOUND].map(|r| {
+        let mut track = vertical_track(r, s);
+        track.h -= 24.0 * s;
+        track
+    });
+    let empty = R {
+        x: 0.0,
+        y: 0.0,
+        w: 0.0,
+        h: 0.0,
+    };
+    let mute_btn = mute.unwrap_or(empty);
+    let audio_out = pieces[P_SOUND].map_or(empty, |r| R {
+        x: r.x + 4.0 * s,
+        y: r.y + r.h - 28.0 * s,
+        w: r.w - 8.0 * s,
+        h: 24.0 * s,
+    });
     let music = pieces[P_MUSIC];
     let (media_icon, prev_btn, play_btn, next_btn) = match music {
         Some(m) => {
@@ -1773,6 +1766,7 @@ fn layout_capsules(
     CapsuleLayout {
         pieces,
         edit_pill,
+        apps,
         bright_track,
         sound_track,
         mute_btn,
@@ -1845,79 +1839,6 @@ fn draw_glass_rect(
     }
     canvas.restore(saved);
     canvas.stroke_rounded_rect(border, 1.0, r.rectf(), 16.0 * s);
-}
-
-fn capsule_slider_start(track: R, s: f32) -> f32 {
-    (track.x + track.w - 4.0 * s).min(track.x + 28.0 * s)
-}
-
-fn draw_capsule_slider(
-    canvas: &Canvas,
-    track: R,
-    value: f32,
-    glyph: &str,
-    light: bool,
-    ink: u32,
-    s: f32,
-) {
-    let x0 = capsule_slider_start(track, s);
-    let end = track.x + track.w - 4.0 * s;
-    let y = track.y + track.h / 2.0;
-    let level = x0 + (end - x0) * value.clamp(0.0, 1.0);
-    canvas.draw_text_named_styled(
-        glyph,
-        ICON,
-        13.5 * s,
-        0,
-        RectF {
-            x: track.x,
-            y: track.y,
-            width: 24.0 * s,
-            height: track.h,
-        },
-        ink,
-        true,
-        true,
-    );
-    // Pista fina redondeada + relleno hasta el nivel + pulgar.
-    let rail = R {
-        x: x0 - 4.0 * s,
-        y: y - 4.0 * s,
-        w: end - x0 + 8.0 * s,
-        h: 8.0 * s,
-    };
-    canvas.fill_rounded_rect(
-        if light {
-            argb(52, 0, 0, 0)
-        } else {
-            argb(56, 255, 255, 255)
-        },
-        rail.rectf(),
-        4.0 * s,
-    );
-    if value > 0.0 {
-        draw_slider_fill(
-            canvas,
-            rail,
-            level - x0 + 8.0 * s,
-            if light {
-                argb(255, 38, 38, 42)
-            } else {
-                argb(255, 236, 236, 240)
-            },
-        );
-    }
-    canvas.fill_ellipse_f(
-        if light {
-            argb(255, 255, 255, 255)
-        } else {
-            argb(255, 24, 24, 28)
-        },
-        level - 4.0 * s,
-        rail.y,
-        rail.h,
-        rail.h,
-    );
 }
 
 fn draw_glass_icon_btn(
@@ -2017,7 +1938,6 @@ fn draw_capsules(canvas: &Canvas, st: &CentroState) {
     let l = st.capsule_layout.as_ref().expect("layout cápsulas");
     let pal = palette(st.light);
     let ink = pal.fg;
-    let _ = pal;
     canvas.clear(0, st.width, st.height);
     let bg = if st.light {
         argb(255, 236, 236, 236)
@@ -2025,6 +1945,52 @@ fn draw_capsules(canvas: &Canvas, st: &CentroState) {
         argb(255, 30, 30, 30)
     };
     canvas.fill_rect(bg, 0, 0, st.width, st.height);
+    if let Some(img) = &st.glass_bg {
+        canvas
+            .graphics()
+            .draw_image_full(img, (0, 0, st.width, st.height));
+        canvas.fill_rect(
+            if st.light { 0xccec_ecec } else { 0xe61e_1e1e },
+            0,
+            0,
+            st.width,
+            st.height,
+        );
+    }
+    if st.editing_pieces {
+        for (i, label) in PIECE_LABELS.iter().enumerate() {
+            let r = edit_rect(st, i);
+            let label = format!(
+                "{}  {label}",
+                if st.edit_mask & (1 << i) == 0 {
+                    "□"
+                } else {
+                    "✓"
+                }
+            );
+            draw_pill_button(
+                canvas,
+                r,
+                &label,
+                pal.card_bg,
+                pal.card_border,
+                ink,
+                st.hover_part == EDIT_FIRST_PIECE + i as i32,
+                &pal,
+                s,
+            );
+        }
+        if st.edit_save_failed {
+            canvas.draw_text_named_point(
+                "No se guardaron los cambios",
+                REG,
+                11.0 * s,
+                12.0 * s,
+                194.0 * s,
+                ink,
+            );
+        }
+    }
     for (i, piece) in l.pieces.iter().enumerate() {
         let Some(r) = *piece else { continue };
         let disabled = (i == P_SCREEN && !st.capsule_brightness)
@@ -2039,7 +2005,7 @@ fn draw_capsules(canvas: &Canvas, st: &CentroState) {
         } else {
             0
         };
-        let (top, bottom) = if st.glass_bg.is_some() {
+        let (top, bottom) = if st.light && st.glass_bg.is_some() {
             glass_veil(glass_tone(st, r), st.glass_intensity)
         } else {
             capsule_tint(st.light, material, st.glass_intensity)
@@ -2058,7 +2024,41 @@ fn draw_capsules(canvas: &Canvas, st: &CentroState) {
             s,
             (7 + st.glass_intensity * 17 / 100).clamp(0, 255) as u8,
         );
+        if st.hover_part == i as i32 {
+            canvas.fill_rounded_rect(pal.hover, r.rectf(), 16.0 * s);
+        }
         draw_piece(canvas, st, l, i, r, ink);
+    }
+    if l.mute_btn.w > 0.0 {
+        draw_action_tile(
+            canvas,
+            st,
+            l.mute_btn,
+            if st.muted { "\u{E74F}" } else { "\u{E767}" },
+            if st.muted {
+                "Activar sonido"
+            } else {
+                "Silenciar"
+            },
+            20,
+        );
+    }
+    if let Some(r) = l.apps {
+        let (top, bottom) = capsule_tint(st.light, 0, st.glass_intensity);
+        draw_glass_rect(canvas, r, top, bottom, pal.card_border, s, 0);
+        if st.hover_part == 110 {
+            canvas.fill_rounded_rect(pal.hover, r.rectf(), 16.0 * s);
+        }
+        canvas.draw_text_named_styled(
+            "Aplicaciones  ›",
+            BOLD,
+            12.0 * s,
+            0,
+            r.rectf(),
+            ink,
+            true,
+            true,
+        );
     }
     if st.data_failed {
         if let Some(r) = failed_rect(st) {
@@ -2118,26 +2118,69 @@ fn draw_capsules(canvas: &Canvas, st: &CentroState) {
     );
 }
 
+fn draw_action_tile(canvas: &Canvas, st: &CentroState, r: R, glyph: &str, label: &str, part: i32) {
+    let s = st.s;
+    let pal = palette(st.light);
+    let (top, bottom) = capsule_tint(st.light, 0, st.glass_intensity);
+    draw_glass_rect(canvas, r, top, bottom, pal.card_border, s, 0);
+    if st.hover_part == part {
+        canvas.fill_rounded_rect(pal.hover, r.rectf(), 16.0 * s);
+    }
+    draw_tile_content(canvas, r, glyph, label, pal.fg, s);
+}
+
+fn draw_tile_content(canvas: &Canvas, r: R, glyph: &str, label: &str, ink: u32, s: f32) {
+    let icon = R {
+        y: r.y + 5.0 * s,
+        h: 25.0 * s,
+        ..r
+    };
+    let text = R {
+        x: r.x + 4.0 * s,
+        y: r.y + 31.0 * s,
+        w: r.w - 8.0 * s,
+        h: 20.0 * s,
+    };
+    canvas.draw_text_named_styled(glyph, ICON, 16.0 * s, 0, icon.rectf(), ink, true, true);
+    canvas.draw_text_named_default(label, REG, 10.5 * s, text.rectf(), ink, true, true, true);
+}
+
 fn draw_piece(canvas: &Canvas, st: &CentroState, l: &CapsuleLayout, i: usize, r: R, ink: u32) {
     let s = st.s;
     match i {
         P_MUSIC => {
-            if let Some(art) = &st.media_art {
-                canvas.draw_image_rect_f(art, l.media_icon.rectf());
+            draw_glass_icon_btn(
+                canvas,
+                l.media_icon,
+                "\u{EC4F}",
+                st.media_playing,
+                false,
+                st.light,
+                s,
+            );
+            let status = if st.media_playing {
+                "Reproduciendo"
+            } else if media_available(st) {
+                "En pausa"
             } else {
-                canvas.fill_rounded_rect(st_off(st), l.media_icon.rectf(), 8.0 * s);
-                canvas.draw_text_named_styled(
-                    "\u{EC4F}",
-                    ICON,
-                    13.5 * s,
-                    0,
-                    l.media_icon.rectf(),
-                    ink,
-                    true,
-                    true,
-                );
-            }
-            canvas.stroke_rounded_rect(argb(70, 0, 0, 0), 1.0, l.media_icon.rectf(), 8.0 * s);
+                "Sin sesión multimedia"
+            };
+            canvas.draw_text_named_default(
+                status,
+                REG,
+                10.5 * s,
+                R {
+                    x: l.media_icon.x + l.media_icon.w + 6.0 * s,
+                    y: l.media_icon.y,
+                    w: r.w - l.media_icon.w - 22.0 * s,
+                    h: l.media_icon.h,
+                }
+                .rectf(),
+                ink,
+                false,
+                true,
+                true,
+            );
             canvas.draw_text_named_default(
                 media_label(st),
                 BOLD,
@@ -2153,12 +2196,15 @@ fn draw_piece(canvas: &Canvas, st: &CentroState, l: &CapsuleLayout, i: usize, r:
                 false,
                 true,
             );
+            if !media_available(st) {
+                return;
+            }
             draw_glass_icon_btn(
                 canvas,
                 l.prev_btn,
                 "\u{E892}",
                 false,
-                st.hover_part == 4,
+                st.hover_part == 104,
                 st.light,
                 s,
             );
@@ -2171,7 +2217,7 @@ fn draw_piece(canvas: &Canvas, st: &CentroState, l: &CapsuleLayout, i: usize, r:
                     "\u{E768}"
                 },
                 st.media_playing,
-                st.hover_part == 5,
+                st.hover_part == 105,
                 st.light,
                 s,
             );
@@ -2180,223 +2226,143 @@ fn draw_piece(canvas: &Canvas, st: &CentroState, l: &CapsuleLayout, i: usize, r:
                 l.next_btn,
                 "\u{E893}",
                 false,
-                st.hover_part == 6,
+                st.hover_part == 106,
                 st.light,
                 s,
             );
         }
         P_SCREEN | P_SOUND => {
-            let names = [
-                "Wi-Fi",
-                "Bluetooth",
-                "Música",
-                "Dispositivos",
-                "Proyectar",
-                "Tema",
-                "Captura",
-                "Concentración",
-                "Pantalla",
-                "Sonido",
-            ];
-            canvas.draw_text_named_point(
-                names[i],
-                BOLD,
-                12.0 * s,
-                r.x + 12.0 * s,
-                r.y + 6.0 * s,
-                ink,
-            );
-            if i == P_SOUND || st.capsule_brightness {
-                let (value, muted) = if i == P_SCREEN {
-                    (st.brightness, false)
-                } else {
-                    (st.volume, st.muted)
-                };
-                let txt = if muted {
-                    "Silenciado".to_string()
-                } else {
-                    format!("{}%", (value * 100.0).round() as i32)
-                };
-                canvas.draw_text_named_point(
-                    &txt,
-                    REG,
-                    10.5 * s,
-                    r.x + r.w - if i == P_SOUND && muted { 65.0 } else { 42.0 } * s,
-                    r.y + 7.0 * s,
-                    ink,
-                );
-            }
-            if i == P_SCREEN && !st.capsule_brightness {
-                canvas.draw_text_named_point(
-                    "No disponible",
-                    REG,
-                    10.5 * s,
-                    r.x + 12.0 * s,
-                    r.y + 28.0 * s,
-                    ink,
-                );
-            } else if i == P_SCREEN {
-                if let Some(track) = l.bright_track {
-                    draw_capsule_slider(canvas, track, st.brightness, "\u{E706}", st.light, ink, s);
-                }
+            let (track, label, value, glyph) = if i == P_SCREEN {
+                (l.bright_track, "Brillo", st.brightness, "\u{E706}")
             } else {
-                if let Some(track) = l.sound_track {
-                    draw_capsule_slider(
-                        canvas,
-                        track,
-                        st.volume,
-                        if st.muted { "\u{E74F}" } else { "\u{E767}" },
-                        st.light,
-                        ink,
-                        s,
-                    );
-                }
-                draw_glass_icon_btn(
+                (
+                    l.sound_track,
+                    "Volumen",
+                    st.volume,
+                    if st.muted { "\u{E74F}" } else { "\u{E767}" },
+                )
+            };
+            let label = if track.is_some() {
+                format!("{label} {}%", (value * 100.0).round() as i32)
+            } else {
+                "Sin brillo".into()
+            };
+            canvas.draw_text_named_styled(
+                &label,
+                BOLD,
+                10.5 * s,
+                0,
+                R { h: 27.0 * s, ..r }.rectf(),
+                ink,
+                true,
+                true,
+            );
+            if let Some(track) = track {
+                draw_pill_slider(
                     canvas,
-                    l.audio_out,
-                    "\u{E767}",
-                    false,
-                    st.hover_part == 10,
+                    track,
+                    if i == P_SOUND && st.muted { 0.0 } else { value },
+                    glyph,
                     st.light,
                     s,
                 );
             }
-        }
-        _ => {
-            let (glyph, detail): (&str, Option<String>) = match i {
-                P_WIFI => (
-                    "\u{E701}",
-                    Some(if st.wifi_state == 1 {
-                        st.wifi_name.clone().unwrap_or_else(|| "Activado".into())
-                    } else {
-                        radio_label(st.wifi_state).into()
-                    }),
-                ),
-                P_BLUETOOTH => ("\u{E702}", Some(radio_label(st.bt_state).into())),
-                P_DEVICES => (
-                    "\u{E772}",
-                    Some(
-                        if st.devices_count > 0 {
-                            "Batería y audio"
-                        } else {
-                            "Salidas de audio"
-                        }
-                        .into(),
-                    ),
-                ),
-                P_PROJECT => ("\u{E7F4}", None),
-                P_THEME => (
-                    "\u{E706}",
-                    Some(
-                        if st.light {
-                            "Cambiar a oscuro"
-                        } else {
-                            "Cambiar a claro"
-                        }
-                        .into(),
-                    ),
-                ),
-                P_SNIP => ("\u{E722}", None),
-                _ => ("\u{E708}", Some("Abrir ajustes".into())),
-            };
-            let names = [
-                "Wi-Fi",
-                "Bluetooth",
-                "Música",
-                "Dispositivos",
-                "Proyectar",
-                "Tema",
-                "Captura",
-                "Concentración",
-                "Pantalla",
-                "Sonido",
-            ];
-            let active =
-                (i == P_WIFI && st.wifi_state == 1) || (i == P_BLUETOOTH && st.bt_state == 1);
-            let d = 27.0 * s;
-            let x = r.x + 8.0 * s;
-            let y = r.y + (r.h - d) / 2.0;
-            let disc = if active {
-                soft_color(st.light, (255, 30, 30, 34), (255, 238, 238, 242))
-            } else if st.light {
-                argb(30, 0, 0, 0)
-            } else {
-                argb(85, 255, 255, 255)
-            };
-            canvas.fill_ellipse_f(disc, x, y, d, d);
-            let glyph_col = if active {
-                soft_color(st.light, (255, 255, 255, 255), (255, 20, 20, 22))
-            } else {
-                ink
-            };
-            canvas.draw_text_named_styled(
-                glyph,
-                ICON,
-                13.5 * s,
-                0,
-                RectF {
-                    x,
-                    y,
-                    width: d,
-                    height: d,
-                },
-                glyph_col,
-                true,
-                true,
-            );
-            let tx = x + d + 6.0 * s;
-            let arrow = matches!(i, P_WIFI | P_BLUETOOTH);
-            let right = r.x + r.w - if arrow { 24.0 * s } else { 5.0 * s };
-            if arrow {
-                canvas.draw_text_named_default(
-                    "›",
-                    BOLD,
-                    16.0 * s,
-                    RectF {
-                        x: right,
-                        y: r.y,
-                        width: 24.0 * s,
-                        height: r.h,
-                    },
+            if i == P_SOUND {
+                draw_pill_button(
+                    canvas,
+                    l.audio_out,
+                    "Salidas",
+                    st_off(st),
+                    0,
                     ink,
-                    true,
-                    true,
-                    true,
+                    st.hover_part == 10,
+                    &palette(st.light),
+                    s,
                 );
             }
+        }
+        P_DEVICES => draw_tile_content(
+            canvas,
+            r,
+            "\u{E772}",
+            if st.devices_count > 0 {
+                "Periféricos"
+            } else {
+                "Dispositivos"
+            },
+            ink,
+            s,
+        ),
+        P_PROJECT => draw_tile_content(canvas, r, "\u{E7F4}", "Proyectar", ink, s),
+        P_THEME => draw_tile_content(
+            canvas,
+            r,
+            if st.light { "\u{E706}" } else { "\u{E708}" },
+            "Tema",
+            ink,
+            s,
+        ),
+        P_SNIP => draw_tile_content(canvas, r, "\u{E722}", "Captura", ink, s),
+        P_FOCUS => draw_tile_content(canvas, r, "\u{E708}", "Concentración", ink, s),
+        P_WIFI | P_BLUETOOTH => {
+            let wifi = i == P_WIFI;
+            let (glyph, state, name) = if wifi {
+                ("\u{E701}", st.wifi_state, st.wifi_name.as_deref())
+            } else {
+                ("\u{E702}", st.bt_state, None)
+            };
+            let d = if wifi { 40.0 } else { 23.0 } * s;
+            let disc = R {
+                x: r.x + if wifi { 12.0 * s } else { (r.w - d) / 2.0 },
+                y: r.y + 8.0 * s,
+                w: d,
+                h: d,
+            };
+            draw_glass_icon_btn(canvas, disc, glyph, state == 1, false, st.light, s);
+            let text = R {
+                x: r.x + 5.0 * s,
+                y: disc.y + d + 1.0 * s,
+                w: r.w - if wifi { 30.0 } else { 10.0 } * s,
+                h: 13.0 * s,
+            };
             canvas.draw_text_named_default(
-                names[i],
+                PIECE_LABELS[i],
                 BOLD,
-                12.0 * s,
-                RectF {
-                    x: tx,
-                    y: y + if detail.is_some() { -2.0 * s } else { 6.0 * s },
-                    width: (right - tx).max(1.0),
-                    height: 17.0 * s,
-                },
+                11.0 * s,
+                text.rectf(),
                 ink,
-                false,
-                false,
+                !wifi,
+                true,
                 true,
             );
-            if let Some(detail) = detail {
-                canvas.draw_text_named_default(
-                    &detail,
-                    REG,
-                    10.5 * s,
-                    RectF {
-                        x: tx,
-                        y: y + 13.0 * s,
-                        width: (right - tx).max(1.0),
-                        height: 16.0 * s,
-                    },
-                    ink,
-                    false,
-                    false,
-                    true,
-                );
-            }
+            let detail = if state == 1 {
+                name.unwrap_or("Activado")
+            } else {
+                radio_label(state)
+            };
+            canvas.draw_text_named_default(
+                detail,
+                REG,
+                if wifi { 12.0 } else { 8.5 } * s,
+                R {
+                    y: text.y + text.h,
+                    ..text
+                }
+                .rectf(),
+                ink,
+                !wifi,
+                true,
+                true,
+            );
+            let arrow = R {
+                x: r.x + r.w - 24.0 * s,
+                y: r.y + 4.0 * s,
+                w: 24.0 * s,
+                h: 25.0 * s,
+            };
+            canvas.draw_text_named_styled("›", BOLD, 16.0 * s, 0, arrow.rectf(), ink, true, true);
         }
+        _ => {}
     }
 }
 
@@ -2441,7 +2407,19 @@ fn apply_mixer_row(row: &macdock_media::volume::AudioRow, volume: f32, muted: bo
 }
 
 fn ensure_mixer_visible(st: &mut CentroState) {
-    crate::mixer::ensure_visible(st.mixer_selected, &mut st.mixer_scroll, st.mixer_rows.len());
+    let visible = mixer_visible(st);
+    crate::mixer::ensure_visible_rows(
+        st.mixer_selected,
+        &mut st.mixer_scroll,
+        st.mixer_rows.len(),
+        visible,
+    );
+}
+
+fn mixer_visible(st: &CentroState) -> usize {
+    mixer_card_rect(st).map_or(crate::mixer::VISIBLE, |card| {
+        crate::mixer::rows_at_height(card.h, st.s)
+    })
 }
 
 fn mixer_card_rect(st: &CentroState) -> Option<R> {
@@ -2513,6 +2491,96 @@ fn draw_centro(canvas: &Canvas, st: &CentroState) {
     } else {
         draw_classic(canvas, st);
     }
+    if let Some(part) = st.focus_part {
+        if let Some((_, r)) = focus_controls(st).into_iter().find(|(id, _)| *id == part) {
+            canvas.stroke_rounded_rect(palette(st.light).fg, 2.0 * st.s, r.rectf(), 6.0 * st.s);
+        }
+    }
+}
+
+fn focus_controls(st: &CentroState) -> Vec<(i32, R)> {
+    let mut controls = Vec::new();
+    if let Some(l) = &st.capsule_layout {
+        if st.editing_pieces {
+            controls.extend(
+                (0..PIECE_LABELS.len()).map(|i| (EDIT_FIRST_PIECE + i as i32, edit_rect(st, i))),
+            );
+            controls.push((EDIT_DONE, l.edit_pill));
+            return controls;
+        }
+        controls.extend(l.pieces.iter().enumerate().filter_map(|(i, r)| {
+            (!matches!(i, P_MUSIC | P_SCREEN | P_SOUND)).then_some((i as i32, (*r)?))
+        }));
+        for (piece, part) in [(P_WIFI, 111), (P_BLUETOOTH, 112)] {
+            if let Some(r) = l.pieces[piece] {
+                controls.push((
+                    part,
+                    R {
+                        x: r.x + r.w - 24.0 * st.s,
+                        w: 24.0 * st.s,
+                        ..r
+                    },
+                ));
+            }
+        }
+        controls.extend([(20, l.mute_btn), (10, l.audio_out), (100, l.edit_pill)]);
+        controls.extend(l.apps.map(|r| (110, r)));
+        if media_available(st) {
+            controls.extend([(104, l.prev_btn), (105, l.play_btn), (106, l.next_btn)]);
+        }
+    } else if let Some(l) = &st.classic {
+        controls.extend([
+            (1, l.wifi_row),
+            (13, l.wifi_chev),
+            (2, l.bt_row),
+            (14, l.bt_chev),
+            (3, l.share_row),
+            (7, l.dark),
+            (9, l.disp),
+            (20, l.mute_btn),
+            (10, l.audio_out),
+            (11, l.foot_power),
+            (12, l.foot_snip),
+        ]);
+        controls.extend(l.dnd.map(|r| (8, r)));
+        if media_available(st) {
+            controls.extend([(4, l.prev_btn), (5, l.play_btn), (6, l.next_btn)]);
+        }
+    }
+    let (bright, sound) = slider_tracks(st);
+    controls.extend(bright.map(|r| (101, r)));
+    controls.extend(sound.map(|r| (102, r)));
+    if st.data_failed {
+        controls.extend(failed_rect(st).map(|r| (30, r)));
+    }
+    controls.retain(|(_, r)| r.w > 0.0 && r.h > 0.0);
+    controls.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
+    controls
+}
+
+fn move_focus(st: &mut CentroState, backwards: bool) -> bool {
+    let controls = focus_controls(st);
+    let mixer = st.mixer_open && !st.editing_pieces;
+    let count = controls.len() + usize::from(mixer);
+    if count == 0 {
+        return false;
+    }
+    let current = if st.mixer_focus && mixer {
+        Some(controls.len())
+    } else {
+        controls
+            .iter()
+            .position(|(id, _)| Some(*id) == st.focus_part)
+    };
+    let next = match (current, backwards) {
+        (Some(i), true) => (i + count - 1) % count,
+        (Some(i), false) => (i + 1) % count,
+        (None, true) => count - 1,
+        (None, false) => 0,
+    };
+    st.focus_part = controls.get(next).map(|(id, _)| *id);
+    st.mixer_focus = next == controls.len();
+    true
 }
 
 /// Rectángulo del aviso «Sin datos» (clásico: sobre la tarjeta de
@@ -2579,6 +2647,9 @@ fn classic_hit(st: &CentroState, px: f32, py: f32) -> i32 {
     if l.audio_out.contains(px, py) {
         return 10;
     }
+    if l.mute_btn.contains(px, py) {
+        return 20;
+    }
     if l.foot_power.contains(px, py) {
         return 11;
     }
@@ -2588,21 +2659,46 @@ fn classic_hit(st: &CentroState, px: f32, py: f32) -> i32 {
     -1
 }
 
+fn edit_rect(st: &CentroState, i: usize) -> R {
+    let s = st.s;
+    let col = (st.width as f32 - 28.0 * s) / 2.0;
+    R {
+        x: 10.0 * s + (i % 2) as f32 * (col + 8.0 * s),
+        y: (10.0 + (i / 2) as f32 * 36.0) * s,
+        w: col,
+        h: 30.0 * s,
+    }
+}
+
 fn capsule_hit(st: &CentroState, px: f32, py: f32) -> i32 {
     let Some(l) = &st.capsule_layout else {
         return -1;
     };
     if l.edit_pill.contains(px, py) {
-        return 100;
+        return EDIT_DONE;
+    }
+    if st.editing_pieces {
+        return (0..PIECE_LABELS.len())
+            .find(|&i| edit_rect(st, i).contains(px, py))
+            .map_or(-1, |i| EDIT_FIRST_PIECE + i as i32);
+    }
+    if l.apps.is_some_and(|r| r.contains(px, py)) {
+        return 110;
+    }
+    if l.mute_btn.contains(px, py) {
+        return 20;
+    }
+    if l.audio_out.contains(px, py) {
+        return 10;
     }
     // Transporte dentro de la pieza de música (antes que la pieza).
-    if l.prev_btn.contains(px, py) {
+    if media_available(st) && l.prev_btn.contains(px, py) {
         return 104;
     }
-    if l.play_btn.contains(px, py) {
+    if media_available(st) && l.play_btn.contains(px, py) {
         return 105;
     }
-    if l.next_btn.contains(px, py) {
+    if media_available(st) && l.next_btn.contains(px, py) {
         return 106;
     }
     if st.data_failed {
@@ -2625,21 +2721,15 @@ fn capsule_hit(st: &CentroState, px: f32, py: f32) -> i32 {
     -1
 }
 
-fn slider_value_at(track: R, mx: f32, s: f32, capsules: bool) -> f32 {
-    let v = if capsules {
-        let left = capsule_slider_start(track, s);
-        (mx - left) / (track.x + track.w - 4.0 * s - left).max(1.0)
-    } else {
-        (mx - track.x) / track.w.max(1.0)
-    };
-    v.clamp(0.0, 1.0)
+fn slider_value_at(track: R, y: f32) -> f32 {
+    ((track.y + track.h - y) / track.h.max(1.0)).clamp(0.0, 1.0)
 }
 
 /// Ventana del Centro en el runtime (Ola D). Devuelve true si el tema
 /// cambió durante la sesión (el Dock debe resincronizar su `light`).
 #[allow(clippy::too_many_arguments)] // espejo del ctor de ControlCenter
 pub fn run_centro_window(
-    cfg: &Config,
+    cfg: &mut Config,
     scale: f32,
     light: bool,
     anchor: (i32, i32),
@@ -2659,6 +2749,7 @@ pub fn run_centro_window(
     // trabajador único; la ventana se muestra sin esperar a WMI/DDC/BT.
     let mut state = skeleton_state(cfg, scale, light, capsules, peripherals.len());
     state.peripherals = peripherals.to_vec();
+    state.mixer_open = capsules && cfg.volumen_app_centro;
     #[cfg(feature = "test-harness")]
     if std::env::var_os("MACDOCK_TEST_CENTRO_MIXER").is_some() {
         state.mixer_open = true;
@@ -2676,7 +2767,7 @@ pub fn run_centro_window(
         let l = layout_capsules(
             cfg,
             s,
-            sw,
+            (sw, sh),
             state.capsule_brightness,
             false,
             state.mixer_open,
@@ -2687,7 +2778,7 @@ pub fn run_centro_window(
         (w2, h2)
     } else {
         let w2 = sw.min((332.0 * s) as i32);
-        let h2 = sh.min(((if media_enabled { 430.0 } else { 363.0 }) * s) as i32);
+        let h2 = sh.min(((if media_enabled { 441.0 } else { 374.0 }) * s) as i32);
         state.classic = Some(layout_classic(
             w2,
             s,
@@ -2838,13 +2929,47 @@ pub fn run_centro_window(
                     Some(0)
                 }
                 0x0100 => {
-                    if w == 0x1B && shared_h.borrow().mixer_open {
+                    let focused = shared_h.borrow().focus_part;
+                    if w == 9 {
+                        move_focus(&mut shared_h.borrow_mut(), win32::key_down(0x10));
+                        invalidate_h(hwnd);
+                    } else if let Some(part) = focused
+                        .filter(|_| matches!(w, 13 | 32))
+                        .filter(|part| !matches!(part, 101 | 102))
+                    {
+                        ui_h.borrow_mut().click = Some(part);
+                    } else if matches!(w, 0x23..=0x28)
+                        && focused.is_some_and(|part| matches!(part, 101 | 102))
+                    {
+                        let mut st = shared_h.borrow_mut();
+                        let which = st.focus_part.unwrap() - 100;
+                        let current = if which == 1 { st.brightness } else { st.volume };
+                        let value = match w {
+                            0x23 => 1.0,
+                            0x24 => 0.0,
+                            0x26 | 0x27 => current + 0.05,
+                            _ => current - 0.05,
+                        };
+                        if slider_track(&st, which).is_some() {
+                            update_slider(&mut st, which, value, queue_slider);
+                        }
+                        drop(st);
+                        invalidate_h(hwnd);
+                    } else if w == 0x1B && shared_h.borrow().editing_pieces {
+                        let mut st = shared_h.borrow_mut();
+                        st.editing_pieces = false;
+                        st.focus_part = Some(EDIT_DONE);
+                        drop(st);
+                        invalidate_h(hwnd);
+                    } else if w == 0x1B && shared_h.borrow().mixer_focus {
                         let mut st = shared_h.borrow_mut();
                         let mut u = ui_h.borrow_mut();
                         close_mixer_window(&mut st, &mut u);
                     } else if w == 0x1B {
                         ui_h.borrow_mut().closed = true;
-                    } else if shared_h.borrow().mixer_open {
+                    } else if shared_h.borrow().mixer_open
+                        && (shared_h.borrow().mixer_focus || shared_h.borrow().focus_part.is_none())
+                    {
                         let mut st = shared_h.borrow_mut();
                         if w == 0x0D && st.mixer_status == crate::mixer::CardStatus::Unavailable {
                             open_mixer_window(&mut st, &mut ui_h.borrow_mut());
@@ -2859,11 +2984,11 @@ pub fn run_centro_window(
                                 0x23 => st.mixer_selected = last,
                                 0x21 => {
                                     st.mixer_selected =
-                                        st.mixer_selected.saturating_sub(crate::mixer::VISIBLE)
+                                        st.mixer_selected.saturating_sub(mixer_visible(&st))
                                 }
                                 0x22 => {
                                     st.mixer_selected =
-                                        (st.mixer_selected + crate::mixer::VISIBLE).min(last)
+                                        (st.mixer_selected + mixer_visible(&st)).min(last)
                                 }
                                 0x4D => {
                                     let idx = st.mixer_selected;
@@ -2902,7 +3027,7 @@ pub fn run_centro_window(
                     }
                     Some(0)
                 }
-                0x020A if shared_h.borrow().mixer_open => {
+                0x020A if mixer_card_rect(&shared_h.borrow()).is_some() => {
                     let delta = ((w >> 16) as i16) as i32;
                     let mut st = shared_h.borrow_mut();
                     st.mixer_focus = true;
@@ -2922,7 +3047,7 @@ pub fn run_centro_window(
                     if let Some(idx) = mix_drag {
                         if let Some(card) = mixer_card_rect(&st) {
                             if idx >= st.mixer_scroll
-                                && idx < st.mixer_scroll + crate::mixer::VISIBLE
+                                && idx < st.mixer_scroll + mixer_visible(&st)
                                 && idx < st.mixer_rows.len()
                             {
                                 let slot = idx - st.mixer_scroll;
@@ -2950,45 +3075,18 @@ pub fn run_centro_window(
                     st.hover_part = part;
                     // Arrastre de sliders (brillo/sonido).
                     let drag = ui_h.borrow().drag_slider;
-                    let mut queued: Option<(bool, f32, f32, bool, bool)> = None;
-                    if drag != 0 {
-                        let (track, bright) = slider_track(&st, drag).unwrap_or((
-                            R {
-                                x: 0.0,
-                                y: 0.0,
-                                w: 0.0,
-                                h: 0.0,
-                            },
-                            true,
-                        ));
-                        let v = slider_value_at(track, px, st.s, st.capsules);
-                        if bright && st.brightness != v.max(0.10) {
-                            st.brightness = v.max(0.10);
-                            queued =
-                                Some((bright, st.brightness, st.volume, st.muted, st.capsules));
-                        } else if !bright && (st.volume != v || st.muted != (v <= 0.005)) {
-                            st.volume = v;
-                            st.muted = v <= 0.005;
-                            queued =
-                                Some((bright, st.brightness, st.volume, st.muted, st.capsules));
-                        }
-                    }
+                    let changed = (drag != 0)
+                        && slider_track(&st, drag).is_some_and(|track| {
+                            update_slider(&mut st, drag, slider_value_at(track, py), queue_slider)
+                        });
                     drop(st);
-                    // En vivo como el juez: a la cola del trabajador
-                    // (50 ms), sin tocar el hardware en este hilo.
-                    if let Some((bright, b, v, m, caps)) = queued {
-                        if bright {
-                            macdock_native::sys::queue_brightness(b, caps);
-                        } else {
-                            macdock_native::sys::queue_master_volume(v, Some(m));
-                        }
-                    }
-                    if hover_changed || queued.is_some() {
+                    if hover_changed || changed {
                         invalidate_h(hwnd);
                     }
                     Some(0)
                 }
                 0x0201 => {
+                    shared_h.borrow_mut().focus_part = None;
                     if shared_h.borrow().mixer_open {
                         let mut st = shared_h.borrow_mut();
                         if let Some(card) = mixer_card_rect(&st) {
@@ -3056,19 +3154,25 @@ pub fn run_centro_window(
                             }
                         }
                     }
-                    let st = shared_h.borrow();
+                    let mut st = shared_h.borrow_mut();
+                    st.mixer_focus = false;
                     let (track_b, track_s) = slider_tracks(&st);
-                    let mut u = ui_h.borrow_mut();
-                    if let Some(t) = track_b {
-                        if t.contains(px, py) {
-                            u.drag_slider = 1;
+                    for (part, track) in [(1, track_b), (2, track_s)] {
+                        if let Some(track) = track.filter(|r| r.contains(px, py)) {
+                            ui_h.borrow_mut().drag_slider = part;
+                            update_slider(&mut st, part, slider_value_at(track, py), queue_slider);
+                            drop(st);
+                            win32::set_capture(hwnd);
+                            invalidate_h(hwnd);
+                            return Some(0);
                         }
                     }
-                    if let Some(t) = track_s {
-                        if t.contains(px, py) {
-                            u.drag_slider = 2;
-                        }
-                    }
+                    drop(st);
+                    invalidate_h(hwnd);
+                    Some(0)
+                }
+                0x0215 => {
+                    ui_h.borrow_mut().drag_slider = 0;
                     Some(0)
                 }
                 0x0202 => {
@@ -3080,37 +3184,23 @@ pub fn run_centro_window(
                     }
                     let mut u = ui_h.borrow_mut();
                     if u.drag_slider != 0 {
-                        u.click = Some(100 + u.drag_slider);
-                        u.drag_slider = 0;
+                        let drag = std::mem::take(&mut u.drag_slider);
+                        drop(u);
+                        let mut st = shared_h.borrow_mut();
+                        if let Some(track) = slider_track(&st, drag) {
+                            update_slider(&mut st, drag, slider_value_at(track, py), queue_slider);
+                        }
+                        drop(st);
+                        win32::release_capture_for(hwnd);
+                        invalidate_h(hwnd);
                         return Some(0);
                     }
                     let st = shared_h.borrow();
-                    if st.capsules {
-                        if let Some(l) = &st.capsule_layout {
-                            if l.mute_btn.w > 0.0 && l.mute_btn.contains(px, py) {
-                                u.click = Some(20);
-                                return Some(0);
-                            }
-                            if l.audio_out.w > 0.0 && l.audio_out.contains(px, py) {
-                                u.click = Some(110);
-                                return Some(0);
-                            }
-                        }
-                    }
                     let part = if st.capsules {
                         capsule_hit(&st, px, py)
                     } else {
                         classic_hit(&st, px, py)
                     };
-                    // Botón de silencio (track): zona izquierda del track de sonido.
-                    if !st.capsules {
-                        if let Some(l) = &st.classic {
-                            if l.mute_btn.contains(px, py) {
-                                u.click = Some(20);
-                                return Some(0);
-                            }
-                        }
-                    }
                     if part >= 0 {
                         u.click = Some(part);
                     }
@@ -3190,6 +3280,9 @@ pub fn run_centro_window(
     }
     let mut data_rx = (!was_paused)
         .then(|| crate::ui_worker::submit(move || (gd, load_centro_data(media_enabled))));
+    if shared.borrow().mixer_open {
+        open_mixer_window(&mut shared.borrow_mut(), &mut ui.borrow_mut());
+    }
     let mut glass_at = Instant::now() + std::time::Duration::from_secs(1);
     let mut data_at = Instant::now();
     let mut retried_data = false;
@@ -3250,7 +3343,7 @@ pub fn run_centro_window(
         if snip_due {
             ui.borrow_mut().snip_at = None;
             ui.borrow_mut().closed = true;
-            win32::press_keys(&[0x5B, 0x10, 0x53]);
+            macdock_native::shell_execute_open(std::path::Path::new("ms-screenclip:"));
         }
         // Otra ventana modal pidió paso (Ola S): cerrar y dejar que
         // el Dock abra la que espera (una sola abierta a la vez).
@@ -3309,17 +3402,7 @@ pub fn run_centro_window(
                         LAST_CENTRO_DATA.with_borrow_mut(|cached| *cached = Some(d.clone()));
                         let mut st = shared.borrow_mut();
                         apply_centro_data(&mut st, &d);
-                        if st.capsules {
-                            st.capsule_layout = Some(layout_capsules(
-                                cfg,
-                                s,
-                                sw,
-                                st.capsule_brightness,
-                                false,
-                                st.mixer_open,
-                                st.mixer_rows.len(),
-                            ));
-                        } else {
+                        if !st.capsules {
                             st.classic = Some(layout_classic(
                                 width,
                                 s,
@@ -3433,6 +3516,37 @@ pub fn run_centro_window(
         // Drenar acciones.
         let click = ui.borrow_mut().click.take();
         if let Some(part) = click {
+            if capsules && part == EDIT_DONE {
+                let mut st = shared.borrow_mut();
+                if !st.editing_pieces {
+                    st.edit_mask = cfg.centro_piezas;
+                    st.edit_save_failed = false;
+                    st.editing_pieces = true;
+                    st.mixer_focus = false;
+                } else {
+                    let mut updated = cfg.clone();
+                    updated.centro_piezas = st.edit_mask;
+                    let path = std::path::Path::new(data_dir).join("config.ini");
+                    st.edit_save_failed = updated.centro_piezas != cfg.centro_piezas && {
+                        let pending = path.with_extension("centro.tmp");
+                        let saved = std::fs::write(&pending, updated.to_ini_text())
+                            .and_then(|()| std::fs::rename(&pending, &path));
+                        if saved.is_err() {
+                            let _ = std::fs::remove_file(&pending);
+                        }
+                        saved.is_err()
+                    };
+                    if !st.edit_save_failed {
+                        cfg.centro_piezas = updated.centro_piezas;
+                        st.editing_pieces = false;
+                    }
+                }
+                st.focus_part = Some(EDIT_DONE);
+            } else if (EDIT_FIRST_PIECE..EDIT_FIRST_PIECE + PIECE_LABELS.len() as i32)
+                .contains(&part)
+            {
+                shared.borrow_mut().edit_mask ^= 1 << (part - EDIT_FIRST_PIECE);
+            }
             let theme_changed = apply_click(&shared, part, &ui, &window, cfg, width);
             if shared.borrow().open_volume {
                 shared.borrow_mut().open_volume = false;
@@ -3560,7 +3674,7 @@ pub fn run_centro_window(
                     let l = layout_capsules(
                         cfg,
                         s,
-                        sw,
+                        (sw, sh),
                         st.capsule_brightness,
                         st.editing_pieces,
                         st.mixer_open,
@@ -3568,6 +3682,7 @@ pub fn run_centro_window(
                     );
                     let dims = (l.width, l.height);
                     st.capsule_layout = Some(l);
+                    ensure_mixer_visible(&mut st);
                     st.width = dims.0;
                     st.height = dims.1;
                     dims
@@ -3577,8 +3692,10 @@ pub fn run_centro_window(
                     height = nh;
                     if !from_top {
                         y = (anchor.1 - height - (8.0 * s) as i32).max(sy + (10.0 * s) as i32);
-                        y = y.clamp(sy, (sy + sh - height).max(sy));
+                    } else {
+                        y = anchor.1;
                     }
+                    y = y.clamp(sy, (sy + sh - height).max(sy));
                     win32::set_window_pos(window.hwnd(), 0, x, y, width, height, 0x0004 | 0x0010);
                     *buffer.borrow_mut() =
                         macdock_native::LayeredSurface::create(0, width.max(1), height.max(1));
@@ -3638,6 +3755,7 @@ pub fn run_centro_window(
             }
         }
     }
+    win32::release_capture_for(window.hwnd());
     window.destroy();
     changed
 }
@@ -3663,12 +3781,46 @@ fn slider_tracks(st: &CentroState) -> (Option<R>, Option<R>) {
     }
 }
 
-fn slider_track(st: &CentroState, which: i32) -> Option<(R, bool)> {
+fn slider_track(st: &CentroState, which: i32) -> Option<R> {
     let (b, s) = slider_tracks(st);
     if which == 1 {
-        b.map(|t| (t, true))
+        b
     } else {
-        s.map(|t| (t, false))
+        s
+    }
+}
+
+fn update_slider(
+    st: &mut CentroState,
+    which: i32,
+    value: f32,
+    queue: impl FnOnce(i32, f32, bool),
+) -> bool {
+    let value = value.clamp(0.0, 1.0);
+    if which == 1 {
+        let value = value.max(0.10);
+        if st.brightness == value {
+            return false;
+        }
+        st.brightness = value;
+        queue(which, value, st.capsules);
+    } else {
+        let muted = value <= 0.005;
+        if st.volume == value && st.muted == muted {
+            return false;
+        }
+        st.volume = value;
+        st.muted = muted;
+        queue(which, value, muted);
+    }
+    true
+}
+
+fn queue_slider(which: i32, value: f32, flag: bool) {
+    if which == 1 {
+        macdock_native::sys::queue_brightness(value, flag);
+    } else {
+        macdock_native::sys::queue_master_volume(value, Some(flag));
     }
 }
 
@@ -3690,7 +3842,7 @@ fn apply_click(
         let kind = match part {
             111 | 13 if part == 111 || !st.capsules => Some(DrawerKind::Wifi),
             112 | 14 if part == 112 || !st.capsules => Some(DrawerKind::Bluetooth),
-            10 if !st.capsules => Some(DrawerKind::Audio),
+            10 => Some(DrawerKind::Audio),
             3 if st.capsules => Some(DrawerKind::Peripherals),
             _ => None,
         };
@@ -3705,14 +3857,6 @@ fn apply_click(
             return false;
         }
         match part {
-            100 | 101 => {
-                // Fin de arrastre de slider: aplicar al hardware.
-                if part == 100 {
-                    macdock_native::sys::queue_brightness(st.brightness, st.capsules);
-                } else {
-                    macdock_native::sys::queue_master_volume(st.volume, Some(st.muted));
-                }
-            }
             30 => {
                 // Aviso «Sin datos»: reintentar la lectura (P2).
                 ui.borrow_mut().retry_data = true;
@@ -3722,17 +3866,15 @@ fn apply_click(
                 st.muted = !st.muted;
                 macdock_native::sys::queue_master_volume(st.volume, Some(st.muted));
             }
-            4 | 5 | 6 | 104 | 105 | 106
-                if !st.media_title.trim().is_empty() || !st.media_app.trim().is_empty() =>
-            {
-                // Transporte del juez: teclas multimedia + refresco.
-                let vk = match part {
-                    4 | 104 => 0xB1u8,
-                    6 | 106 => 0xB0u8,
-                    _ => 0xB3u8,
+            4 | 5 | 6 | 104 | 105 | 106 if media_available(&st) => {
+                use macdock_native::sys::MediaTransport;
+                let command = match part {
+                    4 | 104 => MediaTransport::Previous,
+                    6 | 106 => MediaTransport::Next,
+                    _ => MediaTransport::Toggle,
                 };
                 drop(st);
-                macdock_native::sys::media_key(&[vk]);
+                macdock_native::sys::queue_media_transport(command);
                 // Refresco a los 300 ms sin dormir la UI (Ola S): el
                 // bucle lo lanza al trabajador cuando vence el plazo.
                 ui.borrow_mut().media_at =
@@ -3905,7 +4047,13 @@ fn apply_click(
                     }
                     4 => {
                         close_after = true;
-                        win32::press_keys(&[0x5B, 0x50]);
+                        if !macdock_native::shell_execute_open(std::path::Path::new(
+                            "DisplaySwitch.exe",
+                        )) {
+                            macdock_native::shell_execute_open(std::path::Path::new(
+                                "ms-settings:display",
+                            ));
+                        }
                     }
                     7 => {
                         close_after = true;
@@ -3947,36 +4095,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn slider_fill_has_two_rounded_ends_at_all_scales() {
-        for scale in [1.0, 1.25, 1.5] {
-            for fill in [0.0, 12.0, 100.0] {
-                let track = R {
-                    x: 8.0 * scale,
-                    y: 8.0 * scale,
-                    w: 100.0 * scale,
-                    h: 20.0 * scale,
-                };
-                let surface = macdock_native::LayeredSurface::create(0, 180, 54).unwrap();
-                {
-                    let canvas = Canvas::from_hdc(surface.dc()).unwrap();
-                    canvas.clear(0xff000000, 180, 54);
-                    draw_slider_fill(&canvas, track, fill * scale, 0xffffffff);
-                }
-                let (_, _, pixels) =
-                    macdock_native::capture::bitmap_to_argb(surface.dib_handle()).unwrap();
-                let pixel = |x: f32, y: f32| pixels[y as usize * 180 + x as usize] & 0xffffff;
-                let right = track.x + fill * scale;
-                assert_eq!(pixel(track.x, track.y), 0);
-                if fill > 0.0 {
-                    assert_eq!(pixel(right - 1.0, track.y), 0);
-                    assert_eq!(
-                        pixel((track.x + right) / 2.0, track.y + track.h / 2.0),
-                        0xffffff
-                    );
-                } else {
-                    assert_eq!(pixel(track.x + 1.0, track.y + track.h / 2.0), 0);
-                }
-            }
+    fn vertical_sliders_queue_only_changed_values() {
+        for capsules in [false, true] {
+            let mut st = skeleton_state(&Config::default(), 2.0, true, capsules, 0);
+            let track = R {
+                x: 0.0,
+                y: 20.0,
+                w: 40.0,
+                h: 100.0,
+            };
+            let mut writes = Vec::new();
+            let mut fake = |kind, value, flag| writes.push((kind, value, flag));
+            assert_eq!(slider_value_at(track, 19.0), 1.0);
+            assert_eq!(slider_value_at(track, 70.0), 0.5);
+            assert_eq!(slider_value_at(track, 121.0), 0.0);
+            st.brightness = 0.7;
+            st.volume = 0.5;
+            assert!(update_slider(&mut st, 1, 0.0, &mut fake));
+            assert!(!update_slider(&mut st, 1, 0.05, &mut fake));
+            assert!(update_slider(&mut st, 2, 0.0, &mut fake));
+            assert!(update_slider(&mut st, 2, 0.5, &mut fake));
+            assert_eq!(
+                writes,
+                [(1, 0.1, capsules), (2, 0.0, true), (2, 0.5, false)]
+            );
         }
     }
 
@@ -4028,12 +4170,40 @@ mod tests {
     #[test]
     fn capsule_layout_grid_and_music_depth() {
         let cfg = Config::default();
-        let l = layout_capsules(&cfg, 1.25, 1920, true, false, false, 0);
+        let l = layout_capsules(&cfg, 1.25, (1920, 1080), true, false, false, 0);
         assert!(l.pieces[P_WIFI].is_some());
         assert!(l.pieces[P_MUSIC].is_some());
         let music = l.pieces[P_MUSIC].unwrap();
         assert!(music.h > 70.0 * 1.25, "la música ocupa 2 filas");
         assert!(l.height > 0);
+    }
+
+    #[test]
+    fn capsule_focus_and_mixer_fit_at_200_percent() {
+        let cfg = Config::default();
+        let mut st = skeleton_state(&cfg, 2.0, false, true, 0);
+        st.capsule_brightness = true;
+        st.mixer_open = true;
+        let l = layout_capsules(&cfg, 2.0, (1920, 1040), true, false, true, 12);
+        let card = l.mixer.unwrap();
+        assert!(l.height <= 1040);
+        let visible = crate::mixer::rows_at_height(card.h, 2.0);
+        assert!(visible < crate::mixer::VISIBLE);
+        st.width = l.width;
+        st.height = l.height;
+        st.capsule_layout = Some(l);
+        st.mixer_rows = mixer_rows(12);
+        st.mixer_selected = 11;
+        ensure_mixer_visible(&mut st);
+        assert_eq!(st.mixer_scroll, 12 - visible);
+        assert!(move_focus(&mut st, true));
+        assert!(st.mixer_focus);
+        assert!(move_focus(&mut st, false));
+        assert!(!st.mixer_focus);
+        let controls = focus_controls(&st);
+        assert!(controls.iter().any(|(part, _)| *part == 101));
+        assert!(controls.iter().any(|(part, _)| *part == 102));
+        assert!(!controls.iter().any(|(part, _)| *part == 105));
     }
 
     fn mixer_rows(n: usize) -> Vec<macdock_media::volume::AudioRow> {
@@ -4055,15 +4225,15 @@ mod tests {
     fn capsule_apps_layout_is_an_in_window_accordion() {
         use macdock_media::volume::{group_sessions, RawSession};
         let cfg = Config::default();
-        let closed = layout_capsules(&cfg, 1.0, 1920, false, false, false, 0);
-        let open = layout_capsules(&cfg, 1.0, 1920, false, false, true, 9);
+        let closed = layout_capsules(&cfg, 1.0, (1920, 1080), false, false, false, 0);
+        let open = layout_capsules(&cfg, 1.0, (1920, 1080), false, false, true, 9);
         let card = open.mixer.expect("tarjeta de Aplicaciones");
         assert!(open.height > closed.height);
         assert!(open.edit_pill.y >= card.y + card.h);
         for piece in open.pieces.iter().flatten() {
             assert!(card.y >= piece.y + piece.h - 0.01);
         }
-        let three = layout_capsules(&cfg, 1.0, 1920, false, false, true, 3)
+        let three = layout_capsules(&cfg, 1.0, (1920, 1080), false, false, true, 3)
             .mixer
             .expect("tarjeta de tres filas");
         assert!(card.h > three.h);
@@ -4100,10 +4270,10 @@ mod tests {
     }
 
     #[test]
-    fn capsules_mixer_renders_in_both_themes_and_three_scales() {
+    fn capsules_mixer_renders_in_both_themes_and_four_scales() {
         let cfg = Config::default();
         for light in [true, false] {
-            for (dpi, s) in [("100%", 1.0), ("125%", 1.25), ("150%", 1.5)] {
+            for (dpi, s) in [("100%", 1.0), ("125%", 1.25), ("150%", 1.5), ("200%", 2.0)] {
                 let mut st = skeleton_state(&cfg, s, light, true, 0);
                 st.mixer_open = true;
                 st.mixer_rows = mixer_rows(8);
@@ -4113,7 +4283,7 @@ mod tests {
                 let l = layout_capsules(
                     &cfg,
                     s,
-                    1920,
+                    (1920, 1080),
                     st.capsule_brightness,
                     false,
                     st.mixer_open,

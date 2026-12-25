@@ -2501,3 +2501,8 @@ no encontró otros archivos fuera de `macdock-native`. No se dividieron archivos
   superior» de Ajustes. La prueba de cableado de Ajustes recorre ambos.
 - El teclado del menú admite flechas Arriba/Abajo, Inicio/Fin, Intro y
   Esc; el ratón conserva el comportamiento de `MenuWin`.
+### Centro de Control v16 (B4)
+
+- Energía 1, ritmo 2, movimiento 1 en B4: jerarquía de `centro-clasico.png`, con dos tarjetas de estado, niveles verticales y acciones compactas. El contraste del nivel ocupa el lugar del acento de color; se reutilizan los glifos de Windows, Inter y una captura de cristal compartida. Música muestra metadatos de la sesión y un estado en pausa o sin sesión, sin carátulas ni marcas en Cápsulas. El transporte del Centro usa GSMTC en el trabajador existente.
+- Cápsulas conserva la visibilidad guardada; las tarjetas principales tienen posiciones fijas. El orden y ancho heredados se conservan en las acciones secundarias. «Editar controles» marca las piezas visibles y «Listo» guarda por sustitución del archivo. Escape descarta la edición. Aplicaciones empieza expandido si está habilitado y reduce las filas visibles cuando falta altura; se puede cerrar y reabrir sin salir del Centro.
+- Clásico conserva su distribución, con brillo y volumen en dos tarjetas verticales lado a lado. La altura prevista crece 11 px lógicos. La prueba de dispositivos usa una cola simulada; no acredita cambios físicos.

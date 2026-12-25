@@ -3078,6 +3078,17 @@ fn await_op<T: windows::core::RuntimeType>(op: windows_future::IAsyncOperation<T
 }
 
 type MediaReply = std::sync::mpsc::Sender<Option<NowPlaying>>;
+enum MediaRequest {
+    Read(MediaReply),
+    Transport(MediaTransport),
+}
+
+#[derive(Clone, Copy)]
+pub enum MediaTransport {
+    Previous,
+    Toggle,
+    Next,
+}
 type MediaManager = windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
 use windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus;
 
@@ -3121,9 +3132,18 @@ pub fn now_playing() -> Option<NowPlaying> {
 }
 
 pub fn request_now_playing() -> Option<std::sync::mpsc::Receiver<Option<NowPlaying>>> {
+    let (reply, result) = std::sync::mpsc::channel();
+    send_media_request(MediaRequest::Read(reply)).then_some(result)
+}
+
+pub fn queue_media_transport(command: MediaTransport) {
+    send_media_request(MediaRequest::Transport(command));
+}
+
+fn send_media_request(request: MediaRequest) -> bool {
     use std::sync::{mpsc, OnceLock};
-    static OWNER: OnceLock<Option<mpsc::SyncSender<MediaReply>>> = OnceLock::new();
-    let sender = OWNER
+    static OWNER: OnceLock<Option<mpsc::SyncSender<MediaRequest>>> = OnceLock::new();
+    OWNER
         .get_or_init(|| {
             let (tx, rx) = mpsc::sync_channel(8);
             std::thread::Builder::new()
@@ -3135,13 +3155,11 @@ pub fn request_now_playing() -> Option<std::sync::mpsc::Receiver<Option<NowPlayi
                 .ok()?;
             Some(tx)
         })
-        .as_ref()?;
-    let (reply, result) = mpsc::channel();
-    sender.try_send(reply).ok()?;
-    Some(result)
+        .as_ref()
+        .is_some_and(|sender| sender.try_send(request).is_ok())
 }
 
-fn media_owner(requests: std::sync::mpsc::Receiver<MediaReply>) {
+fn media_owner(requests: std::sync::mpsc::Receiver<MediaRequest>) {
     use std::sync::mpsc::RecvTimeoutError;
     use std::time::{Duration, Instant};
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
@@ -3175,6 +3193,23 @@ fn media_owner(requests: std::sync::mpsc::Receiver<MediaReply>) {
         if initialized && manager.is_none() {
             manager = MediaManager::RequestAsync().ok().and_then(await_op);
         }
+        let reply = match request {
+            MediaRequest::Read(reply) => reply,
+            MediaRequest::Transport(command) => {
+                if let Some(session) = manager
+                    .as_ref()
+                    .and_then(|mgr| mgr.GetCurrentSession().ok())
+                {
+                    let op = match command {
+                        MediaTransport::Previous => session.TrySkipPreviousAsync(),
+                        MediaTransport::Toggle => session.TryTogglePlayPauseAsync(),
+                        MediaTransport::Next => session.TrySkipNextAsync(),
+                    };
+                    let _ = op.ok().and_then(await_op);
+                }
+                continue;
+            }
+        };
         let sampled = Instant::now();
         let mut track = manager
             .as_ref()
@@ -3182,7 +3217,7 @@ fn media_owner(requests: std::sync::mpsc::Receiver<MediaReply>) {
         if let Some(track) = &mut track {
             track.advance(sampled.elapsed());
         }
-        let _ = request.send(track.clone());
+        let _ = reply.send(track.clone());
         previous = track;
     }
     drop(manager);

@@ -2269,7 +2269,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         worst_l = worst_l.max(ms);
         emit(&format!("STABILITY lanzador {i} {ms} ms rc={rc}"));
     }
-    let cfg = load_or_create_config(data_dir);
+    let mut cfg = load_or_create_config(data_dir);
     let (_wl, _wt, _ww, _wh, scale) = primary_work();
     let light = macdock_native::registry::system_uses_light_theme();
     let screen = primary_bounds();
@@ -2277,7 +2277,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
         let changed = crate::centro_window::run_centro_window(
-            &cfg,
+            &mut cfg,
             scale,
             light,
             (screen.0 + screen.2 - 10, screen.1 + 40),
@@ -2363,7 +2363,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     for i in 0..cycles {
         let t0 = std::time::Instant::now();
         let changed = crate::centro_window::run_centro_window(
-            &mixer_cfg,
+            &mut mixer_cfg,
             scale,
             light,
             (screen.0 + screen.2 - 10, screen.1 + 40),
@@ -2651,12 +2651,12 @@ fn test_stability_switch(data_dir: &str) -> i32 {
     let dd = data_dir.to_string();
     let t0 = std::time::Instant::now();
     let h = std::thread::spawn(move || {
-        let cfg = load_or_create_config(&dd);
+        let mut cfg = load_or_create_config(&dd);
         let (_wl, _wt, _ww, _wh, scale) = primary_work();
         let light = macdock_native::registry::system_uses_light_theme();
         let screen = primary_bounds();
         crate::centro_window::run_centro_window(
-            &cfg,
+            &mut cfg,
             scale,
             light,
             (screen.0 + screen.2 - 10, screen.1 + 40),

@@ -5809,7 +5809,7 @@ fn burst_loop_inner(
                     x + width - (12.0 * st.scale) as i32,
                     y + (6.0 * st.scale) as i32,
                 ));
-            let cfg_c = st.cfg.clone();
+            let mut cfg_c = st.cfg.clone();
             let scale_c = st.scale;
             let light_c = st.light;
             let peripherals = if st.cfg.perifericos_centro {
@@ -5840,7 +5840,7 @@ fn burst_loop_inner(
             let t0 = std::time::Instant::now();
             let diag_c = cfg_c.diagnostico;
             let theme_changed = crate::centro_window::run_centro_window(
-                &cfg_c,
+                &mut cfg_c,
                 scale_c,
                 light_c,
                 anch,
@@ -5856,6 +5856,7 @@ fn burst_loop_inner(
                 let mut st = state.borrow_mut();
                 st.open_centro = false;
                 st.centro_anchor = None;
+                st.cfg.centro_piezas = cfg_c.centro_piezas;
             }
             if theme_changed {
                 let mut st2 = state.borrow_mut();

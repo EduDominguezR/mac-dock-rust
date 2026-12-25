@@ -883,3 +883,8 @@ la ventana oculta `TopLevelWindowForOverflowXamlIsland` o
 `NotifyIconOverflowWindow`), el cambio real de distribución y el
 idioma de una ventana de otro proceso en un escritorio real; la prueba
 usa proveedores falsos y no sintetiza teclas.
+### Centro de Control (B4)
+
+- **PASS**: 218 unitarias de `macdock-app` con arnés. Defender escaneó el ejecutable de pruebas por ruta exacta; la comparación antes y después no encontró ID nuevos. Registro: `%TEMP%\opencode\v16\b4-unitarias.txt`.
+- **PASS fuera de pantalla**: Cápsulas claro y oscuro a 100/125/150/200 %, tarjeta de Aplicaciones y desplazamiento de filas cuando no caben todas. A 200 % y con área de trabajo de 1920 × 1040 px se comprobó que los controles inferiores caben y que Tab entra y sale del mezclador. El backend simulado recibió brillo mínimo de 10 %, volumen cero con silencio y recuperación al 50 %, sin escribir en dispositivos reales.
+- **NO VERIFICADA**: revisión visual interactiva en escritorio, transporte multimedia con una aplicación externa, cambios de brillo, audio y radios reales. Las pruebas de B4 no los accionaron.

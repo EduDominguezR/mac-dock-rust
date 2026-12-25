@@ -164,13 +164,17 @@ pub(crate) fn inside(r: RectF, x: f32, y: f32) -> bool {
 }
 
 pub(crate) fn ensure_visible(selected: usize, scroll: &mut usize, len: usize) {
+    ensure_visible_rows(selected, scroll, len, VISIBLE);
+}
+
+pub(crate) fn ensure_visible_rows(selected: usize, scroll: &mut usize, len: usize, visible: usize) {
     if selected < *scroll {
         *scroll = selected;
     }
-    if selected >= *scroll + VISIBLE {
-        *scroll = selected + 1 - VISIBLE;
+    if selected >= *scroll + visible {
+        *scroll = selected + 1 - visible;
     }
-    let limit = scroll_limit(len);
+    let limit = len.saturating_sub(visible);
     if *scroll > limit {
         *scroll = limit;
     }
@@ -178,6 +182,10 @@ pub(crate) fn ensure_visible(selected: usize, scroll: &mut usize, len: usize) {
 
 pub(crate) fn card_height(rows: usize, s: f32) -> f32 {
     (HEADER_H + rows.clamp(1, VISIBLE) as f32 * ROW_H + 8.0) * s
+}
+
+pub(crate) fn rows_at_height(height: f32, s: f32) -> usize {
+    (((height / s - HEADER_H - 8.0 + 0.01) / ROW_H).floor() as usize).clamp(1, VISIBLE)
 }
 
 pub(crate) fn row_rect(card: RectF, slot: usize, s: f32) -> RectF {
@@ -241,7 +249,7 @@ pub(crate) fn hit(card: RectF, x: f32, y: f32, s: f32, rows: usize, scroll: usiz
         return None;
     }
     let slot = ((y - top) / (ROW_H * s)).floor() as usize;
-    if slot >= VISIBLE {
+    if slot >= rows_at_height(card.height, s) {
         return None;
     }
     let idx = scroll + slot;
@@ -329,6 +337,7 @@ pub(crate) fn draw_card_for(
     app: Option<AppCard<'_>>,
 ) {
     let pal = palette(light);
+    let visible = rows_at_height(card.height, s);
     canvas.fill_rounded_rect(pal.bg, card, RADIUS * s);
     if let Some(glass) = app.as_ref().and_then(|app| app.glass) {
         let tint = (pal.bg & 0x00FF_FFFF) | 0xF500_0000;
@@ -354,7 +363,7 @@ pub(crate) fn draw_card_for(
             RectF {
                 x: card.x + 40.0 * s,
                 y: card.y + 9.0 * s,
-                width: (card.width - if rows.len() > VISIBLE { 164.0 } else { 76.0 } * s).max(1.0),
+                width: (card.width - if rows.len() > visible { 164.0 } else { 76.0 } * s).max(1.0),
                 height: 20.0 * s,
             },
             pal.ink,
@@ -372,8 +381,8 @@ pub(crate) fn draw_card_for(
             pal.ink,
         );
     }
-    if rows.len() > VISIBLE {
-        let end = (scroll + VISIBLE).min(rows.len());
+    if rows.len() > visible {
+        let end = (scroll + visible).min(rows.len());
         let progress = format!("{}–{} de {}", scroll + 1, end, rows.len());
         canvas.draw_text_named_default(
             &progress,
@@ -428,7 +437,7 @@ pub(crate) fn draw_card_for(
         );
         return;
     }
-    let end = (scroll + VISIBLE).min(rows.len());
+    let end = (scroll + visible).min(rows.len());
     for (slot, idx) in (scroll..end).enumerate() {
         let row = &rows[idx];
         let r = row_rect(card, slot, s);
