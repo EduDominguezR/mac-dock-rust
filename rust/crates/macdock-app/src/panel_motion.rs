@@ -13,6 +13,14 @@ pub(crate) struct Frame {
     pub dy: i32,
 }
 
+pub(crate) fn allowed(cfg: &macdock_core::Config) -> bool {
+    #[cfg(feature = "test-harness")]
+    if std::env::var_os("MACDOCK_TEST_PANEL_REVERSALS").is_some() {
+        return !crate::game_mode::effects().active;
+    }
+    !crate::game_mode::effects().active && crate::anim_engine::motion_allowed(cfg)
+}
+
 impl PanelMotion {
     pub fn opening(enabled: bool, shift: f32) -> Self {
         Self {
@@ -73,7 +81,7 @@ impl PanelMotion {
         shown: &mut Frame,
         mut present: impl FnMut(Frame),
     ) {
-        if shown.alpha != 255 && !crate::anim_engine::motion_allowed(cfg) {
+        if shown.alpha != 255 && !allowed(cfg) {
             self.finish_open();
         }
         let next = self.frame();
@@ -84,13 +92,34 @@ impl PanelMotion {
     }
 
     pub fn close(&mut self, mut allowed: impl FnMut() -> bool, mut present: impl FnMut(Frame)) {
+        self.close_or_reopen(&mut allowed, || false, &mut present);
+    }
+
+    pub fn close_or_reopen(
+        &mut self,
+        mut allowed: impl FnMut() -> bool,
+        mut take_reopen: impl FnMut() -> bool,
+        mut present: impl FnMut(Frame),
+    ) -> bool {
         self.target(false);
         while allowed() {
+            if take_reopen() {
+                self.target(true);
+                return true;
+            }
             present(self.frame());
-            if !self.wake().is_some_and(crate::modal_loop::pump) {
+            let Some(wake) = self.wake() else {
+                break;
+            };
+            if !crate::modal_loop::pump(wake) {
+                if allowed() && take_reopen() {
+                    self.target(true);
+                    return true;
+                }
                 break;
             }
         }
+        false
     }
 }
 
@@ -160,14 +189,18 @@ mod tests {
                     dy: (-8.0 * scale).round() as i32
                 }
             );
-            let partial = motion.frame_at(70);
-            motion.alpha = motion.alpha.retarget(0, 70, CLOSE_DURATION_MS as u128);
-            assert_eq!(motion.frame_at(70), partial);
-            let closing = motion.frame_at(100);
-            motion.alpha = motion.alpha.retarget(255, 100, OPEN_DURATION_MS as u128);
-            assert_eq!(motion.frame_at(100), closing);
-            assert_eq!(motion.frame_at(300), Frame { alpha: 255, dy: 0 });
-            assert_eq!(motion.alpha.wake_ms(300), None);
+            for elapsed in [25, 80, 150] {
+                motion.alpha = AlphaMotion::new(0, 255, 0, OPEN_DURATION_MS as u128);
+                let partial = motion.frame_at(120);
+                motion.alpha = motion.alpha.retarget(0, 120, CLOSE_DURATION_MS as u128);
+                assert_eq!(motion.frame_at(120), partial);
+                let reopen = 120 + elapsed;
+                let closing = motion.frame_at(reopen);
+                motion.alpha = motion.alpha.retarget(255, reopen, OPEN_DURATION_MS as u128);
+                assert_eq!(motion.frame_at(reopen), closing);
+                assert_eq!(motion.frame_at(reopen + 200), Frame { alpha: 255, dy: 0 });
+                assert_eq!(motion.alpha.wake_ms(reopen + 200), None);
+            }
             assert_eq!(PanelMotion::opening(false, 8.0 * scale).wake(), None);
         }
     }

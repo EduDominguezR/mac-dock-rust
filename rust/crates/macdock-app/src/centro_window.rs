@@ -51,6 +51,8 @@ const PIECE_LABELS: [&str; 10] = [
 const EDIT_DONE: i32 = 100;
 const EDIT_FIRST_PIECE: i32 = 200;
 const OPEN_SETTINGS: i32 = 120;
+const CLASSIC_MEDIA_TEXT: i32 = 121;
+const PANEL_RADIUS: f32 = 16.0;
 
 #[derive(Clone, Copy)]
 struct R {
@@ -89,7 +91,6 @@ struct ClassicLayout {
     sound_track: R,
     mute_btn: R,
     audio_out: R,
-    audio_hint: R,
     media: R,
     media_icon: R,
     prev_btn: R,
@@ -97,6 +98,7 @@ struct ClassicLayout {
     next_btn: R,
     foot_power: R,
     foot_snip: R,
+    apps: R,
     settings: R,
 }
 
@@ -174,6 +176,7 @@ struct CentroState {
     // tema cambiado durante la sesión (para sincronizar el Dock)
     theme_changed: bool,
     hover_part: i32,
+    pressed_part: Option<i32>,
     focus_part: Option<i32>,
     // Sin datos tras 3 s (Ola S/P2): se muestra aviso con reintento.
     data_failed: bool,
@@ -304,6 +307,7 @@ fn skeleton_state(
         share_avail: false,
         theme_changed: false,
         hover_part: -1,
+        pressed_part: None,
         focus_part: None,
         data_failed: false,
         mixer_open: false,
@@ -666,16 +670,10 @@ fn layout_classic(
         h: 26.0 * s,
     };
     let audio_out = R {
-        x: sound.x + sound.w - 34.0 * s,
+        x: sound.x + sound.w - 47.0 * s,
         y: mute_btn.y,
-        w: 24.0 * s,
-        h: 24.0 * s,
-    };
-    let audio_hint = R {
-        x: audio_out.x + audio_out.w - 131.0 * s,
-        y: audio_out.y + audio_out.h + 3.0 * s,
-        w: 131.0 * s,
-        h: 22.0 * s,
+        w: 42.0 * s,
+        h: 26.0 * s,
     };
     y += sl_h + gap;
     let media_h = if media_enabled { 58.0 * s } else { 0.0 };
@@ -732,6 +730,11 @@ fn layout_classic(
         w: 25.0 * s,
         ..foot_snip
     };
+    let apps = R {
+        x: p,
+        w: 105.0 * s,
+        ..foot_snip
+    };
     ClassicLayout {
         conn,
         wifi_row,
@@ -748,7 +751,6 @@ fn layout_classic(
         sound_track,
         mute_btn,
         audio_out,
-        audio_hint,
         media,
         media_icon,
         prev_btn,
@@ -756,6 +758,7 @@ fn layout_classic(
         next_btn,
         foot_power,
         foot_snip,
+        apps,
         settings,
     }
 }
@@ -988,12 +991,12 @@ fn draw_mini_card(
 }
 
 fn vertical_track(card: R, s: f32) -> R {
-    let w = 38.0 * s;
+    let w = (card.w * 0.34).clamp(38.0 * s, 48.0 * s).round_ties_even();
     R {
-        x: card.x + (card.w - w) / 2.0,
-        y: card.y + 28.0 * s,
+        x: (card.x + (card.w - w) / 2.0).round_ties_even(),
+        y: (card.y + 28.0 * s).round_ties_even(),
         w,
-        h: card.h - 36.0 * s,
+        h: (card.h - 36.0 * s).round_ties_even(),
     }
 }
 
@@ -1056,7 +1059,6 @@ fn draw_classic(canvas: &Canvas, st: &CentroState) {
     let s = st.s;
     let pal = palette(st.light);
     let l = st.classic.as_ref().expect("layout clásico");
-    canvas.clear(0, st.width, st.height);
     if let Some(img) = &st.glass_bg {
         // Cristal vivo (K): fondo capturado al abrir, ya
         // difuminado; se amplía con bicúbico bajo las piezas.
@@ -1282,11 +1284,7 @@ fn draw_classic(canvas: &Canvas, st: &CentroState) {
     // 4) brillo
     draw_card(canvas, l.bright, 12.0 * s, &pal, false, s);
     canvas.draw_text_named_point(
-        if st.is_desktop {
-            "Pantalla (Monitor)"
-        } else {
-            "Pantalla"
-        },
+        "Brillo",
         BOLD,
         12.0 * s,
         l.bright.x + 12.0 * s,
@@ -1348,32 +1346,26 @@ fn draw_classic(canvas: &Canvas, st: &CentroState) {
         st.light,
         s,
     );
-    draw_circle_btn(canvas, l.mute_btn, v_glyph, st.hover_part == 20, &pal, s);
-    canvas.fill_ellipse_f(
-        pal.off,
-        l.audio_out.x,
-        l.audio_out.y,
-        l.audio_out.w,
-        l.audio_out.h,
-    );
-    if st.hover_part == 10 {
+    if st.muted {
         canvas.fill_ellipse_f(
             pal.hover,
-            l.audio_out.x,
-            l.audio_out.y,
-            l.audio_out.w,
-            l.audio_out.h,
+            l.mute_btn.x,
+            l.mute_btn.y,
+            l.mute_btn.w,
+            l.mute_btn.h,
         );
     }
-    canvas.draw_text_named_styled(
-        "\u{E767}",
-        ICON,
-        13.5 * s,
-        0,
-        l.audio_out.rectf(),
+    draw_circle_btn(canvas, l.mute_btn, v_glyph, st.hover_part == 20, &pal, s);
+    draw_pill_button(
+        canvas,
+        l.audio_out,
+        "Salida",
+        pal.card_bg,
+        pal.card_border,
         pal.fg,
-        true,
-        true,
+        st.hover_part == 10,
+        &pal,
+        s,
     );
     // 6) ahora suena (GSMTC de T5; carátula o icono, como el juez)
     if l.media.h > 0.0 {
@@ -1479,9 +1471,9 @@ fn draw_classic(canvas: &Canvas, st: &CentroState) {
             10.5 * s,
             R {
                 x: 14.0 * s,
-                y: l.foot_snip.y,
-                w: l.foot_power.x - 18.0 * s,
-                h: l.foot_snip.h,
+                y: l.foot_snip.y + l.foot_snip.h + 3.0 * s,
+                w: st.width as f32 - 28.0 * s,
+                h: 16.0 * s,
             }
             .rectf(),
             pal.sub,
@@ -1528,9 +1520,9 @@ fn draw_classic(canvas: &Canvas, st: &CentroState) {
             10.5 * s,
             R {
                 x: 14.0 * s,
-                y: l.foot_snip.y,
-                w: l.foot_power.x - 18.0 * s,
-                h: l.foot_snip.h,
+                y: l.foot_snip.y + l.foot_snip.h + 3.0 * s,
+                w: st.width as f32 - 28.0 * s,
+                h: 16.0 * s,
             }
             .rectf(),
             pal.sub,
@@ -1546,6 +1538,19 @@ fn draw_classic(canvas: &Canvas, st: &CentroState) {
             pal.card_border,
             pal.fg,
             st.hover_part == 11,
+            &pal,
+            s,
+        );
+    }
+    if st.drawer_mixer {
+        draw_pill_button(
+            canvas,
+            l.apps,
+            "Aplicaciones",
+            pal.card_bg,
+            pal.card_border,
+            pal.fg,
+            st.hover_part == 110,
             &pal,
             s,
         );
@@ -1584,25 +1589,66 @@ fn draw_classic(canvas: &Canvas, st: &CentroState) {
             );
         }
     }
-    if st.hover_part == 10 {
-        canvas.fill_rect(
-            pal.card_bg,
-            l.audio_hint.x as i32,
-            l.audio_hint.y as i32,
-            l.audio_hint.w as i32,
-            l.audio_hint.h as i32,
-        );
-        canvas.stroke_rounded_rect(pal.card_border, 1.0, l.audio_hint.rectf(), 0.0);
-        canvas.draw_text_named_styled(
-            "Elegir salida de audio",
-            REG,
-            10.5 * s,
-            0,
-            l.audio_hint.rectf(),
-            pal.fg,
-            true,
-            true,
-        );
+    let tooltip = match st.hover_part {
+        1 => Some((
+            wifi_sub.as_str(),
+            l.wifi_row,
+            (l.wifi_chev.x - l.wifi_row.x - 47.0 * s).max(0.0),
+        )),
+        2 => Some((
+            bt_sub,
+            l.bt_row,
+            (l.bt_chev.x - l.bt_row.x - 47.0 * s).max(0.0),
+        )),
+        10 => Some(("Elegir salida de audio", l.audio_out, 0.0)),
+        20 => Some((
+            if st.muted {
+                "Activar sonido"
+            } else {
+                "Silenciar"
+            },
+            l.mute_btn,
+            0.0,
+        )),
+        CLASSIC_MEDIA_TEXT => Some((
+            media_label(st),
+            l.media,
+            l.prev_btn.x - l.media_icon.x - l.media_icon.w - 16.0 * s,
+        )),
+        _ => None,
+    };
+    if let Some((text, control, available)) = tooltip {
+        let font = if st.hover_part == CLASSIC_MEDIA_TEXT {
+            BOLD
+        } else {
+            REG
+        };
+        let size = if st.hover_part == CLASSIC_MEDIA_TEXT {
+            12.0
+        } else {
+            10.5
+        };
+        if !text.is_empty() && canvas.measure_text_named(text, font, size * s).0 > available {
+            let text_width = canvas.measure_text_named(text, REG, 10.5 * s).0;
+            let w = (text_width + 16.0 * s).min(st.width as f32 - 16.0 * s);
+            let r = R {
+                x: control.x.clamp(8.0 * s, st.width as f32 - w - 8.0 * s),
+                y: (control.y + control.h + 3.0 * s).min(st.height as f32 - 28.0 * s),
+                w,
+                h: 22.0 * s,
+            };
+            draw_pill_button(
+                canvas,
+                r,
+                text,
+                pal.card_bg,
+                pal.card_border,
+                pal.fg,
+                false,
+                &pal,
+                s,
+            );
+        }
     }
 }
 
@@ -1973,7 +2019,6 @@ fn draw_capsules(canvas: &Canvas, st: &CentroState) {
     let l = st.capsule_layout.as_ref().expect("layout cápsulas");
     let pal = palette(st.light);
     let ink = pal.fg;
-    canvas.clear(0, st.width, st.height);
     let bg = if st.light {
         argb(255, 236, 236, 236)
     } else {
@@ -2504,6 +2549,110 @@ fn open_mixer_window(st: &mut CentroState, ui: &mut CentroUi) {
 }
 
 fn draw_centro(canvas: &Canvas, st: &CentroState) {
+    canvas.clear(0, st.width, st.height);
+    let bounds = R {
+        x: 0.0,
+        y: 0.0,
+        w: st.width as f32,
+        h: st.height as f32,
+    };
+    let saved = canvas.save();
+    if let Some(path) = canvas.rounded_rect_path(bounds.rectf(), PANEL_RADIUS * st.s) {
+        canvas.clip_path_intersect(&path);
+    }
+    draw_centro_contents(canvas, st);
+    canvas.restore(saved);
+}
+
+#[cfg(feature = "test-harness")]
+pub(crate) fn run_corner_probe(data_dir: &std::path::Path) -> i32 {
+    use macdock_native::{gdiplus::BitmapImage, LayeredSurface};
+    use std::fmt::Write;
+
+    fn matrix(data_dir: &std::path::Path) -> Option<bool> {
+        let cfg = Config {
+            musica_centro: true,
+            ..Config::default()
+        };
+        let mut report = String::from("estilo;tema;modo;escala;fuera_antes;fuera_despues\n");
+        let mut passed = true;
+        for (dpi, s) in [(100, 1.0), (125, 1.25), (150, 1.5), (200, 2.0)] {
+            for (style, capsules) in [("clasico", false), ("capsulas", true)] {
+                for (theme, light) in [("claro", true), ("oscuro", false)] {
+                    let mut st = skeleton_state(&cfg, s, light, capsules, 0);
+                    st.capsule_brightness = true;
+                    st.wifi_state = 1;
+                    st.wifi_name = Some("Red de prueba del Centro".into());
+                    st.media_title = "Sesión multimedia de prueba".into();
+                    st.media_app = "Arnés".into();
+                    if capsules {
+                        let layout = layout_capsules(&cfg, s, (1920, 1200), true, false, false, 0);
+                        st.width = layout.width;
+                        st.height = layout.height;
+                        st.capsule_layout = Some(layout);
+                    } else {
+                        st.width = (332.0 * s) as i32;
+                        st.height = (441.0 * s) as i32;
+                        st.classic = Some(layout_classic(st.width, s, false, true, true));
+                    }
+                    let surface = LayeredSurface::create(0, st.width, st.height)?;
+                    for (mode, pixel) in [
+                        ("static", None),
+                        ("frosted", Some(0xff8f8f8f)),
+                        ("live", Some(0xff9b9b9b)),
+                    ] {
+                        st.glass_bg = match pixel {
+                            Some(pixel) => Some(BitmapImage::from_argb_pixels(4, 4, &[pixel; 16])?),
+                            None => None,
+                        };
+                        let render = |clipped: bool, tag: &str| {
+                            {
+                                let canvas = Canvas::from_hdc(surface.dc())?;
+                                if clipped {
+                                    draw_centro(&canvas, &st);
+                                } else {
+                                    draw_centro_contents(&canvas, &st);
+                                }
+                            }
+                            let (w, h, px) =
+                                macdock_native::capture::bitmap_to_argb(surface.dib_handle())?;
+                            if [100, 150].contains(&dpi) {
+                                let name = format!("{style}-{theme}-{mode}-{dpi}-{tag}.png");
+                                BitmapImage::from_argb_pixels(w, h, &px)?
+                                    .save_png(&data_dir.join(name))
+                                    .then_some(())?;
+                            }
+                            let radius = PANEL_RADIUS * s;
+                            let mut outside = 0;
+                            for y in 0..h {
+                                for x in 0..w {
+                                    let dx = (radius - x.min(w - 1 - x) as f32 - 0.5).max(0.0);
+                                    let dy = (radius - y.min(h - 1 - y) as f32 - 0.5).max(0.0);
+                                    if dx * dx + dy * dy > (radius + 1.5).powi(2)
+                                        && px[(y * w + x) as usize] != 0
+                                    {
+                                        outside += 1;
+                                    }
+                                }
+                            }
+                            Some(outside)
+                        };
+                        let before = render(false, "sin-mascara")?;
+                        let after = render(true, "con-mascara")?;
+                        passed &= before > 0 && after == 0;
+                        writeln!(report, "{style};{theme};{mode};{dpi};{before};{after}").ok()?;
+                    }
+                }
+            }
+        }
+        std::fs::write(data_dir.join("centro-esquinas.csv"), report).ok()?;
+        Some(passed)
+    }
+
+    i32::from(matrix(data_dir) != Some(true))
+}
+
+fn draw_centro_contents(canvas: &Canvas, st: &CentroState) {
     if let Some(drawer) = &st.drawer {
         drawer.draw(
             canvas,
@@ -2549,6 +2698,11 @@ fn draw_centro(canvas: &Canvas, st: &CentroState) {
             .or_else(|| st.capsule_layout.as_ref().and_then(|l| l.settings));
         if let Some(r) = button {
             crate::settings_window::draw_shortcut_hint(canvas, r.rectf(), st.width, st.s, st.light);
+        }
+    }
+    if let Some(part) = st.pressed_part.filter(|part| *part == st.hover_part) {
+        if let Some((_, r)) = focus_controls(st).into_iter().find(|(id, _)| *id == part) {
+            canvas.stroke_rounded_rect(palette(st.light).sub, st.s.max(1.0), r.rectf(), 8.0 * st.s);
         }
     }
 }
@@ -2600,6 +2754,9 @@ fn focus_controls(st: &CentroState) -> Vec<(i32, R)> {
             (OPEN_SETTINGS, l.settings),
         ]);
         controls.extend(l.dnd.map(|r| (8, r)));
+        if st.drawer_mixer {
+            controls.push((110, l.apps));
+        }
         if media_available(st) {
             controls.extend([(4, l.prev_btn), (5, l.play_btn), (6, l.next_btn)]);
         }
@@ -2693,6 +2850,9 @@ fn classic_hit(st: &CentroState, px: f32, py: f32) -> i32 {
     if l.next_btn.contains(px, py) {
         return 6;
     }
+    if l.media.contains(px, py) {
+        return CLASSIC_MEDIA_TEXT;
+    }
     if l.dark.contains(px, py) {
         return 7;
     }
@@ -2715,6 +2875,9 @@ fn classic_hit(st: &CentroState, px: f32, py: f32) -> i32 {
     }
     if l.foot_snip.contains(px, py) {
         return 12;
+    }
+    if st.drawer_mixer && l.apps.contains(px, py) {
+        return 110;
     }
     -1
 }
@@ -2803,6 +2966,7 @@ pub fn run_centro_window(
     data_dir: &str,
     other_open: &dyn Fn() -> bool,
     request_settings: &dyn Fn(),
+    take_reopen: &dyn Fn() -> bool,
 ) -> bool {
     use macdock_native::window::{begin_paint, end_paint};
     let opened_at = Instant::now();
@@ -2975,11 +3139,7 @@ pub fn run_centro_window(
                     match hit {
                         Some(DrawerHit::Back) => {}
                         Some(DrawerHit::Apps) => {
-                            if st.capsules {
-                                ui_h.borrow_mut().click = Some(110);
-                            } else {
-                                st.open_volume = true;
-                            }
+                            ui_h.borrow_mut().click = Some(110);
                         }
                         _ => {
                             if let Some(hit) = hit {
@@ -3237,15 +3397,26 @@ pub fn run_centro_window(
                             return Some(0);
                         }
                     }
+                    let part = if st.capsules {
+                        capsule_hit(&st, px, py)
+                    } else {
+                        classic_hit(&st, px, py)
+                    };
+                    st.pressed_part = (part >= 0).then_some(part);
                     drop(st);
                     invalidate_h(hwnd);
                     Some(0)
                 }
                 0x0215 => {
                     ui_h.borrow_mut().drag_slider = 0;
+                    shared_h.borrow_mut().pressed_part = None;
+                    invalidate_h(hwnd);
                     Some(0)
                 }
                 0x0202 => {
+                    if shared_h.borrow_mut().pressed_part.take().is_some() {
+                        invalidate_h(hwnd);
+                    }
                     if ui_h.borrow().mixer_down {
                         let mut u = ui_h.borrow_mut();
                         u.mixer_down = false;
@@ -3290,8 +3461,10 @@ pub fn run_centro_window(
     let mode = profile.mode;
     let optics = profile.optics;
     let hwnd = window.hwnd();
+    let panel_diameter = (2.0 * PANEL_RADIUS * s).round_ties_even() as i32;
+    macdock_native::window::round_window(hwnd, width, height, panel_diameter);
     let mut animate = false;
-    if crate::anim_engine::motion_allowed(cfg) {
+    if crate::panel_motion::allowed(cfg) {
         let style = win32::get_window_long_ptr(hwnd, -20);
         win32::set_window_long_ptr(hwnd, -20, style | 0x0008_0000);
         animate = win32::set_layered_window_attributes(hwnd, 0, 0, 2);
@@ -3380,6 +3553,7 @@ pub fn run_centro_window(
             st.editing_pieces,
         )
     };
+    let mut faded = false;
     loop {
         motion.advance(cfg, &mut shown, |frame| present(frame, y, height));
         if let (Some(at), Some(paints), Some(invalidations)) =
@@ -3582,7 +3756,20 @@ pub fn run_centro_window(
         }
         let closed = ui.borrow().closed;
         if closed {
-            break;
+            let reopened = animate
+                && motion.close_or_reopen(
+                    || !dock_closed() && !other_open() && crate::panel_motion::allowed(cfg),
+                    take_reopen,
+                    |frame| present(frame, y, height),
+                );
+            if !reopened {
+                faded = true;
+                break;
+            }
+            ui.borrow_mut().closed = false;
+            window.activate();
+        } else if take_reopen() {
+            window.activate();
         }
         // Drenar acciones.
         let click = ui.borrow_mut().click.take();
@@ -3623,14 +3810,72 @@ pub fn run_centro_window(
             {
                 shared.borrow_mut().edit_mask ^= 1 << (part - EDIT_FIRST_PIECE);
             }
+            if capsules && part == P_DEVICES as i32 {
+                let (entries, light) = {
+                    let st = shared.borrow();
+                    (st.peripherals.clone(), st.light)
+                };
+                crate::battery_popup::run_peripherals_window(
+                    &entries,
+                    s,
+                    light,
+                    (x + width / 2, y),
+                    cfg,
+                    &|| dock_closed() || other_open() || ui.borrow().closed,
+                    &|| {
+                        let mut ui = ui.borrow_mut();
+                        if ui.click != Some(P_DEVICES as i32) {
+                            return false;
+                        }
+                        ui.click = None;
+                        true
+                    },
+                );
+                window.activate();
+                continue;
+            }
             let theme_changed = apply_click(&shared, part, &ui, &window, cfg, width);
             if shared.borrow().open_volume {
                 shared.borrow_mut().open_volume = false;
-                let anch_x = anchor.0 + width;
                 let light_v = shared.borrow().light;
-                crate::volume_popup::run_volume_popup(anch_x, light_v, cfg);
+                let button = {
+                    let st = shared.borrow();
+                    st.capsule_layout
+                        .as_ref()
+                        .and_then(|l| l.apps)
+                        .or_else(|| st.classic.as_ref().map(|l| l.apps))
+                };
+                let anchor = button.map_or(
+                    macdock_native::Rect {
+                        left: x,
+                        top: y,
+                        right: x + width,
+                        bottom: y + height,
+                    },
+                    |button| macdock_native::Rect {
+                        left: x + button.x.round_ties_even() as i32,
+                        top: y + button.y.round_ties_even() as i32,
+                        right: x + (button.x + button.w).round_ties_even() as i32,
+                        bottom: y + (button.y + button.h).round_ties_even() as i32,
+                    },
+                );
+                crate::volume_popup::run_volume_window(
+                    anchor,
+                    light_v,
+                    cfg,
+                    &|| dock_closed() || other_open() || ui.borrow().closed,
+                    &|| {
+                        let mut ui = ui.borrow_mut();
+                        if ui.click != Some(110) {
+                            return false;
+                        }
+                        ui.click = None;
+                        true
+                    },
+                );
+                window.activate();
                 if ui.borrow().closed {
-                    break;
+                    continue;
                 }
                 invalidate(window.hwnd());
                 continue;
@@ -3640,7 +3885,7 @@ pub fn run_centro_window(
                 shared.borrow_mut().theme_changed = true;
             }
             if ui.borrow().closed {
-                break;
+                continue;
             }
             invalidate(window.hwnd());
         }
@@ -3656,7 +3901,8 @@ pub fn run_centro_window(
                 && cursor.y < shown_y + height);
         was_down = down_now;
         if outside {
-            break;
+            ui.borrow_mut().closed = true;
+            continue;
         }
         // Cajón Aplicaciones (Cápsulas): instantánea inicial en el
         // trabajador y actualizaciones por generación publicada.
@@ -3787,6 +4033,7 @@ pub fn run_centro_window(
                         height,
                         0x0004 | 0x0010,
                     );
+                    macdock_native::window::round_window(hwnd, width, height, panel_diameter);
                     *buffer.borrow_mut() =
                         macdock_native::LayeredSurface::create(0, width.max(1), height.max(1));
                     paint_size.set((width, height));
@@ -3823,13 +4070,17 @@ pub fn run_centro_window(
             .wake()
             .unwrap_or(if pending { wake0.min(50) } else { wake0 });
         if !crate::modal_loop::pump(wake.max(16)) {
+            if !dock_closed() && !other_open() && take_reopen() {
+                window.activate();
+                continue;
+            }
             break;
         }
     }
     let changed = shared.borrow().theme_changed;
-    if animate {
+    if animate && !faded {
         motion.close(
-            || !dock_closed() && crate::anim_engine::motion_allowed(cfg),
+            || !dock_closed() && crate::panel_motion::allowed(cfg),
             |frame| present(frame, y, height),
         );
     }
@@ -3924,7 +4175,6 @@ fn apply_click(
             111 | 13 if part == 111 || !st.capsules => Some(DrawerKind::Wifi),
             112 | 14 if part == 112 || !st.capsules => Some(DrawerKind::Bluetooth),
             10 => Some(DrawerKind::Audio),
-            3 if st.capsules => Some(DrawerKind::Peripherals),
             _ => None,
         };
         if let Some(kind) = kind {
@@ -3962,14 +4212,7 @@ fn apply_click(
                     Some(Instant::now() + std::time::Duration::from_millis(300));
                 return theme_changed;
             }
-            110 if st.capsules && cfg.volumen_app_centro => {
-                let mut u = ui.borrow_mut();
-                if st.mixer_open {
-                    close_mixer_window(&mut st, &mut u);
-                } else {
-                    open_mixer_window(&mut st, &mut u);
-                }
-            }
+            110 if cfg.volumen_app_centro => st.open_volume = true,
             1 if !st.capsules => {
                 if st.wifi_state == -1 && st.is_ethernet {
                     close_after = true;
@@ -4414,7 +4657,8 @@ mod tests {
                 }
                 let (_, _, px) =
                     macdock_native::capture::bitmap_to_argb(surface.dib_handle()).unwrap();
-                let background = px[2 * st.width as usize + 2];
+                assert_eq!(px[2 * st.width as usize + 2], 0);
+                let background = px[2 * st.width as usize + st.width as usize / 2];
                 assert_eq!(background, if light { 0xffec_ecec } else { 0xff1e_1e1e });
                 for material in 0..=3 {
                     let (top, bottom) = capsule_tint(light, material, st.glass_intensity);

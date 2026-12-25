@@ -123,6 +123,7 @@ pub(crate) fn run(data_dir: &str) -> i32 {
             data_dir,
             &|| done.load(Ordering::Relaxed),
             &|| {},
+            &|| false,
         );
     });
     let center_profile = mode(&cfg, Surface::Center);
@@ -140,6 +141,7 @@ pub(crate) fn run(data_dir: &str) -> i32 {
             data_dir,
             &|| false,
             &|| {},
+            &|| false,
         );
     });
     anchor.show_no_activate();

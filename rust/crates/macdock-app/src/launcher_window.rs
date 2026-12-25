@@ -2074,6 +2074,7 @@ pub fn run_launcher_window(
     data_dir: &str,
     other_open: &dyn Fn() -> bool,
     request_settings: &dyn Fn(),
+    take_reopen: &dyn Fn() -> bool,
 ) -> i32 {
     let opened_at = std::time::Instant::now();
     let _ = std::fs::create_dir_all(data_dir);
@@ -2597,7 +2598,7 @@ pub fn run_launcher_window(
         glass_alpha,
     );
     state.borrow_mut().dirty = false;
-    let animate = crate::anim_engine::motion_allowed(&cfg);
+    let animate = crate::panel_motion::allowed(&cfg);
     let mut motion = crate::panel_motion::PanelMotion::opening(animate, 8.0 * scale);
     let mut frame = motion.frame();
     window.present(x, y + frame.dy, frame.alpha);
@@ -2674,6 +2675,36 @@ pub fn run_launcher_window(
         // Otra ventana modal pidió paso (Ola S): cerrar y ceder.
         if other_open() {
             break;
+        }
+        let (closed, handoff) = {
+            let st = state.borrow();
+            (st.closed, st.pending_settings)
+        };
+        if closed {
+            let reopened = !handoff
+                && animate
+                && motion.close_or_reopen(
+                    || !other_open() && crate::panel_motion::allowed(&cfg),
+                    take_reopen,
+                    |frame| {
+                        window.present(x, y + frame.dy, frame.alpha);
+                    },
+                );
+            if !reopened {
+                if handoff && animate {
+                    motion.close(
+                        || crate::panel_motion::allowed(&cfg),
+                        |frame| {
+                            window.present(x, y + frame.dy, frame.alpha);
+                        },
+                    );
+                }
+                break;
+            }
+            state.borrow_mut().closed = false;
+            window.activate();
+        } else if take_reopen() {
+            window.activate();
         }
         let game_active = crate::game_mode::effects().active;
         pause_warm.store(game_active, std::sync::atomic::Ordering::Relaxed);
@@ -3017,7 +3048,7 @@ pub fn run_launcher_window(
         {
             let st = state.borrow();
             if st.closed {
-                break;
+                continue;
             }
             if st.dirty {
                 drop(st);
@@ -3055,13 +3086,17 @@ pub fn run_launcher_window(
         launcher_probe::mark(|| "bucle modal".into());
         let pending = catalog_rx.is_some();
         if !crate::modal_loop::pump(motion.wake().unwrap_or(if pending { 50 } else { 250 })) {
+            if !other_open() && take_reopen() {
+                window.activate();
+                continue;
+            }
             break;
         }
     }
     cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-    if animate && (state.borrow().closed || other_open()) {
+    if animate && other_open() {
         motion.close(
-            || crate::anim_engine::motion_allowed(&cfg),
+            || crate::panel_motion::allowed(&cfg),
             |frame| {
                 window.present(x, y + frame.dy, frame.alpha);
             },

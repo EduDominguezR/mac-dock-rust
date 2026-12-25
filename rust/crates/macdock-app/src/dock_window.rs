@@ -1338,7 +1338,10 @@ fn peripheral_signature(
         .collect()
 }
 
-fn visible_peripherals(entries: &[PeripheralEntry], cfg: &Config) -> Vec<PeripheralEntry> {
+pub(crate) fn visible_peripherals(
+    entries: &[PeripheralEntry],
+    cfg: &Config,
+) -> Vec<PeripheralEntry> {
     if !cfg.battery_hub {
         return Vec::new();
     }
@@ -5684,20 +5687,23 @@ fn burst_loop_inner(
             st.open_finder = false;
             let at = st.finder_at.take();
             drop(st);
-            match at {
-                Some(p) => {
-                    crate::finder_window::run_finder_window_at(data_dir, &p);
-                }
-                None => {
-                    crate::finder_window::run_finder_window(data_dir);
-                }
-            }
+            crate::finder_window::run_finder_window_with_reopen(
+                data_dir,
+                at.as_deref().unwrap_or(""),
+                &|| {
+                    let mut st = state.borrow_mut();
+                    !st.closed && st.finder_at.is_none() && std::mem::take(&mut st.open_finder)
+                },
+            );
             continue;
         }
         if !modal && st.open_spotlight {
             st.open_spotlight = false;
             drop(st);
-            crate::run_spotlight_window(data_dir);
+            crate::run_spotlight_window_with_reopen(data_dir, &|| {
+                let mut st = state.borrow_mut();
+                !st.closed && std::mem::take(&mut st.open_spotlight)
+            });
             continue;
         }
         if !modal && st.open_launcher {
@@ -5713,13 +5719,16 @@ fn burst_loop_inner(
                     st.open_centro || st.open_settings || st.closed
                 },
                 &|| request_panel_settings(state),
+                &|| {
+                    let mut st = state.borrow_mut();
+                    !st.closed && std::mem::take(&mut st.open_launcher)
+                },
             );
             #[cfg(feature = "test-harness")]
             if std::env::var_os("MACDOCK_TEST_LAUNCHER_STEPS").is_some() {
                 std::process::exit(_launcher_rc);
             }
             crate::ui_worker::maybe_log_stall(data_dir, diag_l, "lanzador-modal", t0.elapsed());
-            state.borrow_mut().open_launcher = false;
             continue;
         }
         if !modal && st.open_desktop_menu.is_some() {
@@ -5799,6 +5808,7 @@ fn burst_loop_inner(
         if !modal && st.open_battery {
             st.open_battery = false;
             let (entries, scale_b, light_b) = (st.peripherals.clone(), st.scale, st.light);
+            let cfg = st.cfg.clone();
             let anchor = {
                 let idx = st
                     .items
@@ -5811,7 +5821,15 @@ fn burst_loop_inner(
                 (cx, y)
             };
             drop(st);
-            crate::battery_popup::run_battery_popup_window(&entries, scale_b, light_b, anchor);
+            crate::battery_popup::run_peripherals_window(
+                &entries,
+                scale_b,
+                light_b,
+                anchor,
+                &cfg,
+                &|| state.borrow().closed,
+                &|| std::mem::take(&mut state.borrow_mut().open_battery),
+            );
             continue;
         }
         if !modal && st.open_centro {
@@ -5868,12 +5886,18 @@ fn burst_loop_inner(
                     st.open_launcher || st.open_settings
                 },
                 &|| request_panel_settings(state),
+                &|| {
+                    let mut st = state.borrow_mut();
+                    if st.closed || !std::mem::take(&mut st.open_centro) {
+                        return false;
+                    }
+                    st.centro_anchor = None;
+                    true
+                },
             );
             crate::ui_worker::maybe_log_stall(data_dir, diag_c, "centro-modal", t0.elapsed());
             {
                 let mut st = state.borrow_mut();
-                st.open_centro = false;
-                st.centro_anchor = None;
                 st.cfg.centro_piezas = cfg_c.centro_piezas;
             }
             if theme_changed {
@@ -8894,7 +8918,12 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                     if settings {
                         crate::settings_window::run_settings_window(data_dir, &requested, &|_| {});
                     } else {
-                        crate::launcher_window::run_launcher_window(data_dir, &requested, &|| {});
+                        crate::launcher_window::run_launcher_window(
+                            data_dir,
+                            &requested,
+                            &|| {},
+                            &|| false,
+                        );
                     }
                     let routed = driver.join().unwrap_or(false);
                     crate::log_error(

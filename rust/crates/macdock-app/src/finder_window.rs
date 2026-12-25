@@ -4861,6 +4861,7 @@ fn build_ctx_items(
     (items, acts)
 }
 
+#[cfg(feature = "test-harness")]
 pub fn run_finder_window(data_dir: &str) -> i32 {
     run_finder_window_at(data_dir, "")
 }
@@ -4868,6 +4869,14 @@ pub fn run_finder_window(data_dir: &str) -> i32 {
 /// Como `run_finder_window` pero abriendo en `start` si es carpeta
 /// (menú del escritorio: Abrir el escritorio en Finder).
 pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
+    run_finder_window_with_reopen(data_dir, start, &|| false)
+}
+
+pub(crate) fn run_finder_window_with_reopen(
+    data_dir: &str,
+    start: &str,
+    take_reopen: &dyn Fn() -> bool,
+) -> i32 {
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
     let dir = Path::new(data_dir);
     let _ = std::fs::create_dir_all(dir);
@@ -5658,7 +5667,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
         &mut bitmaps,
     );
     state.borrow_mut().dirty = false;
-    let animate = crate::anim_engine::motion_allowed(&cfg);
+    let animate = crate::panel_motion::allowed(&cfg);
     let mut motion = crate::panel_motion::PanelMotion::opening(animate, 8.0 * scale);
     let mut frame = motion.frame();
     let present = |frame: crate::panel_motion::Frame| {
@@ -5673,6 +5682,22 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
     }
     loop {
         motion.advance(&cfg, &mut frame, present);
+        let closed = state.borrow().closed;
+        if closed {
+            if !animate
+                || !motion.close_or_reopen(
+                    || crate::panel_motion::allowed(&cfg),
+                    take_reopen,
+                    present,
+                )
+            {
+                break;
+            }
+            state.borrow_mut().closed = false;
+            window.activate();
+        } else if take_reopen() {
+            window.activate();
+        }
         state.borrow_mut().poll_search();
         state.borrow_mut().poll_load();
         state.borrow_mut().poll_columns();
@@ -6046,7 +6071,7 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
             }
             let st = state.borrow();
             if st.closed {
-                break;
+                continue;
             }
             if st.dirty {
                 drop(st);
@@ -6077,6 +6102,10 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
         };
         let timeout = motion.wake().unwrap_or(if busy { 40 } else { 250 });
         if !crate::modal_loop::pump(timeout) {
+            if take_reopen() {
+                window.activate();
+                continue;
+            }
             break;
         }
     }
@@ -6086,9 +6115,6 @@ pub fn run_finder_window_at(data_dir: &str, start: &str) -> i32 {
             macdock_native::dpi_for_window(window.hwnd()),
         );
         crate::log_error(data_dir, &format!("Finder fotogramas {summary}"));
-    }
-    if animate && state.borrow().closed {
-        motion.close(|| crate::anim_engine::motion_allowed(&cfg), present);
     }
     window.destroy();
     0

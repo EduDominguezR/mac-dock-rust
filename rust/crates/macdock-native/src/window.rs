@@ -87,6 +87,7 @@ extern "system" {
     fn GetModuleHandleW(name: *const u16) -> isize;
     fn ShowWindow(hwnd: Hwnd, cmd: i32) -> i32;
     fn UpdateWindow(hwnd: Hwnd) -> i32;
+    fn SetWindowRgn(hwnd: Hwnd, region: isize, redraw: i32) -> i32;
     fn GetMessageW(msg: *mut Msg, hwnd: Hwnd, min_filter: u32, max_filter: u32) -> i32;
     fn GetCurrentThreadId() -> u32;
     fn PostThreadMessageW(thread_id: u32, msg: u32, w: usize, l: isize) -> i32;
@@ -114,6 +115,30 @@ pub const WM_DROPFILES: u32 = 0x0233;
 
 pub fn paint_now(hwnd: Hwnd) {
     unsafe { UpdateWindow(hwnd) };
+}
+
+pub fn round_window(hwnd: Hwnd, width: i32, height: i32, diameter: i32) -> bool {
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn CreateRoundRectRgn(
+            left: i32,
+            top: i32,
+            right: i32,
+            bottom: i32,
+            w: i32,
+            h: i32,
+        ) -> isize;
+    }
+    let region = unsafe { CreateRoundRectRgn(0, 0, width, height, diameter, diameter) };
+    if region == 0 {
+        return false;
+    }
+    // Windows owns the region only after SetWindowRgn succeeds.
+    if unsafe { SetWindowRgn(hwnd, region, 0) } == 0 {
+        crate::delete_object(region);
+        return false;
+    }
+    true
 }
 
 /// Activa una ventana propia (Finder/QuickLook): quita el

@@ -4,11 +4,12 @@
 //! consumidor se libera COM y el hilo tras 10 s sin uso.
 
 use crate::sys::AudioSessionInfo;
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const IDLE_RELEASE: Duration = Duration::from_secs(10);
 pub const WM_AUDIO_SNAPSHOT: u32 = 0x8000 + 0x5A;
+pub type SessionPeaks = Vec<(u32, u8)>;
 
 #[derive(Default)]
 struct Inner {
@@ -23,6 +24,7 @@ struct Inner {
     consumers: usize,
     release_at: Option<Instant>,
     shutdown: bool,
+    peaks: Option<mpsc::Sender<SessionPeaks>>,
     #[cfg(feature = "native-audio-runtime")]
     rebind: bool,
 }
@@ -122,6 +124,17 @@ pub fn snapshot_since(previous: u64) -> Option<(u64, Option<Vec<AudioSessionInfo
     })
 }
 
+pub fn request_session_peaks() -> mpsc::Receiver<SessionPeaks> {
+    let (tx, rx) = mpsc::channel();
+    let shared = shared();
+    let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+    if inner.consumers != 0 && !inner.exited {
+        inner.peaks = Some(tx);
+        shared.wake.notify_all();
+    }
+    rx
+}
+
 pub struct SnapshotWatch(crate::Hwnd);
 
 impl SnapshotWatch {
@@ -161,9 +174,10 @@ fn wait_for_work(shared: &Shared) -> Option<std::sync::MutexGuard<'_, Inner>> {
             inner.exited = true;
             inner.available = false;
             inner.snapshot = Vec::new();
+            inner.peaks = None;
             return None;
         }
-        if std::mem::take(&mut inner.dirty) {
+        if inner.dirty || inner.peaks.is_some() {
             return Some(inner);
         }
         inner = if let Some(at) = inner.release_at {
@@ -260,6 +274,7 @@ fn mark_dirty(shared: &Arc<Shared>) {
 mod runtime {
     use super::*;
     use windows::core::{implement, Interface, Ref, PCWSTR};
+    use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
     use windows::Win32::Media::Audio::{
         eRender, AudioSessionDisconnectReason, AudioSessionState, AudioSessionStateExpired,
         IAudioSessionControl, IAudioSessionControl2, IAudioSessionEvents, IAudioSessionEvents_Impl,
@@ -492,6 +507,21 @@ mod runtime {
                 let _ = unsafe { control.UnregisterAudioSessionNotification(events) };
             }
         }
+
+        fn peaks(&self) -> SessionPeaks {
+            self.sessions
+                .iter()
+                .filter_map(|control| {
+                    if unsafe { control.GetState() }.ok()? != AudioSessionState(1) {
+                        return None;
+                    }
+                    let pid = unsafe { control.GetProcessId() }.ok()?;
+                    let meter = control.cast::<IAudioMeterInformation>().ok()?;
+                    let value = unsafe { meter.GetPeakValue() }.ok()?;
+                    Some((pid, (value.clamp(0.0, 1.0) * 100.0).round() as u8))
+                })
+                .collect()
+        }
     }
 
     impl Drop for Manager {
@@ -512,20 +542,27 @@ mod runtime {
         let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
         let mut manager = None;
         while let Some(mut inner) = wait_for_work(&shared) {
+            let dirty = std::mem::take(&mut inner.dirty);
+            let peaks = inner.peaks.take();
             let rebind = std::mem::take(&mut inner.rebind);
             let request = inner.request;
             drop(inner);
             if rebind {
                 manager = None;
             }
-            if manager.is_none() && com {
-                manager = Manager::create();
+            if dirty {
+                if manager.is_none() && com {
+                    manager = Manager::create();
+                }
+                let snapshot = manager.as_mut().and_then(Manager::refresh);
+                if snapshot.is_none() {
+                    manager = None;
+                }
+                publish(&shared, request, snapshot);
             }
-            let snapshot = manager.as_mut().and_then(Manager::refresh);
-            if snapshot.is_none() {
-                manager = None;
+            if let Some(reply) = peaks {
+                let _ = reply.send(manager.as_ref().map(Manager::peaks).unwrap_or_default());
             }
-            publish(&shared, request, snapshot);
         }
         drop(manager);
         if com {
@@ -541,10 +578,17 @@ mod runtime {
     /// En compilaciones sin el servicio nativo se conserva el sondeo bajo
     /// demanda existente, sin retener COM.
     pub fn run(shared: Arc<Shared>) {
-        while let Some(inner) = wait_for_work(&shared) {
+        while let Some(mut inner) = wait_for_work(&shared) {
+            let dirty = std::mem::take(&mut inner.dirty);
+            let peaks = inner.peaks.take();
             let request = inner.request;
             drop(inner);
-            publish(&shared, request, Some(crate::sys::audio_sessions()));
+            if dirty {
+                publish(&shared, request, Some(crate::sys::audio_sessions()));
+            }
+            if let Some(reply) = peaks {
+                let _ = reply.send(Vec::new());
+            }
         }
     }
 }

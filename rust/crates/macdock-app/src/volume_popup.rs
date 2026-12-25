@@ -89,9 +89,11 @@ fn apply_row(st: &VolState, row: AudioRow, volume: f32, muted: bool) {
         let target = target.clone();
         let _ = crate::ui_worker::submit(move || target.apply(&row, volume, muted));
     } else {
-        for pid in row.pids {
-            macdock_native::sys::set_audio_session_volume(pid, volume, muted);
-        }
+        let _ = crate::ui_worker::submit(move || {
+            for pid in row.pids {
+                macdock_native::sys::set_audio_session_volume(pid, volume, muted);
+            }
+        });
     }
 }
 
@@ -143,7 +145,7 @@ fn poll_rows(
             Some((target, _)) => target.rows(&st.cfg, rows),
             None => config_rows(&st.cfg, raw_from_snapshot(rows)),
         };
-        if let Some(index) = st.drag.filter(|_| st.app.is_some()) {
+        if let Some(index) = st.drag {
             let still_same = st
                 .rows
                 .get(index)
@@ -221,12 +223,13 @@ fn card_rect(rows: usize, width: i32, s: f32) -> RectF {
 fn draw_popups(
     canvas: &Canvas,
     st: &VolState,
-    width: i32,
-    max_height: i32,
+    size: (i32, i32),
     s: f32,
     glass: Option<&crate::glass_engine::Layer>,
     levels: &[f32],
+    output: Option<mixer::OutputDetails<'_>>,
 ) {
+    let (width, max_height) = size;
     canvas.clear(0, width, max_height);
     let card = card_rect(st.rows.len(), width, s);
     mixer::draw_card_for(
@@ -254,16 +257,32 @@ fn draw_popups(
                 levels,
             }
         }),
+        output,
     );
 }
 
-/// Popup del Centro clásico, anclado bajo la barra o junto al Centro.
-pub fn run_volume_popup(anchor_x: i32, light: bool, cfg: &Config) -> i32 {
-    macdock_native::set_process_dpi_awareness_per_monitor_v2();
-    let Some(mut popup) = VolumePopup::open(anchor_x, light, cfg, None) else {
+pub(crate) fn run_volume_window(
+    anchor: Rect,
+    light: bool,
+    cfg: &Config,
+    owner_closed: &dyn Fn() -> bool,
+    take_reopen: &dyn Fn() -> bool,
+) -> i32 {
+    let Some(mut popup) = VolumePopup::open_at(anchor.right, light, cfg, None, Some(anchor)) else {
         return 1;
     };
-    while popup.tick() && crate::modal_loop::pump(popup.motion.wake().unwrap_or(100)) {}
+    loop {
+        if owner_closed() {
+            break;
+        }
+        if take_reopen() {
+            popup.reopen();
+            popup.window.activate();
+        }
+        if !popup.tick() || !crate::modal_loop::pump(popup.motion.wake().unwrap_or(100)) {
+            break;
+        }
+    }
     0
 }
 
@@ -293,6 +312,11 @@ pub(crate) struct VolumePopup {
     levels: Vec<f32>,
     smoothing: bool,
     active: bool,
+    output: Option<String>,
+    output_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
+    peaks: Vec<u8>,
+    peaks_rx: Option<std::sync::mpsc::Receiver<macdock_native::audio_service::SessionPeaks>>,
+    peaks_at: Instant,
     #[cfg(feature = "test-harness")]
     hold_for_measurement: bool,
 }
@@ -326,6 +350,16 @@ impl VolumePopup {
         cfg: &Config,
         app: Option<(AppVolumeTarget, String, Rect)>,
     ) -> Option<Self> {
+        Self::open_at(anchor_x, light, cfg, app, None)
+    }
+
+    fn open_at(
+        anchor_x: i32,
+        light: bool,
+        cfg: &Config,
+        app: Option<(AppVolumeTarget, String, Rect)>,
+        panel_anchor: Option<Rect>,
+    ) -> Option<Self> {
         let (wl, wt, ww, wh, fallback_scale) = crate::primary_work();
         let fallback = Rect {
             left: wl,
@@ -334,7 +368,7 @@ impl VolumePopup {
             bottom: wt + wh,
         };
         let anchor = app.as_ref().map(|(_, _, anchor)| *anchor);
-        let monitor = anchor.and_then(|icon| {
+        let monitor = anchor.or(panel_anchor).and_then(|icon| {
             let x = icon.left + (icon.right - icon.left) / 2;
             let y = icon.top + (icon.bottom - icon.top) / 2;
             macdock_native::monitors().into_iter().find(|m| {
@@ -357,11 +391,7 @@ impl VolumePopup {
             CardStatus::Ready
         };
         let width = (if app.is_some() { 270.0 } else { 380.0 } * scale) as i32;
-        let width = if app.is_some() {
-            width.min(work.right - work.left)
-        } else {
-            width
-        };
+        let width = width.min(work.right - work.left);
         let max_height = (mixer::card_height(mixer::VISIBLE, scale).ceil() as i32).max(1);
         let mut x = anchor_x - width;
         let mut y = wt + 8;
@@ -371,8 +401,12 @@ impl VolumePopup {
         if x + width > wl + ww - 4 {
             x = wl + ww - width - 4;
         }
-        if let Some(icon) = anchor {
-            let height = mixer::card_height(1, scale).ceil() as i32;
+        if let Some(icon) = anchor.or(panel_anchor) {
+            let height = if panel_anchor.is_some() {
+                max_height
+            } else {
+                mixer::card_height(1, scale).ceil() as i32
+            };
             (x, y) = app_position(icon, work, width, height, scale);
         }
         let state = Rc::new(RefCell::new(VolState {
@@ -428,6 +462,10 @@ impl VolumePopup {
                         st.closed = true;
                         Some(0)
                     }
+                    0x0006 if st.app.is_none() && w & 0xffff == 0 => {
+                        st.closed = true;
+                        Some(0)
+                    }
                     macdock_native::audio_service::WM_AUDIO_SNAPSHOT => {
                         st.input.snapshot_changed = true;
                         Some(0)
@@ -460,9 +498,7 @@ impl VolumePopup {
                             Some(Hit::Volume(idx, v)) => {
                                 st.selected = idx;
                                 st.drag = Some(idx);
-                                if st.app.is_some() {
-                                    st.input.capture = Some(true);
-                                }
+                                st.input.capture = Some(true);
                                 let row = &mut st.rows[idx];
                                 row.volume = v;
                                 row.muted = false;
@@ -507,12 +543,12 @@ impl VolumePopup {
                     WM_LBUTTONUP => {
                         let slider = st.drag.take().is_some();
                         let card = st.input.move_from.take().is_some();
-                        if (slider || card) && st.app.is_some() {
+                        if slider || card {
                             st.input.capture = Some(false);
                         }
                         Some(0)
                     }
-                    WM_CAPTURECHANGED if st.app.is_some() => {
+                    WM_CAPTURECHANGED => {
                         st.drag = None;
                         st.input.move_from = None;
                         Some(0)
@@ -547,9 +583,19 @@ impl VolumePopup {
         let canvas = Canvas::from_hdc(window.dc()?)?;
         let st = state.borrow();
         let classic = st.app.is_none();
-        let watch = (!classic && st._lease.is_some())
+        let watch = st
+            ._lease
+            .is_some()
             .then(|| macdock_native::audio_service::SnapshotWatch::new(window.hwnd()));
-        let motion_enabled = crate::anim_engine::motion_allowed(&st.cfg);
+        let output_rx = (classic && st._lease.is_some()).then(|| {
+            crate::ui_worker::submit(|| {
+                macdock_native::sys::audio_outputs()
+                    .into_iter()
+                    .find(|output| output.default)
+                    .map(|output| output.name)
+            })
+        });
+        let motion_enabled = crate::panel_motion::allowed(&st.cfg);
         let mut glass = None;
         if !classic {
             crate::glass_engine::Layer::apply(
@@ -587,6 +633,11 @@ impl VolumePopup {
             levels: Vec::new(),
             smoothing: false,
             active: false,
+            output: classic.then(|| "Salida predeterminada".into()),
+            output_rx,
+            peaks: Vec::new(),
+            peaks_rx: None,
+            peaks_at: now,
             #[cfg(feature = "test-harness")]
             hold_for_measurement: anchor.is_some()
                 && std::env::var("MACDOCK_TEST_REPOSO").as_deref() == Ok("medicion-selector"),
@@ -599,10 +650,9 @@ impl VolumePopup {
         Some(popup)
     }
 
-    pub(crate) fn retarget(&mut self, target: AppVolumeTarget, name: String, anchor: Rect) {
+    fn reopen(&mut self) {
         let mut st = self.state.borrow_mut();
-        let now = Instant::now();
-        self.inactive_at = now + INACTIVITY;
+        self.inactive_at = Instant::now() + INACTIVITY;
         st.closed = false;
         if self.closing {
             st._lease =
@@ -615,6 +665,12 @@ impl VolumePopup {
             self.closing = false;
             self.foreground = macdock_native::win32::foreground_window();
         }
+    }
+
+    pub(crate) fn retarget(&mut self, target: AppVolumeTarget, name: String, anchor: Rect) {
+        self.reopen();
+        let mut st = self.state.borrow_mut();
+        let now = Instant::now();
         st.dirty |= self.anchor != Some(anchor);
         self.anchor = Some(anchor);
         if st
@@ -670,7 +726,18 @@ impl VolumePopup {
             _ => {}
         }
         let mut st = self.state.borrow_mut();
-        let notified = self.anchor.is_none() || std::mem::take(&mut st.input.snapshot_changed);
+        if let Some(rx) = &self.output_rx {
+            match rx.try_recv() {
+                Ok(output) => {
+                    self.output = Some(output.unwrap_or_else(|| "Sin salida activa".into()));
+                    self.output_rx = None;
+                    st.dirty = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.output_rx = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        let notified = std::mem::take(&mut st.input.snapshot_changed);
         let reply = (notified && st._lease.is_some())
             .then(|| macdock_native::audio_service::snapshot_since(st.generation))
             .flatten();
@@ -683,6 +750,36 @@ impl VolumePopup {
         poll_rows(&mut st, reply, now);
         if replaced && !st.rows.iter().map(|r| &r.key).eq(previous_keys.iter()) {
             self.levels.clear();
+            self.peaks.clear();
+            self.peaks_rx = None;
+        }
+        if self.output.is_some()
+            && st._lease.is_some()
+            && !st.closed
+            && !crate::game_mode::effects().pause_updates
+            && st.rows.iter().any(|row| row.active)
+        {
+            if let Some(rx) = &self.peaks_rx {
+                match rx.try_recv() {
+                    Ok(levels) => {
+                        let peaks: Vec<_> =
+                            st.rows.iter().map(|row| row_peak(row, &levels)).collect();
+                        st.dirty |= self.peaks != peaks;
+                        self.peaks = peaks;
+                        self.peaks_rx = None;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => self.peaks_rx = None,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                }
+            }
+            if self.peaks_rx.is_none() && now >= self.peaks_at {
+                self.peaks_rx = Some(macdock_native::audio_service::request_session_peaks());
+                self.peaks_at = now + Duration::from_millis(100);
+            }
+        } else {
+            st.dirty |= !self.peaks.is_empty();
+            self.peaks.clear();
+            self.peaks_rx = None;
         }
         let height = (card_rect(st.rows.len(), self.width, self.scale)
             .height
@@ -738,7 +835,8 @@ impl VolumePopup {
             if self.levels.len() != st.rows.len() {
                 self.levels = st.rows.iter().map(|row| row.volume).collect();
             }
-            let smooth = self.motion_enabled && st.drag.is_none();
+            let smooth =
+                self.motion_enabled && !crate::game_mode::effects().active && st.drag.is_none();
             let mut moved = false;
             for (shown, row) in self.levels.iter_mut().zip(&st.rows) {
                 let next = approach(*shown, row.volume, dt, 0.045, 0.002, smooth);
@@ -750,7 +848,7 @@ impl VolumePopup {
             self.frame_at = now;
         }
         if close && !self.closing {
-            if !self.motion_enabled || !crate::anim_engine::motion_allowed(&st.cfg) {
+            if !self.motion_enabled || !crate::panel_motion::allowed(&st.cfg) {
                 return false;
             }
             self.closing = true;
@@ -760,7 +858,7 @@ impl VolumePopup {
             st.input.capture = Some(false);
             self.motion.target(false);
         }
-        if self.motion.wake().is_some() && !crate::anim_engine::motion_allowed(&st.cfg) {
+        if self.motion.wake().is_some() && !crate::panel_motion::allowed(&st.cfg) {
             if self.closing {
                 return false;
             }
@@ -779,11 +877,14 @@ impl VolumePopup {
             draw_popups(
                 &self.canvas,
                 &st,
-                self.width,
-                self.max_height,
+                (self.width, self.max_height),
                 self.scale,
                 self.glass.as_deref(),
                 &self.levels,
+                self.output.as_deref().map(|name| mixer::OutputDetails {
+                    name,
+                    peaks: &self.peaks,
+                }),
             );
             #[cfg(feature = "test-harness")]
             crate::glass_panel_probe::painted(paint_started);
@@ -821,6 +922,15 @@ impl VolumePopup {
     pub(crate) fn close(&self) {
         self.state.borrow_mut().closed = true;
     }
+}
+
+fn row_peak(row: &AudioRow, samples: &[(u32, u8)]) -> u8 {
+    samples
+        .iter()
+        .filter(|(pid, _)| row.pids.contains(pid))
+        .map(|(_, peak)| *peak)
+        .max()
+        .unwrap_or(0)
 }
 
 impl Drop for VolumePopup {
@@ -955,6 +1065,14 @@ pub(crate) fn stability_cycles(cycles: usize, light: bool, emit: &dyn Fn(&str)) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grouped_peak_uses_only_processes_in_the_row() {
+        let mut grouped = row("Arnés", 41);
+        grouped.pids.push(42);
+        assert_eq!(row_peak(&grouped, &[(41, 12), (42, 70), (43, 99)]), 70);
+        assert_eq!(row_peak(&grouped, &[(43, 99)]), 0);
+    }
 
     #[test]
     fn idle_wake_keeps_glass_deadline_and_caps_idle_poll() {
@@ -1176,7 +1294,7 @@ mod tests {
                 };
                 {
                     let canvas = Canvas::from_hdc(surface.dc()).unwrap();
-                    draw_popups(&canvas, &st, width, max_height, s, None, &[]);
+                    draw_popups(&canvas, &st, (width, max_height), s, None, &[], None);
                 }
                 let (_, _, px) =
                     macdock_native::capture::bitmap_to_argb(surface.dib_handle()).unwrap();
@@ -1327,6 +1445,7 @@ mod tests {
                         CardStatus::Ready,
                         &icons,
                         app,
+                        None,
                     );
                     drop(canvas);
                     macdock_native::capture::bitmap_to_argb(surface.dib_handle())

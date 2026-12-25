@@ -311,6 +311,7 @@ pub(crate) fn draw_card(
         status,
         icons,
         None,
+        None,
     );
 }
 
@@ -320,6 +321,11 @@ pub(crate) struct AppCard<'a> {
     pub aumid: &'a str,
     pub glass: Option<&'a crate::glass_engine::Layer>,
     pub levels: &'a [f32],
+}
+
+pub(crate) struct OutputDetails<'a> {
+    pub name: &'a str,
+    pub peaks: &'a [u8],
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -335,6 +341,7 @@ pub(crate) fn draw_card_for(
     status: CardStatus,
     icons: &Icons,
     app: Option<AppCard<'_>>,
+    output: Option<OutputDetails<'_>>,
 ) {
     let pal = palette(light);
     let visible = rows_at_height(card.height, s);
@@ -371,6 +378,30 @@ pub(crate) fn draw_card_for(
             false,
             true,
         );
+    } else if let Some(output) = &output {
+        canvas.draw_text_named_point(
+            "Volumen por aplicación",
+            BOLD,
+            13.0 * s,
+            card.x + 12.0 * s,
+            card.y + 3.0 * s,
+            pal.ink,
+        );
+        canvas.draw_text_named_default(
+            output.name,
+            REG,
+            10.0 * s,
+            RectF {
+                x: card.x + 12.0 * s,
+                y: card.y + 19.0 * s,
+                width: (card.width - 54.0 * s).max(1.0),
+                height: 15.0 * s,
+            },
+            pal.sub,
+            false,
+            false,
+            true,
+        );
     } else {
         canvas.draw_text_named_point(
             "Aplicaciones",
@@ -381,7 +412,7 @@ pub(crate) fn draw_card_for(
             pal.ink,
         );
     }
-    if rows.len() > visible {
+    if rows.len() > visible && output.is_none() {
         let end = (scroll + visible).min(rows.len());
         let progress = format!("{}–{} de {}", scroll + 1, end, rows.len());
         canvas.draw_text_named_default(
@@ -503,6 +534,21 @@ pub(crate) fn draw_card_for(
         );
         let rail = slider;
         canvas.fill_rounded_rect(pal.track, rail, 3.0 * s);
+        if let Some(peak) = output
+            .as_ref()
+            .and_then(|output| output.peaks.get(idx))
+            .copied()
+        {
+            if peak != 0 && !row.muted {
+                canvas.fill_rect_f(
+                    pal.sub,
+                    rail.x,
+                    rail.y + rail.height + 5.0 * s,
+                    rail.width * f32::from(peak) / 100.0,
+                    (2.0 * s).max(1.0),
+                );
+            }
+        }
         let value = app
             .as_ref()
             .and_then(|app| app.levels.get(idx).copied())

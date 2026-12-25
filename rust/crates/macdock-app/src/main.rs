@@ -738,13 +738,18 @@ fn main() {
         if std::env::var_os("MACDOCK_TEST_GLASS_LIGHT").is_some() {
             exit(test_glass_light(&data_dir));
         }
-        if std::env::var_os("MACDOCK_TEST_GLASS_PANELS").is_some() {
+        let center_corners = std::env::var_os("MACDOCK_TEST_CENTER_CORNERS").is_some();
+        if center_corners || std::env::var_os("MACDOCK_TEST_GLASS_PANELS").is_some() {
             if raw_args.first().map(String::as_str) != Some("--datos")
                 || isolated_diagnostic_dir(&data_dir).is_none()
             {
                 exit(2);
             }
-            exit(glass_panel_probe::run(&data_dir));
+            exit(if center_corners {
+                centro_window::run_corner_probe(std::path::Path::new(&data_dir))
+            } else {
+                glass_panel_probe::run(&data_dir)
+            });
         }
         if std::env::var_os("MACDOCK_TEST_GLASS_GPU").is_some() {
             exit(test_glass_gpu(&data_dir));
@@ -780,6 +785,22 @@ fn main() {
         }
         if std::env::var_os("MACDOCK_TEST_STABILITY_SWITCH").is_some() {
             exit(test_stability_switch(&data_dir));
+        }
+        if std::env::var_os("MACDOCK_TEST_PANEL_REVERSALS").is_some() {
+            if raw_args.first().map(String::as_str) != Some("--datos")
+                || isolated_diagnostic_dir(&data_dir).is_none()
+            {
+                exit(2);
+            }
+            exit(panel_reversal_probe::run(&data_dir));
+        }
+        if std::env::var_os("MACDOCK_TEST_READ_ONLY").is_some() {
+            if raw_args.first().map(String::as_str) != Some("--datos")
+                || isolated_diagnostic_dir(&data_dir).is_none()
+            {
+                exit(2);
+            }
+            exit(test_read_only_hardware(&data_dir));
         }
         if std::env::var_os("MACDOCK_TEST_Q2_TICKS").is_some() {
             exit(test_q2_modal_ticks(&data_dir));
@@ -1799,7 +1820,15 @@ fn draw_spotlight_full(
 /// Spotlight del runtime (Ola F): calc + apps + ajustes al
 /// instante, archivos en hilo corto (índice del HOME), recientes
 /// persistidos. Esc limpia o cierra; perder el foco cierra (juez).
+#[cfg(feature = "test-harness")]
 pub fn run_spotlight_window(data_dir: &str) -> i32 {
+    run_spotlight_window_with_reopen(data_dir, &|| false)
+}
+
+pub(crate) fn run_spotlight_window_with_reopen(
+    data_dir: &str,
+    take_reopen: &dyn Fn() -> bool,
+) -> i32 {
     use macdock_native::window::{LayeredWindow, WM_CLOSE};
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -1964,7 +1993,7 @@ pub fn run_spotlight_window(data_dir: &str) -> i32 {
     };
     draw_spotlight_full(&canvas, &state.borrow(), width, height, scale);
     state.borrow_mut().dirty = false;
-    let animate = anim_engine::motion_allowed(&cfg);
+    let animate = panel_motion::allowed(&cfg);
     let mut motion = panel_motion::PanelMotion::opening(animate, -8.0 * scale);
     let mut frame = motion.frame();
     let present = |frame: panel_motion::Frame| {
@@ -1974,6 +2003,7 @@ pub fn run_spotlight_window(data_dir: &str) -> i32 {
     window.show_no_activate();
     window.activate();
     let mut quicklook_path: Option<String> = None;
+    let mut faded = false;
     loop {
         motion.advance(&cfg, &mut frame, present);
         // Resultados de archivos del hilo corto (si siguen vigentes).
@@ -2039,11 +2069,21 @@ pub fn run_spotlight_window(data_dir: &str) -> i32 {
             quicklook_path = state.borrow_mut().pending_quicklook.take();
             break;
         }
-        {
-            let st = state.borrow();
-            if st.closed {
+        let closed = state.borrow().closed;
+        if closed {
+            if !animate
+                || !motion.close_or_reopen(|| panel_motion::allowed(&cfg), take_reopen, present)
+            {
+                faded = true;
                 break;
             }
+            state.borrow_mut().closed = false;
+            window.activate();
+        } else if take_reopen() {
+            window.activate();
+        }
+        {
+            let st = state.borrow();
             if st.dirty {
                 drop(st);
                 draw_spotlight_full(&canvas, &state.borrow(), width, height, scale);
@@ -2053,11 +2093,15 @@ pub fn run_spotlight_window(data_dir: &str) -> i32 {
             }
         }
         if !crate::modal_loop::pump(motion.wake().unwrap_or(120)) {
+            if take_reopen() {
+                window.activate();
+                continue;
+            }
             break;
         }
     }
-    if animate {
-        motion.close(|| anim_engine::motion_allowed(&cfg), present);
+    if animate && !faded {
+        motion.close(|| panel_motion::allowed(&cfg), present);
     }
     window.destroy();
     if let Some(p) = quicklook_path {
@@ -2103,6 +2147,23 @@ fn verify_window_surface(hwnd: macdock_native::Hwnd) -> (bool, bool, bool) {
 mod glass_panel_probe;
 
 #[cfg(feature = "test-harness")]
+mod panel_reversal_probe;
+
+#[cfg(feature = "test-harness")]
+fn test_read_only_hardware(data_dir: &str) -> i32 {
+    use macdock_native::sys;
+    let brightness = sys::panel_brightness().map(|v| (v * 100.0).round() as u32);
+    let battery = sys::system_battery().filter(|(_, _, present)| *present);
+    let output_count = sys::audio_outputs().len();
+    let power = sys::power_active_scheme();
+    let report = format!(
+        "brillo_panel={brightness:?}\nbateria={battery:?}\nvolumen_maestro={:?}\nsalidas_activas={output_count}\nradios={:?}\nenergia={}\n",
+        sys::master_volume(), sys::radio_states(), power.as_deref().unwrap_or("sin lectura"),
+    );
+    i32::from(std::fs::write(std::path::Path::new(data_dir).join("lecturas.txt"), report).is_err())
+}
+
+#[cfg(feature = "test-harness")]
 fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
@@ -2115,6 +2176,23 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         macdock_native::window::begin_reentry_probe();
     }
     let log_path = std::path::Path::new(data_dir).join("stability.txt");
+    let completed: std::collections::HashSet<String> = if cycles == 320 && !reentry {
+        std::fs::read_to_string(&log_path)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| line.strip_prefix("FASE_COMPLETA,").map(str::to_owned))
+            .collect()
+    } else {
+        Default::default()
+    };
+    let locked = std::cell::Cell::new(false);
+    let phase = |label: &str| {
+        let end = if completed.contains(label) { 0 } else { cycles };
+        (0..end).take_while(|_| {
+            locked.set(locked.get() || macdock_native::win32::session_locked());
+            !locked.get()
+        })
+    };
     let emit = |line: &str| {
         out(line);
         use std::io::Write;
@@ -2135,7 +2213,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
                 macdock_native::win32::own_handle_types()
             ));
         }
-        if (200..260).contains(&cycle) {
+        if cycles >= 260 && cycle >= cycles - 60 {
             use macdock_native::win32 as w;
             emit(&format!(
                 "RECURSOS,{label},{},{},{},{},{}",
@@ -2210,15 +2288,19 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     };
     let mut failures = 0usize;
     let mut verified = std::collections::HashMap::<&'static str, usize>::new();
-    let mut collect = |label: &'static str, cycle: usize, profile: &str| {
-        sample(if profile.is_empty() { label } else { profile }, cycle);
+    let mut successes = std::collections::HashMap::<&'static str, usize>::new();
+    let mut collect = |label: &'static str, cycle: usize, profile: &'static str| {
+        let profile = if profile.is_empty() { label } else { profile };
+        sample(profile, cycle);
         let mut verified_now = 0usize;
+        let mut clean = true;
         while let Ok((title, visible, nonzero, drawn)) = verify_rx.try_recv() {
             let ok = visible && nonzero && drawn;
             if title == label {
                 verified_now += 1;
                 *verified.entry(label).or_default() += 1;
                 if !ok {
+                    clean = false;
                     failures += 1;
                     emit(&format!(
                         "STABILITY FAIL {label} {cycle} visible={visible} nonzero={nonzero} drawn={drawn}"
@@ -2236,11 +2318,23 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
                 "STABILITY FAIL {label} {cycle} sin-ventana-verificada"
             ));
         }
+        if cycles == 320 && clean && verified_now == 1 {
+            let count = successes.entry(profile).or_default();
+            *count += 1;
+            emit(&format!(
+                "CICLO,{profile},{},{}",
+                std::process::id(),
+                cycle + 1
+            ));
+            if *count == cycles {
+                emit(&format!("FASE_COMPLETA,{profile}"));
+            }
+        }
     };
     let mut worst_l = 0u128;
     if std::env::var_os("MACDOCK_TEST_ONLY_AJUSTES").is_some() {
         let mut worst = 0u128;
-        for i in 0..cycles {
+        for i in phase("Ajustes") {
             let t0 = std::time::Instant::now();
             let rc = settings_window::run_settings_window(data_dir, &|| false, &|_| {});
             collect("Ajustes", i, "");
@@ -2285,9 +2379,9 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     } else {
         None
     };
-    for i in 0..cycles {
+    for i in phase("Lanzador") {
         let t0 = std::time::Instant::now();
-        let rc = launcher_window::run_launcher_window(data_dir, &|| false, &|| {});
+        let rc = launcher_window::run_launcher_window(data_dir, &|| false, &|| {}, &|| false);
         collect("Lanzador", i, "");
         let ms = t0.elapsed().as_millis();
         worst_l = worst_l.max(ms);
@@ -2298,7 +2392,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     let light = macdock_native::registry::system_uses_light_theme();
     let screen = primary_bounds();
     let mut worst_c = 0u128;
-    for i in 0..cycles {
+    for i in phase("Centro clásico") {
         let t0 = std::time::Instant::now();
         let changed = crate::centro_window::run_centro_window(
             &mut cfg,
@@ -2312,6 +2406,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
             data_dir,
             &|| false,
             &|| {},
+            &|| false,
         );
         collect("Centro de Control", i, "Centro clásico");
         let ms = t0.elapsed().as_millis();
@@ -2319,7 +2414,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         emit(&format!("STABILITY centro {i} {ms} ms tema={changed}"));
     }
     let mut worst_settings = 0u128;
-    for i in 0..cycles {
+    for i in phase("Ajustes") {
         let t0 = std::time::Instant::now();
         let rc = settings_window::run_settings_window(data_dir, &|| false, &|_| {});
         collect("Ajustes", i, "");
@@ -2339,7 +2434,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         }
     }
     let mut worst_finder = 0u128;
-    for i in 0..cycles {
+    for i in phase("Finder") {
         let t0 = std::time::Instant::now();
         let rc = finder_window::run_finder_window_at(data_dir, &finder_fixture.to_string_lossy());
         collect("Finder", i, "");
@@ -2348,7 +2443,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         emit(&format!("STABILITY finder {i} {ms} ms rc={rc}"));
     }
     let mut worst_spot = 0u128;
-    for i in 0..cycles {
+    for i in phase("Spotlight") {
         let t0 = std::time::Instant::now();
         let rc = run_spotlight_window(data_dir);
         collect("Spotlight", i, "");
@@ -2359,7 +2454,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     let quick_path = std::path::Path::new(data_dir).join("q2-quicklook.txt");
     let _ = std::fs::write(&quick_path, "MacDock Q2");
     let mut worst_quick = 0u128;
-    for i in 0..cycles {
+    for i in phase("Quick Look") {
         let t0 = std::time::Instant::now();
         let rc = finder_window::run_quicklook(&quick_path.to_string_lossy(), true);
         collect("Quick Look", i, "");
@@ -2368,7 +2463,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         emit(&format!("STABILITY quicklook {i} {ms} ms rc={rc}"));
     }
     let mut worst_battery = 0u128;
-    for i in 0..cycles {
+    for i in phase("Periféricos") {
         let t0 = std::time::Instant::now();
         let rc = battery_popup::run_battery_popup_window(&[], scale, true, (100, 100));
         collect("Periféricos", i, "");
@@ -2385,7 +2480,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     let mut mixer_cfg = cfg.clone();
     mixer_cfg.centro_estilo = 1;
     std::env::set_var("MACDOCK_TEST_CENTRO_MIXER", "1");
-    for i in 0..cycles {
+    for i in phase("Cápsulas") {
         let t0 = std::time::Instant::now();
         let changed = crate::centro_window::run_centro_window(
             &mut mixer_cfg,
@@ -2399,6 +2494,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
             data_dir,
             &|| false,
             &|| {},
+            &|| false,
         );
         collect("Centro de Control", i, "Cápsulas");
         let ms = t0.elapsed().as_millis();
@@ -2409,9 +2505,15 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     }
     std::env::remove_var("MACDOCK_TEST_CENTRO_MIXER");
     let mut worst_volume = 0u128;
-    for i in 0..cycles {
+    for i in phase("Volumen por aplicación") {
         let t0 = std::time::Instant::now();
-        let rc = crate::volume_popup::run_volume_popup(screen.0 + screen.2 - 8, light, &cfg);
+        let anchor = macdock_native::Rect {
+            left: screen.0 + screen.2 / 2,
+            top: screen.1 + screen.3 / 2,
+            right: screen.0 + screen.2 / 2 + 10,
+            bottom: screen.1 + screen.3 / 2 + 10,
+        };
+        let rc = crate::volume_popup::run_volume_window(anchor, light, &cfg, &|| false, &|| false);
         collect("Volumen por aplicación", i, "");
         let ms = t0.elapsed().as_millis();
         worst_volume = worst_volume.max(ms);
@@ -2419,7 +2521,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
             "STABILITY clasico-aplicaciones {i} {ms} ms rc={rc}"
         ));
     }
-    if !crate::volume_popup::stability_cycles(cycles, light, &emit) {
+    if !locked.get() && !crate::volume_popup::stability_cycles(cycles, light, &emit) {
         failures += 1;
         emit("STABILITY FAIL selector");
     }
@@ -2429,7 +2531,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     for widget in &mut widget_cfg.widgets {
         widget.enabled = true;
     }
-    for i in 0..cycles {
+    for i in phase("Widgets") {
         let t0 = std::time::Instant::now();
         crate::widgets::apply(&widget_cfg, data_dir, &[]);
         macdock_native::window::pump_for(120, &mut || {});
@@ -2459,7 +2561,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     let mut player_cfg = cfg.clone();
     player_cfg.widgets_above = false;
     player_cfg.musica_ventana = true;
-    for i in 0..cycles {
+    for i in phase("Reproductor") {
         let t0 = std::time::Instant::now();
         crate::player_window::apply((&player_cfg).into(), data_dir, false);
         for _ in 0..12 {
@@ -2491,7 +2593,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     island_cfg.isla_media = false;
     island_cfg.isla_clima = false;
     island_cfg.isla_expandir_hover = false;
-    for i in 0..cycles {
+    for i in phase("Isla") {
         let drawn = island_window::create_runtime(
             &island_cfg,
             scale,
@@ -2524,6 +2626,10 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     ));
     done.store(true, Ordering::Relaxed);
     let _ = closer.join();
+    if locked.get() {
+        emit("NO VERIFICADA (sesión bloqueada)");
+        return 2;
+    }
     if reentry {
         let bar = crate::menubar_window::MenuBarWin::create(
             &cfg,
@@ -2663,7 +2769,12 @@ fn test_stability_switch(data_dir: &str) -> i32 {
     let dd = data_dir.to_string();
     let t0 = std::time::Instant::now();
     let h = std::thread::spawn(move || {
-        launcher_window::run_launcher_window(&dd, &move || f2.load(Ordering::Relaxed), &|| {})
+        launcher_window::run_launcher_window(
+            &dd,
+            &move || f2.load(Ordering::Relaxed),
+            &|| {},
+            &|| false,
+        )
     });
     std::thread::sleep(std::time::Duration::from_millis(600));
     flag.store(true, Ordering::Relaxed);
@@ -2693,6 +2804,7 @@ fn test_stability_switch(data_dir: &str) -> i32 {
             &dd,
             &move || f2.load(Ordering::Relaxed),
             &|| {},
+            &|| false,
         )
     });
     std::thread::sleep(std::time::Duration::from_millis(600));
