@@ -2217,7 +2217,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
                 macdock_native::win32::own_handle_types()
             ));
         }
-        if cycles >= 260 && cycle >= cycles - 60 {
+        if (cycles >= 260 && cycle >= cycles - 60) || (cycles == 60 && label == "Lanzador") {
             use macdock_native::win32 as w;
             emit(&format!(
                 "RECURSOS,{label},{},{},{},{},{}",
