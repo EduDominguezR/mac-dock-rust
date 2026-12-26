@@ -1,5 +1,19 @@
 # Verificación manual de MacDock Rust
 
+## Pendientes tras v21
+
+- Reposo BASE/COMPLETO ya medido: 12 ventanas válidas; informe en
+  RUST-REPOSO-V21. No repetir para suplir la prueba de bandeja.
+- **MenuBar: NO VERIFICADA.** Falta un pase real abrir → cerrar con
+  el mismo control → reabrir, con limpieza garantizada y `NIM_DELETE`
+  del fixture propio. El arnés `BandejaReal` actual solo cubre Dock.
+  No se interactuó con iconos personales ni se inyectó entrada.
+- Windows 10 y monitor secundario pendientes; no se alteró el entorno
+  para simularlos. Registrar área de trabajo, ancla y rectángulos.
+- Instalación, actualización y desinstalación reales no verificadas:
+  el ZIP publicado solo acredita planes en seco. Inicio con Windows,
+  hardware y CoreMessaging conservan sus pendientes anteriores.
+
 ## Antes de empezar
 
 Ejecuta el EXE nuevo solo después de remitir los hashes para revisión

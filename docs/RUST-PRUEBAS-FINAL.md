@@ -1,5 +1,50 @@
 # Pruebas finales de MacDock Rust · v9
 
+## Ronda v21
+
+Publicación del candidato v20 sin cambios de código. Entrada `b9f85a5`;
+solo seis documentos cambiaron desde `5586c94`. Se reutilizan las
+puertas v20 registradas más abajo, incluidas 409/409 pruebas en ambas
+configuraciones, fmt, Clippy, ciclos y portable de 1 829,01 s.
+
+**PASS reposo:** 12 ventanas intercaladas de 182,586–182,732 s,
+tres por celda. BASE v18/v20: 9,57/9,51 MiB y
+0,002139/0,002139 %. COMPLETO: 12,88/12,91 MiB y
+0,035295/0,036341 %. Sin regresión dentro del ruido pactado.
+CPU del candidato no exige atribución adicional (<0,09 %).
+Informe completo: [RUST-REPOSO-V21.md](RUST-REPOSO-V21.md).
+
+Nuevo protocolo temporal: una llamada por ventana, carpetas únicas,
+`tools/medir.ps1`, entrada/foco invariantes, aparcado físico `(960,454)`
+fuera de zonas activas y consulta SMTC previa sin sesiones. No se
+modificó pantalla ni audio. Cierre normal de cada instancia.
+
+La campaña anterior es **EXCLUIDA**: 29 filas v18 BASE, sin comparación
+equilibrada; hubo errores de postprocesado, selección de celda y corte
+del padre a 270 s. Varios logs fueron sobrescritos y no permiten
+reconstruir todos los intentos. No se presenta un total ficticio de
+descartes. Inventario: `%TEMP%\opencode\v21\campana-anterior-excluida.csv`.
+Los nuevos intentos tienen 12 válidos y cero descartes.
+
+**MenuBar NO VERIFICADA.** Se inspeccionó `handle_click(PART_TRAY)` y
+el consumo de `take_tray_anchor()` por el controlador compartido.
+`MACDOCK_TEST_TRAY_DESKTOP` solo construye ancla del Dock. No hay
+prueba real desde MenuBar sin ampliar el arnés o inyectar entrada;
+no se realizó el pase solicitado ni se añadió un fixture de bandeja.
+La prueba Dock v20 no se reclasifica como prueba de MenuBar.
+Windows 10 y monitor secundario siguen pendientes.
+
+**PASS distribución:** EXE y ZIP idénticos al candidato, EXE interno
+de ambos ZIP cotejado. Escaneo exacto y cero DetectionID nuevos.
+Diez copias de entrega verificadas, diez archivos v18 respaldados,
+39/39 archivos C# intactos y cero MacDock de prueba abiertos al salir.
+No se ejecutó instalador real. Véase RUST-RELEASE.
+
+Evidencia preservada bajo `%TEMP%\opencode\v21`: `ventana-*`
+(configuración, control, medidas e hilos), `comparacion-v21.json`,
+`presupuestos-v21.json`, `publicado-v21.csv`, `salida-v21.json`.
+Se retiraron solo copias regenerables EXE/ZIP de esa carpeta.
+
 Base: `5f5ea94`. Control de entrada: 12 detecciones conocidas, ninguna
 nueva y ningún proceso MacDock abierto. Los 39 archivos C# coinciden
 por SHA-256 con `mac-os-main`.

@@ -2,6 +2,24 @@
 
 ## Estado actual
 
+### Cierre v21, 26/12/2026
+
+**Publicado v21**, reutilizando sin recompilar el candidato v20 de
+`5586c94`. Doce ventanas intercaladas válidas: BASE 9,51 MiB /
+0,00214 %; COMPLETO 12,91 MiB / 0,03634 %. Comparación sin regresión
+frente a v18. Detalles en RUST-MEMORIA y RUST-REPOSO-V21.
+
+EXE `CEFC29FA…778C746` y ambos ZIP verificados por SHA-256 en
+`dist-rust/` y `Releases-rust/`. Respaldo de diez archivos v18:
+`%TEMP%\opencode\RUST-prev-v18`. Las 409 pruebas por configuración,
+Clippy, ciclos y portable de 1 829 s se reutilizan de v20.
+
+Pendiente independiente: abrir/cerrar/reabrir bandeja desde MenuBar.
+El arnés actual solo activa el Dock; lectura de ruta compartida no
+equivale a prueba física. También siguen pendientes Windows 10,
+monitor secundario, hardware e instalación real. CoreMessaging continúa
+abierto. La auditoría siguiente describe la entrada histórica de v20.
+
 ### Auditoría P0 de v20 (entrada `1945f78`, rama `master`)
 
 La siguiente tabla distingue código conectado de validación física.

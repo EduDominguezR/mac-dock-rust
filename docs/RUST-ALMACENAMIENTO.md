@@ -1,5 +1,24 @@
 # Almacenamiento de las rondas Rust
 
+## Ronda v21
+
+| Momento | Espacio libre en C: |
+|---|---:|
+| Entrada registrada | 39 281 221 632 B |
+| Cierre tras publicación y limpieza | 39 284 740 096 B |
+| Diferencia | +3 518 464 B |
+
+Se retiraron 140 953 599 B: 66 copias EXE y dos ZIP regenerables bajo
+`%TEMP%\opencode\v21`, previa comprobación de hashes conocidos.
+No hubo compilación ni target nuevo. Se conservan todas las muestras,
+configuraciones, scripts y logs existentes, el candidato v20 y el
+respaldo `RUST-prev-v18` de diez archivos. No se limpiaron datos ajenos.
+
+Inventario de retirada `v21\limpieza-v21.csv`; comprobación de salida
+`v21\salida-v21.json`: 39 hashes C# intactos, diez copias v21 y diez
+respaldos v18 verificados, cero DetectionID nuevos, cero MacDock
+abiertos. El informe de reposo se conserva además en el repositorio.
+
 ## Ronda v20
 
 | Momento | Espacio libre en C: |

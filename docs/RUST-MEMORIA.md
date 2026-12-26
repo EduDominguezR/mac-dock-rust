@@ -1,5 +1,32 @@
 # RUST-MEMORIA — Presupuesto y desglose de memoria (MacDock Rust)
 
+## Ronda v21: comparación intercalada válida
+
+Tres ventanas por celda, 12/12 válidas y cero descartes en el medidor
+corregido. Orden `v20 BASE → v18 BASE → v20 COMPLETO → v18 COMPLETO`,
+repetido tres veces, el 26/12/2026 entre 01:03 y 01:47 (UTC−08).
+Duración por ventana: 182,586–182,732 s, siete muestras cada 26 s.
+
+| Perfil | v18 Private | v20 publicado como v21 | v18 CPU | v21 CPU |
+|---|---:|---:|---:|---:|
+| BASE | 9,57 MiB | 9,51 MiB | 0,002139 % | 0,002139 % |
+| COMPLETO | 12,88 MiB | 12,91 MiB | 0,035295 % | 0,036341 % |
+
+Private es la mediana de las medianas de ventana; CPU, la mediana
+de CPU integrada durante cada ventana y normalizada por núcleos.
+COMPLETO: +0,03 MiB y +0,001045 puntos de CPU (+2,96 % relativo),
+dentro de ±1,5 MiB / ±20 % y de 13,5 MiB / 0,1 %. BASE ronda 10 MiB.
+No procede atribución adicional: CPU COMPLETO no supera 0,09 %.
+Módulos: 63 BASE y 67 COMPLETO en ambas versiones, sin variación.
+
+Primer plano, timestamp de entrada y aparcado comprobados por muestra.
+SMTC previo sin sesiones; configuración aislada guardada por ventana.
+Working Set solo informativo. Mínimo/mediana/máximo/amplitud de Private,
+Working Set, CPU, handles, GDI, USER, hilos y módulos en
+[RUST-REPOSO-V21.md](RUST-REPOSO-V21.md).
+Las 29 filas antiguas v18 BASE y las ejecuciones truncadas se excluyen;
+no demuestran una regresión del candidato.
+
 ## Ronda v20: reposo sin ventana admisible
 
 El EXE publicado de v18 se verificó por SHA-256 y se escaneó la copia

@@ -2,6 +2,39 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v21
+
+- Entrada `b9f85a5acaaca6cdd12b3a0dcf2da55f693afe8c`: solo seis documentos
+  difieren del árbol del candidato `5586c94`. Se reutilizan EXE, ZIP y
+  puertas v20; no se recompila ni se cambia código.
+- Se abandonó la campaña multiventana: el padre agotaba 270 s cuando
+  empezaba v20, dejando muestras truncadas. `-Desde` no seleccionaba la
+  celda y se reutilizaban nombres. Las 29 filas históricas etiquetadas
+  válidas eran solo v18 BASE y se excluyen de la comparación.
+- El nuevo medidor temporal ejecuta una sola ventana por llamada,
+  importa las cuatro definiciones originales mediante AST, comprueba
+  su carga y usa nombres únicos. Conserva `tools/medir.ps1`, sin GPU
+  (no requerido), y registra módulos, foco, entrada e hilos.
+- Se fija PerMonitorV2 solo en el hilo del medidor: pantalla física
+  1920×1080, aparcado `(960,454)`, rectángulos en el mismo sistema.
+  No cambia DPI, resolución ni monitores del usuario.
+- Las doce consultas SMTC previas no encontraron sesiones. No hizo
+  falta esperar reproducción. No se acredita una espera de veinte
+  minutos en los intentos antiguos ni se controló audio ajeno.
+- MenuBar queda NO VERIFICADA: `BandejaReal` solo activa el Dock.
+  Su ruta compartida se leyó, pero no existe un disparador de prueba
+  de MenuBar en el candidato. Se conserva el veto de entrada sintética
+  y de cambios de producto; no se crea fixture ni se invoca un icono
+  personal. La prueba solicitada permanece pendiente.
+- Según el alcance v21, el reposo es la puerta restante de publicación;
+  MenuBar es una comprobación independiente pendiente. Las doce
+  ventanas pasan y permiten publicar el mismo candidato con notas v21.
+- Antes de copiar se verifican diez archivos v18 y se respaldan en
+  `%TEMP%\opencode\RUST-prev-v18`. Los ZIP mantienen sus bytes y nombres
+  internos; las notas externas identifican v21 y los planes en seco.
+- Se conservan notas antiguas como historial. Publicación Rust en
+  `dist-rust/` y `Releases-rust/`; los destinos C# no se mezclan.
+
 ## Ronda v20
 
 - Entrada verificada: `1945f78fe4f8961143b2181039df7fa7a252fe00`, rama

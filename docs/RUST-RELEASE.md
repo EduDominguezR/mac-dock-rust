@@ -1,5 +1,33 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
+## v21: publicado el 26/12/2026
+
+Se publican los bytes del candidato v20, fuente `5586c94`, sin nueva
+compilación. La comparación de reposo v21 pasa; las demás puertas se
+reutilizan de v20. Entrega en `dist-rust/` y `Releases-rust/`:
+
+| Archivo | SHA-256 |
+|---|---|
+| `MacDock.exe` | `CEFC29FAC19C017E5EC64AA580DCADB4A9B3B90C448D48CA056E92418778C746` |
+| `MacDock-Portable.zip` | `1209093FD3273023257DE00F7C16E4EF358AA9CE161364C7D9AE28A8A477EFFF` |
+| `MacDock-Instalador.zip` | `0D07D3C407F347A7E09F26BC5A81C74CCF7551D3811D2EB0089C9356BABF39DC` |
+| `NOTAS-v21.md` | `FCAC34BCB18ED62C9C6D92D80A4693AD3ED0A20DE1BF45BED55C6D3BBF2C133B` |
+| `SHA256SUMS.txt` | `3C55543FC3CFC9640562FEA6857CDDA8A449B0F1C4CE6B65A0CB941352746D42` |
+
+Diez copias cotejadas archivo a archivo, guardas Defender antes y
+después de copiar. Respaldo verificado de los diez archivos publicados
+v18 en `%TEMP%\opencode\RUST-prev-v18`, con manifiesto de origen.
+Los ZIP conservan documentación interna v20; NOTAS-v21 identifica la
+publicación. Notas antiguas conservadas como historia.
+
+BASE: 9,51 MiB / 0,00214 %. COMPLETO: 12,91 MiB / 0,03634 %,
+sin regresión frente a v18. Prueba independiente MenuBar pendiente;
+Windows 10 y monitor secundario NO VERIFICADOS.
+El «Instalador» ofrece planes en seco, no instalación real validada.
+CoreMessaging sigue abierto. Más límites en NOTAS-v21.
+
+Las secciones siguientes conservan el estado de sus rondas originales.
+
 ## v20: candidato retenido
 
 `%TEMP%\opencode\v20\candidato-final`, árbol limpio exportado
