@@ -1,280 +1,193 @@
-<div align="center">
+# MacDock Rust
 
-<img src="docs/img/carpeta.png" width="88" alt="Icono de MacDock">
+[English](#english)
 
-# MacDock
+## Qué es MacDock
 
-**Un Dock estilo macOS para Windows 10 y 11, escrito en C# y sin programas pesados.**
+MacDock es un Dock inspirado en macOS para Windows, escrito en Rust.
+Es un proyecto independiente, sin afiliación con Apple. El código C#
+original se conserva como referencia.
 
-`Windows 10/11 x64` · `.NET Framework 4` · `MIT` · `Candidato 1.0`
+## Requisitos y descarga
 
-[Qué es](#qué-es-y-qué-no-es) · [Galería](#galería) · [Funciones](#funciones) · [Rendimiento](#rendimiento) · [Instalación](#instalación) · [Preguntas](#preguntas-frecuentes)
+- Windows 11 x64: probado en el entorno descrito en [las pruebas](docs/RUST-PRUEBAS-FINAL.md).
+  Windows 10: **NO VERIFICADO**.
+- Descarga `MacDock-Portable.zip` y `SHA256SUMS.txt` de la misma entrega
+  en [Releases-rust](Releases-rust/). En la carpeta de descarga, ejecuta
+  `Get-FileHash -Algorithm SHA256 .\MacDock-Portable.zip` en PowerShell
+  y compara el resultado con la línea del ZIP en el manifiesto.
+- Extrae el ZIP completo y abre `MacDock.exe`. El portable no necesita
+  instalarse. Cierra MacDock desde su menú antes de sustituir el EXE.
+- `MacDock-Instalador.zip` contiene ejecutables de mantenimiento por
+  usuario. Con `--dry-run` muestran el plan; sin él, la confirmación
+  puede escribir archivos, el registro HKCU y accesos del menú Inicio.
+  Instalación, actualización y desinstalación reales: **NO VERIFICADAS**.
+  Usa el portable si no necesitas esos cambios.
 
-| Tema claro | Tema oscuro |
+## Primer inicio y controles
+
+Abre **Ajustes de MacDock** desde el menú contextual del Dock.
+Las funciones siguientes están implementadas; el alcance de las
+pruebas por componente está en [RUST-PRUEBAS-FINAL](docs/RUST-PRUEBAS-FINAL.md).
+
+| Función | Uso |
 |---|---|
-| <img src="docs/img/dock-claro.png" alt="Dock de MacDock en tema claro" width="100%"> | <img src="docs/img/dock-oscuro.png" alt="Dock de MacDock en tema oscuro" width="100%"> |
+| Dock | Pasa el puntero por los iconos para usar la lupa. Haz clic para abrir o activar una ventana; arrastra para reordenar los favoritos. |
+| Barra superior e Isla | Actívalas en Ajustes. La barra ofrece reloj y accesos a paneles; la Isla cambia entre su vista compacta y la expandida. |
+| Lanzador | Ábrelo desde el Dock y escribe para buscar. La opción de toque de la tecla Windows es independiente. En v21 se ha registrado un cierre en el hook de teclado; deja esa opción apagada si te afecta. |
+| Finder, Spotlight y Quick Look | Finder navega en iconos, lista, columnas o galería. Spotlight reúne búsqueda y calculadora. Espacio sobre un archivo admitido abre Quick Look; la integración con Explorer tiene su propio interruptor. |
+| Centro de Control, Ajustes y widgets | Elige Clásico o Cápsulas en Ajustes; activa allí también los widgets de reloj, calendario y batería. Los controles de hardware real tienen cobertura limitada. |
+| Modo juego y `^` | Modo juego suspende integraciones según su configuración. `^` abre el desbordamiento nativo de la bandeja. Se probó desde el Dock; desde la barra superior sigue pendiente. |
 
-</div>
+## Datos y rendimiento
 
----
-
-## Índice
-
-- [Qué es y qué no es](#qué-es-y-qué-no-es)
-- [Galería](#galería)
-- [Funciones](#funciones)
-- [Rendimiento](#rendimiento)
-- [Instalación](#instalación)
-- [Desinstalar](#desinstalar)
-- [Seguridad y Defender](#seguridad-y-defender)
-- [Atajos](#atajos)
-- [Preguntas frecuentes](#preguntas-frecuentes)
-- [Compilar desde el código](#compilar-desde-el-código)
-- [Estado y límites](#estado-y-límites)
-- [Créditos y licencia](#créditos-y-licencia)
-
-## Puerto a Rust (en curso)
-
-Esta carpeta (`mac-os-rust`) es el puerto a Rust del MacDock de arriba:
-el C# original queda intacto en `src/*.cs` como referencia y el workspace
-está en `rust/` (un crate por área: `core`, `native`, `render`, `battery`,
-`media`, `installer`, `dock`, `island`, `menubar`, `launcher`, `finder`,
-`spotlight`, `quicklook`, `control-center` y la app). Compila con:
+La carpeta habitual es `%LOCALAPPDATA%\MacDock`, también para el
+portable. Guarda una copia de `config.ini` antes de cambiar de versión.
+Para probar sin usar esa carpeta, abre PowerShell junto al EXE y usa:
 
 ```powershell
-.\build-rust.ps1
+$datos = Join-Path $env:TEMP 'opencode\macdock-prueba'
+New-Item -ItemType Directory -Force -Path $datos | Out-Null
+.\MacDock.exe --datos $datos
 ```
 
-Deja `dist\MacDock.exe` y `Releases\MacDock-Portable.zip` con SHA-256
-verificado. Lo ya portado (configuración, geometría, calculadora, letras,
-clima en caché, baterías/PnP, respaldos del instalador en seco y la
-superficie premultiplicada) está en [docs/REPORT.md](docs/REPORT.md); el
-mapa completo de módulos y lo pendiente, en
-[docs/RUST-INVENTARIO.md](docs/RUST-INVENTARIO.md). La ventana del Dock y
-demás GUI están todavía **pendientes** (el binario avisa al arrancar).
+No abras una segunda instancia si MacDock ya está activo. En v21, las
+medianas en reposo fueron **9,51 MiB / 0,00214 % CPU** en BASE y
+**12,91 MiB / 0,03634 %** en COMPLETO. Son perfiles de prueba, no
+promesas sobre otras configuraciones. Protocolo, muestras y comparación
+de versiones: [RUST-MEMORIA](docs/RUST-MEMORIA.md).
 
-## Qué es y qué no es
+## Límites, Defender y preguntas frecuentes
 
-MacDock es **un solo programa** hecho en C# con el compilador que ya trae Windows (.NET Framework
-4 y WinForms). No usa Electron, ni Rainmeter, ni programas de terceros, y **no inyecta código en
-otras aplicaciones**: dibuja sus propias capas por encima del escritorio y usa la configuración
-oficial de Windows.
-
-- **Es** un Dock con lupa, pilas, vista previa de ventanas, barra superior, isla dinámica, Centro de
-  Control, lanzador, Finder, Spotlight y Quick Look.
-- **No es** software de Apple ni una copia de macOS. Es un proyecto independiente, no afiliado ni
-  respaldado por Apple. No usa imágenes, fuentes ni iconos de Apple: los iconos de prueba, el cursor
-  y los fondos son dibujos propios o software libre.
-- Parte del trabajo original de [Cristhianmcc/macdock](https://github.com/Cristhianmcc/macdock)
-  (licencia MIT). Este repositorio lo amplía con isla dinámica, Centro de Control, lanzador,
-  lupa, batería de periféricos y un largo etcétera.
-
-## Galería
-
-Capturas de un proceso aislado con datos de prueba; dispositivos y apps son ficticios.
-
-| Dock con lupa y tooltip | Lanzador con búsqueda |
-|---|---|
-| <img src="docs/img/dock-lupa.png" alt="Dock con la lupa activa y el tooltip del icono"> | <img src="docs/img/lanzador.png" alt="Lanzador con la cuadrícula de apps y buscador"> |
-| **Centro de Control, estilo Clásico** | **Centro de Control, estilo Cápsulas** |
-| <img src="docs/img/centro-clasico.png" alt="Centro de Control con el estilo clásico"> | <img src="docs/img/centro-capsulas.png" alt="Centro de Control con cápsulas"> |
-| **Batería de periféricos** | **Ajustes de MacDock** |
-| <img src="docs/img/perifericos-popup.png" alt="Cuadro de periféricos con batería y una fila seleccionada"> | <img src="docs/img/ajustes-general.png" alt="Ajustes de MacDock, sección General"> |
-| **Apariencia** | **Finder** |
-| <img src="docs/img/ajustes-apariencia.png" alt="Ajustes de MacDock, sección Apariencia"> | <img src="docs/img/finder.png" alt="Finder de MacDock con archivos"> |
-| **Spotlight** | **Barra superior** |
-| <img src="docs/img/spotlight.png" alt="Spotlight de MacDock con resultados"> | <img src="docs/img/barra-superior.png" alt="Barra superior de MacDock"> |
-
-## Funciones
-
-### Dock y lupa
-
-- Apps con sus iconos reales, efecto lupa y un punto bajo las que están abiertas.
-- Rebote al abrir, clic para abrir o traer al frente, arrastrar para reordenar.
-- Suelta archivos en el Dock: se abren con la app, se mueven a Descargas o Escritorio, o van a la
-  Papelera (recuperables).
-- Se esconde cuando una ventana lo tapa y vuelve al llevar el mouse al borde inferior.
-
-### Vista previa y animaciones
-
-- Vista previa de ventanas reales con miniaturas de DWM; clic para activar una, sin robar el foco.
-- Animaciones de apertura, minimización Genie y cierre, activables por separado.
-- **Reproducir muestra** prueba los tres efectos sin capturar ventanas abiertas; desactivadas no
-  existe ni el hilo de captura ni sus temporizadores.
-
-### Pilas
-
-- Escritorio y Descargas como paneles agrupados por fecha, con miniaturas y buscador.
-- Entra en carpetas sin salir de la pila y arrastra archivos a cualquier app.
-
-### Barra superior e isla dinámica
-
-- Menú del sistema, app activa, bandeja, Wi-Fi, volumen, batería y reloj.
-- Barra autoocultable y menú compacto opcionales.
-- **Apagada por defecto**: cápsula, ojos, parpadeo, música, clima y paneles se activan en Ajustes.
-- Paneles con rueda o flechas; la isla se puede arrastrar y recordar su último panel.
-
-### Centro de Control
-
-- Dos estilos: **Clásico** y **Cápsulas**, con fondo de cristal opcional.
-- Brillo, volumen, Wi-Fi, Bluetooth, No molestar, compartir cercano, multimedia y periféricos.
-- Editor de controles con orden y tamaño; restaurar la distribución inicial.
-
-### Lanzador
-
-- Sustituye al menú Inicio: cuadrícula, favoritos, recientes, búsqueda y categorías.
-- Opcional en el Dock, en la barra y con la tecla Windows (apagado por defecto).
-
-### Batería de periféricos
-
-- Anillos de batería en el Dock, la isla y el Centro, con porcentaje y rayo de carga.
-- Renombra u oculta dispositivos desde el Centro de Control.
-
-### Finder, Spotlight y Quick Look
-
-- Finder propio con favoritos, iconos o lista, columnas, galería, búsqueda y etiquetas de color.
-- Copiar, cortar, pegar, renombrar, papelera, arrastrar y soltar, y «Abrir terminal aquí».
-- Spotlight (Alt + Espacio) y Quick Look (Espacio) también en el Explorador de Windows.
-
-### Ajustes de MacDock
-
-- Secciones de General a Lanzador, búsqueda con Ctrl+F, navegación atrás/adelante, rueda y teclado. Cada opción indica su clave de `config.ini` en [docs/CONFIGURACION.md](docs/CONFIGURACION.md).
-
-### Windows y energía
-
-- Plan de energía, tapa, atenuar pantalla, suspensión y umbral de ahorro, por batería y corriente.
-- Restaurar cada ajuste a su valor original guardado.
-
-## Rendimiento
-
-Medido en un proceso aislado, `Diagnostico=0`, mediana de 3 tomas de 60 s (12/12/2026). Detalle,
-condiciones y compilaciones en [docs/RENDIMIENTO.md](docs/RENDIMIENTO.md).
-
-| Estado en reposo | Memoria privada | CPU de un núcleo |
-|---|---:|---:|
-| Dock solo | 33,77 MiB | 0,000 % |
-| Dock con la Isla (configuración por defecto) | 35,95 MiB | 0,000 % |
-| Tras abrir y cerrar el Centro de Control y el Lanzador | 41,67 MiB | 0,000 % |
-
-En 60 ciclos de T1: Private 25,59 MiB, 273 handles y GDI/USER 31/21, sin crecimiento.
-
-Fotograma del Dock con 20 elementos (una corrida, ruido de la máquina ±20 %):
-
-| Escala | p95 | Máximo |
-|---|---:|---:|
-| 1,8x · 100 % | 14,90 ms | 18,45 ms |
-| 1,8x · 125 % | 19,98 ms | 22,57 ms |
-| 1,8x · 150 % | 32,00 ms | 33,77 ms |
-
-La meta de 16 ms de p95 a 125 % **no se alcanza**; el límite está en los iconos (GDI+ filtra
-siempre, ~0,25 ms por icono) y en la presentación. No se maquilla: las palancas probadas y sus
-resultados están en [docs/PERF4.md](docs/PERF4.md).
-
-## Instalación
-
-Requisitos: **Windows 10 u 11 de 64 bits**. .NET Framework 4 ya viene con Windows; no hace falta
-Visual Studio, ni administrador, ni instalar nada más.
-
-1. Consigue el paquete del proyecto (`MacDock-Instalador.zip` o `MacDock-Portable.zip`) o genéralo
-   con `build.ps1` (ver [Compilar desde el código](#compilar-desde-el-código)).
-2. **Instalador:** descomprime y ejecuta `Instalar MacDock.exe`. Arranca con la sesión y ofrece el
-   desinstalador. **Portable:** descomprime en una carpeta y ejecuta `MacDock.exe`.
-3. El paquete se regenera al publicar cada versión, así que los hashes cambian. Compara el SHA-256
-   del ejecutable con el que figura en el `LEEME.txt` del propio paquete.
-
-## Desinstalar
-
-- `Desinstalar MacDock.exe`, o Inicio → **Desinstalar MacDock**, o Configuración → Aplicaciones.
-- Restaura los ajustes respaldados, avisa si queda alguno pendiente y conserva los respaldos. Solo
-  pide administrador si tiene que recuperar los iconos de la antigua opción Carpetas azules.
-
-## Seguridad y Defender
-
-- El ejecutable **no está firmado digitalmente**. Los motores de reputación y de aprendizaje
-  automático suelen marcar ejecutables nuevos sin firma; puede pasar con MacDock.
-- Verifica siempre el SHA-256 contra el `LEEME.txt` del paquete y descarga solo de la fuente oficial.
-- Si Defender bloquea el archivo, **no lo restaures, no añadas exclusiones y no desactives
-  Defender**. Repórtalo a Microsoft como falso positivo con el hash y el nombre del archivo.
-- MacDock no modifica archivos de Windows ni se inyecta en otras apps. El uso normal no necesita
-  administrador; la restauración de iconos antiguos puede pedirlo al desinstalar.
-
-## Atajos
-
-| Atajo | Acción |
-|---|---|
-| **Alt + Espacio** | Abrir o cerrar Spotlight |
-| **Espacio** | Quick Look del archivo seleccionado |
-| **Mayús + clic derecho** | Menú completo de Windows |
-| Esquina superior | Ver todas las ventanas |
-| Esquina inferior izquierda | Mostrar el escritorio |
-| **Ctrl+F** | Buscar en Ajustes de MacDock |
-| Finder: **Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4** | Iconos / lista / columnas / galería |
-| Finder: **Ctrl+Mayús+F** | Filtros de búsqueda |
-| Finder: **Ctrl+Mayús+.** | Mostrar archivos ocultos |
-| **Tecla Windows** (opcional) | Lanzador, si se activa en Ajustes → Lanzador |
-
-## Preguntas frecuentes
-
-**¿Es seguro?**
-No se inyecta en otras apps ni modifica archivos del sistema. Todo lo que cambia en Windows se
-respalda y se puede restaurar desde Ajustes o el desinstalador.
-
-**¿Por qué no cambia los menús dentro de cada app?**
-Eso exige inyectar código en cada programa. MacDock prefiere capas propias y configuración oficial.
-
-**No aparece la vista previa.**
-Comprueba que la app esté abierta, que el Dock esté visible y que `VistaPrevia` no sea `0`.
-
-**La isla no se ve.**
-Viene apagada por defecto: actívala en Ajustes → Isla dinámica o pon `Isla=1` en `config.ini`.
-
-**Al pulsar Suspender, el equipo hiberna o se apaga.**
-MacDock pide la suspensión con `SetSuspendState(Suspend, false, false)`. Prueba también la
-suspensión de Windows y consulta `powercfg /a`.
-
-**¿Dónde se guardan las opciones?**
-En `%LOCALAPPDATA%\MacDock\config.ini`. La tabla completa está en
-[docs/CONFIGURACION.md](docs/CONFIGURACION.md).
+- **NO VERIFICADO:** Windows 10, segundo monitor y escalas mixtas,
+  radios y periféricos reales, juegos con anti-trampas, OneDrive a
+  demanda, UNC/USB y mantenimiento real. Consulta
+  [las comprobaciones manuales](docs/RUST-VERIFICACION-MANUAL.md).
+- **¿Aparece Inicio junto al Lanzador o MacDock se cierra?** En
+  **Ajustes → Lanzador**, desactiva el Lanzador con la tecla Windows
+  (`LanzadorTeclaWin=0` en `config.ini` con MacDock cerrado).
+- **¿Espacio afecta al Explorador?** Desactiva **Quick Look en el
+  Explorador** (`QuickLookExplorer=0`). Esto no desactiva Quick Look
+  dentro de Finder. Las dos opciones apagadas deshabilitan el hook de
+  teclado de MacDock.
+- **¿Defender o SmartScreen muestra un aviso?** Los EXE no están
+  firmados. No restaures archivos, no añadas exclusiones ni eludas el
+  aviso. Anota SHA-256, hora y DetectionID si aparece y consulta
+  [cómo solicitar revisión](docs/RUST-DEFENDER.md).
 
 ## Compilar desde el código
 
-No necesitas Visual Studio:
+Desde la raíz en PowerShell, `.\build-rust.ps1 -SoloCompilar` compila
+sin ejecutar ni publicar. El script usa MSVC si encuentra `link.exe`;
+si no, usa el toolchain Rust `stable-x86_64-pc-windows-gnu`.
+MinGW `windres` incrusta el icono y el manifiesto. El script imprime
+la ruta y el SHA-256 del EXE. Las funciones Cargo `test-harness`
+(pruebas e instrumentación) y `herramientas-elevadas` (mantenimiento
+de desarrollo que puede requerir elevación) se excluyen de la entrega.
+
+## Repositorio, documentación y licencia
+
+- `rust/crates/`: aplicación Rust y sus módulos; `src/`: referencia C#.
+- `docs/`: [estado](docs/RUST-PROGRESO.md), [inventario](docs/RUST-INVENTARIO.md),
+  [pruebas](docs/RUST-PRUEBAS-FINAL.md) y [publicación](docs/RUST-RELEASE.md).
+- `dist-rust/`: archivos sueltos; `Releases-rust/`: paquetes y manifiestos.
+- [MIT](LICENSE), basado en [Cristhianmcc/macdock](https://github.com/Cristhianmcc/macdock).
+  Inter es de The Inter Project Authors y se distribuye bajo
+  [SIL Open Font License 1.1](src/fonts/OFL.txt).
+
+## English
+
+[Español](#macdock-rust)
+
+### What MacDock is
+
+MacDock is a macOS-inspired dock for Windows, written in Rust.
+It is an independent project with no affiliation to Apple. The
+original C# code remains in the repository as a reference.
+
+### Requirements and download
+
+- Windows 11 x64 was tested in the environment described in the
+  [test report](docs/RUST-PRUEBAS-FINAL.md). Windows 10 is **UNVERIFIED**.
+- Download `MacDock-Portable.zip` and `SHA256SUMS.txt` from the same
+  release in [Releases-rust](Releases-rust/). From the download folder
+  in PowerShell, run `Get-FileHash -Algorithm SHA256 .\MacDock-Portable.zip`
+  and compare the result with the ZIP entry in the manifest.
+- Extract the entire archive and open `MacDock.exe`. The portable
+  build needs no installation. Exit MacDock from its menu before
+  replacing the executable.
+- `MacDock-Instalador.zip` contains per-user setup tools. With
+  `--dry-run` they show the plan. Without it, confirming can write
+  files, HKCU registry entries and Start menu shortcuts.
+  Real installation, updating and removal are **UNVERIFIED**. Use
+  the portable build if you do not need those changes.
+
+### First run and controls
+
+Open **MacDock Settings** from the Dock context menu. The following
+features are implemented; coverage by component is in the
+[test report](docs/RUST-PRUEBAS-FINAL.md).
+
+| Feature | How to use it |
+|---|---|
+| Dock | Hover over icons to magnify them. Click to open or activate a window; drag to reorder favorites. |
+| MenuBar and Dynamic Island | Enable them in Settings. MenuBar provides a clock and panel shortcuts; the Island switches between compact and expanded views. |
+| Launcher | Open it from the Dock and type to search. The Windows-key tap is a separate option. A keyboard hook crash has been recorded in v21; leave the option off if affected. |
+| Finder, Spotlight and Quick Look | Finder has icon, list, column and gallery views. Spotlight combines search and calculation. Space opens Quick Look for supported files; Explorer integration has its own switch. |
+| Control Center, Settings and widgets | Choose Classic or Capsules in Settings, where you can also enable clock, calendar and battery widgets. Physical hardware controls have limited coverage. |
+| Game mode and `^` | Game mode suspends integrations according to its settings. `^` opens the Windows tray overflow. The Dock entry was tested; the MenuBar entry is still pending. |
+
+### Data and performance
+
+The usual data folder is `%LOCALAPPDATA%\MacDock`, including for the
+portable build. Back up `config.ini` before changing versions.
+To test with separate data, open PowerShell next to the executable:
 
 ```powershell
-.\build.ps1
+$data = Join-Path $env:TEMP 'opencode\macdock-test'
+New-Item -ItemType Directory -Force -Path $data | Out-Null
+.\MacDock.exe --datos $data
 ```
 
-El resultado queda en `dist\` y `Releases\MacDock-Instalador.zip`, con instalador, desinstalador,
-LEEME y la licencia de la fuente Inter.
+Do not open a second instance while MacDock is active. The v21 idle
+medians were **9.51 MiB / 0.00214% CPU** in BASE and
+**12.91 MiB / 0.03634%** in COMPLETO. These are test profiles;
+other configurations can differ. See [RUST-MEMORIA](docs/RUST-MEMORIA.md)
+for the protocol, samples and version comparison.
 
-| Archivo | Qué contiene |
-|---|---|
-| `src/Dock.cs` | Dock, lupa, pilas, opciones, configuración y atajos |
-| `src/DockPreview.cs` | Vista previa de ventanas con miniaturas de DWM |
-| `src/WindowAnimations.cs` | Animaciones de apertura, Genie y cierre |
-| `src/MenuBar.cs` | Barra superior y menú del sistema |
-| `src/Island.cs` · `src/IslandWeather.cs` | Isla dinámica, paneles y clima |
-| `src/ControlCenterCapsules.cs` · `src/DeviceDrawer.cs` | Centro de Control y periféricos |
-| `src/Launcher.cs` · `src/LauncherSurface.cs` | Lanzador |
-| `src/Finder.cs` · `src/Spotlight.cs` · `src/QuickLook.cs` | Buscador y vistas de archivos |
-| `src/Stack.cs` · `src/ShellMenu.cs` | Pilas y menú del escritorio |
-| `src/Ajustes.cs` · `src/AjustesControls.cs` | Ventana de Ajustes y sus controles |
-| `src/Setup.cs` · `src/InstallerBackups.cs` | Instalador, desinstalador y respaldos |
-| `src/WindowsPreferences.cs` · `src/PowerActions.cs` | Ajustes de Windows y energía |
-| `src/BatteryHub.cs` · `src/PeripheralBattery.cs` · `src/PnpBatteryProvider.cs` | Batería de periféricos |
-| `src/Native.cs` · `src/Ui.cs` · `src/RenderSurface.cs` | Interoperabilidad y dibujo |
+### Limitations, Defender and FAQ
 
-## Estado y límites
+- **UNVERIFIED:** Windows 10, secondary monitors and mixed scaling,
+  physical radios and peripherals, games with anti-cheat,
+  OneDrive on-demand, UNC/USB and real setup or removal. See the
+  [manual checks](docs/RUST-VERIFICACION-MANUAL.md).
+- **Start opens with the Launcher, or MacDock closes?** Turn off
+  the Windows-key Launcher option in **Settings → Launcher**
+  (`LanzadorTeclaWin=0` in `config.ini` while MacDock is closed).
+- **Space affects Explorer?** Turn off **Quick Look in Explorer**
+  (`QuickLookExplorer=0`). Quick Look inside Finder stays available.
+  With both options off, MacDock disables its keyboard hook.
+- **Defender or SmartScreen shows a warning?** The EXEs are unsigned.
+  Do not restore files, add exclusions or bypass the warning. Record
+  the SHA-256, time and DetectionID if shown and see
+  [how to request a review](docs/RUST-DEFENDER.md).
 
-- Candidato 1.0. El paquete se regenera en cada publicación; el manifiesto anterior
-  ([docs/RC-1.0.md](docs/RC-1.0.md)) tiene hashes que ya no corresponden.
-- **NO VERIFICADO:** Windows 10, multimonitor, DPI distinto de 100/125/150 %, 144 Hz, pantalla completa exclusiva, lector de pantalla, instalador y binario de publicación ejecutados.
-- El Centro y el Lanzador conservan ~4,2 y ~1,5 MiB tras cerrarse; no crece en 60 ciclos ([detalle](docs/RENDIMIENTO.md)).
+### Build from source
 
-## Créditos y licencia
+From the repository root in PowerShell, `.\build-rust.ps1 -SoloCompilar`
+builds without running or publishing. It uses MSVC if `link.exe`
+is available, otherwise the Rust `stable-x86_64-pc-windows-gnu`
+toolchain. MinGW `windres` embeds the icon and manifest. The build
+prints the EXE path and SHA-256. The Cargo features `test-harness`
+(tests and instrumentation) and `herramientas-elevadas` (developer
+maintenance tools that may require elevation) are excluded from releases.
 
-- Código: **MIT** — ver [LICENSE](LICENSE).
-- Fuente **Inter** © The Inter Project Authors, licencia **SIL Open Font License 1.1**
-  ([src/fonts/OFL.txt](src/fonts/OFL.txt)).
-- Proyecto original: [Cristhianmcc/macdock](https://github.com/Cristhianmcc/macdock). Gracias por
-  la base y por la licencia.
+### Repository, docs and license
+
+- `rust/crates/`: Rust application and modules; `src/`: C# reference.
+- `docs/`: [status](docs/RUST-PROGRESO.md), [inventory](docs/RUST-INVENTARIO.md),
+  [tests](docs/RUST-PRUEBAS-FINAL.md) and [release notes](docs/RUST-RELEASE.md).
+- `dist-rust/`: unpacked files; `Releases-rust/`: packages and manifests.
+- [MIT](LICENSE), based on [Cristhianmcc/macdock](https://github.com/Cristhianmcc/macdock).
+  Inter is by The Inter Project Authors and is distributed under the
+  [SIL Open Font License 1.1](src/fonts/OFL.txt).

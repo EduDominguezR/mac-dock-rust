@@ -173,17 +173,15 @@ Copy-Item -LiteralPath $exe (Join-Path $dist "MacDock.exe") -Force
 Copy-Item -LiteralPath (Join-Path $srcDir "MacDock.manifest") $dist -Force
 Copy-Item -LiteralPath (Join-Path $srcDir "dock.ico") $dist -Force
 Copy-Item -LiteralPath (Join-Path $srcDir "fonts\OFL.txt") (Join-Path $dist "Inter-licencia-OFL.txt") -Force
-$leeme = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $srcDir "LEEME.txt")
-$leeme += "`r`n`r`nNota (puerto a Rust, en curso): este paquete es el ejecutable Rust y " +
-    "todavia no incluye instalador/desinstalador reales; ver docs/RUST-INVENTARIO.md.`r`n"
-Set-Content -Encoding UTF8 -LiteralPath (Join-Path $dist "LEEME.txt") -Value $leeme.TrimEnd()
+$leeme = Join-Path $root "tools\README-usuario.txt"
+Copy-Item -LiteralPath $leeme -Destination (Join-Path $dist "LEEME.txt") -Force
 
 # Verificación SHA-256 archivo a archivo
 $hashDist = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $dist "MacDock.exe")).Hash
 if ($hashExe -ne $hashDist) { throw "SHA-256 de dist-rust\MacDock.exe no coincide con el compilado." }
 Write-Host "SHA-256 MacDock.exe = $hashExe"
 
-# Releases\MacDock-Portable.zip (con el hash anunciado en su LEEME, como build.ps1)
+# Releases-rust\MacDock-Portable.zip
 $stage = Join-Path $env:CARGO_TARGET_DIR "portable-stage"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
@@ -191,9 +189,7 @@ Copy-Item -LiteralPath $exe (Join-Path $stage "MacDock.exe") -Force
 Copy-Item -LiteralPath (Join-Path $srcDir "MacDock.manifest") $stage -Force
 Copy-Item -LiteralPath (Join-Path $srcDir "dock.ico") $stage -Force
 Copy-Item -LiteralPath (Join-Path $srcDir "fonts\OFL.txt") (Join-Path $stage "Inter-licencia-OFL.txt") -Force
-$portableReadme = (Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $srcDir "LEEME-portable.txt")).
-    Replace('{EXE_SHA256}', $hashExe)
-Set-Content -Encoding UTF8 -LiteralPath (Join-Path $stage "LEEME.txt") -Value $portableReadme.TrimEnd()
+Copy-Item -LiteralPath $leeme -Destination (Join-Path $stage "LEEME.txt") -Force
 $portableZip = Join-Path $releases "MacDock-Portable.zip"
 Remove-Item $portableZip -ErrorAction SilentlyContinue
 $package = "MacDock.exe", "LEEME.txt", "Inter-licencia-OFL.txt", "MacDock.manifest", "dock.ico" |
