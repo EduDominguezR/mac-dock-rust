@@ -7041,6 +7041,8 @@ fn burst_loop_inner(
                 };
                 consider(player_wake, "reproductor");
                 consider(widget_glass_wake, "widgets");
+                // Un clic fuera del menú no envía mensajes a nuestras ventanas.
+                consider(st.menu.is_some().then_some(16), "menu");
                 consider(st.icons_in_motion.then_some(16), "iconos");
                 consider(
                     st.window_animations
