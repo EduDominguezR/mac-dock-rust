@@ -367,7 +367,6 @@ pub fn shell_type_icon(extension: &str, directory: bool) -> Option<(i32, i32, Ve
     use windows::Win32::UI::Shell::{
         SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_USEFILEATTRIBUTES,
     };
-    use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
 
     if !ensure_com() {
         return None;
@@ -385,21 +384,52 @@ pub fn shell_type_icon(extension: &str, directory: bool) -> Option<(i32, i32, Ve
     };
     let mut info = SHFILEINFOW::default();
     unsafe {
-        let found = SHGetFileInfoW(
+        let _ = SHGetFileInfoW(
             PCWSTR(name.as_ptr()),
             attrs,
             Some(&mut info),
             std::mem::size_of::<SHFILEINFOW>() as u32,
             SHGFI_ICON | SHGFI_USEFILEATTRIBUTES,
         );
-        if found == 0 || info.hIcon.is_invalid() {
-            return None;
-        }
-        let bitmap = crate::gdiplus::BitmapImage::from_hicon(info.hIcon.0 as isize);
-        let _ = DestroyIcon(info.hIcon);
-        let bitmap = bitmap?;
-        Some((bitmap.width, bitmap.height, bitmap.read_argb_pixels()?))
+        type_icon_pixels(info.hIcon, directory)
     }
+}
+
+unsafe fn type_icon_pixels(
+    association: windows::Win32::UI::WindowsAndMessaging::HICON,
+    directory: bool,
+) -> Option<(i32, i32, Vec<u32>)> {
+    use windows::Win32::UI::Shell::{
+        SHGetStockIconInfo, SHGSI_ICON, SHSTOCKICONINFO, SIID_DOCNOASSOC, SIID_FOLDER,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
+    let icon = if association.is_invalid() {
+        // SHGetFileInfoW can report success with a null association icon.
+        let mut stock = SHSTOCKICONINFO {
+            cbSize: std::mem::size_of::<SHSTOCKICONINFO>() as u32,
+            ..Default::default()
+        };
+        SHGetStockIconInfo(
+            if directory {
+                SIID_FOLDER
+            } else {
+                SIID_DOCNOASSOC
+            },
+            SHGSI_ICON,
+            &mut stock,
+        )
+        .ok()?;
+        stock.hIcon
+    } else {
+        association
+    };
+    if icon.is_invalid() {
+        return None;
+    }
+    let bitmap = crate::gdiplus::BitmapImage::from_hicon(icon.0 as isize);
+    let _ = DestroyIcon(icon);
+    let bitmap = bitmap?;
+    Some((bitmap.width, bitmap.height, bitmap.read_argb_pixels()?))
 }
 
 /// `Shell.GetIcon`: píxeles ARGB del icono del elemento (32bpp).
@@ -552,6 +582,16 @@ pub fn path_aumid(path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn null_association_icon_uses_windows_stock_pixels() {
+        let _gdiplus = crate::gdiplus::Token::start().unwrap();
+        for directory in [false, true] {
+            let (width, height, pixels) =
+                unsafe { super::type_icon_pixels(Default::default(), directory) }.unwrap();
+            assert_eq!(pixels.len(), (width * height) as usize);
+            assert!(pixels.iter().any(|pixel| pixel >> 24 != 0));
+        }
+    }
     use super::*;
 
     #[test]
