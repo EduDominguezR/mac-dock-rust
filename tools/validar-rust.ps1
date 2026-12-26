@@ -16,7 +16,10 @@ param(
     [switch]$Reentrada,
     [ValidateSet('BASE', 'COMPLETO', 'JUEGO')][string[]]$PerfilCandidato = @('BASE', 'COMPLETO'),
     [ValidateSet(60, 260, 320)][int]$CiclosPorVentana = 60,
-    [string]$ReanudarCiclos
+    [string]$ReanudarCiclos,
+    [ValidateSet(100, 125, 150)][int[]]$EscalaLanzador = @(100, 125, 150),
+    [ValidateSet('claro', 'oscuro')][string[]]$TemaLanzador = @('claro', 'oscuro'),
+    [ValidateRange(1, 30)][int]$ParejasLanzador = 30
 )
 
 $ErrorActionPreference = 'Stop'
@@ -694,13 +697,13 @@ if ($CasoArnes -eq 'BandejaReal') {
 }
 if ($CasoArnes -eq 'LanzadorTiempos') {
     $options = @('AutoRefresh=0', 'VolumeHud=0', 'LanzadorVidrio=0', 'ModoJuego=0')
-    foreach ($dpi in 100, 125, 150) {
-        foreach ($theme in 'claro', 'oscuro') {
+    foreach ($dpi in $EscalaLanzador) {
+        foreach ($theme in $TemaLanzador) {
             $vars = @{
                 MACDOCK_TEST_LAUNCHER_STEPS = 'tiempos'
                 MACDOCK_TEST_LAUNCHER_MATRIX = "$dpi,$theme"
             }
-            for ($i = 1; $i -le 30; $i++) {
+            for ($i = 1; $i -le $ParejasLanzador; $i++) {
                 $label = '{0}-{1}-apertura-{2:D2}' -f $dpi, $theme, $i
                 Invoke-ArnesEnv $harness $vars $options 20000 $label
                 $data = Join-Path $run "MACDOCK_TEST_LAUNCHER_MATRIX-MACDOCK_TEST_LAUNCHER_STEPS-$label"

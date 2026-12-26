@@ -3278,8 +3278,11 @@ mod tests {
         std::fs::write(&shortcut, b"fixture").unwrap();
         let installed = catalog_stamp(data_dir);
         assert_ne!(installed, before);
+        std::fs::write(&shortcut, b"fixture actualizado").unwrap();
+        let changed = catalog_stamp(data_dir);
+        assert_ne!(changed, installed);
         std::fs::remove_file(shortcut).unwrap();
-        assert_ne!(catalog_stamp(data_dir), installed);
+        assert_ne!(catalog_stamp(data_dir), changed);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

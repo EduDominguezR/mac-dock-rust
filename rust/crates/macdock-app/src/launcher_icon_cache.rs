@@ -318,6 +318,10 @@ mod tests {
         assert_eq!(read_pack(&directory, 48, 0x0409, false, None), None);
         assert_eq!(read_pack(&directory, 60, 0x0C0A, false, None), None);
         assert_eq!(read_pack(&directory, 48, 0x0C0A, true, None), None);
+        let path = pack_path(&directory, 48);
+        let full = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &full[..full.len() - 1]).unwrap();
+        assert_eq!(read_pack(&directory, 48, 0x0C0A, false, None), None);
         std::fs::remove_dir_all(directory).unwrap();
     }
 }
