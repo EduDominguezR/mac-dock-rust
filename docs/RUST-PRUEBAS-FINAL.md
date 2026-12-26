@@ -1,5 +1,16 @@
 # Pruebas finales de MacDock Rust · v9
 
+## Ronda v23
+
+| Prueba | Resultado |
+|---|---|
+| Hook de teclado instalado | Dos cierres ANTES; 300 toques breves DESPUÉS y otros 300 con el árbol final, sin cierre y con un cambio del Lanzador por toque en ambos lotes. [Forense](RUST-FORENSE-V22.md#ronda-v23-hook-instalado-en-windows-11). |
+| Menú contextual del Dock | Falló el clic exterior corto de 65 ms; 10/10 cierres con la corrección. Confirmados con el mismo SHA-256 del release limpio. |
+| fmt y Clippy | Aprobados, Clippy `-D warnings` con y sin arnés. |
+| Unitarias sin arnés | 413/413 aprobadas; `v23\unitarias-normal-150622666`. |
+| Paquete | EXE y ZIP verificados, escaneados y sin cadenas de arnés. [Distribución](RUST-RELEASE.md#v23-candidato-de-escritorio-retenido). |
+| Escritorio | Las aperturas de Lanzador, Spotlight y Ajustes se comprobaron; su recorrido completo sigue pendiente. [Barrido](RUST-BARRIDO-V22.md#continuación-v23). |
+
 ## Ronda v22
 
 Base `c608f19`: 39 archivos C#, diez archivos publicados y 14 IDs

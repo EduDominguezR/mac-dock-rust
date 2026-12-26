@@ -1,5 +1,50 @@
 # Forense v22: tecla Windows
 
+## Ronda v23: hook instalado en Windows 11
+
+Dos exportaciones, `c608f19` (ANTES) y `0cf2671` (DESPUÉS), con
+la admisión de Win marcado habilitada solo en el arnés. El conductor
+usó `SendInput`; no envió `MacDockWinTap` ni invocó el Lanzador
+directamente. El modo `--primer-plano` no instala el hook, por lo
+que se excluyeron los ensayos iniciales que lo usaron. Pasadas
+válidas con `--datos`, `HideTaskbar=0` y una ventana de prueba propia.
+
+| Toque breve, integración activa | Enviados | Cierres | Inicio + Lanzador | Inicio suprimido | Una apertura / un cierre |
+|---|---:|---:|---:|---:|---:|
+| ANTES, arranques separados | 2 | 2 | 0 observadas | 0 | 0 / 0 |
+| DESPUÉS, izquierda/derecha alternadas | 300 | 0 | 0 observadas | 300 | 150 / 150 |
+| DESPUÉS, árbol final `893191d` | 300 | 0 | 0 observadas | 300 | 150 / 150 |
+
+ANTES se cerró en el primer toque de cada arranque, Win izquierda
+de 27 ms y Win derecha de 27 ms. Eventos Application Error 29046
+y 29058: `0xc0000409`. Ambos `error.log` registran `RefCell already
+borrowed` en `win32.rs:1954:26` de la exportación instrumentada.
+El proceso aún aparecía vivo en el sondeo al registrar cada toque;
+el cierre se confirmó después en el evento. La reentrada del
+callback sí se reprodujo. No se observó la coincidencia original
+ni se identificó en una traza qué evento causó la reentrada.
+
+DESPUÉS: Win desactivada en el INI, 6/6 Inicio y sin Lanzador; Win
+sostenida 1 s, 6/6 Inicio y sin Lanzador; Win+Izquierda, 4/4 movieron
+la ventana de prueba sin abrir Inicio ni Lanzador. No hubo cierre ni
+`error.log` en esos lotes. Inicio se observó por ventana visible en
+primer plano (sin ocultación DWM); la coincidencia se buscó por
+muestreo, que no descarta transiciones más breves que el intervalo.
+
+Evidencia en `%TEMP%\opencode\v23`: `toques-antes-122941-531`,
+`toques-antes-144333-757`, `toques-despues-123020-397`,
+`toques-despues-123151-774`, `toques-despues-123508-756`,
+`toques-despues-123824-823`, `toques-despues-123858-202` y
+`toques-despues-144129-046`. La tecla física queda pendiente.
+
+Árbol final: `toques-arnes-final-144923-203` y
+`toques-arnes-final-145302-749`. Solo el primer toque de la segunda
+serie comenzó con Ajustes visible: se abrió el Lanzador y se cerró
+Ajustes. Los 149 posteriores de esa serie no cuentan como toques con
+Ajustes abierto.
+
+## Investigación original
+
 Base `c608f192d8682aecad8db16aa8ae13fc833aa01b`; el ejecutable
 publicado v21 coincide con el candidato v20 (`CEFC29FA…778C746`).
 Se copiaron en modo de solo lectura `error.log` y seis eventos de

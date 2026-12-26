@@ -2,6 +2,21 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v23
+
+- `TaskCreate` no está disponible: lista en `%TEMP%\opencode\v23\tareas-v23.md`.
+  El conductor PowerShell usa Win32 y comprueba que la ventana de
+  destino sea propia antes de hacer clic.
+- `--primer-plano` desactiva la integración que instala el hook.
+  Sus primeros toques no se sumaron a la comparación. Se usó
+  `--datos` sin esa bandera para la ruta real.
+- Se detuvo cada lote ANTES cuando murió su PID. Los dos arranques
+  reprodujeron el cierre al primer toque; no se declara una
+  campaña de 300 toques en ese binario.
+- Ctrl+Alt+Espacio no se registró en el release en este escritorio
+  (`atajo 8`). Se probó Ctrl+Mayús+F11 en otro arranque aislado;
+  el propietario del registro previo no se identificó.
+
 ## Ronda v22
 
 - HEAD inicial `c608f19`. `TaskCreate` no está en el catálogo; se

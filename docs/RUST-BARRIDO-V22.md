@@ -1,5 +1,29 @@
 # Barrido v22
 
+## Continuación v23
+
+La matriz histórica se conserva debajo (4 aprobados, 15
+pendientes, 1 no disponible). Los resultados de cada subprueba
+no se extrapolan a toda su fila.
+
+| Función | Resultado v23 | Evidencia en `%TEMP%\opencode\v23` |
+|---|---|---|
+| Win izquierda/derecha, Lanzador abierto y cerrado | 300 toques breves en el hook instalado, 150 aperturas y 150 cierres, sin Inicio observado ni cierres del proceso. Foco/hover del Dock pendientes. | [Forense](RUST-FORENSE-V22.md#ronda-v23-hook-instalado-en-windows-11) |
+| Win y coexistencia | Un toque con Ajustes visible abrió el Lanzador y cerró Ajustes; el PID siguió vivo. Menú, vista previa, arrastre y Modo juego pendientes. | `toques-arnes-final-145302-749\toques.csv` |
+| Toques repetidos y combinaciones | 6/6 de 1 s dejaron abrir Inicio; 4/4 Win+Izquierda cambiaron la posición de la ventana de prueba. Ráfagas y demás combinaciones pendientes. | `toques-despues-123858-202`, `toques-despues-144129-046` |
+| Instancia única y barra de tareas | No se cambió la configuración del sistema ni se probó la política de ocultación. | — |
+| Dock | Reproducido: clic exterior de 65 ms no cerró el contexto. Dos clics de 600 ms sí. Con el sondeo temporal, 10/10 clics de 65 ms cerraron; PID vivo, sin error.log ni eventos de aplicación. Resto de la fila pendiente. | `toques-release-144159-447`, `toques-release-144255-309`, `toques-equivalencia-144502-717`; `893191d` |
+| `^` con clic y estrés | Pendiente la interacción en ambos orígenes. | — |
+| MenuBar | Pendientes sus controles y paneles. | — |
+| Isla dinámica | Pendientes sus estados de escritorio y sesión propia. | — |
+| Lanzador | 4/4 aperturas por Ctrl+Mayús+F11 y cierres con Esc. Resto de navegación y acceso del Dock pendiente. | `toques-release-124135-190\atajos.csv` |
+| Spotlight y Quick Look | 4/4 aperturas de Spotlight con Alt+Espacio y cierre con Esc. Quick Look, resultados y Espacio sobre Explorer pendientes. | `toques-release-124135-190\atajos.csv` |
+| Finder | Pendiente la campaña con archivos de prueba. | — |
+| Centro | Pendiente el recorrido de ambos estilos con sesión propia y valores reversibles. | — |
+| Ajustes | 4/4 aperturas por clic en el contexto y cierres con Esc; 403 handles, 49 GDI y 20 USER en las cuatro muestras. Pendiente el recorrido de secciones, persistencia y restablecimiento. | `toques-equivalencia-144639-179\menu.csv` |
+| Widgets | Pendientes colocación, persistencia y Win+D. | — |
+| Liquid Glass | Pendiente la campaña con fondos de prueba. | — |
+
 ## Tecla Windows
 
 El fallo informado quedó registrado en la versión publicada. Véase

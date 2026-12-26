@@ -1,5 +1,19 @@
 # Verificación manual de MacDock Rust
 
+## Tecla Windows física, pendiente tras v23
+
+- Con el EXE y SHA-256 de la ronda, datos aislados y `LanzadorTeclaWin=1`,
+  pulsar Win izquierda y derecha con el Lanzador cerrado y abierto,
+  con el Dock bajo el puntero y con Ajustes o un menú abierto.
+- Confirmar que un toque abre o cierra una sola vez, que Inicio
+  no aparece a la vez y que MacDock sigue vivo. Repetir con toques
+  rápidos, Win sostenida y los atajos Win+D/E/flechas.
+- Repetir con `LanzadorTeclaWin=0`: Windows recibe el toque y MacDock
+  no abre el Lanzador. Registrar PID, hora, SHA-256 y `error.log`
+  aislado si se observa un cierre. Los resultados del
+  [hook instalado](RUST-FORENSE-V22.md#ronda-v23-hook-instalado-en-windows-11)
+  se obtuvieron con entrada marcada, sin pulsaciones físicas.
+
 ## Pendientes tras v22
 
 - Falta comprobar el release exacto con la tecla Windows en un

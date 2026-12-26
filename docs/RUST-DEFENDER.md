@@ -1,5 +1,34 @@
 # MacDock Rust y Microsoft Defender
 
+## Ronda v23: arnés Win
+
+Solo `test-harness` admite un Win inyectado si coinciden el sello
+`0x4D442301` y la variable `MACDOCK_TEST_ACCEPT_INJECTED_WIN`. El
+conductor vive en `%TEMP%\opencode\v23\tecla.ps1`. El callback,
+la máscara existente y la entrega al Lanzador siguen la ruta real.
+Un release no admite ese sello. El EXE v22 no contiene las cadenas
+de ensayo en ASCII ni UTF-16LE; los cuatro EXE de distribución
+verificados (suelto y tres contenidos en ZIP) pasaron el escaneo
+estático por ruta exacta.
+
+Las primeras compilaciones sin la feature difirieron únicamente
+en cinco bytes de `.rdata` y un byte de cabecera; `.text` idéntica.
+Al conservar la numeración posterior del archivo se obtuvo
+identidad binaria en dos compilaciones controladas, con SHA-256
+`D92DBCC465230671DB95789D43CAA6561E527400E4621F62FD1217088E65FEF2`.
+Evidencia: `v23\diferencias-pe-release.csv` y
+`v23\equivalencia-lineas.json`.
+
+Para el árbol final, `v23\secciones-release-arnes-final.csv` compara
+el release `3D7A5C4C…9781381` y el arnés `D9A24D7F…4E5896F`
+del mismo árbol con los mismos recursos de entrada. `.text` ocupa
+1 606 144 y 1 850 880 bytes brutos respectivamente. También
+cambian secciones de datos, importaciones y desenrollado al enlazar las
+rutas de `test-harness`. La marca y los cuatro bytes de la constante
+aparecen en el arnés y faltan en el release. Esta comparación entre
+configuraciones es distinta de la identidad binaria entre builds
+con la feature desactivada.
+
 ## Entrada y eventos de la versión pública v21
 
 | Superficie | Finalidad | Cómo desactivarla |

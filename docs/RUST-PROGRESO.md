@@ -2,6 +2,17 @@
 
 ## Estado actual
 
+### Ronda v23, 26/12/2026
+
+El [hook instalado](RUST-FORENSE-V22.md#ronda-v23-hook-instalado-en-windows-11)
+reprodujo dos cierres de v21 instrumentada en el primer toque
+marcado. En v22 instrumentada, 300 toques breves alternaron el
+Lanzador sin cierre ni coincidencia con Inicio observada. No se
+usó una tecla física. El clic exterior corto del contexto del Dock
+se reprodujo y se corrigió; 10/10 verificaciones en el release.
+v21 permanece publicada. El barrido y las puertas de v23 se
+registran en [RUST-PRUEBAS-FINAL](RUST-PRUEBAS-FINAL.md#ronda-v23).
+
 ### Ronda v22, 26/12/2026
 
 La versión publicada sigue siendo v21 (`CEFC29FA…778C746`). El

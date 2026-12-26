@@ -1,5 +1,26 @@
 # Almacenamiento de las rondas Rust
 
+## Ronda v23
+
+Entrada: 39 053 635 584 B libres en C:, medidos con
+`(Get-PSDrive C).Free`. El inventario de los 30 mayores directorios
+se conserva en `%TEMP%\opencode\v23\inventario.csv` (incluye los
+restantes). Los mayores fueron `diagcap` (298 564 367 B) y `v15`
+(260 409 286 B). `README-prev` ocupaba 46 031 B, el forense v22
+260 196 B y su candidato 5 304 113 B. No se localizó
+`%TEMP%\opencode\RUST-prev-v21`; no se creó otro respaldo.
+
+El saldo negativo de v22 no pudo atribuirse: no se encontró ningún
+archivo de `registry\cache` o `registry\index` con fecha de creación
+dentro de aquella ronda. Eso no mide cambios en archivos preexistentes
+ni el consumo ajeno al proyecto.
+
+La primera limpieza de v23 retiró 328 854 663 B: 87 salidas
+`validar-rust-*` sin cita encontrada (139 164 430 B) y el target
+regenerable de `v15\candidato-3b8403b` (189 690 233 B). Registro
+`v23\retirados-previos.csv`. Se conservan las evidencias citadas,
+los respaldos de README y los forenses.
+
 ## Ronda v22
 
 Medición con `(Get-PSDrive C).Free`. Se usó un solo target y se lo

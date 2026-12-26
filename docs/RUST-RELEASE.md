@@ -1,5 +1,23 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
+## v23: candidato de escritorio retenido
+
+Exportación `893191d`, `build-rust.ps1 -SoloCompilar`, GNU x64,
+manifiesto `asInvoker`/`PerMonitorV2` y versión 3.7.0.0. El EXE
+limpio coincide con el probado para el cierre del menú contextual.
+Paquetes en `%TEMP%\opencode\v23\candidato-final`.
+
+| Archivo | SHA-256 |
+|---|---|
+| `MacDock.exe` | `3D7A5C4CC3965D39B6B26B74F5F2D7530506E9325847D7C6C851315F89781381` |
+| `MacDock-Portable.zip` | `16048EC211BB15EFCCAFAB4496EAC68854B2497B6CFE5C6B7600A08146A83FC3` |
+| `MacDock-Instalador.zip` | `89BC5398A4D1F87B49A0DAC8657F4C685030C3F841A06D498421D2BD5E775C03` |
+
+Los tres EXE extraídos coinciden con el suelto. Se escanearon las
+cuatro rutas; cadenas de arnés ausentes en ASCII y UTF-16LE.
+`candidato-v23-verificado.json` registra el cotejo. El ZIP de
+mantenimiento no se ejecutó. La versión publicada sigue siendo v21.
+
 ## v22: candidato retenido
 
 Exportado con `git archive` desde `ee07bc4` y compilado con
