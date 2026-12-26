@@ -21,6 +21,22 @@ regenerable de `v15\candidato-3b8403b` (189 690 233 B). Registro
 `v23\retirados-previos.csv`. Se conservan las evidencias citadas,
 los respaldos de README y los forenses.
 
+Las rutas históricas de evidencia v9–v21 se conservan como entradas
+relativas a `opencode` dentro de `v23\evidencia-v9-v21.zip`
+(`CAF2D58D4D9ABE5901958B98F5373640FBD1650A499D98B68F4E13DC3454824E`).
+Se cotejaron 10 967 entradas por SHA-256 contra `SHA256.csv`
+antes de retirar sus originales: 364 280 747 B frente a 185 265 406 B
+del ZIP. Se retiraron además 21 EXE y ZIP de candidatos superados,
+35 683 960 B, tras cotejar sus manifiestos originales, que se
+conservan (`v23\retirados-paquetes-previos.csv`).
+
+También se retiraron 117 940 971 B de 15 paquetes Cargo
+desempaquetados por v23. Los `.crate` correspondientes se
+cotejaron con `Cargo.lock` y siguen en caché. No se atribuyó
+crecimiento a archivos nuevos en `registry\cache` o `registry\index`
+en esta ronda (`v23\cargo-inventario-v23.json`,
+`v23\limpieza-cargo-v23.csv`).
+
 ## Ronda v22
 
 Medición con `(Get-PSDrive C).Free`. Se usó un solo target y se lo

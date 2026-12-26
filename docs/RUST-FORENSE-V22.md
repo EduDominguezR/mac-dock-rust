@@ -47,6 +47,11 @@ Ajustes abierto. Desde la pulsación inicial hasta el primer sondeo
 con cambio visible, p95 de apertura/cierre 126/123 ms, máximos 136/137
 ms. Incluye el tiempo de mantener la tecla y el intervalo del sondeo;
 no es latencia del callback ni el banco de Lanzador caliente.
+Otros 12 toques con puntero sobre el Dock alternaron el Lanzador sin
+cierre ni Inicio observado (`toques-arnes-final-155205-192`). Win+E no
+abrió el Lanzador; tampoco se detectó un HWND nuevo de Explorer en
+1,42 s y se deja la acción nativa **NO VERIFICADA**
+(`toques-arnes-final-155246-071\win-e.json`).
 
 ## Investigación original
 

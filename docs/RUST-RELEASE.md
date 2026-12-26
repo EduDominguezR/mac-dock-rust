@@ -19,6 +19,8 @@ cuatro rutas; cadenas de arnés ausentes en ASCII y UTF-16LE.
 `candidato-v23-verificado.json` registra el cotejo; `metadatos-pe-v23.txt`
 enumera los recursos de icono, grupo, VERSIONINFO y manifiesto. El ZIP de
 mantenimiento no se ejecutó. La versión publicada sigue siendo v21.
+La matriz de escritorio todavía tiene filas pendientes; no se
+autoriza copiar los paquetes a `dist-rust` ni `Releases-rust`.
 
 ## v22: candidato retenido
 
