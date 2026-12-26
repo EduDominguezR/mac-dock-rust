@@ -1231,3 +1231,22 @@ préstamos reentrantes y las rutas de destrucción, y se conserva el
 diagnóstico existente. Los resultados negativos del arnés no prueban
 la ausencia del fallo fuera de él. Evidencia:
 `%TEMP%\opencode\v20\coremessaging-eventos.json`.
+
+### Portable y puerta de publicación
+
+El EXE extraído del ZIP revisado conservó el mismo PID en ocho
+segmentos de prueba: **1 829,01 s**, 144 aperturas de Ajustes, 143
+del Lanzador y 136 de Spotlight, con cierre normal. Evidencia:
+`%TEMP%\opencode\v20\soak\muestras.csv` y `soak-cierre.txt`.
+El PE, los ZIP y los SHA-256 constan en
+[RUST-RELEASE.md](RUST-RELEASE.md#v20-candidato-retenido).
+
+No se publica: la comparación en reposo de BASE y COMPLETO quedó
+sin ventanas válidas por una sesión SMTC ajena en reproducción. El
+caso de bandeja real en esta ronda cubrió el Dock, no MenuBar.
+
+La verificación de salida registró **0 DetectionID nuevos** (10
+observados de 14 admitidos), los **39/39** SHA-256 de C# intactos y
+los **10/10** de los archivos publicados de v18 intactos. La limpieza
+dejó **+3,55 MiB netos** sobre la entrada. Véase
+[RUST-ALMACENAMIENTO.md](RUST-ALMACENAMIENTO.md#ronda-v20).

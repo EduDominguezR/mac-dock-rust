@@ -50,6 +50,12 @@ de código. Los bloques reales de `crash_stack.rs` y las pruebas de
 [Evidencia y límites](RUST-PRUEBAS-FINAL.md#ronda-v20) ·
 [Matriz de escritorio](RUST-VALIDACION-2.0.md#matriz-de-escritorio-v20)
 
+**Cierre de v20.** Candidato `5586c94`, EXE `CEFC29FA…78C746`.
+Portable extraído: 1 829,01 s y salida 0. La publicación vigente
+es v18 (`8062DA1F…0AB6`). La comparación BASE/COMPLETO no se inició
+porque había reproducción SMTC ajena en ambas precomprobaciones.
+CoreMessaging sigue abierto.
+
 **Revisión de consumidores.** Ajustes usa el guardia de préstamo del
 despachador, que conserva la clausura durante `WM_NCDESTROY`; no se
 cambiaron las llamadas de activación. Quick Look y Galería comprueban

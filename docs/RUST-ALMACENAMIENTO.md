@@ -1,4 +1,29 @@
-# Almacenamiento de la ronda Rust v14b
+# Almacenamiento de las rondas Rust
+
+## Ronda v20
+
+| Momento | Espacio libre en C: |
+|---|---:|
+| Entrada | 39 328 481 280 B |
+| Mínimo observado | 37 892 300 800 B |
+| Antes de limpiar | 37 949 132 800 B |
+| Salida | 39 332 200 448 B |
+
+Se retiraron **1 399 217 384 B** de archivos y quedaron **3 719 168 B**
+(+3,55 MiB) libres respecto a la entrada. La compilación compartió
+`target-v20`: 1 216 817 045 B retirados al cierre. Se limpiaron
+también las fuentes exportadas, las extracciones, las copias de
+medición, los paquetes v19 sustituidos y 117 940 971 B de paquetes
+Cargo desempaquetados cuyo `.crate` seguía en caché. No se retiraron
+toolchains ni cachés comprimidas.
+
+Se conservaron el candidato v20, los manifiestos de v19, las
+muestras y los registros citados. El inventario por subcarpeta de
+`%TEMP%\opencode` está en `v20\inventario-salida.csv`; las retiradas,
+en `v20\limpieza.csv`. Los 39 hashes de C# y los 10 hashes de v18
+publicada coincidieron después de limpiar.
+
+## Ronda v14b
 
 ## Ronda v19
 

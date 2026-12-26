@@ -29,6 +29,10 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   celdas al 200 % excedieron 16,7 ms en la primera pasada y no lo
   repitieron en la segunda. Se conservan las dos observaciones;
   no se modificó el motor.
+- La guarda de sesión multimedia se comprobó antes de iniciar
+  cualquiera de las dos mediciones. En ambos intentos había
+  reproducción ajena. No se aparcó el puntero ni se intentó
+  interrumpir la sesión; la puerta de publicación queda pendiente.
 
 ## Ronda v19
 

@@ -1,5 +1,26 @@
 # RUST-MEMORIA — Presupuesto y desglose de memoria (MacDock Rust)
 
+## Ronda v20: reposo sin ventana admisible
+
+El EXE publicado de v18 se verificó por SHA-256 y se escaneó la copia
+aislada. Las dos precomprobaciones (antes y después del ensayo del
+portable, a las 21:00 y 21:34) detectaron `ytm-rs.exe:Playing`, una
+sesión SMTC ajena. El rechazo ocurrió antes de lanzar el Dock de
+medición. No se movió el puntero ni se controló la reproducción. El
+aparcado por rectángulos y `tools\medir.ps1` quedaron preparados, pero
+no llegaron a ejecutar una ventana de medida.
+
+| Perfil | v18: Private / CPU | v20: Private / CPU | Ventanas iniciadas / descartadas |
+|---|---|---|---|
+| BASE | NO VERIFICADA | NO VERIFICADA | 0 / 0 |
+| COMPLETO | NO VERIFICADA | NO VERIFICADA | 0 / 0 |
+
+Hubo **dos precomprobaciones rechazadas**, no dos ventanas
+descartadas. La sesión de entrada estaba disponible. Las cifras
+de las rondas anteriores no se trataron como mediciones actuales.
+Evidencia: `%TEMP%\opencode\v20\reposo-intentos.csv` y
+`reposo-v18-base*-stderr.txt`.
+
 ## Ronda v19: precomprobación de reposo
 
 La sesión estaba activa y el puntero en `(815, 662)`, fuera de la zona

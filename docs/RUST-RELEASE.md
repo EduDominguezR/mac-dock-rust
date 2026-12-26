@@ -1,5 +1,31 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
+## v20: candidato retenido
+
+`%TEMP%\opencode\v20\candidato-final`, árbol limpio exportado
+`5586c94e8a651e970aefbe3b8075990b8cb277fa`; `rustc 1.100.0`,
+GNU `x86_64-pc-windows-gnu`. Compilación `build-rust.ps1 -SoloCompilar`,
+sin `test-harness` ni `herramientas-elevadas`.
+
+| Archivo | SHA-256 |
+|---|---|
+| `MacDock.exe` | `CEFC29FAC19C017E5EC64AA580DCADB4A9B3B90C448D48CA056E92418778C746` |
+| `MacDock-Portable.zip` | `1209093FD3273023257DE00F7C16E4EF358AA9CE161364C7D9AE28A8A477EFFF` |
+| `MacDock-Instalador.zip` | `0D07D3C407F347A7E09F26BC5A81C74CCF7551D3811D2EB0089C9356BABF39DC` |
+| `NOTAS-v20.md` | `5F24400B52940547D62DFA6BC121761C49DD4E3571C17CF969554EDE42D126E3` |
+
+El EXE mide 2 102 272 B, es PE x64 GUI con icono de aplicación,
+`asInvoker`, `PerMonitorV2` y `VERSIONINFO 3.7.0.0`; las marcas de
+arnés están ausentes en ASCII y UTF-16LE. Coinciden los EXE extraídos
+de ambos ZIP. Se escaneó cada ruta exacta. El portable extraído
+completó 1 829,01 s y cerró con código 0. El ZIP de instalador
+permite consultar los planes en seco; las operaciones reales de
+instalación, actualización y desinstalación no se validaron.
+
+**v18 sigue publicada.** La puerta de reposo quedó sin medición y la
+repetición física desde MenuBar queda pendiente. No se sustituyó ni
+respaldó para reemplazo ningún archivo publicado.
+
 ## v19: candidato sin publicar
 
 El candidato de `f8c041d` está en
