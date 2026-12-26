@@ -34,7 +34,7 @@ pruebas por componente está en [RUST-PRUEBAS-FINAL](docs/RUST-PRUEBAS-FINAL.md)
 |---|---|
 | Dock | Pasa el puntero por los iconos para usar la lupa. Haz clic para abrir o activar una ventana; arrastra para reordenar los favoritos. |
 | Barra superior e Isla | Actívalas en Ajustes. La barra ofrece reloj y accesos a paneles; la Isla cambia entre su vista compacta y la expandida. |
-| Lanzador | Ábrelo desde el Dock y escribe para buscar. La opción de toque de la tecla Windows es independiente. En v21 se ha registrado un cierre en el hook de teclado; deja esa opción apagada si te afecta. |
+| Lanzador | Ábrelo desde el Dock y escribe para buscar. En Rust, el toque Win se controla en `config.ini`. En v21 se ha registrado un cierre en el hook de teclado; deja esa opción apagada si te afecta. |
 | Finder, Spotlight y Quick Look | Finder navega en iconos, lista, columnas o galería. Spotlight reúne búsqueda y calculadora. Espacio sobre un archivo admitido abre Quick Look; la integración con Explorer tiene su propio interruptor. |
 | Centro de Control, Ajustes y widgets | Elige Clásico o Cápsulas en Ajustes; activa allí también los widgets de reloj, calendario y batería. Los controles de hardware real tienen cobertura limitada. |
 | Modo juego y `^` | Modo juego suspende integraciones según su configuración. `^` abre el desbordamiento nativo de la bandeja. Se probó desde el Dock; desde la barra superior sigue pendiente. |
@@ -63,9 +63,9 @@ de versiones: [RUST-MEMORIA](docs/RUST-MEMORIA.md).
   radios y periféricos reales, juegos con anti-trampas, OneDrive a
   demanda, UNC/USB y mantenimiento real. Consulta
   [las comprobaciones manuales](docs/RUST-VERIFICACION-MANUAL.md).
-- **¿Aparece Inicio junto al Lanzador o MacDock se cierra?** En
-  **Ajustes → Lanzador**, desactiva el Lanzador con la tecla Windows
-  (`LanzadorTeclaWin=0` en `config.ini` con MacDock cerrado).
+- **¿Aparece Inicio junto al Lanzador o MacDock se cierra?** Cierra
+  MacDock y pon `LanzadorTeclaWin=0` en `config.ini`. En v21 el
+  apartado Lanzador de Ajustes ofrece atajos, pero no este interruptor.
 - **¿Espacio afecta al Explorador?** Desactiva **Quick Look en el
   Explorador** (`QuickLookExplorer=0`). Esto no desactiva Quick Look
   dentro de Finder. Las dos opciones apagadas deshabilitan el hook de
@@ -132,7 +132,7 @@ features are implemented; coverage by component is in the
 |---|---|
 | Dock | Hover over icons to magnify them. Click to open or activate a window; drag to reorder favorites. |
 | MenuBar and Dynamic Island | Enable them in Settings. MenuBar provides a clock and panel shortcuts; the Island switches between compact and expanded views. |
-| Launcher | Open it from the Dock and type to search. The Windows-key tap is a separate option. A keyboard hook crash has been recorded in v21; leave the option off if affected. |
+| Launcher | Open it from the Dock and type to search. In Rust, `config.ini` controls the Windows-key tap. A keyboard hook crash has been recorded in v21; leave the option off if affected. |
 | Finder, Spotlight and Quick Look | Finder has icon, list, column and gallery views. Spotlight combines search and calculation. Space opens Quick Look for supported files; Explorer integration has its own switch. |
 | Control Center, Settings and widgets | Choose Classic or Capsules in Settings, where you can also enable clock, calendar and battery widgets. Physical hardware controls have limited coverage. |
 | Game mode and `^` | Game mode suspends integrations according to its settings. `^` opens the Windows tray overflow. The Dock entry was tested; the MenuBar entry is still pending. |
