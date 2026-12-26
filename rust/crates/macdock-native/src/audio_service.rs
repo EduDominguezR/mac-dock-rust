@@ -70,15 +70,20 @@ pub fn acquire() {
             let _ = handle.join();
         }
         let shared2 = shared.clone();
-        *thread = Some(
-            std::thread::Builder::new()
-                .name("macdock-audio-service".into())
-                .spawn(move || {
-                    crate::win32::describe_current_worker("macdock-audio-service");
-                    worker(shared2);
-                })
-                .expect("hilo de audio"),
-        );
+        *thread = std::thread::Builder::new()
+            .name("macdock-audio-service".into())
+            .spawn(move || {
+                crate::win32::describe_current_worker("macdock-audio-service");
+                worker(shared2);
+            })
+            .ok();
+        if thread.is_none() {
+            let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.exited = true;
+            inner.available = false;
+            inner.generation = inner.generation.wrapping_add(1);
+            inner.peaks = None;
+        }
     }
 }
 

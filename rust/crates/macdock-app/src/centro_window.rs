@@ -1058,7 +1058,9 @@ fn draw_circle_btn(canvas: &Canvas, r: R, glyph: &str, hov: bool, pal: &Palette,
 fn draw_classic(canvas: &Canvas, st: &CentroState) {
     let s = st.s;
     let pal = palette(st.light);
-    let l = st.classic.as_ref().expect("layout clásico");
+    let Some(l) = st.classic.as_ref() else {
+        return;
+    };
     if let Some(img) = &st.glass_bg {
         // Cristal vivo (K): fondo capturado al abrir, ya
         // difuminado; se amplía con bicúbico bajo las piezas.
@@ -2016,7 +2018,9 @@ fn glass_veil(tone: i32, intensity: i32) -> (u32, u32) {
 
 fn draw_capsules(canvas: &Canvas, st: &CentroState) {
     let s = st.s;
-    let l = st.capsule_layout.as_ref().expect("layout cápsulas");
+    let Some(l) = st.capsule_layout.as_ref() else {
+        return;
+    };
     let pal = palette(st.light);
     let ink = pal.fg;
     let bg = if st.light {

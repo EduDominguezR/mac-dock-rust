@@ -9,22 +9,23 @@ use std::time::Duration;
 
 type Task = Box<dyn FnOnce() + Send + 'static>;
 
-fn sender() -> &'static mpsc::Sender<Task> {
-    static SENDER: OnceLock<mpsc::Sender<Task>> = OnceLock::new();
-    SENDER.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<Task>();
-        std::thread::Builder::new()
-            .name("macdock-ui-worker".into())
-            .spawn(move || {
-                macdock_native::win32::describe_current_worker("macdock-ui-worker");
-                while let Ok(task) = rx.recv() {
-                    // Un pánico en una tarea no mata al trabajador.
-                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(task));
-                }
-            })
-            .expect("hilo trabajador");
-        tx
-    })
+fn sender() -> Option<&'static mpsc::Sender<Task>> {
+    static SENDER: OnceLock<Option<mpsc::Sender<Task>>> = OnceLock::new();
+    SENDER
+        .get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<Task>();
+            std::thread::Builder::new()
+                .name("macdock-ui-worker".into())
+                .spawn(move || {
+                    macdock_native::win32::describe_current_worker("macdock-ui-worker");
+                    while let Ok(task) = rx.recv() {
+                        task();
+                    }
+                })
+                .ok()?;
+            Some(tx)
+        })
+        .as_ref()
 }
 
 /// Envía `f` al trabajador único y devuelve el receptor del resultado.
@@ -34,7 +35,9 @@ pub fn submit<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> mpsc
     let task: Task = Box::new(move || {
         let _ = tx.send(f());
     });
-    let _ = sender().send(task);
+    if let Some(sender) = sender() {
+        let _ = sender.send(task);
+    }
     rx
 }
 

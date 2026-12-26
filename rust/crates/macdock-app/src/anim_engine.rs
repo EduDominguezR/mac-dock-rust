@@ -220,25 +220,25 @@ impl AnimEngine {
             return false;
         }
         let gen = self.core.generation(hwnd);
+        let meta = SnapshotMeta {
+            hwnd,
+            pid,
+            at_ms: now_ms(),
+            gen,
+            width: sw,
+            height: sh,
+            eligible: true,
+            maximized: win32::is_zoomed(hwnd),
+        };
         self.snapshot = Some(Snapshot {
-            meta: SnapshotMeta {
-                hwnd,
-                pid,
-                at_ms: now_ms(),
-                gen,
-                width: sw,
-                height: sh,
-                eligible: true,
-                maximized: win32::is_zoomed(hwnd),
-            },
+            meta: meta.clone(),
             pixels,
             width: sw,
             height: sh,
             bounds: (rect.left, rect.top, bw, bh),
             src_surface: None,
         });
-        let snap_meta = self.snapshot.as_ref().unwrap().meta.clone();
-        let cmds = self.core.notify_capture(&snap_meta);
+        let cmds = self.core.notify_capture(&meta);
         self.process_commands(cmds);
         true
     }
@@ -702,7 +702,7 @@ impl AnimEngine {
         t: f32,
     ) {
         // Fuente DC desde los píxeles del snapshot (StretchBlt por segmento).
-        let src_ready = {
+        let (src_dc, snap_w, snap_h) = {
             let Some(snap) = self.snapshot.as_mut() else {
                 return;
             };
@@ -710,21 +710,17 @@ impl AnimEngine {
                 snap.src_surface =
                     capture::surface_from_argb(snap.width, snap.height, &snap.pixels.to_vec());
             }
-            snap.src_surface.is_some()
+            let Some(src) = snap.src_surface.as_ref() else {
+                return;
+            };
+            (src.dc(), snap.width, snap.height)
         };
-        if !src_ready {
+        let Some(overlay_dc) = self
+            .overlays
+            .get(&hwnd)
+            .and_then(|overlay| overlay.window.dc())
+        else {
             return;
-        }
-        let (overlay_dc, src_dc, snap_w, snap_h) = {
-            let snap = self.snapshot.as_ref().unwrap();
-            let src_dc = snap.src_surface.as_ref().unwrap().dc();
-            let Some(overlay) = self.overlays.get(&hwnd) else {
-                return;
-            };
-            let Some(dc) = overlay.window.dc() else {
-                return;
-            };
-            (dc, src_dc, snap.width, snap.height)
         };
         let rel_target = (target.0 - bounds.0, target.1 - bounds.1);
         let seg_h = snap_h as f32 / GENIE_SEGMENTS as f32;

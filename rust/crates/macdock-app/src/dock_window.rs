@@ -5748,8 +5748,8 @@ fn burst_loop_inner(
             crate::ui_worker::maybe_log_stall(data_dir, diag_l, "lanzador-modal", t0.elapsed());
             continue;
         }
-        if !modal && st.open_desktop_menu.is_some() {
-            let (mx, my) = st.open_desktop_menu.take().unwrap();
+        if let Some((mx, my)) = st.open_desktop_menu.filter(|_| !modal) {
+            st.open_desktop_menu = None;
             let light = st.light;
             let has_stack = st.items.iter().any(|it| it.kind == ItemKind::Stack);
             let owner = window.hwnd();
