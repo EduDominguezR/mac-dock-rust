@@ -50,7 +50,6 @@ pub fn overflow_position(
 }
 
 /// Busca la ventana visible de desbordamiento propiedad de `explorer.exe`.
-#[cfg(feature = "test-harness")]
 pub fn find_visible_overflow() -> Option<isize> {
     macdock_native::tray_worker::visible_overflows()
         .into_iter()

@@ -24,6 +24,7 @@ pub struct Controller {
     anchor: (i32, i32),
     deadline: Option<Instant>,
     in_flight: bool,
+    expired: Option<u64>,
     observe_pending: bool,
     observing: bool,
     clicked_during_observation: bool,
@@ -46,6 +47,7 @@ impl Default for Controller {
             anchor: (0, 0),
             deadline: None,
             in_flight: false,
+            expired: None,
             observe_pending: false,
             observing: false,
             clicked_during_observation: false,
@@ -65,6 +67,11 @@ impl Controller {
     }
 
     pub fn click(&mut self, anchor: (i32, i32), notify: isize) {
+        if !self.in_flight && self.worker.as_ref().is_some_and(Worker::busy) {
+            self.error
+                .get_or_insert_with(|| "Trabajador de bandeja ocupado".into());
+            return;
+        }
         self.intent = !self.intent;
         self.anchor = anchor;
         self.error = None;
@@ -94,7 +101,7 @@ impl Controller {
             notify,
             diagnostic: self.diagnostic,
         };
-        if self.worker.as_ref().unwrap().request(request) {
+        if self.worker.as_ref().is_some_and(|w| w.request(request)) {
             self.in_flight = true;
             self.observing = desired.is_none();
             self.clicked_during_observation = false;
@@ -105,6 +112,11 @@ impl Controller {
         } else {
             self.error = Some("Trabajador de bandeja ocupado".into());
             self.intent = self.window.is_some();
+            self.phase = if self.intent {
+                Phase::Open
+            } else {
+                Phase::Unavailable
+            };
         }
     }
 
@@ -140,24 +152,52 @@ impl Controller {
 
     pub fn pump(&mut self, notify: isize) {
         while let Some(reply) = self.worker.as_ref().and_then(Worker::receive) {
+            if self.expired == Some(reply.id) {
+                self.expired = None;
+                if !self.in_flight {
+                    let window = crate::dock_utilities::find_visible_overflow();
+                    self.reconcile_expired(window);
+                }
+                continue;
+            }
             if self.accept(reply) {
                 self.submit(Some(self.intent), notify);
             }
         }
         if self.deadline.is_some_and(|d| Instant::now() >= d) {
-            self.deadline = None;
-            self.error = Some("UI Automation no respondió dentro del plazo".into());
-            self.phase = if self.window.is_some() {
-                Phase::Open
-            } else {
-                Phase::Unavailable
-            };
-            // Keep the worker occupied until it returns; a timeout must never spawn another Invoke.
+            let window = crate::dock_utilities::find_visible_overflow();
+            self.expire(window);
         }
-        if self.observe_pending && !self.in_flight {
+        if self.observe_pending
+            && !self.in_flight
+            && !self.worker.as_ref().is_some_and(Worker::busy)
+        {
             self.observe_pending = false;
             self.submit(None, notify);
         }
+    }
+
+    fn reconcile_expired(&mut self, window: Option<isize>) {
+        self.window = window;
+        self.intent = window.is_some();
+        self.phase = if self.intent {
+            Phase::Open
+        } else {
+            Phase::Unavailable
+        };
+    }
+
+    fn expire(&mut self, window: Option<isize>) {
+        self.expired = Some(self.id);
+        self.id = self.id.wrapping_add(1);
+        if let Some(worker) = &self.worker {
+            worker.invalidate(self.id);
+        }
+        self.deadline = None;
+        self.in_flight = false;
+        self.observing = false;
+        self.error = Some("UI Automation no respondió dentro del plazo".into());
+        self.reconcile_expired(window);
     }
 
     pub fn event(&mut self, event: u32, hwnd: isize, notify: isize) {
@@ -185,6 +225,7 @@ impl Controller {
         self.window = None;
         self.intent = false;
         self.in_flight = false;
+        self.expired = None;
         self.deadline = None;
         self.observe_pending = false;
         self.observing = false;
@@ -206,6 +247,32 @@ mod tests {
             diagnostics: Vec::new(),
         }
     }
+
+    #[test]
+    fn timeout_preserves_visibility_and_discards_obsolete_generation() {
+        let mut state = Controller::default();
+        for round in 0..300 {
+            state.id = round * 4 + 1;
+            let old_id = state.id;
+            state.in_flight = true;
+            state.phase = Phase::Opening;
+            state.deadline = Some(Instant::now());
+            let visible = (round % 2 == 0).then_some(7);
+            state.expire(visible);
+            assert_ne!(state.id, old_id);
+            assert!(!state.in_flight && state.deadline.is_none());
+            assert_eq!(state.window, visible);
+            assert_eq!(state.active(), visible.is_some());
+            assert!(state.error.is_some());
+            assert!(!state.accept(reply(old_id, None, None)));
+            assert_eq!(state.window, visible);
+            state.invalidate();
+            assert_eq!(state.phase, Phase::Closed);
+            assert_eq!(state.expired, None);
+            assert!(!state.accept(reply(old_id, Some(7), None)));
+        }
+    }
+
     #[test]
     fn coalesces_intent_and_rejects_old_generations_over_300_rounds() {
         let mut state = Controller::default();

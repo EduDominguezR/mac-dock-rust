@@ -1,5 +1,5 @@
 use crate::{win32, Rect};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
@@ -28,6 +28,7 @@ pub struct Worker {
     commands: mpsc::SyncSender<Request>,
     replies: mpsc::Receiver<Reply>,
     generation: Arc<AtomicU64>,
+    busy: Arc<AtomicBool>,
 }
 
 #[cfg(feature = "test-harness")]
@@ -76,6 +77,8 @@ impl Worker {
         let (outgoing, replies) = mpsc::sync_channel(2);
         let generation = Arc::new(AtomicU64::new(0));
         let current = generation.clone();
+        let busy = Arc::new(AtomicBool::new(false));
+        let occupied = busy.clone();
         std::thread::Builder::new()
             .name("MacDock bandeja".into())
             .spawn(move || {
@@ -83,10 +86,7 @@ impl Worker {
                 let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
                 let mut identified = None;
                 while let Ok(request) = incoming.recv() {
-                    if current.load(Ordering::Acquire) != request.id {
-                        continue;
-                    }
-                    let reply = if com.is_ok() {
+                    let reply = if current.load(Ordering::Acquire) == request.id && com.is_ok() {
                         execute(&request, &current, &mut identified)
                     } else {
                         Reply {
@@ -94,16 +94,19 @@ impl Worker {
                             window: None,
                             monitor: None,
                             invoked: false,
-                            error: Some(format!("COM de bandeja: {com:?}")),
+                            error: Some(if com.is_ok() {
+                                "Solicitud de bandeja caducada".into()
+                            } else {
+                                format!("COM de bandeja: {com:?}")
+                            }),
                             placement: None,
                             diagnostics: Vec::new(),
                         }
                     };
-                    if current.load(Ordering::Acquire) == request.id {
-                        let _ = outgoing.try_send(reply);
-                        if win32::window_process_id(request.notify) == std::process::id() {
-                            crate::post_message(request.notify, 0, 0, 0);
-                        }
+                    occupied.store(false, Ordering::Release);
+                    let _ = outgoing.try_send(reply);
+                    if win32::window_process_id(request.notify) == std::process::id() {
+                        crate::post_message(request.notify, 0, 0, 0);
                     }
                 }
                 if com.is_ok() {
@@ -114,12 +117,24 @@ impl Worker {
             commands,
             replies,
             generation,
+            busy,
         })
     }
 
     pub fn request(&self, request: Request) -> bool {
+        if self.busy.swap(true, Ordering::AcqRel) {
+            return false;
+        }
         self.generation.store(request.id, Ordering::Release);
-        self.commands.try_send(request).is_ok()
+        if self.commands.try_send(request).is_ok() {
+            return true;
+        }
+        self.busy.store(false, Ordering::Release);
+        false
+    }
+
+    pub fn busy(&self) -> bool {
+        self.busy.load(Ordering::Acquire)
     }
 
     pub fn receive(&self) -> Option<Reply> {
