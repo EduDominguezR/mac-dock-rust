@@ -2,6 +2,34 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v20
+
+- Entrada verificada: `1945f78fe4f8961143b2181039df7fa7a252fe00`, rama
+  `master`; solo `referencias/` estaba sin seguimiento. Se conserva.
+- No hay `TaskCreate` disponible en el catálogo de herramientas. La
+  lista equivalente está en `%TEMP%\opencode\v20\tareas-v20.md`.
+- El trabajador UIA dedicado solicitado es una excepción explícita al
+  veto general de nuevos hilos; no autoriza procesos auxiliares.
+- El aparcado con `SetCursorPos` se limita a las mediciones autorizadas.
+  No permite teclas, ratón sintético ni cambios de pantalla.
+- Las pruebas largas se dividirán en segmentos de menos de 300 s,
+  conservando continuidad del proceso cuando la medida lo requiera.
+- El identificador de ejecución UIA se guarda como enteros, ligado al
+  HWND y PID de la barra tras una selección válida. El cierre vuelve a
+  enumerar controles y puede reconocer ese mismo botón si cambió su
+  nombre. La posición izquierda sola no autoriza invocar un icono:
+  cuando falta una identidad segura se devuelve un error controlado.
+- No se usa la sonda antigua de rueda que publica mensajes de ratón y
+  teclado. Las pruebas de v20 usan datos aislados, dobles o mensajes
+  de servicio de ventanas propias. La interacción física no ejecutada
+  se identifica por separado.
+- El paquete nuevo debe existir antes de medir su EXE exacto. El
+  empaquetado inicial se mantiene en TEMP y no autoriza publicar.
+- El umbral de lupa de v20 también se contrastó con Exacta. Dos
+  celdas al 200 % excedieron 16,7 ms en la primera pasada y no lo
+  repitieron en la segunda. Se conservan las dos observaciones;
+  no se modificó el motor.
+
 ## Ronda v19
 
 - `TaskCreate` no está disponible; se usa `%TEMP%\opencode\v19\tareas-v19.md`.

@@ -1128,3 +1128,106 @@ quedó retenida; los hashes están en [RUST-RELEASE.md](RUST-RELEASE.md).
 **Guardas de salida:** 0 DetectionID nuevos de Defender (10 observados
 de 14 admitidos), 39/39 SHA-256 de C# y 10/10 archivos de v18 publicados
 idénticos. Se liberaron +188,61 MiB netos respecto a la entrada.
+
+## Ronda v20
+
+### Desbordamiento nativo
+
+El arnés aislado de Windows 11 abrió, cerró, volvió a abrir y cerró con
+el mismo controlador que usa el Dock. Apertura fría/cálida: 168/113 ms;
+cierre: 35/26 ms. El cuadro pasó de `(1592,947)-(1835,1040)` a
+`(1031,887)-(1274,980)`, con ancla `(1152,990)` y área de trabajo
+`(0,0)-(1920,1080)`. El arnés registró selección por nombre y cierre por
+identidad UIA redescubierta. El icono de prueba propio se retiró con
+`NIM_DELETE`. Sin inyección de entrada.
+
+Clippy de app/native con arnés y 274 unitarias superados; el doble del
+controlador comprobó 300 rondas y descartó generaciones caducadas.
+Registros: `%TEMP%\opencode\v20\bandeja-real.txt` y
+`bandeja-unitarias-final.txt`. La prueba de escritorio cubrió el origen
+Dock; MenuBar, Windows 10 y monitor secundario quedan pendientes en
+escritorio. No se reinició Explorer.
+
+### Finder y asociación de iconos
+
+- Galería comparte rueda, selección visible, barra y hit-test con Lista.
+  Se conservaron las cuatro vistas y las miniaturas cancelables. En
+  contenido estrecho se mantienen las cinco columnas con ancho positivo.
+- Búsqueda y listado comparten enumeración; se conserva la fila con
+  metadatos incompletos y la búsqueda muestra el primer fallo sin perder
+  los resultados parciales. Se ordena la generación que llega al final.
+  Las pruebas distinguieron carpeta vacía, ruta ausente, ausencia de
+  coincidencias y cancelación. OneDrive real sigue pendiente.
+- Renombrado conserva el editor ante error y prohíbe reemplazar el
+  destino incluso si aparece entre la validación y la operación. El
+  caso de colisión preservó ambos contenidos; el caso Unicode se movió
+  correctamente. El arnés de operaciones pasó copia, movimiento,
+  renombrado y envío a la papelera en datos locales aislados.
+- `shell_returns_type_icons_without_a_source_file` pasó aislado y
+  falló en paralelo. El diagnóstico reprodujo `SHGetFileInfoW=1` con
+  `HICON(0x0)` para `.txt`, antes de convertir con GDI+. La ruta nueva
+  usa el icono genérico de Windows al faltar la asociación y el doble
+  fuerza ese valor nulo. Después pasaron 284 unitarias de app, Finder
+  y native. Se desconoce por qué Shell omitió el handle.
+- El cambio final a `IFileOperation` con `FOFX_RECYCLEONDELETE` pasó
+  el caso local de papelera. No se ensayó la eliminación en UNC,
+  volúmenes extraíbles ni marcadores del usuario.
+
+### Lanzador y ventanas
+
+Se midieron 90 parejas con los mismos datos dentro de cada pareja:
+15 por combinación, 30 por escala. **90/90** ciclos cálidos
+presentaron nombres y todos los iconos visibles en el primer fotograma.
+P95 por combinación, en ms:
+
+| Escala y tema | Página cálida | Página fría |
+|---|---:|---:|
+| 100 % claro | 63 | 1289 |
+| 100 % oscuro | 63 | 1267 |
+| 125 % claro | 59 | 1223 |
+| 125 % oscuro | 66 | 1241 |
+| 150 % claro | 64 | 1352 |
+| 150 % oscuro | 62 | 1226 |
+
+El máximo cálido fue 66 ms. Se comprobó la invalidación por alta,
+cambio, baja, idioma y tamaño, así como el rechazo de un paquete
+truncado. No se instaló ni desinstaló ninguna aplicación para forzar
+la enumeración MSIX. Evidencia:
+`%TEMP%\opencode\v20\lanzador-resumen.csv` y `lanzador-muestras.csv`.
+
+`Ciclos -Reentrada`: 60 ciclos por ventana central, 120 entre ambas
+variantes del Centro, 300 reentradas en cada una de las 15 clases
+del arnés y cero fallos. La regresión del Lanzador mantuvo
+226 handles / 13 GDI / 19 USER al comienzo y al final; Private Bytes
+osciló entre 3 297 280 y 3 813 376 B (pendiente +867 B/ciclo;
+aproximadamente +0,05 MiB en 60 ciclos, dentro del ruido). El doble
+de bandeja obtuvo sus 300 rondas por separado. Registros:
+`%TEMP%\opencode\v20\ciclos-y-reentrada.txt` y
+`lanzador-memoria.json`.
+
+Formato y Clippy con y sin arnés pasaron. Las dos suites completas
+del workspace terminaron con **409/409**. Registros:
+`unitarias-normal.txt` y `unitarias-arnes.txt`.
+
+### Vidrio, Isla y otros arneses
+
+- Isla completó 300 ciclos de tres transiciones. Pasaron
+  `TaskbarCreated`, `CentroEsquinas`, `ReversionPaneles`, `Ticks` y
+  `ModoJuego`. Las unitarias cubrieron halo y hash Static.
+- Lupa: 36 celdas (100/125/150/200 %, tres modos y tres calidades).
+  Los máximos p95 de Rápida y Automática fueron 11,36 y 9,88 ms.
+  Exacta pasó de 16,7 ms en dos celdas al 200 %: 17,88 y 16,76 ms.
+  El único reintento dirigido dio 16,14 y 16,51 ms. Se conservan
+  ambas medidas; no se cambió el dibujo. Evidencia:
+  `%TEMP%\opencode\v20\lupa-resumen.csv` y `lupa-exacta-reintento.txt`.
+
+### CoreMessaging
+
+**ABIERTO.** El último evento local encontrado fue el 20/12/2026 a las
+19:47:41, evento 1000 de `MacDock.exe` en `CoreMessaging.dll`.
+El antecedente de Ajustes depende de la activación del HWND; eliminar
+llamadas de foco no dio una corrección reproducible. Se revisaron los
+préstamos reentrantes y las rutas de destrucción, y se conserva el
+diagnóstico existente. Los resultados negativos del arnés no prueban
+la ausencia del fallo fuera de él. Evidencia:
+`%TEMP%\opencode\v20\coremessaging-eventos.json`.

@@ -2,6 +2,62 @@
 
 ## Estado actual
 
+### Auditoría P0 de v20 (entrada `1945f78`, rama `master`)
+
+La siguiente tabla distingue código conectado de validación física.
+Los resultados de v19 se conservan como historia, no como pruebas nuevas.
+
+| Área | Estado | Problema real | Prioridad | Acción |
+|---|---|---|---|---|
+| Runtime | REAL | CoreMessaging 0xE0464645 sigue sin causa reproducida | P0 | Conservar diagnóstico y comprobar ciclo de vida |
+| Dock | REAL | Dos rutas de bandeja y llamada síncrona | P0 | Compartir controlador y comprobar respuesta |
+| `^` | PARCIAL | `show_tray` descarta el resultado UIA; estado y ventana divergen | P0 | Controlador asíncrono, confirmación por HWND |
+| MenuBar | REAL | Comparte servicio pero no el estado de apertura del Dock | P0 | Una única ruta de bandeja |
+| Isla | REAL | Escritorio físico pendiente; arnés v19 histórico | P1 | Regresión dirigida |
+| Finder | PARCIAL | Galería sin scroll; búsqueda omite errores; renombrado pierde texto | P0 | Corregir las rutas compartidas y sus pruebas |
+| Lanzador | REAL | Prueba Shell intermitente; primer fotograma medido solo en v19 | P1 | Aislar dependencia y muestra reducida |
+| Spotlight | REAL | Modelo de crate no consumido; ventana en app | P1 | Auditar consumidor real |
+| Quick Look | REAL | Modelo de crate no consumido; ventana en app | P1 | Verificar liberación y placeholders |
+| Centro | REAL | Datos físicos y desaparición de dispositivos pendientes | P1 | Proveedor falso y sesión propia |
+| Ajustes | REAL | Persistencia conectada; concurrencia por verificar | P1 | Pruebas de aplicación y escritura |
+| Widgets | REAL | Win+D y Peek no verificados en este escritorio | P1 | Documentar alcance real |
+| Música | REAL | PCM sintético no demuestra ciclo WASAPI completo | P1 | Auditar propietario y activación |
+| Volumen por app | REAL | Prueba propia usa COM fuera de native | P1 | Revisar ownership sin tocar sesiones ajenas |
+| Liquid Glass | REAL | Modos y capturas conectados; verificar despertares | P1 | Regresión dirigida |
+| Memoria | PENDIENTE DE ESCRITORIO | No existe reposo válido de v19 | P0 | Medir v18 y candidato nuevo, aparcado autorizado |
+| Distribución | PARCIAL | v18 publicada; candidato v19 retenido | P0 | Exportación nueva y puertas de publicación |
+
+Los crates `macdock-menubar`, `macdock-spotlight` y `macdock-quicklook`
+no tienen consumidores en los manifiestos del workspace. Sus ventanas
+reales viven en `macdock-app`; no se eliminan por esa razón. `macdock-app`
+es el ejecutable raíz. El inventario de coincidencias unsafe/FFI está en
+`%TEMP%\opencode\v20\ffi-fuera-native.csv`: contiene comentarios además
+de código. Los bloques reales de `crash_stack.rs` y las pruebas de
+`mixer.rs` contradicen la afirmación antigua de «unsafe solo en native».
+
+### Integraciones verificadas durante v20
+
+- `48e6420`: el Dock aislado abrió, cerró y reabrió `^` en Windows
+  11 26300.10251. El controlador y el trabajador son comunes con
+  MenuBar; falta la confirmación física desde esa barra y con
+  monitores secundarios.
+- `dce493e`: Finder comparte la navegación de Galería con Lista,
+  distingue errores de búsqueda y conserva texto ante colisiones de
+  renombrado. La integración de OneDrive real sigue pendiente.
+- `43afe37`: reproducido el fallo de icono de asociación en la suite
+  paralela; se cubre el `HICON` nulo con el icono estándar de Windows.
+
+[Evidencia y límites](RUST-PRUEBAS-FINAL.md#ronda-v20) ·
+[Matriz de escritorio](RUST-VALIDACION-2.0.md#matriz-de-escritorio-v20)
+
+**Revisión de consumidores.** Ajustes usa el guardia de préstamo del
+despachador, que conserva la clausura durante `WM_NCDESTROY`; no se
+cambiaron las llamadas de activación. Quick Look y Galería comprueban
+atributos antes de pedir contenido. El reproductor inicia el receptor
+PCM solo con pista en reproducción y visualizador activo y lo
+descarta al dejar de necesitarlo. Esto describe el código en uso;
+la evidencia de tono propio, cristal y hardware se valora por separado.
+
 **v19, candidato sin publicar:** 180/180 aperturas cálidas con nombres
 e iconos en el primer fotograma (p95 de 50–68 ms, máximo de 69 ms).
 `^` abrió y se recolocó en escritorio real; el cierre por el mismo

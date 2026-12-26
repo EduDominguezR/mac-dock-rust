@@ -1,5 +1,16 @@
 # RUST-PARITY — Mapa de paridad C# → Rust
 
+**Estado de v20.** Finder conserva las cuatro vistas y carga las
+columnas por lotes, fuera del hilo de interfaz. Galería usa el mismo
+desplazamiento y hit-test que Lista; la búsqueda distingue fallos del
+listado y conserva resultados parciales. El renombrado rechaza
+colisiones sin sustituir el destino. Los proveedores de contenido
+siguen bloqueados para marcadores de nube y puntos de reanálisis.
+La bandeja de Windows se confirma por HWND y se invoca por UIA en un
+trabajador compartido por el Dock y MenuBar. La prueba real de v20
+verificó apertura, cierre y reapertura desde el Dock; véase
+[Ronda v20](RUST-PRUEBAS-FINAL.md#ronda-v20).
+
 Base: commit `f4c4760`. Juez: `src/*.cs` (39 ficheros, SHA-256 idénticos a
 `mac-os-main\src`, verificado 14/12/2026). Estados: **MIGRADO** (integrado y
 probado), **PARCIAL** (parte sin integrar o sin validar), **PENDIENTE**,
@@ -32,11 +43,10 @@ reposo fueron idénticos a la ruta de v11. El barrido modifica píxeles
 en movimiento; el delta medido figura en [RUST-MEMORIA.md](RUST-MEMORIA.md#lupa-v12-con-alfa-normalizado).
 El cambio de monitor y el DPI físico siguen **NO VERIFICADOS**.
 
-**Cierre del 18/12/2026:** Finder pasa los ciclos de apertura y cierre; la
-enumeración de Columnas sigue siendo síncrona. La comparación visual con
-C# sigue pendiente. El reproductor tiene onda PCM, pero su ejecución con
-una sesión de prueba propia queda sin verificar. Consultar la matriz
-actual en `RUST-PROGRESO.md`.
+**Histórico, 18/12/2026:** Finder pasó los ciclos de apertura y cierre
+cuando la enumeración de Columnas todavía era síncrona. La comparación
+visual con C# sigue pendiente. Consultar el alcance actual en
+[RUST-PROGRESO.md](RUST-PROGRESO.md).
 Un modelo puro o una ventana de prueba NO cuentan como integrados.
 
 **v10:** el arrastre de dos anclas de prueba pasa por `WM_LBUTTONDOWN`,

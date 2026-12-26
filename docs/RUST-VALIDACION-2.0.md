@@ -4,6 +4,36 @@
 por separado. El script **no instala, no publica y no recrea
 los ejecutables marcados por Defender**.
 
+## Vigencia de resultados
+
+Los SHA-256 y resultados etiquetados como v5, v16, v18 o v19 pertenecen
+a esas rondas. El candidato y publicación vigentes se identifican en
+[RUST-RELEASE.md](RUST-RELEASE.md); la evidencia de esta ronda está en
+[Ronda v20](RUST-PRUEBAS-FINAL.md#ronda-v20).
+
+### Matriz de escritorio v20
+
+| Entorno o integración | Estado | Alcance |
+|---|---|---|
+| Windows 11 actual | APROBADO | Apertura, cierre y reapertura de `^` desde el Dock aislado |
+| Windows 10 | PENDIENTE | ID clásico comprobado con doble |
+| DPI 100/125/150/200 físico | PENDIENTE | Los escalados del arnés no cambian la pantalla |
+| Monitor secundario | PENDIENTE | Geometría negativa comprobada con doble |
+| Cambio de monitor | PENDIENTE | Sin cambiar la configuración del usuario |
+| Otras resoluciones | PENDIENTE | Sin cambiar la configuración del usuario |
+| 60/144 Hz físicos | PENDIENTE | Sin cambiar la configuración del usuario |
+| Bluetooth real | PENDIENTE | Sin activar ni desconectar dispositivos |
+| Batería real | PENDIENTE | Sin inferir carga por cambios de porcentaje |
+| Apps multimedia | PENDIENTE | Solo tono y SMTC propios del arnés |
+| Marcador OneDrive real | PENDIENTE | Atributos simulados; no se hidrató contenido |
+| Ruta UNC real | PENDIENTE | No se creó ni conectó un recurso |
+| Win+D | PENDIENTE | Sin enviar teclas al escritorio |
+| Peek | PENDIENTE | Sin simular entrada global |
+| Pantalla completa real | PENDIENTE | Sin iniciar juegos ni apps del usuario |
+| Reinicio de Explorer | PENDIENTE | Solo invalidación con dobles |
+| `^` en MenuBar | PENDIENTE | Usa el controlador común; el arnés real cubrió Dock |
+| `^` sobre iconos personales | PENDIENTE | Se utilizó un icono propio de MacDock |
+
 ## Requisitos antes de ejecutarlo
 
 - Ejecutarlo desde una sesión desbloqueada. Cada paso vuelve a consultar
@@ -11,8 +41,9 @@ los ejecutables marcados por Defender**.
   bloqueo por `LockApp`/`LogonUI`).
 - No debe haber ningún proceso MacDock abierto. El script se niega a
   continuar en ese caso.
-- El script no compila ni ejecuta releases. La comparación de escritorio
-  con el juez C# sigue pendiente de una copia autorizada.
+- El script compila arneses y puede ejecutar un candidato explícito y
+  escaneado por ruta exacta. La comparación de escritorio con el juez
+  C# sigue pendiente de una copia autorizada.
 - No toca el volumen maestro ni lanza aplicaciones del usuario.
 
 ## Ejecución
@@ -56,10 +87,10 @@ activa `HideTaskbar`; una carpeta vacía no basta para esta revisión.
 | Personalización del reproductor y Ajustes | APROBADO en pruebas aisladas | Opciones aditivas, tamaño libre con aspecto fijo, persistencia, etiqueta condicionada a la onda y máscara de píxeles. Una ubicación y búsqueda por etiqueta para cada control editable; matriz de render en ambas paletas y tres escalas. |
 | Finder: Documentos y OneDrive | APROBADO en arnés | 72 renders con filas anónimas y recuentos reales por atributos. Sin lectura de contenidos ni marcadores observados. |
 | Formato, Clippy y unitarias | APROBADO | 359 pruebas sin arnés en 15 paquetes y 233 con arnés en los dos paquetes que lo admiten; una consulta de hardware filtrada por corrida. Clippy sin diagnósticos; queda el aviso de Cargo por el punto de entrada compartido. Logs `%TEMP%\opencode\macdock-v5-final-unidades-1.log` y `-2.log`; 39 SHA-256 de `src/*.cs` idénticos. |
-| Animaciones de `4807163` | APROBADO en arnés aislado | 60 repeticiones sintéticas por efecto (p95 máximo 1,971 ms), ventana propia `AnimVentanas` (p95 3,44–4,37 ms) y pruebas unitarias de reversión, reapertura y 60 ciclos. Incluidas en el candidato aislado vigente. Captura visual externa, cajones reales y CPU/Private/handles/GDI en primer plano **NO VERIFICADOS**. |
+| Animaciones de `4807163` | APROBADO en arnés aislado | 60 repeticiones sintéticas por efecto (p95 máximo 1,971 ms), ventana propia `AnimVentanas` (p95 3,44–4,37 ms) y pruebas unitarias de reversión, reapertura y 60 ciclos. Incluidas en el candidato aislado de v5. Captura visual externa, cajones reales y CPU/Private/handles/GDI en primer plano **NO VERIFICADOS**. |
 | Caso individual de 60 ciclos | APROBADO | `validar-rust-20261221-181928-157`: 60 ventanas por grupo y 120 del Centro, `fallos=0`, `cierres-0xE0464645=0`. Los proveedores de catálogo, audio y datos del Centro se sustituyeron por respuestas aisladas. SHA-256 `3CF4CF77E47D9DD2ED4101267E733CD65D9C53181D8D3F092805B17B329EEBA3`. |
 | Lote de escritorio v5 | PENDIENTE | No se ejecutó el lote completo; el caso de ciclos se ejecutó por separado. |
-| CPU actual de BASE y COMPLETO | NO VERIFICADA | El arnés anterior no obtuvo el primer plano. Quedó preparada la medición interactiva sobre el candidato aislado vigente; no se ejecutó. |
+| CPU de BASE y COMPLETO en v5 | NO VERIFICADA | El arnés anterior no obtuvo el primer plano. Se preparó la medición interactiva del candidato de v5; no se ejecutó. |
 | Candidato y paquetes | APROBADO en aislamiento | Candidato aislado escaneado, sin ejecutar; incluye las animaciones de `4807163`. Paquetes y publicación, pendientes. Véase [RUST-RELEASE.md](RUST-RELEASE.md). |
 
 El detalle, las dependencias y las tablas de revisión están en
@@ -70,7 +101,7 @@ El detalle, las dependencias y las tablas de revisión están en
 Un solo comando de PowerShell, con MacDock cerrado, escritorio desbloqueado
 y ninguna reproducción activa en las aplicaciones; crea una carpeta vacía
 bajo `%TEMP%\opencode` y usa el SHA-256 fijado del candidato aislado
-vigente (`2EF12567...945A`):
+histórico de v5 (`2EF12567...945A`):
 
 ```powershell
 $d = "$env:TEMP\opencode\medicion-v5-interactiva"; New-Item -ItemType Directory -Force -Path $d | Out-Null; & .\tools\validar-rust.ps1 -Candidato "$env:TEMP\opencode\candidato-20261221-190737-127\MacDock.exe" -Datos $d

@@ -1,4 +1,27 @@
-# RUST-ARQUITECTURA — Estado y grafo (base `f4c4760`)
+# RUST-ARQUITECTURA — Estado y grafo
+
+## Integraciones de v20
+
+- `TaskbarRuntime` posee un controlador de bandeja para ambos puntos de
+  entrada. El trabajador perezoso usa un MTA y una cola acotada; los
+  elementos COM se vuelven a consultar y no atraviesan el canal.
+  El controlador confirma por ventana observada, no por el HRESULT de
+  `Invoke`. La identidad UIA conservada contiene solo valores, no
+  interfaces COM. La restauración de estilos sigue usando `taskbar.marker`.
+- Finder enumera por lotes, cancela el receptor anterior y usa la misma
+  función de lectura para la búsqueda. La barra de Galería comparte
+  la selección y el desplazamiento de la lista. La llamada de renombrado
+  no pide reemplazo; el destino sigue protegido si aparece concurrentemente.
+- `macdock-menubar`, `macdock-spotlight` y `macdock-quicklook` son crates
+  sin consumidor; sus ventanas de producto residen en `macdock-app`.
+- El inventario de FFI de esta ronda está en
+  `%TEMP%\opencode\v20\ffi-fuera-native.csv`. Los bloques de app en
+  `crash_stack.rs` registran el fallo y deben respetar el ciclo de vida
+  del manejador. El tono de `mixer.rs` es de arnés: el cliente, el búfer
+  y el volumen corresponden a la sesión de prueba propia. No se
+  trasladaron esos bloques sin una necesidad de ownership demostrada.
+
+## Grafo histórico (`f4c4760`)
 
 ## Crates (15) y dependencias reales
 
@@ -19,7 +42,7 @@ energía, Bluetooth, audio, DPI/monitores) → `render` (canvas GDI+ plano,
 del Dock/Isla/Finder/popup; el resto está en crates modelo) → `app`
 (arranque, CLI, eventos, apagado).
 
-## Reglas de ownership en vigor
+## Reglas de ownership de la base histórica
 
 - Un único token GDI+ por proceso (`OnceLock` en `macdock-render`), nunca
   apagado entre lienzos (dejaría colgando la colección de fuentes).

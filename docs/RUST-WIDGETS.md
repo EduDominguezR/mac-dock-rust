@@ -226,3 +226,11 @@ Detalle de las tres corridas en `%TEMP%\opencode\WIDGET3\mem-*.txt`
   ciclo 28 de Ajustes con un `APPCRASH` en `CoreMessaging.dll`; la
   repetición completa terminó con `fallos=0`. No se reprodujo y no afectó
   a los widgets, pero queda anotado como fallo intermitente del arnés.
+
+## Estado de verificación de v20
+
+Win+D, Peek, cambios físicos de monitor y hardware personal siguen
+pendientes. Las pruebas de ventanas propias y de PCM sintético no
+demuestran esos escenarios. La prueba de tono WASAPI y SMTC usa solo la
+sesión propia del arnés, sin cambiar el volumen maestro. El fallo
+histórico de CoreMessaging sigue abierto.
