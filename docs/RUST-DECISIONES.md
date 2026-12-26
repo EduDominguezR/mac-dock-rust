@@ -20,6 +20,9 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   de la activación y conserva la paridad si llegan varios toques
   antes de que el bucle los atienda. El resultado físico de una
   ráfaga no se deduce de esa prueba.
+  Los predicados Win32 de foco/clase para Quick Look y ratón
+  se conservaron. No se midió el callback instalado enviando `0xE8`
+  real: la prueba síncrona llama a los procedimientos con dobles.
 - En bandeja, un plazo vencido invalida la respuesta para el
   controlador y libera su estado lógico. Si UIA sigue ocupada,
   el trabajador conserva exclusividad. No se crea un sustituto
@@ -67,6 +70,10 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   ventanas por pérdida de foco y se reemplazaron solo en la última
   celda v22 COMPLETO. En BASE se informa el cambio absoluto y el
   relativo sobre una base casi nula; no se usa para declarar mejora.
+- Tras retirar temporales y fuentes desempaquetadas por v22, el
+  saldo global medido a los 120 s quedó negativo. Se conservan
+  candidato, respaldo y evidencia; no se borra material de otras
+  rondas para compensar consumo no atribuido.
 
 ## Ronda v21
 

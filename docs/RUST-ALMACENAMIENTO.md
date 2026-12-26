@@ -1,5 +1,38 @@
 # Almacenamiento de las rondas Rust
 
+## Ronda v22
+
+Medición con `(Get-PSDrive C).Free`. Se usó un solo target y se lo
+retiró al terminar los arneses. El mínimo es el menor valor
+muestreado, no un mínimo continuo del disco.
+
+| Momento | Bytes libres en C: |
+|---|---:|
+| Entrada | 39 199 170 560 |
+| Mínimo observado, antes de limpiar | 37 414 871 040 |
+| Tras retirar temporales | 38 897 819 648 |
+| Tras limpiar también Cargo y esperar 120 s | 39 041 138 688 |
+| Saldo final frente a la entrada | −158 031 872 |
+
+**Saldo no superado.** La medida global quedó 150,71 MiB por debajo
+de la entrada pese a la retirada de 1 469 374 363 B de archivos.
+No se atribuye el consumo restante a un proceso concreto.
+La toma de las 12:08:46 UTC−08 está en `v22\espacio-tras-cargo.json`.
+
+Se retiraron 1 351 433 392 B de temporales propios: target, fuentes
+exportadas, candidato previo (manifiesto conservado), EXE de medida,
+extracciones y capturas no citadas. Se retiraron además 117 940 971 B
+de 15 paquetes desempaquetados por esta ronda; sus archivos `.crate`
+siguen disponibles y coinciden con `Cargo.lock`. No se encontraron
+checkouts de Cargo creados en v22. Inventarios:
+`v22\limpieza-v22.csv` y `v22\limpieza-cargo-v22.csv`.
+
+Se conservan el candidato final, `README-prev`, `v22\forense` y
+las muestras citadas. Se verificaron los 39 hashes C# y los diez de
+v21, más el LEEME publicado. No quedaron procesos propios de prueba.
+Defender: cero IDs nuevos; sin eventos MacDock 1000/1001/1002 nuevos
+en la consulta de cierre. Evidencia: `%TEMP%\opencode\v22\salida-v22.json`.
+
 ## Ronda v21
 
 | Momento | Espacio libre en C: |

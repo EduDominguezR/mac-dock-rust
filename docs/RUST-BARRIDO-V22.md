@@ -24,6 +24,16 @@ En cada una quedan sin medir Inicio, Lanzador, PID, log, eventos y
 recursos. La matriz unitaria de 18 casos cubre la decisión del hook;
 no ejerce esos estados de escritorio.
 
+| Área | APROBADO | FALLIDO abierto | PENDIENTE | NO DISPONIBLE |
+|---|---:|---:|---:|---:|
+| Win y Lanzador por mensaje | 1 | 0 | 3 | 0 |
+| Bandeja Dock y MenuBar | 2 | 0 | 1 | 0 |
+| Arranque y demás superficies | 1 | 0 | 11 | 0 |
+| Entorno excluido | 0 | 0 | 0 | 1 |
+
+Se corrigió un fallo reproducido por mensaje al Lanzador. El cierre
+original por Win físico sigue pendiente de comprobación final.
+
 | Función | Pasos | Esperado | Observado | Estado | Evidencia | Cambio |
 |---|---|---|---|---|---|---|
 | Arranque y cierre | Release base con `--datos`; localizar su HWND; cierre normal a ese HWND | Una ventana propia y fin del proceso | PID 9884, HWND 395228; cierre dentro del plazo | APROBADO | `v22\humo-base\humo.json` | — |

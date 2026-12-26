@@ -28,6 +28,9 @@ física sigue pendiente y bloquea la publicación.
 Reposo intercalado, 12 válidas y dos descartadas: BASE 9,66 MiB /
 0,003209 %; COMPLETO 13,02 MiB / 0,037426 %. Véase
 [RUST-MEMORIA](RUST-MEMORIA.md) para comparar con v21.
+Almacenamiento: −158 031 872 B netos tras la limpieza y la espera;
+requisito de saldo no superado. Véase
+[RUST-ALMACENAMIENTO](RUST-ALMACENAMIENTO.md#ronda-v22).
 
 ### Cierre v21, 26/12/2026
 
