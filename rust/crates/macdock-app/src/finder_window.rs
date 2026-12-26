@@ -75,16 +75,18 @@ const FILTER_H: f32 = 36.0;
 const LIST_COL_W: [f32; 5] = [340.0, 160.0, 140.0, 90.0, 132.0];
 
 fn list_column_widths(content_width: f32, scale: f32) -> [f32; 5] {
-    let mut widths = LIST_COL_W;
-    let mut name = content_width / scale - widths[1..].iter().sum::<f32>();
-    for width in widths[1..].iter_mut().rev() {
-        if name >= 160.0 {
-            break;
-        }
-        name += *width;
-        *width = 0.0;
+    let available = (content_width / scale).max(0.0);
+    let mut widths = [136.0, 82.0, 62.0, 50.0, 42.0];
+    let minimum = widths.iter().sum::<f32>();
+    if available < minimum {
+        return widths.map(|width| width * content_width.max(0.0) / minimum);
     }
-    widths[0] = name.clamp(0.0, LIST_COL_W[0]);
+    let mut remaining = available - minimum;
+    for (width, preferred) in widths.iter_mut().zip(LIST_COL_W) {
+        let grow = remaining.min(preferred - *width);
+        *width += grow;
+        remaining -= grow;
+    }
     widths.map(|width| width * scale)
 }
 
@@ -321,7 +323,7 @@ struct FilterPills {
 enum SearchMsg {
     Rows(Vec<EntryInfo>),
     Progress,
-    Done { skipped: usize },
+    Done { issue: Option<String>, empty: bool },
 }
 
 struct FinderState {
@@ -341,6 +343,7 @@ struct FinderState {
     back: Vec<String>,
     fwd: Vec<String>,
     rename_buf: Option<String>,
+    rename_issue: Option<String>,
     sidebar: Vec<SideItem>,
     sidebar_scroll: usize,
     side_press: Option<(usize, i32, i32)>,
@@ -682,7 +685,7 @@ fn sidebar_top_clamped(
 fn content_visible_rows(view: FinderView, height: i32, scale: f32, filters: bool) -> usize {
     let top = content_top(filters, scale);
     let bottom = height as f32 - PATH_H * scale;
-    let extra = if view == FinderView::List {
+    let extra = if matches!(view, FinderView::List | FinderView::Gallery) {
         22.0 * scale
     } else {
         0.0
@@ -719,7 +722,7 @@ fn content_scroll_geometry(
     content_w: f32,
 ) -> (f32, f32, usize, usize) {
     let top = content_top(st.filters_shown, scale);
-    let track_y = if st.view == FinderView::List {
+    let track_y = if matches!(st.view, FinderView::List | FinderView::Gallery) {
         top + 22.0 * scale
     } else {
         top
@@ -1122,12 +1125,12 @@ const LOAD_BATCH: usize = 128;
 fn read_entry(
     entry: std::io::Result<std::fs::DirEntry>,
     show_hidden: bool,
-    first_error: &mut Option<std::io::Error>,
-) -> Option<EntryInfo> {
+    first_error: &mut Option<String>,
+) -> Option<(EntryInfo, Option<u32>)> {
     let entry = match entry {
         Ok(entry) => entry,
         Err(error) => {
-            first_error.get_or_insert(error);
+            first_error.get_or_insert_with(|| listing_error(&error));
             return None;
         }
     };
@@ -1136,7 +1139,13 @@ fn read_entry(
     let meta = match entry.metadata() {
         Ok(m) => Some(m),
         Err(error) => {
-            first_error.get_or_insert(error);
+            first_error.get_or_insert_with(|| {
+                if matches!(error.raw_os_error(), Some(2 | 3)) {
+                    "Una entrada desapareció durante el listado".into()
+                } else {
+                    listing_error(&error)
+                }
+            });
             None
         }
     };
@@ -1145,11 +1154,13 @@ fn read_entry(
         .as_ref()
         .map(MetadataExt::file_attributes)
         .or_else(|| macdock_native::win32::file_attributes(&path.to_string_lossy()));
-    let kind = entry
-        .file_type()
-        .map(|ty| ty.is_dir() || ty.is_symlink_dir())
-        .ok()
-        .or_else(|| attrs.map(|attr| attr & 0x10 != 0));
+    let kind = match entry.file_type() {
+        Ok(ty) => Some(ty.is_dir() || ty.is_symlink_dir()),
+        Err(error) => {
+            first_error.get_or_insert_with(|| listing_error(&error));
+            attrs.map(|attr| attr & 0x10 != 0)
+        }
+    };
     let is_dir = kind == Some(true);
     if !folder_entry_visible(&name, is_dir, attrs.unwrap_or(0), show_hidden) {
         return None;
@@ -1159,29 +1170,32 @@ fn read_entry(
         .and_then(|meta| meta.modified().ok())
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_millis() as i64);
-    Some(EntryInfo {
-        type_name: if kind.is_none() {
-            "Tipo desconocido".into()
-        } else if is_dir {
-            "Carpeta".into()
-        } else {
-            let ext = extension_of(&name).to_uppercase();
-            if ext.is_empty() {
-                "Archivo".into()
+    Some((
+        EntryInfo {
+            type_name: if kind.is_none() {
+                "Tipo desconocido".into()
+            } else if is_dir {
+                "Carpeta".into()
             } else {
-                ext.trim_start_matches('.').to_string()
-            }
+                let ext = extension_of(&name).to_uppercase();
+                if ext.is_empty() {
+                    "Archivo".into()
+                } else {
+                    ext.trim_start_matches('.').to_string()
+                }
+            },
+            name,
+            path: path.to_string_lossy().into_owned(),
+            is_dir,
+            modified_ms: modified,
+            size: if is_dir {
+                -1
+            } else {
+                meta.map_or(0, |m| m.len() as i64)
+            },
         },
-        name,
-        path: path.to_string_lossy().into_owned(),
-        is_dir,
-        modified_ms: modified,
-        size: if is_dir {
-            -1
-        } else {
-            meta.map_or(0, |m| m.len() as i64)
-        },
-    })
+        attrs,
+    ))
 }
 
 fn load_entries(folder: &str, show_hidden: bool) -> (Vec<EntryInfo>, Option<String>) {
@@ -1206,14 +1220,11 @@ fn load_entries_until(
         if cancelled() {
             return (Vec::new(), None);
         }
-        if let Some(e) = read_entry(entry, show_hidden, &mut first_error) {
+        if let Some((e, _)) = read_entry(entry, show_hidden, &mut first_error) {
             out.push(e);
         }
     }
-    (
-        out,
-        first_error.map(|e| format!("Listado parcial: {}", listing_error(&e))),
-    )
+    (out, first_error.map(|e| format!("Listado parcial: {e}")))
 }
 
 /// Enumeración en lotes para el trabajador compartido: la UI nunca espera;
@@ -1244,7 +1255,7 @@ fn enumerate_batches(
         if cancelled() {
             return;
         }
-        if let Some(e) = read_entry(entry, show_hidden, &mut first_error) {
+        if let Some((e, _)) = read_entry(entry, show_hidden, &mut first_error) {
             out.push(e);
         }
         if out.len() >= LOAD_BATCH
@@ -1266,7 +1277,7 @@ fn enumerate_batches(
     }
     let _ = tx.send(ListMsg::Done {
         gen,
-        issue: first_error.map(|e| format!("Listado parcial: {}", listing_error(&e))),
+        issue: first_error.map(|e| format!("Listado parcial: {e}")),
     });
 }
 
@@ -1324,59 +1335,52 @@ fn walk_search(
     use std::sync::atomic::Ordering;
     let mut pending: Vec<EntryInfo> = Vec::new();
     let mut stack = vec![root];
-    let mut skipped = 0usize;
+    let mut issue = None;
+    let mut empty = true;
     let mut folders = 0usize;
     while let Some(dir) = stack.pop() {
         if cancel.load(Ordering::Relaxed) {
             return;
         }
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            skipped += 1;
-            continue;
+        let rd = match std::fs::read_dir(&dir) {
+            Ok(rd) => rd,
+            Err(error) if folders == 0 => {
+                let _ = tx.send(SearchMsg::Done {
+                    issue: Some(listing_error(&error)),
+                    empty: false,
+                });
+                return;
+            }
+            Err(error) => {
+                issue.get_or_insert_with(|| listing_error(&error));
+                continue;
+            }
         };
         folders += 1;
-        for entry in rd.flatten() {
+        for entry in rd {
             if cancel.load(Ordering::Relaxed) {
                 return;
             }
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let Ok(meta) = entry.metadata() else { continue };
-            let attrs = {
-                use std::os::windows::fs::MetadataExt;
-                meta.file_attributes()
+            let Some((entry, attrs)) = read_entry(entry, show_hidden, &mut issue) else {
+                continue;
             };
-            if attrs & ATTR_SYSTEM != 0 {
-                continue;
+            empty = false;
+            if entry.is_dir
+                && !scoped
+                && entry.name != "node_modules"
+                && attrs.is_some_and(|a| a & (0x0400 | 0x1000 | 0x0004_0000 | 0x0040_0000) == 0)
+            {
+                stack.push(entry.path.clone());
             }
-            if !show_hidden && (attrs & ATTR_HIDDEN != 0 || name.starts_with('.')) {
-                continue;
-            }
-            let is_dir = meta.is_dir();
-            if is_dir && !scoped && name != "node_modules" && attrs & 0x400 == 0 {
-                stack.push(path.to_string_lossy().into_owned());
-            }
-            let modified = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_millis() as i64);
-            if search_match(&name, is_dir, modified, &query, ty, from_ms) {
-                let ext = extension_of(&name).to_uppercase();
-                pending.push(EntryInfo {
-                    type_name: if is_dir {
-                        "Carpeta".into()
-                    } else if ext.is_empty() {
-                        "Archivo".into()
-                    } else {
-                        ext.trim_start_matches('.').to_string()
-                    },
-                    path: path.to_string_lossy().into_owned(),
-                    name,
-                    is_dir,
-                    modified_ms: modified,
-                    size: if is_dir { -1 } else { meta.len() as i64 },
-                });
+            if search_match(
+                &entry.name,
+                entry.is_dir,
+                entry.modified_ms,
+                &query,
+                ty,
+                from_ms,
+            ) {
+                pending.push(entry);
                 if pending.len() >= 64
                     && tx
                         .send(SearchMsg::Rows(std::mem::take(&mut pending)))
@@ -1390,10 +1394,15 @@ fn walk_search(
             return;
         }
     }
-    if !pending.is_empty() && tx.send(SearchMsg::Rows(pending)).is_err() {
+    if cancel.load(Ordering::Relaxed)
+        || (!pending.is_empty() && tx.send(SearchMsg::Rows(pending)).is_err())
+    {
         return;
     }
-    let _ = tx.send(SearchMsg::Done { skipped });
+    let _ = tx.send(SearchMsg::Done {
+        issue: issue.map(|e| format!("Búsqueda parcial: {e}")),
+        empty,
+    });
 }
 
 impl FinderState {
@@ -1969,15 +1978,34 @@ impl FinderState {
     /// Renombra la entrada seleccionada (F2 / carpeta nueva):
     /// el buffer se dibuja sobre el nombre; Enter confirma.
     fn commit_rename(&mut self) {
-        let Some(buf) = self.rename_buf.take() else {
+        let Some(name) = self.rename_buf.as_deref() else {
             return;
         };
-        let name = buf.trim();
-        if name.is_empty()
-            || name
-                .chars()
-                .any(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        let stem = name
+            .split('.')
+            .next()
+            .unwrap_or_default()
+            .trim_end()
+            .to_ascii_uppercase();
+        if name.trim().is_empty()
+            || name.ends_with(['.', ' '])
+            || matches!(
+                stem.as_str(),
+                "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+            )
+            || ["COM", "LPT"].iter().any(|p| {
+                stem.strip_prefix(p).is_some_and(|suffix| {
+                    matches!(
+                        suffix,
+                        "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                    )
+                })
+            })
+            || name.chars().any(|c| {
+                c.is_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+            })
         {
+            self.rename_issue = Some("El nombre no es válido".into());
             return;
         }
         let old = if self.view == FinderView::Columns {
@@ -1986,19 +2014,45 @@ impl FinderState {
             self.selected_entry().map(|e| e.path.clone())
         };
         let Some(old) = old else {
+            self.rename_issue = Some("La entrada ya no está disponible".into());
             return;
         };
         let Some(parent) = Path::new(&old).parent().map(|p| p.to_path_buf()) else {
+            self.rename_issue = Some("No se puede cambiar el nombre de esta ruta".into());
             return;
         };
         let dest = parent.join(name);
-        if dest.to_string_lossy().eq_ignore_ascii_case(&old) {
+        if dest.as_os_str() == Path::new(&old).as_os_str() {
+            self.rename_buf = None;
+            self.rename_issue = None;
             return;
         }
-        if std::fs::rename(&old, &dest).is_ok() {
-            let dest_s = dest.to_string_lossy().into_owned();
-            self.load_selected = Some(dest_s);
-            self.reload_async(true);
+        match macdock_native::rename_without_replacing(Path::new(&old), &dest) {
+            Ok(()) => {
+                self.rename_buf = None;
+                self.rename_issue = None;
+                let selected = dest.to_string_lossy().into_owned();
+                if self.view == FinderView::Columns {
+                    self.columns.truncate(self.active_col + 1);
+                    self.reload_columns();
+                    if let Some(load) = self.columns[self.active_col].pending.as_mut() {
+                        load.selected_path = Some(selected);
+                    }
+                } else if self.search_mode {
+                    self.start_search();
+                    self.load_selected = self.searching.then_some(selected);
+                } else {
+                    self.load_selected = Some(selected);
+                    self.reload_async(true);
+                }
+            }
+            Err(error) => {
+                self.rename_issue = Some(match error.raw_os_error() {
+                    Some(80 | 183) => "Ya existe un elemento con ese nombre".into(),
+                    Some(123 | 161 | 206) => "El nombre no es válido".into(),
+                    _ => format!("No se pudo cambiar el nombre: {}", listing_error(&error)),
+                });
+            }
         }
     }
     /// `ToggleTag` del juez: quita el bit a todas las rutas si la
@@ -2131,7 +2185,7 @@ impl FinderState {
                 }
                 self.content_scroll = self.content_scroll.min(total.saturating_sub(rows));
             }
-            FinderView::List => {
+            FinderView::List | FinderView::Gallery => {
                 let rows = content_visible_rows(self.view, height, scale, self.filters_shown);
                 if self.selected < self.content_scroll {
                     self.content_scroll = self.selected;
@@ -2142,7 +2196,6 @@ impl FinderState {
                     .content_scroll
                     .min(self.visible.len().saturating_sub(rows));
             }
-            FinderView::Gallery => {}
         }
     }
 
@@ -2165,7 +2218,7 @@ impl FinderState {
                 }
                 self.dirty = true;
             }
-            FinderView::Icons | FinderView::List => {
+            FinderView::Icons | FinderView::List | FinderView::Gallery => {
                 let rows = content_visible_rows(self.view, height, scale, self.filters_shown);
                 let total = if self.view == FinderView::Icons {
                     self.visible.len().div_ceil(icon_columns(content_w, scale))
@@ -2183,7 +2236,6 @@ impl FinderState {
                     self.dirty = true;
                 }
             }
-            FinderView::Gallery => {}
         }
     }
 
@@ -2259,6 +2311,7 @@ impl FinderState {
             c.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         self.search_rx = None;
+        self.load_selected = None;
         self.tag_filter = None;
         self.search_mode = true;
         self.searching = true;
@@ -2317,33 +2370,49 @@ impl FinderState {
                         format!("{} \u{2014} buscando.", results_text(self.entries.len()));
                     changed = true;
                 }
-                Ok(SearchMsg::Done { skipped }) => {
+                Ok(SearchMsg::Done { issue, empty }) => {
                     self.searching = false;
                     self.search_cancel = None;
+                    let selected = self
+                        .load_selected
+                        .take()
+                        .or_else(|| self.selected_entry().map(|entry| entry.path.clone()));
+                    let marked: HashSet<_> = self
+                        .visible
+                        .iter()
+                        .zip(&self.multi)
+                        .filter(|(_, marked)| **marked)
+                        .map(|(&index, _)| self.entries[index].path.clone())
+                        .collect();
+                    self.entries.sort_by(|a, b| a.path.cmp(&b.path));
+                    self.entries = ordered(&self.entries, self.sort);
+                    self.visible = (0..self.entries.len()).collect();
+                    self.selected = selected
+                        .and_then(|path| self.entries.iter().position(|entry| entry.path == path))
+                        .unwrap_or(0);
+                    self.multi = self
+                        .entries
+                        .iter()
+                        .map(|entry| marked.contains(&entry.path))
+                        .collect();
                     let scope = if self.scope_index == 0 {
                         " y subcarpetas"
                     } else {
                         ""
                     };
-                    let skip = if skipped > 0 {
-                        format!(
-                            "   \u{2022}   {skipped} {}",
-                            if skipped == 1 {
-                                "carpeta sin acceso"
-                            } else {
-                                "carpetas sin acceso"
-                            }
-                        )
+                    let result = if empty && issue.is_none() {
+                        "Carpeta vacía".into()
                     } else {
-                        String::new()
+                        results_text(self.entries.len())
                     };
-                    self.status_cache = format!(
-                        "{} en {}{}{}",
-                        results_text(self.entries.len()),
-                        folder_title(&self.current, "", "", ""),
-                        scope,
-                        skip
-                    );
+                    self.status_cache = if let Some(issue) = issue {
+                        format!("{issue} · {result}")
+                    } else {
+                        format!(
+                            "{result} en {}{scope}",
+                            folder_title(&self.current, "", "", "")
+                        )
+                    };
                     changed = true;
                     restore = false;
                     break;
@@ -3352,7 +3421,7 @@ fn draw_finder(
             canvas, state, width, height, scale, top, bg, side_bg, fg, bitmaps,
         );
     }
-    if matches!(state.view, FinderView::Icons | FinderView::List) {
+    if state.view != FinderView::Columns {
         let (track_y, track_h, total, rows) =
             content_scroll_geometry(state, height, scale, content_w);
         draw_scrollbar(
@@ -3376,7 +3445,13 @@ fn draw_finder(
     let path_top = bottom;
     canvas.fill_rect(line, 0, path_top as i32, width, 1);
     let small_px = 11.67 * scale;
-    let status = if state.view == FinderView::Columns {
+    let status = if let Some(issue) = state
+        .rename_issue
+        .as_ref()
+        .filter(|_| state.rename_buf.is_some())
+    {
+        issue.clone()
+    } else if state.view == FinderView::Columns {
         match state.columns.last() {
             Some(c) if c.listing_issue.is_some() => format!(
                 "{} · F5 para reintentar",
@@ -4417,6 +4492,7 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         back: Vec::new(),
         fwd: Vec::new(),
         rename_buf: None,
+        rename_issue: None,
         sidebar: Vec::new(),
         sidebar_scroll: 0,
         side_press: None,
@@ -4915,6 +4991,7 @@ pub(crate) fn run_finder_window_with_reopen(
         back: Vec::new(),
         fwd: Vec::new(),
         rename_buf: None,
+        rename_issue: None,
         sidebar: Vec::new(),
         sidebar_scroll: 0,
         side_press: None,
@@ -5698,7 +5775,13 @@ pub(crate) fn run_finder_window_with_reopen(
         } else if take_reopen() {
             window.activate();
         }
-        state.borrow_mut().poll_search();
+        {
+            let mut st = state.borrow_mut();
+            let was_searching = st.searching;
+            if st.poll_search() && was_searching && !st.searching {
+                st.ensure_visible(width, height, scale);
+            }
+        }
         state.borrow_mut().poll_load();
         state.borrow_mut().poll_columns();
         #[cfg(feature = "test-harness")]
@@ -6316,10 +6399,13 @@ mod tests {
 
     #[test]
     fn narrow_list_keeps_name_and_date_inside_the_viewport() {
-        for scale in [1.0, 1.25, 1.5] {
-            let [name, date, kind, size, tags] = super::list_column_widths(450.0 * scale, scale);
-            assert_eq!((name, date), (290.0 * scale, 160.0 * scale));
-            assert_eq!((kind, size, tags), (0.0, 0.0, 0.0));
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for available in [90.0, 225.0, 450.0] {
+                let widths = super::list_column_widths(available * scale, scale);
+                assert!(widths.iter().all(|&width| width > 0.0));
+                assert!((widths.iter().sum::<f32>() - available * scale).abs() < 0.01);
+                assert!(widths[0] > widths[1] && widths[1] > widths[2]);
+            }
             assert_eq!(
                 super::list_column_widths(900.0 * scale, scale),
                 LIST_COL_W.map(|width| width * scale)
@@ -6468,6 +6554,67 @@ mod tests {
         assert_eq!(run(3, false), vec!["a.txt", "c.txt"]);
         assert_eq!(run(3, true), vec!["a.txt"]);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn search_distinguishes_missing_empty_and_cancelled() {
+        use super::{walk_search, SearchMsg};
+        let root =
+            std::env::temp_dir().join(format!("macdock-busqueda-estado-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let run = |path: &std::path::Path, cancelled| {
+            let (tx, rx) = std::sync::mpsc::sync_channel(4);
+            walk_search(
+                path.to_string_lossy().into_owned(),
+                "sin coincidencia".into(),
+                0,
+                None,
+                false,
+                false,
+                std::sync::Arc::new(std::sync::atomic::AtomicBool::new(cancelled)),
+                tx,
+            );
+            rx.try_recv().ok()
+        };
+        assert!(matches!(
+            run(&root, false),
+            Some(SearchMsg::Done {
+                issue: None,
+                empty: true
+            })
+        ));
+        let missing = run(&root.join("no existe"), false);
+        assert!(
+            matches!(missing, Some(SearchMsg::Done { issue: Some(ref text), empty: false }) if text.contains("Ruta no encontrada"))
+        );
+        std::fs::write(root.join("áé.txt"), b"").unwrap();
+        assert!(matches!(
+            run(&root, false),
+            Some(SearchMsg::Done {
+                issue: None,
+                empty: false
+            })
+        ));
+        assert!(run(&root, true).is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rename_cannot_replace_existing_destination() {
+        let root = std::env::temp_dir().join(format!("macdock-rename-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let from = root.join("origen.txt");
+        let occupied = root.join("ocupado.txt");
+        let free = root.join("éxito.txt");
+        std::fs::write(&from, b"origen").unwrap();
+        std::fs::write(&occupied, b"destino").unwrap();
+        assert!(macdock_native::rename_without_replacing(&from, &occupied).is_err());
+        assert_eq!(std::fs::read(&from).unwrap(), b"origen");
+        assert_eq!(std::fs::read(&occupied).unwrap(), b"destino");
+        macdock_native::rename_without_replacing(&from, &free).unwrap();
+        assert!(!from.exists());
+        assert_eq!(std::fs::read(&free).unwrap(), b"origen");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

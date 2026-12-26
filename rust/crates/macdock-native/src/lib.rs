@@ -546,6 +546,36 @@ impl Drop for Singleton {
     }
 }
 
+/// Renombra en Windows sin reemplazar el destino.
+pub fn rename_without_replacing(source: &Path, destination: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Component, Prefix};
+    fn extended(path: &Path) -> std::io::Result<Vec<u16>> {
+        let path = std::path::absolute(path)?;
+        let mut wide: Vec<_> = path.as_os_str().encode_wide().collect();
+        if wide.contains(&0) {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+        }
+        match path.components().next() {
+            Some(Component::Prefix(prefix)) => match prefix.kind() {
+                Prefix::Disk(_) => wide.splice(..0, r"\\?\".encode_utf16()).for_each(drop),
+                Prefix::UNC(_, _) => wide.splice(..2, r"\\?\UNC\".encode_utf16()).for_each(drop),
+                _ => {}
+            },
+            _ => return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput)),
+        }
+        wide.push(0);
+        Ok(wide)
+    }
+    let source = extended(source)?;
+    let destination = extended(destination)?;
+    // Without MOVEFILE_REPLACE_EXISTING, a concurrent destination is never overwritten.
+    if unsafe { MoveFileExW(source.as_ptr(), destination.as_ptr(), 0) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// `N.WriteMarkerFile`: temporal + flush + reemplazo (MOVEFILE_WRITE_THROUGH).
 pub fn write_marker_file(path: &Path, text: Option<&str>) {
     if let Some(parent) = path.parent() {
