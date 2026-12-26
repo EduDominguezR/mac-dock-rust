@@ -10,6 +10,10 @@
 | Unitarias sin arnés | 413/413 aprobadas; `v23\unitarias-normal-150622666`. |
 | Unitarias con arnés | 413/413 aprobadas; `v23\unitarias-arnes-151054682`. |
 | Reentrada dirigida | 300 rondas por callback (teclado, ratón y WinEvent) y 300 de bandeja en unitarias; hash Static del Dock aprobado. La medición de callbacks usa dobles. |
+| Ciclos y ventanas | Aprobados 60 ciclos por tipo y 300 reentradas en cada una de 15 clases. `v23\arnes-v23-CiclosReentrada.txt` y `validar-rust-20261226-151920-753\MACDOCK_TEST_REENTRY_ALL-MACDOCK_TEST_STABILITY_CYCLES\stability.txt`. |
+| Isla y Centro | Aprobadas la ruta de 300 ciclos de Isla y `CentroEsquinas`, con registros `v23\arnes-v23-IslaCiclos.txt` y `v23\arnes-v23-CentroEsquinas.txt`. |
+| Lupa | 36/36 celdas, escalas simuladas de 100 a 200 %. p95 máximos Rápida 10,0115 ms, Automática 10,4489 ms y Exacta 17,2554 ms (informativo). `v23\lupa-v23.csv`. |
+| Lanzador caliente | 12/12 primeros fotogramas completos; máximo 59 ms para nombres y para iconos. `v23\lanzador-v23.csv`. |
 | Paquete | EXE y ZIP verificados, escaneados y sin cadenas de arnés. [Distribución](RUST-RELEASE.md#v23-candidato-de-escritorio-retenido). |
 | Escritorio | Las aperturas de Lanzador, Spotlight y Ajustes se comprobaron; su recorrido completo sigue pendiente. [Barrido](RUST-BARRIDO-V22.md#continuación-v23). |
 

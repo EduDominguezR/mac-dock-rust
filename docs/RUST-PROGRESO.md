@@ -8,8 +8,11 @@ El [hook instalado](RUST-FORENSE-V22.md#ronda-v23-hook-instalado-en-windows-11)
 reprodujo dos cierres de v21 instrumentada en el primer toque
 marcado. En v22 instrumentada, 300 toques breves alternaron el
 Lanzador sin cierre ni coincidencia con Inicio observada. No se
-usó una tecla física. El clic exterior corto del contexto del Dock
-se reprodujo y se corrigió; 10/10 verificaciones en el release.
+usó una tecla física. El árbol final repitió 300/300 toques. El clic
+exterior corto del contexto del Dock se reprodujo y se corrigió;
+10/10 verificaciones en el release. La bandeja completó 10 ciclos
+por cada origen, con el Dock responsivo. Pasan 413 unitarias en
+cada configuración, fmt y Clippy.
 v21 permanece publicada. El barrido y las puertas de v23 se
 registran en [RUST-PRUEBAS-FINAL](RUST-PRUEBAS-FINAL.md#ronda-v23).
 

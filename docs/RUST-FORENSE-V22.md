@@ -36,12 +36,17 @@ Evidencia en `%TEMP%\opencode\v23`: `toques-antes-122941-531`,
 `toques-despues-123151-774`, `toques-despues-123508-756`,
 `toques-despues-123824-823`, `toques-despues-123858-202` y
 `toques-despues-144129-046`. La tecla física queda pendiente.
+Los dos cierres se copiaron también a `v23\forense`, con seis
+archivos cotejados en `SHA256.csv`.
 
 Árbol final: `toques-arnes-final-144923-203` y
 `toques-arnes-final-145302-749`. Solo el primer toque de la segunda
 serie comenzó con Ajustes visible: se abrió el Lanzador y se cerró
 Ajustes. Los 149 posteriores de esa serie no cuentan como toques con
-Ajustes abierto.
+Ajustes abierto. Desde la pulsación inicial hasta el primer sondeo
+con cambio visible, p95 de apertura/cierre 126/123 ms, máximos 136/137
+ms. Incluye el tiempo de mantener la tecla y el intervalo del sondeo;
+no es latencia del callback ni el banco de Lanzador caliente.
 
 ## Investigación original
 

@@ -24,10 +24,13 @@ el release `3D7A5C4C…9781381` y el arnés `D9A24D7F…4E5896F`
 del mismo árbol con los mismos recursos de entrada. `.text` ocupa
 1 606 144 y 1 850 880 bytes brutos respectivamente. También
 cambian secciones de datos, importaciones y desenrollado al enlazar las
-rutas de `test-harness`. La marca y los cuatro bytes de la constante
+rutas de `test-harness`; `objdump -t` no devuelve símbolos en ninguno.
+La marca y los cuatro bytes de la constante
 aparecen en el arnés y faltan en el release. Esta comparación entre
 configuraciones es distinta de la identidad binaria entre builds
-con la feature desactivada.
+con la feature desactivada. En el árbol final, ambas compilaciones
+sin la feature también coincidieron con el EXE empaquetado
+(`v23\equivalencia-final.json`).
 
 ## Entrada y eventos de la versión pública v21
 
