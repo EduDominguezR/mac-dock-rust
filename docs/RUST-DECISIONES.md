@@ -2,6 +2,72 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v22
+
+- HEAD inicial `c608f19`. `TaskCreate` no está en el catálogo; se
+  mantiene `%TEMP%\opencode\v22\tareas-v22.md`.
+- No se expone control nativo del escritorio en esta sesión. El humo
+  en una ventana propia no acredita interacción. `SendInput` no es
+  sustituto de un toque físico: el producto identifica y descarta
+  el Win inyectado. Se conserva la puerta de publicación.
+- El evento de usuario ubica el cierre en el préstamo del hook, no
+  en la activación del Lanzador. Se conserva el despacho existente
+  de ventanas y se mueve DND/bloqueo al sondeo de barra ya existente.
+  La caché puede ir hasta un ciclo por detrás, o más si la UI está
+  ocupada. La coordinación física con Inicio no queda acreditada.
+  El primer release confirmó un segundo defecto por mensaje:
+  Win volvía a activar el Lanzador. `ee07bc4` separa la conmutación
+  de la activación y conserva la paridad si llegan varios toques
+  antes de que el bucle los atienda. El resultado físico de una
+  ráfaga no se deduce de esa prueba.
+- En bandeja, un plazo vencido invalida la respuesta para el
+  controlador y libera su estado lógico. Si UIA sigue ocupada,
+  el trabajador conserva exclusividad. No se crea un sustituto
+  mientras no pueda demostrarse que el anterior salió de `Invoke`;
+  puede seguir ocupado hasta que UIA retorne o se cierre MacDock.
+  Al retornar, un aviso permite reconciliar con la ventana real.
+- Para MenuBar se creó un disparador solo en la copia de arnés de
+  TEMP. Llama al control real `PART_TRAY`, toma su ancla y usa el
+  mismo controlador. El popup se abre en el escritorio de Windows;
+  la entrada física, el clic fuera y el estrés siguen pendientes.
+  Se conserva la diferencia del arnés y el CSV, no otra compilación.
+- Finder mantiene el corte en el portapapeles ante cancelación,
+  error o resultado incompleto. Windows no informa cuántas entradas
+  aplicó `SHFileOperationW` en esas salidas; el aviso evita afirmar
+  reversión o éxito parcial concreto. El renombrado conserva
+  `MoveFileExW` sin reemplazo y la validación de nombre existente;
+  no se cambian rutas extendidas sin un caso reproducido.
+- `panic=abort`: no se usa `catch_unwind` para los hooks ni para
+  prometer supervivencia del trabajador UI. El de `window.rs` está
+  solo en una unitaria que demuestra el fallo anterior. Se conservan
+  expectativas de pruebas y operaciones cuya precondición ya se
+  comprueba en el mismo préstamo; no se afirma una auditoría total
+  de cada `unwrap` del workspace.
+  En concreto se dejó la extracción del cajón comprobada por la
+  guarda del mensaje y la extracción de estadísticas exclusiva
+  del arnés.
+- El instalador sin `--dry-run` sí llama a mantenimiento tras
+  confirmación; el backend probado usa archivos y registro simulados.
+  No se ejecuta mantenimiento real. `README.nuevo.md` no existe;
+  `README.md` es la entrada bilingüe y `tools/README-usuario.txt`
+  la fuente bilingüe para el LEEME. Respaldos en `README-prev`.
+  El LEEME publicado de v21 se conserva al retener v22.
+  La instrucción Win se cotejó con Ajustes: en Rust se cambia
+  `LanzadorTeclaWin` en `config.ini`, no con el selector de atajos.
+  Los ZIP del candidato se actualizaron solo para cambiar el LEEME.
+- No se aplicó ninguna optimización de rendimiento. Las correcciones
+  de concurrencia no se presentan como una ganancia medida.
+- Las pruebas de release y de arnés se ejecutaron en serie cuando
+  compartían el escritorio. El primer banco de lupa se dividió
+  después del corte de 295 s; el banco final usó dos bloques desde
+  el principio. Los artefactos de `validar-rust.ps1` creados en la
+  raíz TEMP por el script existente se trasladan a `v22` al cerrar.
+- Para comparar reposo se mantuvo el perfil v21 en ambos EXE,
+  sin activar Win ni Quick Look de Explorer. Se descartaron dos
+  ventanas por pérdida de foco y se reemplazaron solo en la última
+  celda v22 COMPLETO. En BASE se informa el cambio absoluto y el
+  relativo sobre una base casi nula; no se usa para declarar mejora.
+
 ## Ronda v21
 
 - Entrada `b9f85a5acaaca6cdd12b3a0dcf2da55f693afe8c`: solo seis documentos

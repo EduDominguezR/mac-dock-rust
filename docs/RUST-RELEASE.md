@@ -1,5 +1,33 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
+## v22: candidato retenido
+
+Exportado con `git archive` desde `ee07bc4` y compilado con
+`build-rust.ps1 -SoloCompilar`, Rust GNU 1.100.0. Está en
+`%TEMP%\opencode\v22\candidato-final`, con notas, LEEME bilingüe y manifiesto.
+No se reemplazó v21 ni se creó un respaldo de reemplazo.
+
+| Archivo | SHA-256 |
+|---|---|
+| `MacDock.exe` | `8AFA6A967A4948FCEFDB1E3A09D6EB76E369F7D11DDF9D04F625B9CC3F29AD59` |
+| `MacDock-Portable.zip` | `6C52DB00C851A13372A5508D13E31AD46FCC7FC759E088390C5450150BAF9EAC` |
+| `MacDock-Instalador.zip` | `4D7E8B3293B44D395CF2216324D109212FB05EDA2578DE33298F9FE206CB64BC` |
+
+EXE 2 106 368 B, PE32+ x64 GUI, `asInvoker`, `PerMonitorV2`,
+versión de archivo 3.7.0.0. `objdump -x` confirma recursos de icono,
+grupo de iconos, versión y manifiesto.
+Sin marcas `MACDOCK_TEST_` o `PERF_TEST` en ASCII ni UTF-16LE.
+El EXE portable y los dos de mantenimiento extraídos tienen el
+mismo hash. Las rutas exactas se escanearon sin detecciones nuevas.
+Los tres LEEME coinciden con `tools/README-usuario.txt` de `81e43fe`;
+el cambio de texto en los ZIP conservó los bytes del EXE del soak.
+SHA-256 de `SHA256SUMS.txt`:
+`5286D5DE83E4BEF5F65CCDD4AF7AAC0DC2D4752433275624F16E34E3C57F27EF`.
+
+La puerta Win física no se acreditó. Mantenimiento real no
+verificado: el ZIP contiene dos ejecutables por usuario con
+confirmación, y `--dry-run` permite consultar sus planes.
+
 ## v21: publicado el 26/12/2026
 
 Se publican los bytes del candidato v20, fuente `5586c94`, sin nueva

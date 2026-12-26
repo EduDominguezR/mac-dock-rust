@@ -1,5 +1,36 @@
 # RUST-MEMORIA — Presupuesto y desglose de memoria (MacDock Rust)
 
+## Ronda v22: reposo frente a v21
+
+Doce ventanas válidas, tres por celda, con `tools/medir.ps1` después
+de los arneses y del soak. Orden: v21 BASE, v22 BASE, v21 COMPLETO,
+v22 COMPLETO; tres rondas, entre 11:17 y 12:05 UTC−08 del 26/12/2026.
+Se excluyeron dos ventanas v22 COMPLETO por pérdida de primer plano a
+26,45 y 156,52 s; ambas conservan resultado y motivo en TEMP. Las
+ventanas válidas duraron 182,608–182,927 s; se comprobó foco, timestamp
+de entrada y puntero aparcado fuera de las zonas activas. Las 143
+consultas SMTC no encontraron sesiones; no hubo espera ni control de
+audio. Los perfiles son iguales entre versiones y tienen Win y Quick
+Look de Explorer desactivados; esto no mide el coste del hook activo.
+
+| Perfil | v21 Private / CPU | v22 Private / CPU |
+|---|---:|---:|
+| BASE | 9,61 MiB / 0,001069 % | 9,66 MiB / 0,003209 % |
+| COMPLETO | 12,93 MiB / 0,039560 % | 13,02 MiB / 0,037426 % |
+
+Private: mediana de las medianas de ventana. CPU: mediana de la
+integración de cada ventana, normalizada por procesadores lógicos.
+COMPLETO cumple 13,5 MiB / 0,1 % y queda dentro del ruido: +0,09 MiB
+y −5,40 % relativo de CPU. BASE cumple el presupuesto aproximado;
+la CPU subió 0,002140 puntos: supera el 20 % relativo sobre un valor
+casi nulo (unos pocos pasos de contador) y no demuestra una regresión
+repetible por encima del umbral absoluto. Módulos: mediana 63 en BASE
+y 67 en COMPLETO para ambas versiones.
+
+Mínimo, mediana, máximo y amplitud por ventana, con hashes y rutas:
+[RUST-REPOSO-V22](RUST-REPOSO-V22.md). Descartes y datos brutos:
+`%TEMP%\opencode\v22\reposo-descartadas-v22.json` y `ventana-*`.
+
 ## Ronda v21: comparación intercalada válida
 
 Tres ventanas por celda, 12/12 válidas y cero descartes en el medidor

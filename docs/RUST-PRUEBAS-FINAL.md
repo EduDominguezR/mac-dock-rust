@@ -1,5 +1,45 @@
 # Pruebas finales de MacDock Rust · v9
 
+## Ronda v22
+
+Base `c608f19`: 39 archivos C#, diez archivos publicados y 14 IDs
+admitidos. El [forense](RUST-FORENSE-V22.md) ubica el cierre asociado
+al reporte Win en el préstamo del callback de teclado. No hay
+reproducción física observada en el release, antes ni después.
+
+| Prueba | Resultado |
+|---|---|
+| Tres callbacks | 300 reentradas por callback, con llamadas síncronas simuladas y máscara falsa. p95 de teclado/ratón/WinEvent: 300/200/100 ns; máximos en la primera pasada: 71 700/1 100/500 ns. No mide `SendInput` real ni la cadena del SO. |
+| Decisión Win | 18 casos de estado y atajo pasan; no son 18 maniobras de escritorio. |
+| Conmutación Win | El primer release v22 mantuvo el Lanzador visible tras un segundo `MacDockWinTap`. En el final, cuatro mensajes al HWND propio abrieron/cerraron dos veces, con el PID vivo: 26,06 / 25,79 / 35,32 / 47,32 ms. El arnés comprueba la paridad. |
+| Bandeja | 300 vueltas con vencimiento, ventana visible/ausente, generación obsoleta e invalidación; UIA colgada real queda sin verificar. |
+| Bandeja Dock y TaskbarCreated | El arnés abrió y cerró el desbordamiento real en frío y caliente (162/115 ms; cierre 31/27 ms). Pasó `TaskbarCreated` aislado. |
+| Bandeja MenuBar | Arnés temporal: mismo control, desbordamiento real; 180/119 ms de apertura y 31/30 ms de cierre. Clic físico, clic fuera y diez ciclos pendientes. |
+| Finder | Se verifica la clasificación de éxito, cancelación e incompleto/error. No hay fixture interactivo de fallo UNC/USB. |
+| Finder y WinTap en arnés | Copia, movimiento, renombrado y Papelera en fixtures aprobados. `WinTap` recibe el mensaje, respeta pantalla completa y opción apagada; no mide un toque físico. |
+| Mantenimiento | Dos planes reales en seco y dos casos de Backend aislado pasan. No se ejecuta mantenimiento real. |
+| fmt y Clippy | Pasan, Clippy con y sin arnés. |
+| Unitarias sin arnés | Primer intento: 233 aprobadas y una falla del binario app, `shell_type_icon` devolvió `None` en `images.rs:213`. Único reintento del lote: 413 aprobadas, 0 fallidas. No se atribuye el origen de ese resultado al cambio de Finder. |
+| Unitarias con arnés | 413 aprobadas, 0 fallidas. Después de corregir la conmutación: 413/413 de nuevo en cada configuración; `v22\unitarias-final-*.txt`. |
+| Ventanas y reentradas | 60 ciclos por tipo, cero fallos; Centro: 120 verificaciones entre ambos estilos. 300 reentradas en cada una de 15 clases. Repetido tras la conmutación, `v22\arnes-final-CiclosReentrada.txt`. Los callbacks y el controlador de bandeja tienen además sus pruebas propias. |
+| Isla, halo y Static | `IslaCiclos` del árbol final salió con 0 para la ruta de 300 ciclos de tres transiciones. `halo` y hash Static aprobados por las unitarias; no hubo inspección visual del escritorio. |
+| Lupa, primer candidato | 36/36 celdas con escala simulada 100–200 %. Máximos p95 Rápida 10,2032 ms, Automática 10,0696 ms y Exacta 18,4808 ms (informativo). El primer bloque agotó el plazo tras dejar 18 celdas completas; se completaron 150/200 en otro bloque. `v22\lupa-v22-previa.csv`. |
+| Lupa, árbol final | Las 36 celdas completadas en dos bloques. Máximos p95 Rápida 10,1202 ms y Automática 9,7522 ms (límite 16,7 ms); Exacta 16,5262 ms (informativo). `v22\lupa-v22-final.csv`. |
+| Lanzador, árbol final | 12/12 reaperturas calientes con nombres e iconos en el primer fotograma, dos parejas por tema y escala simulada 100/125/150 %. Máximo 53 ms. `v22\lanzador-v22-final.csv`. |
+| Otros arneses del árbol final | Pasan `CentroEsquinas`, `ReversionPaneles`, `Ticks` y `ModoJuego` (arnés, no juego real). |
+| Reposo final | 12 válidas, dos descartadas por foco, SMTC sin sesiones. BASE v21→v22: 9,61→9,66 MiB / 0,001069→0,003209 %. COMPLETO: 12,93→13,02 MiB / 0,039560→0,037426 %. Véase [RUST-MEMORIA](RUST-MEMORIA.md). |
+| Paquete candidato | EXE y ZIP cotejados por SHA-256, escaneo de rutas exactas, PE/versión/manifiesto y ausencia de marcas de arnés. Véase RUST-RELEASE. |
+| Estabilidad del portable final | PID 13068 sin reinicios, 1 831,17 s ejercitados en ocho segmentos. 144 aperturas de Ajustes, 144 del Lanzador, 136 de Spotlight; cierre normal. Private 11 546 624 → 18 427 904 B, máximo 18 448 384 B; handles 406 → 594, máximo 617. Últimas 25 muestras por ventana: 594–596 handles. No es una medida de reposo. Evidencia: `v22\soak\muestras.csv` e `instancia.json`. |
+| Barrido físico | [Matriz v22](RUST-BARRIDO-V22.md). Inicio del release base y cierre de su HWND confirmados; sin pulsaciones físicas ni cambios del sistema. |
+
+Las verificaciones no realizadas permanecen pendientes. Evidencia
+bajo `%TEMP%\opencode\v22`: `unitaria-*.txt`, `unitarias-*.txt`,
+`planes-base`, `humo-base` y `forense`.
+
+**Publicación bloqueada:** no se verificó con la tecla física la
+separación Inicio/Lanzador en el EXE final ni se alcanzaron las 200
+pulsaciones de escritorio. v21 sigue en ambos destinos.
+
 ## Ronda v21
 
 Publicación del candidato v20 sin cambios de código. Entrada `b9f85a5`;

@@ -1,5 +1,33 @@
 # MacDock Rust y Microsoft Defender
 
+## Entrada y eventos de la versión pública v21
+
+| Superficie | Finalidad | Cómo desactivarla |
+|---|---|---|
+| `WH_KEYBOARD_LL` | Distingue un toque Win de un atajo; permite Espacio sin modificadores sobre la lista de Explorer. | Poner `LanzadorTeclaWin=0` en `config.ini` con MacDock cerrado y apagar **Quick Look en el Explorador** (`QuickLookExplorer=0`). |
+| `WH_MOUSE_LL` | Clic derecho sobre el escritorio sin iconos para el menú opcional. | Apagar el menú de escritorio (`DesktopMenu=0`). |
+| `SetWinEventHook` | Suscripción fuera de contexto: primer plano y visibilidad para la integración de ventanas, barra y bandeja. | Suscripciones auxiliares dependen de su función; la integración base no ofrece un interruptor único. |
+| `SendInput` | `mask_windows_tap` envía `VK 0xE8` abajo/arriba en el toque Win elegible. No envía teclas en Quick Look. | Apagar `LanzadorTeclaWin`. |
+| `keybd_event` | Atajos de Windows solicitados desde menús, Centro o esquinas; transporte multimedia donde se usa el envío de teclas. | El envío depende de cada acción. Desactivar esquinas o módulos multimedia evita sus rutas; no hay un interruptor único para `keybd_event`. |
+
+Modo juego retira los ganchos LL de teclado y ratón si está habilitado
+«Desactivar ganchos globales al jugar» (`JuegoGanchos=1`). Los hotkeys
+registrados y las suscripciones WinEvent son mecanismos distintos.
+`Config::default()` de Rust define `QuickLookExplorer=0`;
+una configuración guardada puede tener `1`. No se cambiaron valores
+por defecto. `send_key`, otro envoltorio de `SendInput`, no tiene
+llamadores en la aplicación revisada. No se probaron atajos que
+accionen el sistema ni controles multimedia de otras aplicaciones.
+
+En el trabajo de v22, la reentrada se cede a Windows mediante
+`try_borrow_mut`; la pareja `0xE8` lleva una marca para que no se
+procese como un segundo toque. DND y bloqueo se leen fuera del hook.
+No se añade otro envío de entrada, hook ni temporizador permanente.
+La prueba física de la supresión de Inicio queda pendiente.
+La comprobación de v22 usa los 14 `DetectionID` admitidos en
+`tools/rust-validation-guards.ps1`: diez observados a la entrada.
+El release y cada EXE extraído se escanearon por su ruta exacta.
+
 ## Incidente E13
 
 `Trojan:Win32/Bearfoos.A!ml`, ThreatID `2147731250`, 23/12/2026,

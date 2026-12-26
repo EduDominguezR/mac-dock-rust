@@ -1,0 +1,60 @@
+# Barrido v22
+
+## Tecla Windows
+
+El fallo informado quedó registrado en la versión publicada. Véase
+[RUST-FORENSE-V22](RUST-FORENSE-V22.md). No se obtuvo una repetición
+interactiva: la sesión de herramientas solo ofrece control de pestañas
+del navegador. No hay entrada nativa observada con esa interfaz.
+Una tecla generada por `SendInput` lleva una marca de inyección que
+MacDock excluye del reconocimiento; no se cuenta como toque físico.
+
+Arranque de referencia en escritorio real, EXE release de `c608f19`
+sin arnés, escaneo exacto, `LanzadorTeclaWin=1` y `QuickLookExplorer=1`:
+HWND propio visible y cierre solicitado a ese HWND. Configuración,
+PID, recursos y hash en `%TEMP%\opencode\v22\humo-base\`.
+Toques reales antes/después: **0 / 0**. Conteos de Inicio+Lanzador
+y cierres por toque: **NO VERIFICADOS**.
+
+Las condiciones físicas pendientes son Win izquierda y derecha,
+sin interacción, con foco en el Dock, con hover, Lanzador ya abierto,
+Ajustes, menú contextual, vista previa, arrastre, Modo juego, doble y
+triple toque, Win sostenida, Win+D, Win+E, Win+flechas y Win+S/R/X.
+En cada una quedan sin medir Inicio, Lanzador, PID, log, eventos y
+recursos. La matriz unitaria de 18 casos cubre la decisión del hook;
+no ejerce esos estados de escritorio.
+
+| Función | Pasos | Esperado | Observado | Estado | Evidencia | Cambio |
+|---|---|---|---|---|---|---|
+| Arranque y cierre | Release base con `--datos`; localizar su HWND; cierre normal a ese HWND | Una ventana propia y fin del proceso | PID 9884, HWND 395228; cierre dentro del plazo | APROBADO | `v22\humo-base\humo.json` | — |
+| Conmutación posterior al hook | Cuatro `MacDockWinTap` dirigidos al HWND del Dock final | Abrir, cerrar, abrir, cerrar | 4/4 estados en 26,06 / 25,79 / 35,32 / 47,32 ms; PID vivo | APROBADO | `v22\humo-candidato-102035-655\humo.json` | `ee07bc4` |
+| Win izquierda/derecha | En reposo, foco y hover; Lanzador cerrado y abierto | Un cambio del Lanzador, Inicio ausente y proceso vivo | Sin entrada física de prueba | PENDIENTE | Forense y unitarias dirigidas | Véase RUST-PROGRESO |
+| Win y coexistencia | Ajustes, menú contextual, vista previa, arrastre y Modo juego | Sin cierre; respetar bloqueos | Sin maniobras interactivas | PENDIENTE | — | — |
+| Toques repetidos y combinaciones | Doble, triple, mantenida y Win+D/E/S/R/X/flechas | Sin duplicar; los atajos nativos pasan | No medido en escritorio | PENDIENTE | — | — |
+| Instancia única y barra de tareas | Segundo arranque; `HideTaskbar` activado/desactivado | Reutilizar instancia y restaurar barra | No probado | PENDIENTE | — | — |
+| Dock | Lupa, actividad, rebote, favoritos, vistas previas, pilas, autoocultación, esquinas, idioma, Genie | Respuesta correcta con fixture | No probado en escritorio | PENDIENTE | — | — |
+| `^` desde el Dock | Arnés, abrir y cerrar en frío y caliente | Ventana nativa coherente, dentro del área de trabajo | Apertura 162/115 ms, cierre 31/27 ms. Ancla `(1117,990)`. Rectángulo `(1593,947)-(1836,1040)` → `(996,887)-(1239,980)` | APROBADO | `validar-rust-20261226-095957-080\MACDOCK_TEST_DOCK_WINDOW-MACDOCK_TEST_TRAY_DESKTOP\tray-escritorio.csv` | `9354efe` |
+| `^` desde MenuBar | Arnés temporal: invocar `handle_click(PART_TRAY)`, abrir, cerrar con la misma ruta y reabrir | Desbordamiento nativo, por debajo del ancla | Apertura 180/119 ms, cierre 31/30 ms. Ancla `(1497,32)`, rectángulo `(1593,947)-(1836,1040)` → `(1376,42)-(1619,135)`, área `(0,32)-(1920,1080)` | APROBADO | `v22\validar-rust-20261226-100458-251\MACDOCK_TEST_DOCK_WINDOW-MACDOCK_TEST_TRAY_DESKTOP\tray-escritorio.csv` | Arnés temporal sobre `0d0e35c` |
+| `^` con clic físico y estrés | Clic fuera, foco y diez repeticiones desde ambos controles | Desbordamiento nativo y cierre fiable | No hay pase interactivo de diez ciclos | PENDIENTE | — | — |
+| MenuBar | Reloj, calendario, menús, Wi‑Fi, audio, batería, Centro, ocultar/mostrar | Panel correcto y sin perder servicios | No probado en escritorio | PENDIENTE | — | — |
+| Isla dinámica | Compacta, expandida, reversión, aviso, HUD, sesión propia y movimiento reducido | Estado y cierre coherentes | No probado en escritorio | PENDIENTE | — | — |
+| Lanzador | Abrir frío/caliente, buscar, categorías, app de Windows, soltar, pie, Esc | Función solicitada y cancelación de confirmaciones | No probado en escritorio | PENDIENTE | — | — |
+| Spotlight y Quick Look | Consulta, cálculo, resultados, texto/imagen/PDF, no admitido y Espacio en Explorer | Resultado o mensaje adecuado, cierre | No probado en escritorio | PENDIENTE | — | — |
+| Finder | Cuatro vistas, historial, búsqueda, nombres, copiar/mover/papelera, arrastre, favoritos, etiquetas y carpeta grande | Cambios solo en fixtures y mensajes para fallos | No probado en escritorio | PENDIENTE | — | Véase RUST-PROGRESO |
+| Centro | Ambos estilos, foco, sonido y brillo reversibles, dispositivos, sesión propia y radios de solo lectura | Estado visible y valores restaurados | No se modificaron valores ni sesiones | PENDIENTE | — | — |
+| Ajustes | Secciones, persistencia, aplicar con Isla y hooks, restablecer, config inválida | Aplicar y reabrir sin perder estado | No probado en escritorio | PENDIENTE | — | — |
+| Widgets | Reloj, calendario, batería, reproductor, colocación, z-order, Win+D | Posición persistente y sin TOPMOST | No probado en escritorio | PENDIENTE | — | — |
+| Liquid Glass | Static/Frosted/Live, lupa, fondos claros/oscuros y suspensión al ocultar | Sin halo, flash ni fondo obsoleto | No probado en escritorio | PENDIENTE | — | — |
+| Entorno excluido | Windows 10, segundo monitor, DPI físico, radios, instalación, Explorer, UNC, USB, OneDrive y juegos reales | Sin alterar el equipo | No ensayado por alcance | NO DISPONIBLE | — | — |
+
+Los dos arneses usaron un icono temporal y llamaron `NIM_DELETE`
+al salir. El de MenuBar se compiló solo en TEMP y ejecutó el handler
+del control real, sin inyectar clics. `arnes-menubar.diff` documenta
+el disparador. Se ejercita el desbordamiento de Windows, no la
+entrada física ni otro icono.
+Al salir del arnés MenuBar, el origen superior del área de trabajo
+volvió a `Y=0`; Explorer conservó PID 15344 y su hora de inicio.
+No hubo capturas, pulsaciones físicas ni cambios de volumen,
+brillo, mute o radios. Un resultado unitario no se cuenta como caso
+de escritorio aprobado. La excepción `CoreMessaging 0xE0464645`
+sigue abierta.

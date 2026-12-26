@@ -36,6 +36,11 @@ hipótesis que explica el cierre informado; el log no registra la
 visibilidad de Inicio ni del Lanzador. `0xc0000409` por sí solo
 tampoco identifica el origen de la reentrada.
 
+La corrección envía la máscara antes de devolver el `keyup` a la
+cadena, etiqueta la pareja `0xE8` y publica el mensaje al Dock solo
+si `SendInput` acepta ambas entradas. El orden de entrega que
+observa Inicio y su reacción a una pulsación real no están medidos.
+
 Por separado, la ruta anterior consultaba DND y el escritorio de
 entrada dentro del hook, y volvía a comprobarlos al recibir el
 mensaje. Esas rutas son riesgos de latencia y de divergencia de
@@ -43,3 +48,27 @@ decisión; el volcado disponible no demuestra que hayan provocado
 este cierre. No hay evidencia de que el fallo se originara al
 activar el HWND del Lanzador. El incidente histórico
 `CoreMessaging.dll` (`0xE0464645`) sigue abierto.
+
+## Segundo defecto: la orden Win no cerraba el Lanzador
+
+En el primer release v22 (`EC5C1CDB…2798D2`), se reprodujo una
+segunda falla enviando el mensaje registrado `MacDockWinTap` al
+HWND del Dock propio. El primer mensaje abrió el Lanzador; el
+segundo dejó la ventana visible 5 015 ms después. El PID seguía
+vivo. Registro: `v22\humo-candidato-101534-653\mensajes.csv`.
+Es una repetición del camino de UI posterior al hook; no simula
+un toque físico ni la respuesta de Inicio.
+
+El consumidor trataba Win igual que una petición explícita de
+activar el Lanzador. `ee07bc4` separa las peticiones: Win conmuta,
+mientras las aperturas explícitas conservan su comportamiento.
+La ventana aplica la orden en su bucle, sin activar o cerrar un
+HWND bajo el préstamo de estado del Dock. Los toques pendientes
+guardan paridad y el fundido puede aceptar una reapertura.
+
+En el release final (`8AFA6A96…F29AD59`), cuatro mensajes al PID
+11672 abrieron, cerraron, reabrieron y cerraron en 26,06 / 25,79 /
+35,32 / 47,32 ms. El PID se mantuvo vivo y terminó al solicitar
+el cierre. Evidencia: `v22\humo-candidato-102035-655\humo.json`.
+El tiempo incluye el sondeo del observador. Pulsaciones Win
+físicas: cero en ambos releases.

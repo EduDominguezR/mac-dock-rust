@@ -1,5 +1,22 @@
 # Verificación manual de MacDock Rust
 
+## Pendientes tras v22
+
+- Falta comprobar el release exacto con la tecla Windows en un
+  escritorio de prueba y con datos aislados. Verificar que Inicio y
+  Lanzador no coinciden y que el PID sigue vivo. Los 18 casos de
+  decisión y las reentradas con dobles no acreditan las 200
+  pulsaciones reales. La conmutación por mensaje al HWND propio
+  sí pasó en cuatro alternancias del release final.
+- Dock y MenuBar abrieron y cerraron el desbordamiento real con el
+  arnés. Falta repetir con clic físico, clic fuera y diez ciclos.
+  Véase [RUST-BARRIDO-V22](RUST-BARRIDO-V22.md) para la matriz de
+  estados, Finder y hardware. Mantener Windows 10,
+  monitor secundario, radios, UNC/USB y OneDrive como no verificados.
+- El paquete de mantenimiento por usuario solicita confirmación sin
+  `--dry-run` y puede escribir en HKCU. Las pruebas de v22 consultan
+  los dos planes y usan un backend aislado; no instalan ni desinstalan.
+
 ## Pendientes tras v21
 
 - Reposo BASE/COMPLETO ya medido: 12 ventanas válidas; informe en

@@ -2,6 +2,33 @@
 
 ## Estado actual
 
+### Ronda v22, 26/12/2026
+
+La versión publicada sigue siendo v21 (`CEFC29FA…778C746`). El
+[forense v22](RUST-FORENSE-V22.md) correlaciona `RefCell already
+borrowed` en `keyboard_hook_proc` con Application Error `0xc0000409`.
+Los tres callbacks ceden la reentrada y pasaron 300 rondas cada uno
+con dobles. Los 18 casos de decisión Win no acreditan la tecla física
+ni la exclusión mutua con Inicio.
+
+Correcciones: hooks `6a791d7`, conmutación del Lanzador `ee07bc4`,
+plazo de bandeja `9354efe`, mensajes de Finder `95e675b` y recursos
+de entorno `0d0e35c`. Documentación bilingüe y fuente del LEEME
+en `92d3ad1`, `81e43fe` y `13409b2`. El
+[barrido](RUST-BARRIDO-V22.md) separa el arranque aislado de los casos
+pendientes en escritorio. El desbordamiento nativo pasó desde Dock
+y MenuBar con el arnés. CoreMessaging sigue abierto.
+
+El release `8AFA6A96…F29AD59` quedó retenido bajo
+`%TEMP%\opencode\v22\candidato-final`. Superó la alternancia del
+Lanzador por mensaje al Dock propio y el portable ejercitó 1 831 s
+con un solo PID. El requisito de Win en escritorio con la tecla
+física sigue pendiente y bloquea la publicación.
+
+Reposo intercalado, 12 válidas y dos descartadas: BASE 9,66 MiB /
+0,003209 %; COMPLETO 13,02 MiB / 0,037426 %. Véase
+[RUST-MEMORIA](RUST-MEMORIA.md) para comparar con v21.
+
 ### Cierre v21, 26/12/2026
 
 **Publicado v21**, reutilizando sin recompilar el candidato v20 de
