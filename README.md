@@ -68,6 +68,11 @@ comparación intercalada con v21 en [RUST-MEMORIA](docs/RUST-MEMORIA.md).
 - **¿Aparece Inicio junto al Lanzador o MacDock se cierra?** Cierra
   MacDock y pon `LanzadorTeclaWin=0` en `config.ini`. En v21 el
   apartado Lanzador de Ajustes ofrece atajos, pero no este interruptor.
+- **¿Win abre Inicio, pero no el Lanzador?** Si PowerToys Keyboard
+  Manager, AutoHotkey, el software del teclado o un escritorio remoto
+  reenvían Win como entrada inyectada, MacDock ignora ese toque. Windows
+  puede abrir Inicio según cómo se reenvíe la tecla. El icono del
+  Lanzador en el Dock sigue disponible.
 - **¿Espacio afecta al Explorador?** Desactiva **Quick Look en el
   Explorador** (`QuickLookExplorer=0`). Esto no desactiva Quick Look
   dentro de Finder. Las dos opciones apagadas deshabilitan el hook de
@@ -168,6 +173,11 @@ for the protocol, samples and interleaved comparison with v21.
 - **Start opens with the Launcher, or MacDock closes?** Exit MacDock
   and set `LanzadorTeclaWin=0` in `config.ini`. In v21, Launcher
   Settings offers keyboard shortcuts, but no switch for this option.
+- **Win opens Start, but not the Launcher?** If PowerToys Keyboard
+  Manager, AutoHotkey, keyboard software or a remote desktop forwards Win
+  as injected input, MacDock ignores the tap. Windows may open Start,
+  depending on how the key is forwarded. You can still open the Launcher
+  from the Dock.
 - **Space affects Explorer?** Turn off **Quick Look in Explorer**
   (`QuickLookExplorer=0`). Quick Look inside Finder stays available.
   With both options off, MacDock disables its keyboard hook.
