@@ -19,7 +19,11 @@ param(
     [string]$ReanudarCiclos,
     [ValidateSet(100, 125, 150)][int[]]$EscalaLanzador = @(100, 125, 150),
     [ValidateSet('claro', 'oscuro')][string[]]$TemaLanzador = @('claro', 'oscuro'),
-    [ValidateRange(1, 30)][int]$ParejasLanzador = 30
+    [ValidateRange(1, 30)][int]$ParejasLanzador = 30,
+    [ValidateSet(100, 125, 150, 200)][int[]]$EscalaLupa = @(100, 125, 150, 200),
+    [ValidateSet(1, 2, 3)][int[]]$PerfilLupa = @(1, 2, 3),
+    [ValidateSet(0, 1, 2)][int[]]$CalidadLupa = @(0, 1, 2),
+    [switch]$RequerirExacta
 )
 
 $ErrorActionPreference = 'Stop'
@@ -574,11 +578,11 @@ if ($CasoArnes -eq 'ModulosCaptura') {
 }
 if ($CasoArnes -eq 'LupaDpi') {
     $slow = @()
-    $profiles = if ($LupaJuego) { @(1) } else { @(1, 2, 3) }
+    $profiles = if ($LupaJuego) { @(1) } else { $PerfilLupa }
     for ($pass = 1; $pass -le $PasadasLupa; $pass++) {
-        foreach ($scale in 100, 125, 150, 200) {
+        foreach ($scale in $EscalaLupa) {
             foreach ($profile in $profiles) {
-                foreach ($quality in 0, 1, 2) {
+                foreach ($quality in $CalidadLupa) {
                     $label = "p$pass-$scale-$profile-q$quality"
                     $config = @("Vidrio.Dock=$profile,65,50,0", "MagnifierQuality=$quality")
                     if ($LupaJuego) { $config += 'ModoJuego=2' }
@@ -590,7 +594,7 @@ if ($CasoArnes -eq 'LupaDpi') {
                     $metric = Get-Content -LiteralPath $report | Select-String '^p95_total_ms=([0-9.]+)$'
                     if (!$metric) { throw "Falta el p95 de $label." }
                     $p95 = [double]::Parse($metric.Matches[0].Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture)
-                    if ($quality -ne 0 -and $p95 -gt 16.7) { $slow += "$label=$p95 ms" }
+                    if (($quality -ne 0 -or $RequerirExacta) -and $p95 -gt 16.7) { $slow += "$label=$p95 ms" }
                 }
             }
         }
