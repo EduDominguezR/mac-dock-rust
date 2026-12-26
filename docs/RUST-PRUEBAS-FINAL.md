@@ -1041,3 +1041,90 @@ OneDrive, el Sensor de almacenamiento de Windows y la Papelera.
 | Publicación en el proyecto | **PASS** | Copiado y verificado por SHA-256 en `dist-rust\MacDock.exe` y `Releases-rust\` (`MacDock.exe`, `MacDock-Portable.zip`, `MacDock-Instalador.zip`, `SHA256SUMS.txt`, `NOTAS-v18.md`). `Releases-rust\anteriores\` intacto. |
 | Fuentes C# de referencia | **PASS** | 39/39 SHA-256 idénticos al inicio y al final. |
 | Almacenamiento | **PASS (+5,76 MiB netos)** | Entrada 39 578 808 320 B → pico 38 673 518 592 B → salida 39 584 849 920 B (**911 331 328 B / 869,11 MiB recuperados** en limpieza). Inventario de solo lectura en `RUST-ALMACENAMIENTO.md`. |
+
+## Ronda v19
+
+### Referencia del Lanzador antes del cambio
+
+Se midieron 180 parejas frío/cálido, 30 por combinación de escala y
+tema, reutilizando los datos de cada pareja. Se usó un arnés optimizado
+con la ruta de Lanzador de v18 (SHA-256 `C06B8E4BAFA104550F8564290CF900F898875559A5838BD3A59C3D32B867A603`).
+En caliente, las 180 aperturas mostraron un esqueleto sin nombres ni
+iconos en el primer fotograma. La página se completó en 50–54 ms de
+mediana y 57–69 ms de p95. La espera era entre la primera presentación
+y la entrega del catálogo y los iconos desde el trabajador.
+
+| Escala y tema | Creación | Esqueleto | Catálogo | Nombres | Primer icono | Página completa |
+|---|---:|---:|---:|---:|---:|---:|
+| 100 % claro | 1/1 | 17/20 | 43/48 | 51/57 | 51/57 | 51/57 |
+| 100 % oscuro | 0/1 | 16/19 | 42/49 | 50/60 | 50/60 | 50/60 |
+| 125 % claro | 0/1 | 17/22 | 43/58 | 52/68 | 52/68 | 52/68 |
+| 125 % oscuro | 0/1 | 17/21 | 43/53 | 52/64 | 52/64 | 52/64 |
+| 150 % claro | 0/1 | 18,5/22 | 44/56 | 54/69 | 54/69 | 54/69 |
+| 150 % oscuro | 0/1 | 18/21 | 44/47 | 54/57 | 54/57 | 54/57 |
+
+Cada celda indica mediana/p95 en ms. También se guardaron las seis fases
+en frío: `%TEMP%\opencode\v19\lanzador-antes-resumen.csv` y
+`lanzador-antes-muestras.csv`.
+
+### Lanzador después del cambio
+
+Las 180 aperturas cálidas mostraron nombres y todos los iconos visibles
+en el primer fotograma. El máximo individual fue 69 ms; la meta era
+100 ms. En frío siguió apareciendo primero el esqueleto; su p95 fue
+19–23 ms. Se mantuvo la reconciliación del catálogo en segundo plano.
+
+| Escala y tema | Creación | Primer fotograma | Catálogo | Nombres | Primer icono | Página completa |
+|---|---:|---:|---:|---:|---:|---:|
+| 100 % claro | 0/1 | 46/57 | 24/34 | 46/57 | 46/57 | 46/57 |
+| 100 % oscuro | 0/1 | 46,5/61 | 25/36 | 46,5/61 | 46,5/61 | 46,5/61 |
+| 125 % claro | 0/1 | 47/68 | 24,5/39 | 47/68 | 47/68 | 47/68 |
+| 125 % oscuro | 0/1 | 48/50 | 25/28 | 48/50 | 48/50 | 48/50 |
+| 150 % claro | 0/1 | 49/60 | 25/30 | 49/60 | 49/60 | 49/60 |
+| 150 % oscuro | 0/1 | 49/58 | 24,5/29 | 49/58 | 49/58 | 49/58 |
+
+Evidencia de las seis fases en frío y en caliente:
+`%TEMP%\opencode\v19\lanzador-despues-resumen.csv` y
+`lanzador-despues-muestras.csv`. Altas y bajas verificadas con un `.lnk`
+aislado y cambio de idioma mediante dobles. En los ciclos 261–320 del
+Lanzador: pendiente de Private Bytes de 0 B/ciclo, 3 592 192 B en las
+60 muestras, y 231 handles / 13 GDI / 19 USER al principio y al final.
+
+### Bandeja y regresiones
+
+- **Apertura real parcial.** En Windows 11, la selección por nombre
+  abrió el desbordamiento en 68 ms (171 ms con el reaplicado). A
+  120 DPI, el rectángulo pasó de `(1617,947)-(1810,1040)` a
+  `(1021,887)-(1214,980)`, dentro de `(0,0)-(1920,1080)` y encima del
+  ancla `(1117,990)`. Al cerrar, la búsqueda no conservó una coincidencia
+  por nombre o ID. El arnés rechazó el respaldo geométrico y no intentó
+  una segunda apertura. La ventana ya no estaba presente en la
+  inspección posterior de solo lectura; el cierre por el mismo botón
+  quedó **NO VERIFICADO**. Se añadieron nombres del estado abierto,
+  comprobados con dobles. No se repitió la prueba real. Evidencia:
+  `%TEMP%\opencode\validar-rust-20261225-153505-196`.
+- **Arnés y unitarias.** Formato, Clippy `-D warnings`, 403 pruebas
+  unitarias por configuración, 60 ciclos por ventana, 300 reentradas
+  por escenario medido, 300 ciclos de Isla (tres transiciones por
+  ciclo), esquinas, halo y hash Static, reversiones, ticks y modo Juego
+  superados. La lupa completó
+  108 casos; mayor p95 de la matriz: Exacta 16,46 ms, Rápida 10,71 ms,
+  Automática 10,69 ms. Registros en `%TEMP%\opencode\v19\puertas.csv`.
+- **Reposo BASE/COMPLETO NO VERIFICADO.** Dos precomprobaciones
+  rechazaron el puntero fuera de la zona superior central. No se
+  iniciaron ventanas de medición. Véase [RUST-MEMORIA.md](RUST-MEMORIA.md).
+
+### Candidato revisado
+
+Tras ampliar los nombres del chevron, Clippy volvió a pasar y las dos
+suites dieron 403/403. En el primer intento de la suite predeterminada
+falló `shell_returns_type_icons_without_a_source_file` con `None`; no
+se reprodujo en el único reintento. Las pruebas de escritorio se
+conservan con el alcance del arnés que se ejecutó. El EXE extraído del
+portable revisado completó 1 806,50 s, 305 muestras y salida 0.
+Registros en `%TEMP%\opencode\v19\revision-cierre`. La publicación
+quedó retenida; los hashes están en [RUST-RELEASE.md](RUST-RELEASE.md).
+
+**Guardas de salida:** 0 DetectionID nuevos de Defender (10 observados
+de 14 admitidos), 39/39 SHA-256 de C# y 10/10 archivos de v18 publicados
+idénticos. Se liberaron +188,61 MiB netos respecto a la entrada.

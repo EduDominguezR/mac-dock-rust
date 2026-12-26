@@ -2,6 +2,13 @@
 
 ## Estado actual
 
+**v19, candidato sin publicar:** 180/180 aperturas cálidas con nombres
+e iconos en el primer fotograma (p95 de 50–68 ms, máximo de 69 ms).
+`^` abrió y se recolocó en escritorio real; el cierre por el mismo
+control queda pendiente. El portable revisado completó 30 min,
+pero el reposo BASE/COMPLETO no se pudo medir con el protocolo
+acordado. Detalle en [Ronda v19](RUST-PRUEBAS-FINAL.md#ronda-v19).
+
 **v18 publicado en `dist-rust\` y `Releases-rust\`** (EXE `2 071 552 B`, SHA-256 `8062DA1F6D83A7638C7A137FD891D1292EA1BD1E3EB67ED5E9B237D262090AB6`):
 - **Reposo válido (18/18, 0 descartadas):** v17 `BASE` 9,211 MiB / 0,00211 %, `COMPLETO` 12,211 MiB / 0,08849 % (sin regresión respecto a v15 12,148 MiB / 0,07899 %).
 - **Lanzador (`4533159`):** paquete secuencial de iconos `pack-{size}.bin` + lectura rápida de catálogo.

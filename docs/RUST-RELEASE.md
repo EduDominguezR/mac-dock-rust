@@ -1,5 +1,29 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
+## v19: candidato sin publicar
+
+El candidato de `f8c041d` está en
+`%TEMP%\opencode\v19\revision-cierre\candidato-final`. Se compiló desde
+`git archive` mediante `build-rust.ps1 -SoloCompilar`, sin `test-harness`
+ni `herramientas-elevadas`.
+
+| Archivo | SHA-256 |
+|---|---|
+| `MacDock.exe` | `83857081B48B78C4DAE5DBB3886E5A1A08524CC7B1248FBBB326116746C457D5` |
+| `MacDock-Portable.zip` | `859EBC09C9E931BFD85B56503514479E62E7127028D8A4F540326F13A285A116` |
+| `MacDock-Instalador.zip` | `BC910B269BE40FD6046324784F79D0ED917E8B64E8944F0FD3B73BC0FF3A3299` |
+
+El directorio incluye `SHA256SUMS.txt` y `NOTAS-v19.md`. El EXE mide
+2 082 304 B, es x64 GUI, contiene icono, `asInvoker`, `PerMonitorV2` y
+versión 3.7.0.0. No contiene las marcas de prueba en ASCII ni UTF-16LE.
+Se cotejaron los tres EXE extraídos por SHA-256 y se escanearon por ruta
+exacta. El portable extraído completó 1 806,50 s y salió con código 0.
+
+**Se conserva v18 publicada.** Quedaron pendientes el cierre de `^`
+en escritorio real y la comparación de reposo BASE/COMPLETO. Al no
+publicarse v19, no se creó un respaldo de reemplazo de v18.
+Véase [Ronda v19](RUST-PRUEBAS-FINAL.md#ronda-v19).
+
 ## v9: entrega Rust
 
 - El Dock escribe la columna de fondo con alfa premultiplicado. La

@@ -1,5 +1,16 @@
 # RUST-MEMORIA — Presupuesto y desglose de memoria (MacDock Rust)
 
+## Ronda v19: precomprobación de reposo
+
+La sesión estaba activa y el puntero en `(815, 662)`, fuera de la zona
+superior central admitida: `(768, 10) ±40 px` en ambos ejes. El guion
+adaptado de v18 no movió el puntero ni inició ventanas de medida: **0
+ventanas válidas, 0 iniciadas, 2 precomprobaciones rechazadas**. No se
+obtuvo una comparación nueva de CPU o Private Bytes para BASE o COMPLETO,
+y las cifras históricas de abajo no se usaron como puerta de v19.
+Evidencia: `descartadas.csv` en `%TEMP%\opencode\v19\reposo-20261225-150641-126`
+y `reposo-20261225-161649-290`.
+
 ## Ronda v18: medición válida intercalada (`v15` / `v16` / `v17`)
 
 Protocolo de escritorio quieto: puntero aparcado en `(768, 10)` sobre pantalla `1536×864` (8 procesadores lógicos), `GetLastInputInfo` sin cambios, foco estable, sin sesiones SMTC activas y sin eventos nuevos de Defender. **18/18 ventanas válidas de 181 s, 0 descartadas.** Ejecutables release extraídos de los ZIP portables.

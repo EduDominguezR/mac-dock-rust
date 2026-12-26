@@ -2,6 +2,29 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v19
+
+- `TaskCreate` no está disponible; se usa `%TEMP%\opencode\v19\tareas-v19.md`.
+- El árbol de partida es `46fceb6`; ya había cambios locales en `dock_utilities.rs`,
+  `dock_window.rs` y `tray_uia.rs`. Se conservaron como base del trabajo de bandeja.
+- `%TEMP%\opencode\v19\medir-reposo-v19.ps1` reutiliza los perfiles y
+  las lecturas de `medir-reposo-v18.ps1` con las guardas actuales. Requiere
+  que el puntero ya esté en la zona superior central y solo pide el cierre
+  normal de su instancia por su propia ventana. No cambia la configuración
+  física de pantalla. La primera precomprobación rechazó `(815, 662)`.
+- Agotar la espera del chevron no equivale a un fallo de invocación.
+  Se admite una aparición posterior por evento de primer plano o de
+  visibilidad; no se mantiene un temporizador tras el plazo. Una invocación
+  rechazada o un chevron ausente sí se registran como errores.
+- En la prueba real, el arnés exigió nombre o ID para evitar invocar
+  otra entrada de bandeja. El cierre perdió esa identificación. Se
+  añadieron alternativas localizadas del estado abierto y se comprobó
+  su selección con dobles. No se repitió la prueba de escritorio.
+- La publicación queda retenida por el cierre de bandeja y por el
+  reposo sin medición. Se cotejaron los archivos publicados de v18.
+  El primer inventario incluyó por error el hash de `NOTAS-v9.md`;
+  se excluyó de la comparación y no se modificó el archivo.
+
 ## Ronda v18
 
 - **Sin regresión de `COMPLETO`:** al aparcar el puntero en `(768, 10)` lejos de la zona de lupa durante 18 ventanas intercaladas de 181 s (`v15`/`v16`/`v17` × `BASE`/`COMPLETO`), se obtuvieron **18/18 ventanas válidas y 0 descartadas**. Las medianas de `COMPLETO` fueron 12,148 MiB / 0,07899 % (v15), 12,062 MiB / 0,07897 % (v16) y 12,211 MiB / 0,08849 % (v17). Se omitió la bisección de la sección 2.

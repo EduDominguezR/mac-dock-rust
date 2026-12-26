@@ -1,5 +1,29 @@
 # Almacenamiento de la ronda Rust v14b
 
+## Ronda v19
+
+| Momento | Espacio libre en C: |
+|---|---:|
+| Entrada | 39 199 518 720 B |
+| Mínimo observado durante las compilaciones | 37 741 694 976 B |
+| Antes de limpiar | 37 849 624 576 B |
+| Salida | 39 397 294 080 B |
+
+La limpieza retiró 1 555 842 110 B (1 483,77 MiB) de archivos. Quedaron
+197 775 360 B (+188,61 MiB) libres respecto a la entrada. Se retiraron
+los directorios de compilación temporales, fuentes exportadas, ZIP
+extraídos, paquetes sustituidos y 360 cachés de iconos de prueba. Se
+retiraron también 117 940 971 B de fuentes desempaquetadas de Cargo,
+tras comprobar que cada paquete tenía su `.crate` en `registry\cache`.
+No había checkouts de Cargo. Se conservaron el candidato revisado,
+los manifiestos, las muestras y los registros de las dos compilaciones.
+
+Evidencia: `%TEMP%\opencode\v19\espacio-final.json`,
+`espacio-muestras.csv`, `limpieza.csv`, `inventario-temporal.csv` e
+`inventario-temporal-salida.csv`.
+
+## Ronda v14b
+
 Espacio libre en C: al entrar: **39 231 496 192 B**. El inventario
 de trabajo está bajo `%TEMP%\opencode\v14`, fuera de los destinos
 de publicación.

@@ -15,6 +15,24 @@ Para cada fallo, anota hora, SHA-256, opción, escala, monitor, tema y
 fondo; adjunta una captura si se puede y las líneas cercanas de
 `error.log` de esa instancia. No incluyas datos personales.
 
+### Iconos ocultos en v19
+
+Windows 10 y monitores secundarios quedan **NO VERIFICADOS**. En un
+escritorio de prueba con la escala ya configurada, registra el rectángulo
+del desbordamiento antes y después de la colocación y compáralo con el
+área de trabajo del monitor del Dock. El cuadro debe quedar sobre `^`
+si hay sitio. Mide la primera apertura de un proceso nuevo de MacDock y
+una segunda en el mismo proceso. Cierra con el mismo control en ambos
+casos. Si el cuadro tarda en aparecer, comprueba que no se mostró un
+error antes de tiempo y que se recolocó al llegar el evento. No
+reinicies Explorer ni selecciones iconos de la bandeja.
+
+En la prueba de v19, la primera apertura real se colocó encima de `^`.
+El arnés no pudo confirmar la identidad del control para cerrar y
+terminó antes de medir la segunda apertura. Las etiquetas añadidas
+para el estado abierto se comprobaron con dobles; el cierre y la
+segunda apertura reales siguen pendientes.
+
 ### Comprobaciones pendientes de v17
 
 Para el diagnóstico aislado de v17, añade `--primer-plano` después de
