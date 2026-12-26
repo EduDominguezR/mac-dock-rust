@@ -161,9 +161,9 @@ for the protocol, samples and version comparison.
   physical radios and peripherals, games with anti-cheat,
   OneDrive on-demand, UNC/USB and real setup or removal. See the
   [manual checks](docs/RUST-VERIFICACION-MANUAL.md).
-- **Start opens with the Launcher, or MacDock closes?** Turn off
-  the Windows-key Launcher option in **Settings → Launcher**
-  (`LanzadorTeclaWin=0` in `config.ini` while MacDock is closed).
+- **Start opens with the Launcher, or MacDock closes?** Exit MacDock
+  and set `LanzadorTeclaWin=0` in `config.ini`. In v21, Launcher
+  Settings offers keyboard shortcuts, but no switch for this option.
 - **Space affects Explorer?** Turn off **Quick Look in Explorer**
   (`QuickLookExplorer=0`). Quick Look inside Finder stays available.
   With both options off, MacDock disables its keyboard hook.
