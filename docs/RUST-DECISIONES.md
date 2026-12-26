@@ -34,6 +34,10 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   internos; las notas externas identifican v21 y los planes en seco.
 - Se conservan notas antiguas como historial. Publicación Rust en
   `dist-rust/` y `Releases-rust/`; los destinos C# no se mezclan.
+- El saldo global de disco positivo tras limpiar no se mantuvo en
+  la comprobación posterior: −2 355 200 B frente a la entrada.
+  Se declara incumplido el requisito de cierre en vez de borrar
+  evidencia, respaldos o archivos ajenos para compensarlo.
 
 ## Ronda v20
 

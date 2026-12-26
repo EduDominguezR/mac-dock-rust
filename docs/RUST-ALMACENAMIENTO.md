@@ -5,8 +5,17 @@
 | Momento | Espacio libre en C: |
 |---|---:|
 | Entrada registrada | 39 281 221 632 B |
-| Cierre tras publicación y limpieza | 39 284 740 096 B |
-| Diferencia | +3 518 464 B |
+| Tras publicación y limpieza | 39 284 740 096 B |
+| Diferencia en ese punto | +3 518 464 B |
+| Comprobación posterior, 01:53:10 UTC−08 | 39 278 866 432 B |
+| Diferencia posterior | −2 355 200 B |
+
+**Saldo neto final NO SUPERADO.** La ganancia observada al limpiar no
+se mantuvo durante la documentación y el commit. No se ha atribuido
+el cambio global de disco a un proceso concreto. No se borran evidencias,
+el candidato ni respaldos para compensarlo; queda pendiente este
+requisito de cierre. La publicación y sus hashes ya estaban verificados.
+Registro posterior: `v21\verificacion-final.json`.
 
 Se retiraron 140 953 599 B: 66 copias EXE y dos ZIP regenerables bajo
 `%TEMP%\opencode\v21`, previa comprobación de hashes conocidos.

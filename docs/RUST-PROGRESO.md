@@ -20,6 +20,11 @@ equivale a prueba física. También siguen pendientes Windows 10,
 monitor secundario, hardware e instalación real. CoreMessaging continúa
 abierto. La auditoría siguiente describe la entrada histórica de v20.
 
+El cierre completo sigue pendiente: además de MenuBar, el saldo global
+de disco pasó de +3,52 MB tras limpiar a −2,36 MB en la comprobación
+posterior. No se acredita el requisito de espacio neto; véase
+RUST-ALMACENAMIENTO. La publicación permanece verificada.
+
 ### Auditoría P0 de v20 (entrada `1945f78`, rama `master`)
 
 La siguiente tabla distingue código conectado de validación física.
