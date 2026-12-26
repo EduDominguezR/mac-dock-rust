@@ -14,32 +14,42 @@ use windows::Win32::UI::Accessibility::{
     TreeScope_Descendants, UIA_ButtonControlTypeId, UIA_InvokePatternId,
 };
 
-/// Nombres localizados conocidos del botón «Mostrar iconos ocultos» en Windows 10/11
-/// (es, en, pt, fr, de, it, ja, zh).
+/// Nombres localizados del chevron, incluidas las etiquetas del estado abierto.
 pub const CHEVRON_NAMES: &[&str] = &[
     // Español
     "Mostrar iconos ocultos",
+    "Mostrar los iconos ocultos",
+    "Ocultar iconos ocultos",
+    "Ocultar los iconos ocultos",
     "Notificación de Chevron",
     // Inglés
     "Show hidden icons",
+    "Hide hidden icons",
     "Notification Chevron",
     "Chevron",
     // Portugués
     "Mostrar ícones ocultos",
+    "Ocultar ícones ocultos",
     "Mostrar ícones escondidos",
     // Francés
     "Afficher les icônes cachées",
+    "Masquer les icônes cachées",
     "Chevron de notification",
     // Alemán
     "Ausgeblendete Symbole einblenden",
+    "Ausgeblendete Symbole ausblenden",
     "Benachrichtigungschevron",
     // Italiano
     "Mostra icone nascoste",
+    "Nascondi icone nascoste",
     // Japonés
     "隠れているインジケーターを表示します",
+    "隠れているインジケーターを非表示にします",
     // Chino (simplificado y tradicional)
     "显示隐藏的图标",
+    "隐藏这些图标",
     "顯示隱藏的圖示",
+    "隱藏這些圖示",
 ];
 
 /// Candidato leído de UI Automation (para selección pura y pruebas con dobles).
@@ -347,6 +357,10 @@ mod tests {
             ),
         ];
         assert_eq!(select_chevron_candidate(&by_name), Some((1, "name")));
+
+        let mut expanded = by_name;
+        expanded[1].name = "Ocultar iconos ocultos".into();
+        assert_eq!(select_chevron_candidate(&expanded), Some((1, "name")));
 
         // Unknown language -> falls back to leftmost SystemTrayIcon button with InvokePattern
         let by_struct = vec![
