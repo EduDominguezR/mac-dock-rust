@@ -6132,7 +6132,7 @@ pub(crate) fn run_finder_window_with_reopen(
                 .ok();
             let stale = {
                 let st = state.borrow();
-                !st.search_mode && stamp.is_some() && stamp != st.dir_stamp
+                !st.search_mode && st.rename_buf.is_none() && stamp != st.dir_stamp
             };
             if stale {
                 state.borrow_mut().reload_async(true);

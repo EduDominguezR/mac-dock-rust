@@ -83,6 +83,9 @@ pub fn run_file_operation(
     to: Option<&str>,
     flags: u16,
 ) -> bool {
+    if func == FO_DELETE {
+        return recycle_only(owner, from).is_ok_and(|complete| complete);
+    }
     let from_w = multi_wide(from);
     let to_w = to.map(double_wide);
     let mut op = ShFileOpStruct {
@@ -97,6 +100,51 @@ pub fn run_file_operation(
     };
     let rc = unsafe { SHFileOperationW(&mut op) };
     rc == 0 && op.f_any_aborted == 0
+}
+
+fn recycle_only(owner: Hwnd, paths: &[String]) -> windows::core::Result<bool> {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::Foundation::{HWND, RPC_E_CHANGED_MODE};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, IBindCtx, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::{
+        FileOperation, IFileOperation, IFileOperationProgressSink, IShellItem,
+        SHCreateItemFromParsingName, FOFX_ADDUNDORECORD, FOFX_EARLYFAILURE, FOFX_RECYCLEONDELETE,
+        FOF_NOERRORUI,
+    };
+    if paths.is_empty() {
+        return Ok(false);
+    }
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        if com != RPC_E_CHANGED_MODE {
+            com.ok()?;
+        }
+        let result = (|| {
+            let operation: IFileOperation =
+                CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)?;
+            if owner != 0 {
+                operation.SetOwnerWindow(HWND(owner as *mut _))?;
+            }
+            operation.SetOperationFlags(
+                FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD | FOFX_EARLYFAILURE | FOF_NOERRORUI,
+            )?;
+            for path in paths {
+                let name = HSTRING::from(path);
+                let item: IShellItem =
+                    SHCreateItemFromParsingName(PCWSTR(name.as_ptr()), None::<&IBindCtx>)?;
+                operation.DeleteItem(&item, None::<&IFileOperationProgressSink>)?;
+            }
+            operation.PerformOperations()?;
+            Ok(!operation.GetAnyOperationsAborted()?.as_bool())
+        })();
+        if com.is_ok() {
+            CoUninitialize();
+        }
+        result
+    }
 }
 
 /// `FileOps.Properties`: fMask 0xC (SEE_MASK_INVOKEIDLIST|SEE_MASK_FLAG_NO_UI), verb properties.
