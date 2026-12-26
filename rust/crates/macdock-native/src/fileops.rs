@@ -83,8 +83,55 @@ pub fn run_file_operation(
     to: Option<&str>,
     flags: u16,
 ) -> bool {
+    file_operation_outcome(owner, func, from, to, flags) == FileOutcome::Complete
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileOutcome {
+    Complete,
+    Cancelled,
+    Incomplete,
+    Failed,
+}
+
+fn shell_outcome(rc: i32, aborted: bool) -> FileOutcome {
+    const CANCELLED_HRESULT: i32 = 0x8007_04c7u32 as i32;
+    match (rc, aborted) {
+        (0, false) => FileOutcome::Complete,
+        (0x75 | 1223 | CANCELLED_HRESULT, _) => FileOutcome::Cancelled,
+        (0, true) => FileOutcome::Incomplete,
+        _ => FileOutcome::Failed,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn file_outcome_does_not_treat_failure_or_cancel_as_success() {
+    assert_eq!(shell_outcome(0, false), FileOutcome::Complete);
+    assert_eq!(shell_outcome(0, true), FileOutcome::Incomplete);
+    assert_eq!(shell_outcome(0x75, true), FileOutcome::Cancelled);
+    assert_eq!(
+        shell_outcome(0x8007_04c7u32 as i32, false),
+        FileOutcome::Cancelled
+    );
+    assert_eq!(shell_outcome(5, true), FileOutcome::Failed);
+}
+
+pub fn file_operation_outcome(
+    owner: Hwnd,
+    func: u32,
+    from: &[String],
+    to: Option<&str>,
+    flags: u16,
+) -> FileOutcome {
     if func == FO_DELETE {
-        return recycle_only(owner, from).is_ok_and(|complete| complete);
+        return match recycle_only(owner, from) {
+            Ok(complete) => shell_outcome(0, !complete),
+            Err(error) => shell_outcome(error.code().0, false),
+        };
+    }
+    if from.is_empty() {
+        return FileOutcome::Failed;
     }
     let from_w = multi_wide(from);
     let to_w = to.map(double_wide);
@@ -99,7 +146,7 @@ pub fn run_file_operation(
         progress_title: std::ptr::null(),
     };
     let rc = unsafe { SHFileOperationW(&mut op) };
-    rc == 0 && op.f_any_aborted == 0
+    shell_outcome(rc, op.f_any_aborted != 0)
 }
 
 fn recycle_only(owner: Hwnd, paths: &[String]) -> windows::core::Result<bool> {

@@ -1076,6 +1076,20 @@ fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
     ((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | b as u32
 }
 
+fn show_file_outcome(action: &str, outcome: macdock_native::fileops::FileOutcome) {
+    use macdock_native::fileops::FileOutcome;
+    let message = match outcome {
+        FileOutcome::Complete => return,
+        FileOutcome::Cancelled => format!("Se canceló la operación de {action}."),
+        FileOutcome::Incomplete => format!("No se completó la operación de {action}."),
+        FileOutcome::Failed => format!("Windows informó de un error al {action}."),
+    };
+    macdock_native::win32::message_box_warning(
+        &format!("{message} Algunos cambios pueden haberse aplicado."),
+        "Finder",
+    );
+}
+
 fn listing_error(error: &std::io::Error) -> String {
     let label = match error.raw_os_error() {
         Some(5) => "Acceso denegado",
@@ -6064,7 +6078,7 @@ pub(crate) fn run_finder_window_with_reopen(
                     macdock_native::ole::do_drag_drop_files(&paths);
                 }
                 FinderAction::Recycle(paths) => {
-                    macdock_native::fileops::run_file_operation(
+                    let outcome = macdock_native::fileops::file_operation_outcome(
                         window.hwnd(),
                         FO_DELETE,
                         &paths,
@@ -6072,6 +6086,7 @@ pub(crate) fn run_finder_window_with_reopen(
                         FOF_ALLOWUNDO | FOF_NOCONFIRMATION,
                     );
                     state.borrow_mut().reload_async(true);
+                    show_file_outcome("enviar los elementos a la Papelera", outcome);
                 }
                 FinderAction::Paste => {
                     if let Some((files, cut)) = macdock_native::ole::clipboard_get_files() {
@@ -6087,17 +6102,25 @@ pub(crate) fn run_finder_window_with_reopen(
                         {
                             flags |= FOF_RENAMEONCOLLISION;
                         }
-                        let ok = macdock_native::fileops::run_file_operation(
+                        let outcome = macdock_native::fileops::file_operation_outcome(
                             window.hwnd(),
                             if cut { FO_MOVE } else { FO_COPY },
                             &files,
                             Some(&current),
                             flags,
                         );
-                        if ok && cut {
+                        if outcome == macdock_native::fileops::FileOutcome::Complete && cut {
                             macdock_native::ole::clipboard_set_files(&[], true);
                         }
                         state.borrow_mut().reload_async(true);
+                        show_file_outcome(
+                            if cut {
+                                "mover los elementos"
+                            } else {
+                                "copiar los elementos"
+                            },
+                            outcome,
+                        );
                     }
                 }
                 FinderAction::QuickLook(p) => {
@@ -6111,7 +6134,7 @@ pub(crate) fn run_finder_window_with_reopen(
                         continue;
                     };
                     let at_current = state.borrow().current.eq_ignore_ascii_case(&target);
-                    macdock_native::fileops::run_file_operation(
+                    let outcome = macdock_native::fileops::file_operation_outcome(
                         window.hwnd(),
                         if copy { FO_COPY } else { FO_MOVE },
                         &files,
@@ -6121,6 +6144,14 @@ pub(crate) fn run_finder_window_with_reopen(
                     if at_current {
                         state.borrow_mut().reload_async(true);
                     }
+                    show_file_outcome(
+                        if copy {
+                            "copiar los elementos"
+                        } else {
+                            "mover los elementos"
+                        },
+                        outcome,
+                    );
                 }
             }
         }
