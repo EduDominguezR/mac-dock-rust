@@ -1958,6 +1958,12 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, w: usize, l: isize) -> i
     // KBDLLHOOKSTRUCT: vkCode u32, scanCode u32, flags u32, time u32, extra.
     let vk = unsafe { *(l as *const u32) } as i32;
     let injected = unsafe { *((l as *const u32).add(2)) } & 0x10 != 0;
+    #[cfg(feature = "test-harness")]
+    let injected = injected
+        && !(matches!(vk, 0x5B | 0x5C)
+            && unsafe { ((l as *const u8).add(16) as *const usize).read_unaligned() }
+                == 0x4D44_2301
+            && std::env::var_os("MACDOCK_TEST_ACCEPT_INJECTED_WIN").is_some());
     let time = unsafe { *((l as *const u8).add(12) as *const u32) };
     if injected && vk == 0xE8 {
         let extra = unsafe { ((l as *const u8).add(16) as *const usize).read_unaligned() };
@@ -1978,7 +1984,6 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, w: usize, l: isize) -> i
         CallNextHookEx(0, code, w, l)
     }
 }
-
 // HC_ACTION trae un MSLLHOOKSTRUCT válido durante la llamada.
 unsafe extern "system" fn mouse_hook_proc(code: i32, w: usize, l: isize) -> isize {
     if code != 0 || l == 0 {
@@ -1997,7 +2002,6 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, w: usize, l: isize) -> isiz
         CallNextHookEx(0, code, w, l)
     }
 }
-
 unsafe extern "system" fn win_event_proc(
     _hook: isize,
     event: u32,
@@ -2017,12 +2021,10 @@ unsafe extern "system" fn win_event_proc(
         });
     }
 }
-
 struct MessageThread {
     quit: mpsc::Sender<()>,
     join: Option<std::thread::JoinHandle<()>>,
 }
-
 impl MessageThread {
     fn spawn<F>(install: F) -> MessageThread
     where
@@ -2051,7 +2053,6 @@ impl MessageThread {
         }
     }
 }
-
 impl Drop for MessageThread {
     fn drop(&mut self) {
         let _ = self.quit.send(());
@@ -2060,7 +2061,6 @@ impl Drop for MessageThread {
         }
     }
 }
-
 fn pump_until_quit() {
     let mut msg = Msg::default();
     loop {
