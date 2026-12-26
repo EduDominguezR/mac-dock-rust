@@ -83,6 +83,15 @@ fn keyboard_hook_options(cfg: &Config) -> u8 {
     u8::from(cfg.quick_look_explorer) | (u8::from(cfg.lanzador_tecla_win) << 1)
 }
 
+const WIN_TAP_BLOCKED: u8 = 4;
+
+fn refresh_keyboard_options(hook: &std::sync::atomic::AtomicU8, mut options: u8) {
+    if options & 2 != 0 && (win32::session_locked() || sys::get_dnd().unwrap_or(false)) {
+        options |= WIN_TAP_BLOCKED;
+    }
+    hook.store(options, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Gancho de teclado: la tecla Windows sola abre el Lanzador; una
 /// combinación Win+X se deja pasar a Windows (Dock.cs:1012-1031).
 struct WinTapGate {
@@ -138,7 +147,8 @@ fn install_keyboard_hook(
         return None;
     }
     use std::sync::atomic::Ordering::Relaxed;
-    let options = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(keyboard_hook_options(cfg)));
+    let options = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+    refresh_keyboard_options(&options, keyboard_hook_options(cfg));
     let current = options.clone();
     let win_tap = macdock_native::register_window_message("MacDockWinTap");
     let mut gate = WinTapGate::new(false);
@@ -161,11 +171,14 @@ fn install_keyboard_hook(
                 time,
                 injected,
                 full_app.load(std::sync::atomic::Ordering::Relaxed),
-                sys::get_dnd().unwrap_or(false),
-                win32::session_locked(),
+                options & WIN_TAP_BLOCKED != 0,
+                false,
                 if down { modifiers() } else { false },
             );
-            if result == macdock_core::WinTapResult::Tap && win32::mask_windows_tap() {
+            if result == macdock_core::WinTapResult::Tap
+                && win_tap != 0
+                && win32::mask_windows_tap()
+            {
                 macdock_native::post_message(hwnd, win_tap, 1, 0);
             }
         }
@@ -876,10 +889,7 @@ fn apply_settings(
         if !hook_needed {
             hook = None;
         } else if let Some((_, options)) = &hook {
-            options.store(
-                keyboard_hook_options(&cfg),
-                std::sync::atomic::Ordering::Relaxed,
-            );
+            refresh_keyboard_options(options, keyboard_hook_options(&cfg));
         } else if keyboard_hook_options(&old) != keyboard_hook_options(&cfg) {
             hook = install_keyboard_hook(window.hwnd(), &cfg, full_app_gate);
         }
@@ -6757,6 +6767,12 @@ fn burst_loop_inner(
                         st.taskbar.update_policy(hide, diag, full);
                     }
                     st.taskbar.check_tray_flow(now, hide, diag, full);
+                    let options = st.keyboard_hook.as_ref().map(|(_, flags)| flags.clone());
+                    let config = keyboard_hook_options(&st.cfg);
+                    drop(st);
+                    if let Some(options) = options {
+                        refresh_keyboard_options(&options, config);
+                    }
                 }
             } else {
                 st.taskbar_created = false;
@@ -7685,8 +7701,6 @@ fn setup_dock(
                         && st.cfg.lanzador_tecla_win
                         && !st.full_app
                         && !st.full_app_gate.load(std::sync::atomic::Ordering::Relaxed)
-                        && !sys::get_dnd().unwrap_or(false)
-                        && !win32::session_locked()
                     {
                         st.open_launcher = true;
                     }
@@ -10361,6 +10375,63 @@ mod tests {
                 gate.input(0x5B, false, 140, false, false, false, false, false),
                 macdock_core::WinTapResult::None
             );
+        }
+    }
+
+    #[test]
+    fn win_tap_conserva_atajos_y_no_duplica_toques() {
+        use macdock_core::WinTapResult::Tap;
+        let left = (0x5b, true, 100);
+        let up = (0x5b, false, 200);
+        let right = (0x5c, true, 100);
+        let right_up = (0x5c, false, 200);
+        let scenarios = [
+            ("izquierda", vec![left, up], 1),
+            ("derecha", vec![right, right_up], 1),
+            ("larga", vec![left, (up.0, false, 601)], 0),
+            ("repetición", vec![left, left, up, up], 1),
+            ("dos toques", vec![left, up, left, up], 2),
+            ("tres toques", vec![left, up, left, up, left, up], 3),
+            ("dos teclas Win", vec![left, right, up, right_up], 0),
+            ("Win+D", vec![left, (0x44, true, 150), up], 0),
+            ("Win+E", vec![left, (0x45, true, 150), up], 0),
+            ("Win+flecha", vec![left, (0x25, true, 150), up], 0),
+            ("Win+S", vec![left, (0x53, true, 150), up], 0),
+            ("Win+R", vec![left, (0x52, true, 150), up], 0),
+        ];
+        for (name, events, expected) in scenarios {
+            let mut gate = WinTapGate::new(true);
+            let mut taps = 0;
+            for (key, down, time) in events {
+                taps += usize::from(
+                    gate.input(key, down, time, false, false, false, false, false) == Tap,
+                );
+            }
+            assert_eq!(taps, expected, "{name}");
+        }
+        for blocked in 0..6 {
+            let mut gate = WinTapGate::new(blocked != 0);
+            gate.input(
+                left.0,
+                true,
+                100,
+                blocked == 1,
+                false,
+                false,
+                false,
+                blocked == 2,
+            );
+            let result = gate.input(
+                up.0,
+                false,
+                200,
+                false,
+                blocked == 3,
+                blocked == 4,
+                blocked == 5,
+                false,
+            );
+            assert_ne!(result, Tap, "bloqueo {blocked}");
         }
     }
 

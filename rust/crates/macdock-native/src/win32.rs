@@ -5,7 +5,7 @@
 //! Todo el `unsafe` queda en este crate.
 
 use crate::{wide, Hwnd, Point, Rect};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::mpsc;
 
 const WH_KEYBOARD_LL: i32 = 13;
@@ -1110,12 +1110,14 @@ pub fn mask_windows_tap() -> bool {
                 dw_flags: flags,
                 time: 0,
                 _pad: 0,
-                dw_extra_info: 0,
+                dw_extra_info: WIN_TAP_MASK,
             },
         },
     };
     let keys = [input(0), input(2)];
-    unsafe { SendInput(2, keys.as_ptr(), std::mem::size_of::<Input>() as i32) == 2 }
+    with_win_tap_mask(|| unsafe {
+        SendInput(2, keys.as_ptr(), std::mem::size_of::<Input>() as i32) == 2
+    })
 }
 
 /// Pulsación completa vía SendInput (KEYEVENTF_SCANCODE=8, KEYUP=2).
@@ -1929,30 +1931,46 @@ type KeyHandler = Box<dyn FnMut(i32, u32, u32, bool) -> bool>;
 type EventHandler = Box<dyn FnMut(u32, Hwnd)>;
 
 type MouseHandler = Box<dyn FnMut(i32, u32, i32, i32) -> bool>;
+const WIN_TAP_MASK: usize = 0x4d44_00e8;
 
 thread_local! {
     static KEY_HANDLER: RefCell<Option<KeyHandler>> = const { RefCell::new(None) };
     static EVENT_HANDLER: RefCell<Option<EventHandler>> = const { RefCell::new(None) };
     static MOUSE_HANDLER: RefCell<Option<MouseHandler>> = const { RefCell::new(None) };
+    static MASKING_WIN_TAP: Cell<bool> = const { Cell::new(false) };
+}
+
+fn with_win_tap_mask(send: impl FnOnce() -> bool) -> bool {
+    MASKING_WIN_TAP.with(|active| {
+        if active.replace(true) {
+            return false;
+        }
+        let sent = send();
+        active.set(false);
+        sent
+    })
 }
 
 unsafe extern "system" fn keyboard_hook_proc(code: i32, w: usize, l: isize) -> isize {
-    if code < 0 {
+    if code != 0 || l == 0 {
         return CallNextHookEx(0, code, w, l);
     }
     // KBDLLHOOKSTRUCT: vkCode u32, scanCode u32, flags u32, time u32, extra.
     let vk = unsafe { *(l as *const u32) } as i32;
     let injected = unsafe { *((l as *const u32).add(2)) } & 0x10 != 0;
     let time = unsafe { *((l as *const u8).add(12) as *const u32) };
-    let handled = KEY_HANDLER.with(|h| {
-        let mut slot = h.borrow_mut();
-        match slot.as_mut() {
-            Some(f) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                f(vk, w as u32, time, injected)
-            }))
-            .unwrap_or(false),
-            None => false,
+    if injected && vk == 0xE8 {
+        let extra = unsafe { ((l as *const u8).add(16) as *const usize).read_unaligned() };
+        if extra == WIN_TAP_MASK || MASKING_WIN_TAP.with(Cell::get) {
+            return CallNextHookEx(0, code, w, l);
         }
+    }
+    let handled = KEY_HANDLER.with(|slot| {
+        slot.try_borrow_mut().ok().is_some_and(|mut handler| {
+            handler
+                .as_mut()
+                .is_some_and(|f| f(vk, w as u32, time, injected))
+        })
     });
     if handled {
         1
@@ -1961,24 +1979,17 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, w: usize, l: isize) -> i
     }
 }
 
-// SAFETY: el sistema garantiza que `l` apunta a un MSLLHOOKSTRUCT
-// válido durante la llamada; solo se leen pt.x/pt.y y el handler va
-// protegido con catch_unwind (nada de pánicos cruzando el FFI).
+// HC_ACTION trae un MSLLHOOKSTRUCT válido durante la llamada.
 unsafe extern "system" fn mouse_hook_proc(code: i32, w: usize, l: isize) -> isize {
-    if code < 0 {
+    if code != 0 || l == 0 {
         return CallNextHookEx(0, code, w, l);
     }
     let x = unsafe { *(l as *const i32) };
     let y = unsafe { *((l as *const u8).add(4) as *const i32) };
-    let handled = MOUSE_HANDLER.with(|h| {
-        let mut slot = h.borrow_mut();
-        match slot.as_mut() {
-            Some(f) => {
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(code, w as u32, x, y)))
-                    .unwrap_or(false)
-            }
-            None => false,
-        }
+    let handled = MOUSE_HANDLER.with(|slot| {
+        slot.try_borrow_mut()
+            .ok()
+            .is_some_and(|mut handler| handler.as_mut().is_some_and(|f| f(code, w as u32, x, y)))
     });
     if handled {
         1
@@ -1997,10 +2008,11 @@ unsafe extern "system" fn win_event_proc(
     _time: u32,
 ) {
     if object_id == 0 && child_id == 0 && hwnd != 0 {
-        EVENT_HANDLER.with(|h| {
-            let mut slot = h.borrow_mut();
-            if let Some(f) = slot.as_mut() {
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(event, hwnd)));
+        EVENT_HANDLER.with(|slot| {
+            if let Ok(mut handler) = slot.try_borrow_mut() {
+                if let Some(f) = handler.as_mut() {
+                    f(event, hwnd);
+                }
             }
         });
     }
@@ -2379,6 +2391,81 @@ pub fn keyboard_layout_abbrev(hkl: isize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hook_callbacks_skip_synchronous_reentry() {
+        use std::rc::Rc;
+        use std::time::Instant;
+
+        let keys = Rc::new(Cell::new(0));
+        let count = keys.clone();
+        KEY_HANDLER.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move |_, _, _, _| {
+                count.set(count.get() + 1);
+                let mask = [0xE8u32, 0, 0x10, 0, 0, 0];
+                let mask_event = mask.as_ptr() as isize;
+                with_win_tap_mask(|| {
+                    unsafe { keyboard_hook_proc(0, 0x0100, mask_event) };
+                    unsafe { keyboard_hook_proc(0, 0x0101, mask_event) };
+                    true
+                });
+                let reentry = [0x20u32, 0, 0, 0, 0, 0];
+                unsafe { keyboard_hook_proc(0, 0x0100, reentry.as_ptr() as isize) };
+                true
+            }));
+        });
+        let mouse = Rc::new(Cell::new(0));
+        let count = mouse.clone();
+        MOUSE_HANDLER.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move |_, _, _, _| {
+                count.set(count.get() + 1);
+                let point = [0i32; 2];
+                unsafe { mouse_hook_proc(0, 0x0201, point.as_ptr() as isize) };
+                true
+            }));
+        });
+        let events = Rc::new(Cell::new(0));
+        let count = events.clone();
+        EVENT_HANDLER.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move |event, hwnd| {
+                count.set(count.get() + 1);
+                unsafe { win_event_proc(0, event, hwnd, 0, 0, 0, 0) };
+            }));
+        });
+
+        let key = [0x5Bu32, 0, 0, 0, 0, 0];
+        let point = [0i32; 2];
+        let mut timing = [[0u128; 300]; 3];
+        for round in 0..300 {
+            let start = Instant::now();
+            let key_result = unsafe { keyboard_hook_proc(0, 0x0101, key.as_ptr() as isize) };
+            timing[0][round] = start.elapsed().as_nanos();
+            let start = Instant::now();
+            let mouse_result = unsafe { mouse_hook_proc(0, 0x0201, point.as_ptr() as isize) };
+            timing[1][round] = start.elapsed().as_nanos();
+            let start = Instant::now();
+            unsafe { win_event_proc(0, 3, 1, 0, 0, 0, 0) };
+            timing[2][round] = start.elapsed().as_nanos();
+            assert_eq!((key_result, mouse_result), (1, 1));
+            assert_eq!(
+                (keys.get(), mouse.get(), events.get()),
+                (round + 1, round + 1, round + 1)
+            );
+        }
+        for (name, samples) in ["teclado", "ratón", "WinEvent"]
+            .into_iter()
+            .zip(&mut timing)
+        {
+            samples.sort_unstable();
+            println!(
+                "{name}: p95={} ns; máximo={} ns",
+                samples[284], samples[299]
+            );
+        }
+        KEY_HANDLER.with(|slot| *slot.borrow_mut() = None);
+        MOUSE_HANDLER.with(|slot| *slot.borrow_mut() = None);
+        EVENT_HANDLER.with(|slot| *slot.borrow_mut() = None);
+    }
 
     #[test]
     fn input_sizes() {
