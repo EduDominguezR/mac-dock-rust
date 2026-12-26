@@ -18,28 +18,12 @@ pub trait DockUtilitiesBackend {
     fn foreground_window(&self) -> isize;
     fn layout_of_window(&self, hwnd: isize) -> isize;
     fn post_layout_change(&self, hwnd: isize, hkl: isize) -> bool;
-    fn open_overflow(&self) -> bool;
-    /// Abre o cierra el desbordamiento nativo de iconos ocultos y lo
-    /// coloca sobre `anchor` (coordenadas de pantalla en px), ajustado al
-    /// área de trabajo del monitor. Devuelve `Ok(visible_ahora)`.
-    fn toggle_overflow_at(
-        &self,
-        _anchor: Option<(i32, i32)>,
-        _data_dir: &str,
-    ) -> Result<bool, String> {
-        Ok(self.open_overflow())
-    }
 }
-
-/// Clases conocidas del desbordamiento de la bandeja (Windows 11 y 10).
-pub const OVERFLOW_CLASSES: &[&str] = &[
-    "TopLevelWindowForOverflowXamlIsland",
-    "NotifyIconOverflowWindow",
-];
 
 /// Calcula la posición del flyout de iconos ocultos encima (o debajo si no
 /// cabe arriba) de `anchor`, acotada al área de trabajo del monitor y
 /// conservando el tamaño propio de la ventana.
+#[cfg(test)]
 pub fn overflow_position(
     flyout_rect: (i32, i32, i32, i32),
     dpi: u32,
@@ -65,60 +49,15 @@ pub fn overflow_position(
     Some((x, y))
 }
 
-fn is_explorer_process(hwnd: isize) -> bool {
-    let pid = win32::window_process_id(hwnd);
-    if pid == 0 {
-        return false;
-    }
-    win32::process_path(pid)
-        .and_then(|p| {
-            p.rsplit('\\')
-                .next()
-                .map(|n| n.eq_ignore_ascii_case("explorer.exe"))
-        })
-        .unwrap_or(false)
-}
-
 /// Busca la ventana visible de desbordamiento propiedad de `explorer.exe`.
+#[cfg(feature = "test-harness")]
 pub fn find_visible_overflow() -> Option<isize> {
-    for class in OVERFLOW_CLASSES {
-        if let Some(hwnd) = macdock_native::find_window(Some(class), None) {
-            if win32::is_window_visible(hwnd)
-                && macdock_native::dwm::dwm_get_window_attribute_i32(hwnd, 14).unwrap_or(0) == 0
-                && is_explorer_process(hwnd)
-            {
-                return Some(hwnd);
-            }
-        }
-    }
-    None
+    macdock_native::tray_worker::visible_overflows()
+        .into_iter()
+        .next()
 }
 
-fn find_taskbar_for_anchor(anchor: Option<(i32, i32)>) -> Option<isize> {
-    if let Some((ax, ay)) = anchor {
-        let mut best = None;
-        let mut secondary = Vec::new();
-        win32::enum_windows(|h| {
-            if win32::class_name(h) == "Shell_SecondaryTrayWnd" {
-                secondary.push(h);
-            }
-            true
-        });
-        for h in secondary {
-            if let Some(r) = win32::get_window_rect(h) {
-                if ax >= r.left && ax <= r.right && (ay - r.bottom).abs() < 200 {
-                    best = Some(h);
-                    break;
-                }
-            }
-        }
-        if best.is_some() {
-            return best;
-        }
-    }
-    macdock_native::find_window(Some("Shell_TrayWnd"), None)
-}
-
+#[cfg(feature = "test-harness")]
 pub(crate) fn work_area_for_anchor(
     anchor: Option<(i32, i32)>,
     hwnd: isize,
@@ -144,40 +83,7 @@ pub(crate) fn work_area_for_anchor(
     (wl, wt, wl + ww, wt + wh)
 }
 
-fn position_overflow_window(hwnd: isize, anchor: (i32, i32), data_dir: &str) {
-    const SWP_NOSIZE: u32 = 0x0001;
-    const SWP_NOZORDER: u32 = 0x0004;
-    const SWP_NOACTIVATE: u32 = 0x0010;
-    let Some(r) = win32::get_window_rect(hwnd) else {
-        return;
-    };
-    let dpi = macdock_native::dpi_for_window(hwnd);
-    let work = work_area_for_anchor(Some(anchor), hwnd);
-    if let Some((x, y)) = overflow_position((r.left, r.top, r.right, r.bottom), dpi, work, anchor) {
-        let positioned = win32::set_window_pos(
-            hwnd,
-            0,
-            x,
-            y,
-            0,
-            0,
-            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-        );
-        if !data_dir.is_empty() {
-            let after = win32::get_window_rect(hwnd);
-            crate::log_error(data_dir, &format!(
-                "iconos ocultos: posición antes={r:?} después={after:?} destino=({x},{y}) ancla={anchor:?} área={work:?} dpi={dpi} llamada={positioned:?}"
-            ));
-        }
-    }
-}
-
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
-
-static FIRST_INVOKE_DONE: AtomicBool = AtomicBool::new(false);
-static PENDING_OVERFLOW_ANCHOR: Mutex<Option<(i32, i32)>> = Mutex::new(None);
-
+#[cfg(test)]
 fn pending_placement(
     anchor: &mut Option<(i32, i32)>,
     visible: impl FnOnce() -> Option<isize>,
@@ -187,114 +93,13 @@ fn pending_placement(
 }
 
 /// Duración del saludo acotado (4 s en la primera invocación fría, 1,5 s después).
+#[cfg(test)]
 pub fn overflow_handshake_timeout(is_first_invoke: bool) -> std::time::Duration {
     if is_first_invoke {
         std::time::Duration::from_millis(4000)
     } else {
         std::time::Duration::from_millis(1500)
     }
-}
-
-/// Si una apertura anterior agotó el saludo acotado, recoloca el flyout en
-/// cuanto aparezca (llamado desde eventos de primer plano, sin temporizador).
-pub fn reposition_pending_overflow(data_dir: &str) {
-    let placement = PENDING_OVERFLOW_ANCHOR
-        .lock()
-        .ok()
-        .and_then(|mut pending| pending_placement(&mut pending, find_visible_overflow));
-    if let Some((ov, pt)) = placement {
-        position_overflow_window(ov, pt, data_dir);
-    }
-}
-
-/// Abre o cierra el desbordamiento nativo de iconos ocultos usando UIA
-/// (sin teclas ni ratón sintéticos). Si se pide `anchor`, recoloca la
-/// ventana encima del botón `^` (o bajo el ancla si no cabe arriba) con
-/// un reaplicado acotado por si Explorer la devuelve a su esquina.
-/// En la primera invocación en frío usa un plazo mayor (4 s); si aún no
-/// aparece, deja el ancla pendiente para el próximo evento sin mostrar un
-/// error prematuro.
-pub fn toggle_native_overflow(anchor: Option<(i32, i32)>, data_dir: &str) -> Result<bool, String> {
-    let was_visible = find_visible_overflow();
-    let Some(tray_hwnd) = find_taskbar_for_anchor(anchor) else {
-        let msg = "no se encontró la barra de tareas (Shell_TrayWnd)".to_string();
-        crate::log_error(data_dir, &format!("iconos ocultos: {msg}"));
-        return Err(msg);
-    };
-
-    let started = std::time::Instant::now();
-    let is_first = was_visible.is_none() && !FIRST_INVOKE_DONE.load(Ordering::Relaxed);
-    let match_kind = match macdock_native::tray_uia::invoke_tray_chevron(tray_hwnd) {
-        Ok(kind) => kind,
-        Err(err) => {
-            crate::log_error(data_dir, &format!("iconos ocultos: {err}"));
-            return Err(err);
-        }
-    };
-    if was_visible.is_none() {
-        FIRST_INVOKE_DONE.store(true, Ordering::Relaxed);
-    }
-
-    let timeout = overflow_handshake_timeout(is_first);
-    let deadline = started + timeout;
-    if was_visible.is_some() {
-        while std::time::Instant::now() < deadline {
-            if find_visible_overflow().is_none() {
-                if let Ok(mut g) = PENDING_OVERFLOW_ANCHOR.lock() {
-                    *g = None;
-                }
-                return Ok(false);
-            }
-            std::thread::sleep(std::time::Duration::from_millis(25));
-        }
-        return Ok(find_visible_overflow().is_some());
-    }
-
-    let mut found = None;
-    while std::time::Instant::now() < deadline {
-        if let Some(h) = find_visible_overflow() {
-            found = Some(h);
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(25));
-    }
-    let Some(ov) = found.or_else(find_visible_overflow) else {
-        // Sin error prematuro en frío: dejamos el ancla pendiente para recolocar
-        // en el próximo evento de primer plano si la isla XAML aparece tarde.
-        if let Ok(mut g) = PENDING_OVERFLOW_ANCHOR.lock() {
-            *g = anchor;
-        }
-        crate::log_error(
-            data_dir,
-            &format!(
-                "iconos ocultos: espera acotada agotada ({} ms, first={is_first}, match={match_kind}); queda pendiente sin error prematuro",
-                started.elapsed().as_millis()
-            ),
-        );
-        return Ok(false);
-    };
-    if !data_dir.is_empty() {
-        crate::log_error(
-            data_dir,
-            &format!(
-                "iconos ocultos: visible en {} ms, primera={is_first}, selección={match_kind}",
-                started.elapsed().as_millis()
-            ),
-        );
-    }
-
-    if let Ok(mut g) = PENDING_OVERFLOW_ANCHOR.lock() {
-        *g = None;
-    }
-    if let Some(pt) = anchor {
-        position_overflow_window(ov, pt, data_dir);
-        // Reaplicar una sola vez por si Windows reubica el flyout tras su primer layout.
-        std::thread::sleep(std::time::Duration::from_millis(80));
-        if win32::is_window(ov) && win32::is_window_visible(ov) {
-            position_overflow_window(ov, pt, data_dir);
-        }
-    }
-    Ok(true)
 }
 
 pub struct RealUtilities;
@@ -333,18 +138,6 @@ impl DockUtilitiesBackend for RealUtilities {
             return false;
         }
         macdock_native::post_message(hwnd, 0x0050, 0, hkl)
-    }
-
-    fn open_overflow(&self) -> bool {
-        toggle_native_overflow(None, "").is_ok()
-    }
-
-    fn toggle_overflow_at(
-        &self,
-        anchor: Option<(i32, i32)>,
-        data_dir: &str,
-    ) -> Result<bool, String> {
-        toggle_native_overflow(anchor, data_dir)
     }
 }
 
@@ -403,7 +196,9 @@ impl DockUtilitiesBackend for FakeUtilities {
         *self.current_hkl.borrow_mut() = hkl;
         true
     }
+}
 
+impl FakeUtilities {
     fn open_overflow(&self) -> bool {
         *self.overflow_calls.borrow_mut() += 1;
         self.overflow_ok

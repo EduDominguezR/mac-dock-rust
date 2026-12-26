@@ -2719,18 +2719,13 @@ fn activate(state: &mut DockState, index: usize, win_x: i32, win_y: i32, data_di
         ItemKind::HiddenIcons => {
             if !crate::game_mode::effects().pause_updates {
                 let anchor = dock_item_anchor(state, index, win_x, win_y, 6.0);
-                match state.utilities.toggle_overflow_at(Some(anchor), data_dir) {
-                    Ok(_) => {
-                        state.items[index].name = "Mostrar iconos ocultos".into();
-                    }
-                    Err(err) => {
-                        crate::log_error(
-                            data_dir,
-                            &format!("No se pudo abrir los iconos ocultos: {err}"),
-                        );
-                        state.items[index].name = "No se pudo abrir los iconos ocultos".into();
-                    }
-                }
+                state.taskbar.show_tray(
+                    anchor,
+                    state.cfg.hide_taskbar,
+                    state.cfg.diagnostico,
+                    state.full_app,
+                );
+                state.items[index].name = "Mostrar iconos ocultos".into();
             }
         }
         ItemKind::KeyboardLanguage => {
@@ -6713,8 +6708,25 @@ fn burst_loop_inner(
                 crate::widgets::reassert_desktop();
                 crate::player_window::reassert_desktop();
             }
-            if !effects.active && events.iter().any(|(ev, _)| matches!(ev, 0x0003 | 0x8002)) {
-                crate::dock_utilities::reposition_pending_overflow(data_dir);
+            let hide = st.cfg.hide_taskbar;
+            let diag = st.cfg.diagnostico;
+            let full = st.full_app;
+            st.taskbar.bind_overflow_window(window.hwnd());
+            if !effects.active {
+                for &(ev, hwnd) in &events {
+                    st.taskbar.tray_visibility_event(ev, hwnd, hide, diag, full);
+                }
+                st.taskbar
+                    .tray_timers(std::time::Instant::now(), hide, diag, full);
+                if st.taskbar.overflow_error() {
+                    if let Some(item) = st
+                        .items
+                        .iter_mut()
+                        .find(|i| i.kind == ItemKind::HiddenIcons)
+                    {
+                        item.name = "No se pudo abrir los iconos ocultos".into();
+                    }
+                }
             }
             if st.taskbar.is_active() {
                 let hide = st.cfg.hide_taskbar;
@@ -6733,10 +6745,8 @@ fn burst_loop_inner(
                     if hide && crate::taskbar::is_taskbar_window(hwnd) {
                         st.taskbar.visibility_event(ev, hwnd, hide, diag, full);
                     }
-                    st.taskbar.tray_visibility_event(ev, hwnd, hide, diag, full);
                 }
                 let now = std::time::Instant::now();
-                st.taskbar.tray_timers(now, hide, diag, full);
                 let due = match st.last_taskbar_poll {
                     None => true,
                     Some(t) => t.elapsed().as_millis() >= 1000,
@@ -8388,12 +8398,15 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
         return 1;
     };
     if std::env::var_os("MACDOCK_TEST_TRAY_DESKTOP").is_some() {
-        use crate::dock_utilities::{
-            find_visible_overflow, toggle_native_overflow, work_area_for_anchor,
-        };
+        use crate::dock_utilities::{find_visible_overflow, work_area_for_anchor};
+        use std::time::Instant;
         if win32::session_locked() || find_visible_overflow().is_some() {
             return 2;
         }
+        let Some(_fixture) = macdock_native::tray_worker::FixtureIcon::add(setup.window.hwnd())
+        else {
+            return 2;
+        };
         let anchor = {
             let mut state = setup.state.borrow_mut();
             draw_dock(
@@ -8411,28 +8424,56 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
             };
             dock_item_anchor(&state, index, setup.x, setup.y, 6.0)
         };
-        let mut report = String::from("apertura;ancla;rect_final;tiempo_total_ms;abrió;cerró\n");
+        let mut report = String::from(
+            "apertura;ancla;colocación;rect_final;apertura_ms;cierre_ms;abrió;cerró\n",
+        );
         let mut passed = true;
+        let toggle = || {
+            {
+                let mut st = setup.state.borrow_mut();
+                st.taskbar.bind_overflow_window(setup.window.hwnd());
+                st.taskbar.show_tray(anchor, false, true, false);
+            }
+            let start = Instant::now();
+            loop {
+                macdock_native::window::pump_for(5, &mut || {});
+                let mut st = setup.state.borrow_mut();
+                st.taskbar.tray_timers(Instant::now(), false, true, false);
+                let (hwnd, error, pending) = st.taskbar.overflow_result();
+                if let Some(error) = error {
+                    return Err(error);
+                }
+                if !pending {
+                    return Ok(hwnd.is_some());
+                }
+                if start.elapsed().as_secs() >= 6 {
+                    return Err("Plazo agotado".to_owned());
+                }
+            }
+        };
         for name in ["fría", "cálida"] {
             if win32::session_locked() {
                 return 2;
             }
             let started = std::time::Instant::now();
-            let opened = toggle_native_overflow(Some(anchor), data_dir) == Ok(true);
+            let opened = toggle() == Ok(true);
             let elapsed = started.elapsed().as_millis();
+            let placement = setup.state.borrow().taskbar.overflow_placement();
             let rect = find_visible_overflow().and_then(|hwnd| {
                 Some((
                     win32::get_window_rect(hwnd)?,
                     work_area_for_anchor(Some(anchor), hwnd),
                 ))
             });
+            let closing = Instant::now();
             let closed = find_visible_overflow().is_some()
-                && toggle_native_overflow(Some(anchor), data_dir) == Ok(false)
+                && toggle() == Ok(false)
                 && find_visible_overflow().is_none();
+            let close_ms = closing.elapsed().as_millis();
             use std::fmt::Write;
             let _ = writeln!(
                 report,
-                "{name};{anchor:?};{rect:?};{elapsed};{opened};{closed}"
+                "{name};{anchor:?};{placement:?};{rect:?};{elapsed};{close_ms};{opened};{closed}"
             );
             passed &= !win32::session_locked()
                 && opened

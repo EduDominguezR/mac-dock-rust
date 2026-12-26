@@ -17,6 +17,7 @@ pub mod shell_com;
 pub mod shell_menu;
 pub mod sys;
 pub mod tray_uia;
+pub mod tray_worker;
 pub mod win32;
 pub mod window;
 pub mod winhttp;

@@ -32,6 +32,7 @@ mod power_ui;
 mod settings_window;
 mod settings_windows;
 mod taskbar;
+mod tray_controller;
 mod ui_worker;
 mod volume_hud;
 mod volume_popup;

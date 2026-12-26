@@ -5,9 +5,9 @@
 
 use windows::core::{Interface, BSTR};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
-    COINIT_APARTMENTTHREADED,
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+use windows::Win32::System::Ole::{
+    SafeArrayDestroy, SafeArrayGetDim, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound,
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
@@ -148,28 +148,52 @@ pub fn select_chevron_candidate(candidates: &[ChevronCandidate]) -> Option<(usiz
 /// `Windows.UI.Composition.DesktopWindowContentBridge` usados por Windows 11,
 /// y ejecuta `InvokePattern::Invoke`. Devuelve la estrategia usada (`"id"`,
 /// `"name"` o `"structure"`).
-pub fn invoke_tray_chevron(tray_hwnd: isize) -> Result<&'static str, String> {
+pub(crate) fn invoke_initialized(
+    tray_hwnd: isize,
+    known: Option<&[i32]>,
+    diagnostics: Option<&mut Vec<String>>,
+    current: impl FnOnce() -> bool,
+) -> Result<(&'static str, Option<Vec<i32>>), String> {
     if tray_hwnd == 0 {
         return Err("hwnd de barra de tareas vacío".into());
     }
     let mut roots = Vec::new();
     crate::win32::enum_child_windows_of(tray_hwnd, |child| {
-        if crate::win32::class_name(child) == "Windows.UI.Composition.DesktopWindowContentBridge" {
-            roots.push(child);
+        match crate::win32::class_name(child).as_str() {
+            "Windows.UI.Composition.DesktopWindowContentBridge" => roots.push((child, false)),
+            "TrayNotifyWnd" => roots.push((child, true)),
+            _ => {}
         }
         true
     });
-    roots.push(tray_hwnd);
+    unsafe { invoke_in_roots(&roots, known, diagnostics, current) }
+}
 
-    unsafe {
-        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let did_init = hr.is_ok();
-        let res = invoke_in_roots(&roots);
-        if did_init {
-            CoUninitialize();
-        }
-        res
+unsafe fn runtime_id(element: &IUIAutomationElement) -> Option<Vec<i32>> {
+    let array = element.GetRuntimeId().ok()?;
+    if array.is_null() {
+        return None;
     }
+    // UIA returns a caller-owned, one-dimensional SAFEARRAY of LONG values.
+    let result = (|| {
+        if SafeArrayGetDim(array) != 1 {
+            return None;
+        }
+        let first = SafeArrayGetLBound(array, 1).ok()?;
+        let last = SafeArrayGetUBound(array, 1).ok()?;
+        if !(0..32).contains(&last.checked_sub(first)?) {
+            return None;
+        }
+        (first..=last)
+            .map(|i| {
+                let mut value = 0i32;
+                SafeArrayGetElement(array, &i, (&mut value as *mut i32).cast()).ok()?;
+                Some(value)
+            })
+            .collect()
+    })();
+    let _ = SafeArrayDestroy(array);
+    result
 }
 
 unsafe fn bstr_to_string(b: &BSTR) -> String {
@@ -179,6 +203,9 @@ unsafe fn bstr_to_string(b: &BSTR) -> String {
 unsafe fn find_chevron_in_root(
     uia: &IUIAutomation,
     hwnd: isize,
+    classic: bool,
+    known: Option<&[i32]>,
+    mut diagnostics: Option<&mut Vec<String>>,
 ) -> Option<(IUIAutomationElement, &'static str)> {
     let root = uia.ElementFromHandle(HWND(hwnd as *mut _)).ok()?;
     let cond = uia.CreateTrueCondition().ok()?;
@@ -186,6 +213,8 @@ unsafe fn find_chevron_in_root(
     let len = array.Length().ok()?;
     let mut elements = Vec::with_capacity(len.max(0) as usize);
     let mut candidates = Vec::with_capacity(len.max(0) as usize);
+    let mut identified = None;
+    let bounds = crate::win32::get_window_rect(hwnd)?;
     for i in 0..len {
         let Ok(el) = array.GetElement(i) else {
             continue;
@@ -210,16 +239,34 @@ unsafe fn find_chevron_in_root(
             .map(|ct| ct == UIA_ButtonControlTypeId)
             .unwrap_or(false);
         let has_invoke = el.GetCurrentPattern(UIA_InvokePatternId).is_ok();
-        let left = el
-            .CurrentBoundingRectangle()
-            .map(|r| {
-                if r.right > r.left && r.bottom > r.top {
-                    r.left
-                } else {
-                    i32::MAX
-                }
-            })
-            .unwrap_or(i32::MAX);
+        let rect = el.CurrentBoundingRectangle().ok();
+        let inside = rect.is_some_and(|r| {
+            r.right > r.left
+                && r.bottom > r.top
+                && r.left >= bounds.left
+                && r.top >= bounds.top
+                && r.right <= bounds.right
+                && r.bottom <= bounds.bottom
+        });
+        let left = rect.filter(|_| inside).map_or(i32::MAX, |r| r.left);
+        if let Some(lines) = diagnostics.as_deref_mut() {
+            let relevant = if is_chevron_element("", &name) {
+                name.as_str()
+            } else {
+                ""
+            };
+            lines.push(format!("id={aid:?} clase={class_name:?} botón={is_button} nombre={relevant:?} Invoke={has_invoke} rect={rect:?} dentro={inside}"));
+        }
+        if !inside || (aid.trim() == "1502" && !classic) {
+            continue;
+        }
+        if is_button && has_invoke && known.is_some_and(|id| runtime_id(&el).as_deref() == Some(id))
+        {
+            if identified.is_some() {
+                return None;
+            }
+            identified = Some(el.clone());
+        }
         elements.push(el);
         candidates.push(ChevronCandidate {
             automation_id: aid,
@@ -230,18 +277,31 @@ unsafe fn find_chevron_in_root(
             left,
         });
     }
+    if let Some(element) = identified {
+        return Some((element, "runtime-id"));
+    }
     let (idx, kind) = select_chevron_candidate(&candidates)?;
+    if let Some(lines) = diagnostics {
+        lines.push(format!("Decisión de búsqueda: {kind}"));
+    }
     Some((elements.swap_remove(idx), kind))
 }
 
-unsafe fn invoke_in_roots(roots: &[isize]) -> Result<&'static str, String> {
+unsafe fn invoke_in_roots(
+    roots: &[(isize, bool)],
+    known: Option<&[i32]>,
+    mut diagnostics: Option<&mut Vec<String>>,
+    current: impl FnOnce() -> bool,
+) -> Result<(&'static str, Option<Vec<i32>>), String> {
     let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
         .map_err(|e| format!("CoCreateInstance(CUIAutomation) falló: {e}"))?;
     let mut found: Option<(IUIAutomationElement, &'static str)> = None;
-    for &hwnd in roots {
-        if let Some(pair) = find_chevron_in_root(&uia, hwnd) {
+    for &(hwnd, classic) in roots {
+        if let Some(pair) =
+            find_chevron_in_root(&uia, hwnd, classic, known, diagnostics.as_deref_mut())
+        {
             match pair.1 {
-                "id" => {
+                "id" | "runtime-id" => {
                     found = Some(pair);
                     break;
                 }
@@ -256,11 +316,8 @@ unsafe fn invoke_in_roots(roots: &[isize]) -> Result<&'static str, String> {
     let Some((el, kind)) = found else {
         return Err("no se encontró el botón chevron en la barra de tareas".into());
     };
-    #[cfg(feature = "test-harness")]
-    if kind == "structure" && std::env::var_os("MACDOCK_TEST_TRAY_DESKTOP").is_some() {
-        return Err(
-            "la prueba de escritorio requiere identificar el chevron por nombre o ID".into(),
-        );
+    if kind == "structure" {
+        return Err("La geometría no distingue el chevron de otros iconos de bandeja".into());
     }
     let pat_obj = el
         .GetCurrentPattern(UIA_InvokePatternId)
@@ -268,10 +325,14 @@ unsafe fn invoke_in_roots(roots: &[isize]) -> Result<&'static str, String> {
     let invoke: IUIAutomationInvokePattern = pat_obj
         .cast()
         .map_err(|e| format!("conversión a IUIAutomationInvokePattern falló: {e}"))?;
+    if !current() {
+        return Err("Solicitud de bandeja caducada".into());
+    }
+    let id = runtime_id(&el);
     invoke
         .Invoke()
         .map_err(|e| format!("InvokePattern::Invoke falló: {e}"))?;
-    Ok(kind)
+    Ok((kind, id))
 }
 
 #[cfg(test)]
