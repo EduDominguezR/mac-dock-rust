@@ -122,6 +122,7 @@ pub(super) fn run(data_dir: &str) -> i32 {
                         &|| false,
                         &|| {},
                         &take_reopen,
+                        &|| false,
                     );
                 }
                 "Finder" => {

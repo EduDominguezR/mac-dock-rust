@@ -124,6 +124,7 @@ pub(crate) fn run(data_dir: &str) -> i32 {
             &|| done.load(Ordering::Relaxed),
             &|| {},
             &|| false,
+            &|| false,
         );
     });
     let center_profile = mode(&cfg, Surface::Center);

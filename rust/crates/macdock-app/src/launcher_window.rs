@@ -2083,6 +2083,7 @@ pub fn run_launcher_window(
     other_open: &dyn Fn() -> bool,
     request_settings: &dyn Fn(),
     take_reopen: &dyn Fn() -> bool,
+    take_win_toggle: &dyn Fn() -> bool,
 ) -> i32 {
     let opened_at = std::time::Instant::now();
     let _ = std::fs::create_dir_all(data_dir);
@@ -2745,12 +2746,19 @@ pub fn run_launcher_window(
             let st = state.borrow();
             (st.closed, st.pending_settings)
         };
+        if !handoff && take_win_toggle() {
+            state.borrow_mut().closed = !closed;
+            if closed {
+                window.activate();
+            }
+            continue;
+        }
         if closed {
             let reopened = !handoff
                 && animate
                 && motion.close_or_reopen(
                     || !other_open() && crate::panel_motion::allowed(&cfg),
-                    take_reopen,
+                    || take_win_toggle() || take_reopen(),
                     |frame| {
                         window.present(x, y + frame.dy, frame.alpha);
                     },

@@ -442,6 +442,8 @@ struct DockState {
     desktop_hook: Option<win32::MouseHook>,
     open_spotlight: bool,
     open_launcher: bool,
+    launcher_running: bool,
+    launcher_win_toggle: bool,
     open_settings: bool,
     open_system_menu: Option<(i32, i32)>,
     menubar_menu: Option<crate::menubar_window::MenuRequest>,
@@ -5725,6 +5727,7 @@ fn burst_loop_inner(
         }
         if !modal && st.open_launcher {
             st.open_launcher = false;
+            st.launcher_running = true;
             let diag_l = st.cfg.diagnostico;
             drop(st);
             let t0 = std::time::Instant::now();
@@ -5740,7 +5743,19 @@ fn burst_loop_inner(
                     let mut st = state.borrow_mut();
                     !st.closed && std::mem::take(&mut st.open_launcher)
                 },
+                &|| {
+                    let mut st = state.borrow_mut();
+                    !st.closed && std::mem::take(&mut st.launcher_win_toggle)
+                },
             );
+            {
+                let mut st = state.borrow_mut();
+                st.launcher_running = false;
+                let toggle = std::mem::take(&mut st.launcher_win_toggle);
+                if toggle && !st.closed {
+                    st.open_launcher = !st.open_launcher;
+                }
+            }
             #[cfg(feature = "test-harness")]
             if std::env::var_os("MACDOCK_TEST_LAUNCHER_STEPS").is_some() {
                 std::process::exit(_launcher_rc);
@@ -7438,6 +7453,8 @@ fn setup_dock(
         desktop_hook: None,
         open_spotlight: false,
         open_launcher: false,
+        launcher_running: false,
+        launcher_win_toggle: false,
         open_settings: false,
         open_system_menu: None,
         menubar_menu: None,
@@ -7698,11 +7715,16 @@ fn setup_dock(
                 }
                 m if m == msg_win_tap => {
                     if w == 1
+                        && !st.closed
                         && st.cfg.lanzador_tecla_win
                         && !st.full_app
                         && !st.full_app_gate.load(std::sync::atomic::Ordering::Relaxed)
                     {
-                        st.open_launcher = true;
+                        if st.launcher_running {
+                            st.launcher_win_toggle = !st.launcher_win_toggle;
+                        } else {
+                            st.open_launcher = !st.open_launcher;
+                        }
                     }
                     Some(0)
                 }
@@ -9059,6 +9081,7 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                             &requested,
                             &|| {},
                             &|| false,
+                            &|| false,
                         );
                     }
                     let routed = driver.join().unwrap_or(false);
@@ -9192,6 +9215,15 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
             ok &= opened;
             detail.push_str(&format!("tap_open={opened}"));
             state.borrow_mut().open_launcher = false;
+
+            state.borrow_mut().launcher_running = true;
+            for expected in [true, false] {
+                macdock_native::post_message(hwnd, msg, 1, 0);
+                pump_for(0, &mut || {});
+                let st = state.borrow();
+                ok &= st.launcher_win_toggle == expected && !st.open_launcher;
+            }
+            state.borrow_mut().launcher_running = false;
 
             state.borrow_mut().full_app = true;
             gate.store(true, std::sync::atomic::Ordering::Relaxed);

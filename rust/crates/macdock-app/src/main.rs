@@ -2385,7 +2385,8 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
     };
     for i in phase("Lanzador") {
         let t0 = std::time::Instant::now();
-        let rc = launcher_window::run_launcher_window(data_dir, &|| false, &|| {}, &|| false);
+        let rc =
+            launcher_window::run_launcher_window(data_dir, &|| false, &|| {}, &|| false, &|| false);
         collect("Lanzador", i, "");
         let ms = t0.elapsed().as_millis();
         worst_l = worst_l.max(ms);
@@ -2777,6 +2778,7 @@ fn test_stability_switch(data_dir: &str) -> i32 {
             &dd,
             &move || f2.load(Ordering::Relaxed),
             &|| {},
+            &|| false,
             &|| false,
         )
     });
