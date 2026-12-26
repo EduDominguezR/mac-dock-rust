@@ -6,22 +6,32 @@ La matriz histórica se conserva debajo (4 aprobados, 15
 pendientes, 1 no disponible). Los resultados de cada subprueba
 no se extrapolan a toda su fila.
 
+Con el criterio de filas completas, v23 lleva 5 aprobadas,
+14 pendientes y 1 no disponible. Se cerró el estrés de `^` desde
+ambos orígenes y se corrigió el fallo del menú contextual del Dock;
+el resto de esa fila de Dock aún requiere comprobaciones.
+
+El pie Bloquear ejecuta la acción al pulsarlo, sin confirmación;
+queda fuera del barrido real. No se cambió la ocultación de la
+barra de Windows. Las pruebas de Espacio de Finder no sustituyen
+la tecla física en Explorer: ahí el hook descarta la inyección.
+
 | Función | Resultado v23 | Evidencia en `%TEMP%\opencode\v23` |
 |---|---|---|
 | Win izquierda/derecha, Lanzador abierto y cerrado | 300 toques breves en el hook instalado, 150 aperturas y 150 cierres, sin Inicio observado ni cierres del proceso. Foco/hover del Dock pendientes. | [Forense](RUST-FORENSE-V22.md#ronda-v23-hook-instalado-en-windows-11) |
-| Win y coexistencia | Un toque con Ajustes visible abrió el Lanzador y cerró Ajustes; el PID siguió vivo. Menú, vista previa, arrastre y Modo juego pendientes. | `toques-arnes-final-145302-749\toques.csv` |
+| Win y coexistencia | Un toque con Ajustes visible abrió el Lanzador y cerró Ajustes. Con Modo juego y una ventana de prueba a pantalla completa, un toque dejó abrir Inicio; el lote se detuvo al no recuperar el foco. Ambos PID siguieron vivos. Menú, vista previa y arrastre pendientes. | `toques-arnes-final-145302-749\toques.csv`, `toques-arnes-final-150742-664\toques.csv` |
 | Toques repetidos y combinaciones | 6/6 de 1 s dejaron abrir Inicio; 4/4 Win+Izquierda cambiaron la posición de la ventana de prueba. Ráfagas y demás combinaciones pendientes. | `toques-despues-123858-202`, `toques-despues-144129-046` |
 | Instancia única y barra de tareas | No se cambió la configuración del sistema ni se probó la política de ocultación. | — |
 | Dock | Reproducido: clic exterior de 65 ms no cerró el contexto. Dos clics de 600 ms sí. Con el sondeo temporal, 10/10 clics de 65 ms cerraron; PID vivo, sin error.log ni eventos de aplicación. Resto de la fila pendiente. | `toques-release-144159-447`, `toques-release-144255-309`, `toques-equivalencia-144502-717`; `893191d` |
-| `^` con clic y estrés | Pendiente la interacción en ambos orígenes. | — |
-| MenuBar | Pendientes sus controles y paneles. | — |
-| Isla dinámica | Pendientes sus estados de escritorio y sesión propia. | — |
-| Lanzador | 4/4 aperturas por Ctrl+Mayús+F11 y cierres con Esc. Resto de navegación y acceso del Dock pendiente. | `toques-release-124135-190\atajos.csv` |
-| Spotlight y Quick Look | 4/4 aperturas de Spotlight con Alt+Espacio y cierre con Esc. Quick Look, resultados y Espacio sobre Explorer pendientes. | `toques-release-124135-190\atajos.csv` |
-| Finder | Pendiente la campaña con archivos de prueba. | — |
-| Centro | Pendiente el recorrido de ambos estilos con sesión propia y valores reversibles. | — |
+| `^` con clic y estrés | Aprobado: 10/10 secuencias en cada origen, con Dock responsivo. Abrir/cerrar/reabrir/cerrar fuera, incluida la espera del conductor: MenuBar 203–229 / 198–220 / 204–216 / 286–319 ms; Dock 200–225 / 207–224 / 203–220 / 285–318 ms. Rectángulos en coordenadas lógicas: MenuBar `(1104,34)–(1298,108)`, Dock `(734,710)–(928,784)`. La barra de Windows cubrió el punto bajo del icono del Dock (`Shell_TrayWnd`); el conductor usó el borde alto del mismo icono sin cambiar la barra. Se retiró el icono propio al salir. | `toques-equivalencia-150944-237\bandeja.csv`, `toques-equivalencia-151625-372\bandeja.csv` |
+| MenuBar | Se abrió el Centro Clásico 3/3 veces por clic en el icono, se cerró al pulsar fuera y se restauró el área de trabajo al salir. Pendientes los demás controles. | `toques-equivalencia-150839-460` |
+| Isla dinámica | Reloj visible. El puntero se situó sobre la zona visible tras corregir el punto de prueba; los rectángulos externos no variaron. No se acredita expansión visual, avisos ni sesión propia. | `toques-equivalencia-151542-505\superficies.csv`, `toques-equivalencia-151811-806\superficies.csv` |
+| Lanzador | 4/4 aperturas por Ctrl+Mayús+F11 y 4/4 por clic en su icono del Dock, todas cerradas con Esc. Pendientes búsqueda, categorías, apertura de una app y pie. | `toques-release-124135-190\atajos.csv`, `toques-equivalencia-151305-515\atajos.csv` |
+| Spotlight y Quick Look | 4/4 aperturas de Spotlight con Alt+Espacio y cierre con Esc. Espacio abrió Quick Look dentro del Finder de prueba; Esc lo cerró. Pendientes resultados, otros formatos y la ruta de Explorer: el release ignora Espacio inyectado en ese hook. | `toques-release-124135-190\atajos.csv`, `toques-equivalencia-151508-547\quicklook.json` |
+| Finder | Arrastrar una carpeta aislada al icono Explorer abrió Finder. Se enviaron los cuatro atajos de vista sobre 2 000 archivos sin cierre, error ni aumento de handles (509), GDI (51) o USER (24) en las cuatro muestras. Pendientes búsqueda, operaciones y validación visual de cada vista. | `toques-equivalencia-151508-547\finder.csv` |
+| Centro | Clásico y Cápsulas: 3/3 aperturas y cierres por clic exterior en cada estilo. No se cambiaron volumen, mute ni brillo. Pendiente el recorrido con sesión propia, dispositivos y valores reversibles. | `toques-equivalencia-150839-460\centro.csv`, `toques-equivalencia-151334-677\centro.csv` |
 | Ajustes | 4/4 aperturas por clic en el contexto y cierres con Esc; 403 handles, 49 GDI y 20 USER en las cuatro muestras. Pendiente el recorrido de secciones, persistencia y restablecimiento. | `toques-equivalencia-144639-179\menu.csv` |
-| Widgets | Pendientes colocación, persistencia y Win+D. | — |
+| Widgets | Reloj visible y `WS_EX_TOPMOST` desactivado. Win+D mostró el escritorio con el reloj visible y un segundo Win+D devolvió el foco a la ventana de prueba. El arrastre no se envió: el punto de prueba no alcanzó el HWND del reloj. Persiste pendiente el desplazamiento y guardado. | `toques-equivalencia-151811-806\superficies.csv`, `win-d.json`, `widget-mover.json` |
 | Liquid Glass | Pendiente la campaña con fondos de prueba. | — |
 
 ## Tecla Windows

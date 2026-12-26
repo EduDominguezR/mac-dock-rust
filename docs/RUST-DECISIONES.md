@@ -16,6 +16,13 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 - Ctrl+Alt+Espacio no se registró en el release en este escritorio
   (`atajo 8`). Se probó Ctrl+Mayús+F11 en otro arranque aislado;
   el propietario del registro previo no se identificó.
+- Al abrir el desbordamiento desde el Dock, `Shell_TrayWnd` cubre
+  la parte baja de su control en este escritorio. Se comprobó el
+  HWND bajo el cursor y se repitió en la parte alta del mismo
+  icono. No se cambió la configuración de la barra ni se pulsaron
+  iconos de terceros.
+- El control Bloquear del Lanzador ejecuta la acción sin preguntar.
+  Su clic real queda excluido por la prohibición de bloquear la sesión.
 
 ## Ronda v22
 

@@ -12,10 +12,12 @@ Paquetes en `%TEMP%\opencode\v23\candidato-final`.
 | `MacDock.exe` | `3D7A5C4CC3965D39B6B26B74F5F2D7530506E9325847D7C6C851315F89781381` |
 | `MacDock-Portable.zip` | `16048EC211BB15EFCCAFAB4496EAC68854B2497B6CFE5C6B7600A08146A83FC3` |
 | `MacDock-Instalador.zip` | `89BC5398A4D1F87B49A0DAC8657F4C685030C3F841A06D498421D2BD5E775C03` |
+| `SHA256SUMS.txt` | `318E8E8275EF46FCFDC1C5F0BAF0CAEA1445CC17AC6E9CAC8740459FEBF3A2A1` |
 
 Los tres EXE extraídos coinciden con el suelto. Se escanearon las
 cuatro rutas; cadenas de arnés ausentes en ASCII y UTF-16LE.
-`candidato-v23-verificado.json` registra el cotejo. El ZIP de
+`candidato-v23-verificado.json` registra el cotejo; `metadatos-pe-v23.txt`
+enumera los recursos de icono, grupo, VERSIONINFO y manifiesto. El ZIP de
 mantenimiento no se ejecutó. La versión publicada sigue siendo v21.
 
 ## v22: candidato retenido

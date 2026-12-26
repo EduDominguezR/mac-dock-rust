@@ -8,6 +8,8 @@
 | Menú contextual del Dock | Falló el clic exterior corto de 65 ms; 10/10 cierres con la corrección. Confirmados con el mismo SHA-256 del release limpio. |
 | fmt y Clippy | Aprobados, Clippy `-D warnings` con y sin arnés. |
 | Unitarias sin arnés | 413/413 aprobadas; `v23\unitarias-normal-150622666`. |
+| Unitarias con arnés | 413/413 aprobadas; `v23\unitarias-arnes-151054682`. |
+| Reentrada dirigida | 300 rondas por callback (teclado, ratón y WinEvent) y 300 de bandeja en unitarias; hash Static del Dock aprobado. La medición de callbacks usa dobles. |
 | Paquete | EXE y ZIP verificados, escaneados y sin cadenas de arnés. [Distribución](RUST-RELEASE.md#v23-candidato-de-escritorio-retenido). |
 | Escritorio | Las aperturas de Lanzador, Spotlight y Ajustes se comprobaron; su recorrido completo sigue pendiente. [Barrido](RUST-BARRIDO-V22.md#continuación-v23). |
 
