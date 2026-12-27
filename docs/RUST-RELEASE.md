@@ -1,6 +1,28 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
-## v23: candidato de escritorio retenido
+## v23: publicada en la ronda v24
+
+Se publicaron cinco archivos en cada destino (`dist-rust` y
+`Releases-rust`), con cotejo SHA-256 tras cada copia. Sin archivos
+bloqueados ni IDs nuevos de Defender. El manifiesto publicado es
+`1EADD2FED0D58C3C74B3756B4DBB9B1818A7B600C92475F814B9E6326C3B51F4`;
+incluye las notas ampliadas de v23. EXE y ZIP conservan los hashes
+del candidato de abajo. El barrido pendiente no condicionó esta
+publicación; la tecla Win física sigue sin verificar.
+
+Respaldo previo en `%TEMP%\opencode\RUST-prev-v21`. SHA-256 del
+manifiesto: `EACB8359E121D89FE378F4E3C2E78C0C8B906423981E4ADAE903A190784724B8`.
+Cada fila se verificó en ambos directorios del respaldo (diez archivos):
+
+| Archivo en `dist-rust` y `Releases-rust` | SHA-256 de v21 |
+|---|---|
+| `MacDock.exe` | `CEFC29FAC19C017E5EC64AA580DCADB4A9B3B90C448D48CA056E92418778C746` |
+| `MacDock-Portable.zip` | `1209093FD3273023257DE00F7C16E4EF358AA9CE161364C7D9AE28A8A477EFFF` |
+| `MacDock-Instalador.zip` | `0D07D3C407F347A7E09F26BC5A81C74CCF7551D3811D2EB0089C9356BABF39DC` |
+| `NOTAS-v21.md` | `FCAC34BCB18ED62C9C6D92D80A4693AD3ED0A20DE1BF45BED55C6D3BBF2C133B` |
+| `SHA256SUMS.txt` | `3C55543FC3CFC9640562FEA6857CDDA8A449B0F1C4CE6B65A0CB941352746D42` |
+
+## v23: candidato original
 
 Exportación `893191d`, `build-rust.ps1 -SoloCompilar`, GNU x64,
 manifiesto `asInvoker`/`PerMonitorV2` y versión 3.7.0.0. El EXE
@@ -18,9 +40,8 @@ Los tres EXE extraídos coinciden con el suelto. Se escanearon las
 cuatro rutas; cadenas de arnés ausentes en ASCII y UTF-16LE.
 `candidato-v23-verificado.json` registra el cotejo; `metadatos-pe-v23.txt`
 enumera los recursos de icono, grupo, VERSIONINFO y manifiesto. El ZIP de
-mantenimiento no se ejecutó. La versión publicada sigue siendo v21.
-La matriz de escritorio todavía tiene filas pendientes; no se
-autoriza copiar los paquetes a `dist-rust` ni `Releases-rust`.
+mantenimiento no se ejecutó. Al cierre de aquella ronda, v21 seguía
+publicada y el candidato quedó retenido.
 
 ## v22: candidato retenido
 

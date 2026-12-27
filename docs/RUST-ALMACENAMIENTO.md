@@ -1,5 +1,12 @@
 # Almacenamiento de las rondas Rust
 
+## Ronda v24
+
+Entrada: 39 339 937 792 B libres en C: con `(Get-PSDrive C).Free`.
+Respaldo de diez archivos de v21 en `%TEMP%\opencode\RUST-prev-v21`,
+cotejado antes de la publicación y conservado. Su manifiesto consta
+en [RUST-RELEASE](RUST-RELEASE.md#v23-publicada-en-la-ronda-v24).
+
 ## Ronda v23
 
 Entrada: 39 053 635 584 B libres en C:, medidos con

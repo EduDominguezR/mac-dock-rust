@@ -2,6 +2,14 @@
 
 ## Estado actual
 
+### Ronda v24
+
+v23 está publicada en `dist-rust` y `Releases-rust`; el EXE conserva
+el SHA-256 `3D7A5C4C…9781381`. Se verificó el portable extraído:
+arranque del Dock, apertura y cierre de Ajustes y Lanzador, y salida
+0. El respaldo v21 y su manifiesto están en
+[RUST-RELEASE](RUST-RELEASE.md#v23-publicada-en-la-ronda-v24).
+
 ### Ronda v23, 26/12/2026
 
 El [hook instalado](RUST-FORENSE-V22.md#ronda-v23-hook-instalado-en-windows-11)

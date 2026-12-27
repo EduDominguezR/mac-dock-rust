@@ -1,5 +1,16 @@
 # Pruebas finales de MacDock Rust · v9
 
+## Ronda v24
+
+Publicación de v23: coincidieron EXE y ZIP con los hashes documentados;
+los tres EXE extraídos coincidieron con el suelto. Se comprobó PE x64
+GUI, manifiesto, versión, icono y ausencia de marcas de arnés en
+ASCII y UTF-16LE. Cuatro rutas escaneadas, cero IDs nuevos. El EXE
+portable arrancó, abrió y cerró Ajustes y Lanzador y salió con código
+0 sin dejar proceso. Evidencia: `%TEMP%\opencode\v24\humo-portable.json`,
+`candidato-v23-verificado.json` y `publicacion.csv`. No se ejecutaron
+los EXE de mantenimiento.
+
 ## Ronda v23
 
 | Prueba | Resultado |
