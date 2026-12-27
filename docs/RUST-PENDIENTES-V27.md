@@ -37,23 +37,23 @@ Una prueba parcial no cierra su fila.
 | B5 | Uso mixto prolongado y evolución de recursos | CERRADO para v26: [1831,57 s y 424 aperturas](RUST-ESCENARIOS-V25.md#b5-presión-de-cpu-y-memoria). Pendiente en el candidato v27. |
 | B6 | Lecturas de plan de energía, batería y brillo | CERRADO: [contraste de solo lectura con Windows](RUST-ESCENARIOS-V25.md#b6-lecturas-de-windows). |
 | B6 | Dependencias ausentes, errores de proveedores y mensajes simulados de Windows | PENDIENTE |
-| B7 | Espacio en una ventana de Explorer propia | CERRADO con [entrada sintética marcada en el arnés](RUST-ESCENARIOS-V25.md#b7-espacio-en-explorer). |
+| B7 | Espacio en una ventana de Explorer propia | PASÓ en el [arnés B7](RUST-ESCENARIOS-V25.md#b7-espacio-en-explorer). En el arnés final no se confirmó la selección y el foco en dos intentos; no se envió Espacio. |
 | B8 | Matriz Win y latencia en el arnés | CERRADO: [300 toques marcados y sus latencias](RUST-ESCENARIOS-V25.md#b8-tecla-windows). |
 | B9 | Favoritos del Dock, búsqueda del Lanzador y acceso a Ajustes | CERRADO para [arrastre, búsqueda y cierre](RUST-ESCENARIOS-V25.md#b9-barrido-del-dock-y-paneles). |
 | B9 | Vistas previas del Dock, animaciones y modo juego simulado | CERRADO en arnés: `VistaPreviaDock`, `AnimVentanas` y `ModoJuego`. |
 | B9 | Autoocultación, esquinas, pilas, indicador de actividad y juego real | PENDIENTE: WindowsForms no acredita cobertura ni pantalla completa exclusiva. |
 | B9 | Lanzador por categorías y apertura de una app permitida; búsqueda, etiquetas, favoritos, portapapeles, Papelera y arrastre de Finder | PENDIENTE |
 | B9 | Menús de barra, Centro con sesión propia y volumen reversible, periféricos, Ajustes y persistencia de widgets tras recarga | PENDIENTE |
-| 5 | Lanzador: catálogo, invalidación, cachés, iconos, primer fotograma y tiempos frío/caliente | PENDIENTE |
+| 5 | Lanzador: catálogo, invalidación, cachés, iconos, primer fotograma y tiempos frío/caliente | PARCIAL: [seis pares, máximo 54 ms en caliente](RUST-PRUEBAS-FINAL.md#puerta-del-candidato-retenido). Queda pendiente el recorrido integral de invalidación y corrupción. |
 | 5 | Dock, barra, Isla y Centro: foco, DPI simulado, transiciones y servicios compartidos | PENDIENTE |
 | 5 | Reloj, calendario, batería y reproductor; posición, orden de ventanas, Win+D y Peek | PENDIENTE |
 | 5 | Música, PCM, letras y volumen por aplicación con sesión propia | PENDIENTE |
-| 5 | Cristal Estático/Esmerilado/Vivo: fondo, captura, suspensión, DPI y recursos | PENDIENTE |
+| 5 | Cristal Estático/Esmerilado/Vivo: fondo, captura, suspensión, DPI y recursos | PARCIAL: [perfil de CPU y matriz de Lupa](RUST-PRUEBAS-FINAL.md#puerta-del-candidato-retenido). El selector Vivo no acreditó capturas y falta identificar qué invalida el fondo. |
 | 5 | Quick Look y Spotlight: formatos, proveedores, cancelación, resultados y orden | PENDIENTE |
 | 5 | Auditoría defensiva de FFI, COM, UIA, GDI+, hilos y vida útil de recursos | PENDIENTE |
 | 5 | Bitmap decodificado desde bytes y sesión WASAPI/SMTC propia | CERRADO con [pruebas nativas y de aplicación](RUST-PRUEBAS-FINAL.md#vida-útil-de-imágenes-gdi). |
 | 5 | `CoreMessaging 0xE0464645`, origen y reproducción | BLOQUEADO: [sin recurrencia en los registros ni en B4](RUST-PRUEBAS-FINAL.md#seguimiento-de-coremessaging); falta una reproducción con pila. |
 | 6 | Equivalencia de README y LEEME, enlaces y comandos | CERRADO para v26: README bilingüe actualizado al paquete publicado; LEEME fuente y copias publicadas idénticos. |
-| 7 | Verificación, compatibilidad y publicación de v27 | PENDIENTE |
+| 7 | Verificación, compatibilidad y publicación de v27 | RETENIDO: [COMPLETO 0,874910 % sobre 0,1 %](RUST-PRUEBAS-FINAL.md#puerta-del-candidato-retenido). v26 sigue publicada. |
 | Manual | Win y Espacio físicos | BLOQUEADO: las pruebas automatizadas solo envían entrada sintética |
 | Compatibilidad | Windows 10, monitor secundario, escala física, 144 Hz, dispositivos/radios, juegos reales, Explorer reiniciado, UNC/USB/OneDrive y mantenimiento real | BLOQUEADO: fuera del entorno o de las acciones autorizadas |

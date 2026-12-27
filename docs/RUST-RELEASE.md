@@ -1,5 +1,30 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
+## v27: candidato retenido
+
+El release de `ab6711a`, sin `test-harness` ni
+`herramientas-elevadas`, quedó en
+`%TEMP%\opencode\v27\entrega-v27\candidato-v27`.
+Se verificaron PE x64 GUI, manifiesto `asInvoker`/`PerMonitorV2`,
+icono, VERSIONINFO, ausencia de marcas del arnés, identidad de
+los LEEME y los cuatro EXE del paquete por SHA-256 y escaneo estático.
+
+| Archivo | SHA-256 |
+|---|---|
+| `MacDock.exe` | `31B872B76807159B6F47B8F693823A79CD014691C0FFD4B05A5486CF113BDD0E` |
+| `MacDock-Portable.zip` | `A8ABB1674386FAD15D01DCBD7281FBA015C16FBB28AD05FFA33D205F4B15DCDF` |
+| `MacDock-Instalador.zip` | `1EFD76F8067EBFA236DA64C67282EDCAD8E19AEAC93A187281B3CFDB924BD268` |
+
+**No publicado.** COMPLETO superó el límite de 0,1 % de CPU.
+Véase [la prueba del candidato](RUST-PRUEBAS-FINAL.md#puerta-del-candidato-retenido).
+`dist-rust` y `Releases-rust` conservan v26.
+Al cierre se cotejaron sus 12 archivos y los 39 C# por SHA-256.
+No quedaron procesos MacDock de prueba ni nuevos IDs de Defender.
+Espacio libre en C: 36 462 174 208 B tras 120 s de espera
+(39 332 782 080 B al inicio). Se conservaron el candidato, la
+caché, los respaldos y la evidencia. Registro:
+`%TEMP%\opencode\v27\cierre-v27.json`.
+
 ## Ronda v27: v26 publicada
 
 `dist-rust` y `Releases-rust` contienen la entrega v26 con el EXE

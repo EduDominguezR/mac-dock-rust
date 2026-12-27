@@ -33,6 +33,11 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   pero `MenuBar=0` de BASE no se aplicó. El nuevo comparativo
   v26/v27 debe escribir los mismos perfiles sin BOM para ambos
   ejecutables. Se conserva la medición histórica con esta salvedad.
+- No se promueve `ab6711a`: ambas versiones excedieron el
+  límite de CPU en COMPLETO y la reducción de v27 fue del 2,7 %.
+  Se conserva el candidato. No se cambia el cristal por defecto:
+  Estático y Esmerilado localizaron el coste, y cambiar de perfil
+  alteraría la prueba de publicación.
 
 ## Ronda v26
 

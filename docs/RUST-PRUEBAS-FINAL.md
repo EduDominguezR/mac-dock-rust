@@ -2,6 +2,69 @@
 
 ## Ronda v27
 
+### Puerta del candidato retenido
+
+Fuente `ab6711a`. Pasaron formato y Clippy con y sin arnés;
+427 pruebas aprobadas y una ignorada por variante. El portable
+extraído completó 1838,55 s y 424 aperturas de Ajustes, Lanzador y
+Spotlight, sin eventos de aplicación y con cierre normal.
+
+| Perfil | v26: memoria privada / CPU | v27: memoria privada / CPU |
+|---|---:|---:|
+| BASE | 7,75 MiB / 0 % | 7,69 MiB / 0 % |
+| COMPLETO | 12,81 MiB / 0,899596 % | 12,45 MiB / 0,874910 % |
+
+Tres ventanas de al menos 185 s por celda, con perfiles idénticos
+sin BOM, sin descartes y 132 consultas SMTC sin sesiones. Las tres
+ventanas COMPLETO de v27 quedaron en 0,870134–0,887899 %. La
+reducción frente a v26 fue del 2,7 %, frente al límite absoluto de
+0,1 %. El hilo del Dock acumuló 8,25–9,25 s y un segundo hilo
+sin nombre 4,14–4,50 s por ventana COMPLETO.
+
+| Diagnóstico de v27 (una ventana por caso) | Memoria privada | CPU |
+|---|---:|---:|
+| Estático | 10,89 MiB | 0,021031 % |
+| Esmerilado | 11,42 MiB | 0,021036 % |
+| Vivo instrumentado | 12,56 MiB | 0,864862 % |
+| Vivo sin widgets | 10,68 MiB | 0,708072 % |
+
+Vivo instrumentado registró 1372 sondeos y 630 capturas completas:
+11,551 s acumulados de captura y 1193 procesados. Esto localiza el
+coste en la captura y el procesado del cristal Vivo. Sigue sin
+identificarse qué cambia en el fondo para invalidar los sondeos;
+la presencia del servicio de fondo no acredita que lo anime.
+Estático y Esmerilado son diagnósticos, no pruebas de COMPLETO.
+
+En el arnés de la misma fuente pasaron 60 ciclos por tipo, 300
+reentradas por cada una de 15 clases, 300 ciclos de Isla, 48 casos
+de esquinas del Centro, el hash de cristal Estático y las 36 celdas
+de Lupa con DPI simulado de 100–200 %. El p95 máximo de Lupa fue
+15,5542 ms en Exacta y 11,6092 ms entre Automática y Rápida.
+Los 300 toques Win marcados pasaron; p95 de sondeo
+121 ms al abrir y 123 ms al cerrar.
+
+Lanzador: seis pares frío/caliente a 100/125/150 % y dos temas.
+En frío, el esqueleto apareció en 13–16 ms y todos los iconos
+en 1152–1293 ms. En caliente, el primer fotograma mostró
+97 nombres y 18/18 iconos en los seis casos; máximo 54 ms.
+El primer lote agotó el plazo mientras Cargo compilaba y no se
+usó para medir. Evidencia: `validar-rust-20261227-154400-979`.
+
+El arnés final no confirmó foco y selección en el HWND nuevo de
+Explorer en dos intentos y se detuvo sin enviar Espacio. El pase
+B7 anterior sí pasó. En la fuente exacta del candidato, esta puerta
+queda sin verificar; Win y Espacio físicos siguen pendientes.
+
+En dos tandas de `CristalPaneles`, el selector de volumen no
+registró capturas Vivo durante la muestra. El origen de esa
+observación del arnés sigue abierto; no se atribuye al problema de
+CPU en reposo. Evidencia en `%TEMP%\opencode\validar-rust-20261227-101225-477`
+y `validar-rust-20261227-132619-352`.
+
+Evidencia de release, unitarias y escritorio en
+`%TEMP%\opencode\v27\entrega-v27`; reposo en `intercalado-final`
+y diagnósticos en los directorios `ventana-v27-*` de la misma ronda.
+
 La promoción de v26 reutilizó el candidato verificado de `1ad7c4f`.
 Se volvieron a cotejar PE, recursos, cadenas, hashes de ZIP y LEEME,
 y se escanearon las cuatro rutas exactas. El portable extraído abrió
