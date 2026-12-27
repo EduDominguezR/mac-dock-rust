@@ -48,6 +48,26 @@ Tiempo al sondeo de apertura/cierre: p95 de 125/123 ms y máximos de
 129/141 ms; incluye el tiempo de pulsación y no mide el callback.
 Evidencia: `%TEMP%\opencode\v26\toques-lote-1.csv` a `toques-lote-6.csv`.
 
+El portable extraído completó 1838,24 s de uso: 144 aperturas
+de Ajustes, 144 de Lanzador y 136 de Spotlight. Salió normalmente,
+sin `error.log` ni eventos 1000/1001 del ejecutable de prueba.
+
+**Reposo intercalado: falla la puerta de CPU de COMPLETO.** Tres
+ventanas válidas de 185,62–185,97 s por celda; 0 descartes. Las 132
+consultas SMTC encontraron 0 sesiones. Cada perfil conservó el mismo
+SHA-256 de configuración en sus seis ventanas.
+
+| Perfil | v23 Private / CPU | v25 Private / CPU |
+|---|---:|---:|
+| BASE | 8,01 MiB / 0,003155 % | 8,04 MiB / 0,002103 % |
+| COMPLETO | 12,53 MiB / 0,723539 % | 12,66 MiB / 0,672074 % |
+
+Las tres ventanas COMPLETO de v25 superaron 0,1 % (0,670036–0,710231 %).
+v23 también lo superó en las tres ventanas del mismo ensayo. El
+resultado no muestra un aumento frente a v23; la causa del consumo
+en COMPLETO no se identificó. Evidencia: `%TEMP%\opencode\v26\soak`,
+`comparacion-v26.json`, `presupuestos-v26.json` y `REPOSO-v26.md`.
+
 ## Ronda v25: comprobaciones parciales
 
 - Formato y Clippy `--workspace --all-targets -D warnings`: aprobados

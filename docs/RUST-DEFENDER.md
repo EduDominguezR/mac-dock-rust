@@ -6,6 +6,8 @@ La línea base tiene 14 DetectionIDs exactos. Al iniciar se observaron
 10 de esos IDs y ninguno nuevo. El EXE suelto de v25 y sus tres copias
 extraídas de los ZIP pasaron el escaneo por separado. También se escaneó
 por su ruta el arnés de lupa compilado desde la exportación de `1ad7c4f`.
+Tras las pruebas de escritorio, el portable y el reposo, el cotejo
+volvió a dar 10 IDs observados, 0 nuevos y 0 procesos propios.
 
 ## Ronda v25: arnés Win y Espacio
 

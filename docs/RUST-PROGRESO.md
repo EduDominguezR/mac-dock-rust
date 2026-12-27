@@ -7,8 +7,10 @@
 v23 sigue publicada. El release compilado desde `1ad7c4f` coincide
 byte por byte con el candidato `14D7E7FE…22B10`. El paquete superó
 el cotejo de binarios, LEEME, recursos, marcas de arnés y escaneo
-estático por ruta. La campaña de fallos continúa después de la
-publicación de v25. Véase [RUST-RELEASE](RUST-RELEASE.md#ronda-v26-validación-del-candidato-v25).
+estático por ruta. El portable completó 1838,24 s, pero el reposo
+COMPLETO superó 0,1 % de CPU en las tres ventanas de v25. El candidato
+queda retenido y la Parte B no se inició, según el orden solicitado.
+Véase [RUST-RELEASE](RUST-RELEASE.md#ronda-v26-validación-del-candidato-v25).
 
 Pasaron las dos suites de 414 unitarias, las 36 celdas de lupa,
 los 60 ciclos por tipo, las 300 reentradas por clase y los 300

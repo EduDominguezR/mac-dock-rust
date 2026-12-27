@@ -8,8 +8,10 @@ La compilación de `git archive 1ad7c4f`, sin `test-harness` ni
 El candidato se conserva en `%TEMP%\opencode\v25\candidato-v25`.
 Los tres EXE extraídos coinciden con el suelto y las cuatro rutas
 pasaron el escaneo estático. Los dos LEEME son idénticos a
-`tools/README-usuario.txt`. v23 sigue publicada mientras se validan
-las puertas de ejecución.
+`tools/README-usuario.txt`. **v23 sigue publicada**: v25 no superó
+el límite de CPU en reposo COMPLETO (0,672074 % frente a 0,1 %).
+La referencia v23 también excedió el límite en esta ronda
+(0,723539 %). No se creó `RUST-prev-v23` ni se promovió ningún archivo.
 
 `MacDock-Instalador.zip` contiene dos copias del mismo binario con
 nombres de instalación y desinstalación. El nombre selecciona la

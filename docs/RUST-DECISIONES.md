@@ -23,6 +23,10 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   BASE usa 11,5 MiB como techo de ruido sobre 10 MiB y compara CPU
   con el máximo de v23 más una marca de planificación de 15,625 ms
   por ventana de 180 s, normalizada por procesadores lógicos.
+- La CPU de COMPLETO superó el presupuesto en las tres ventanas
+  de ambos EXE. Se aplica el límite absoluto pactado aunque el
+  candidato mejore frente a la referencia. No se cambia el perfil
+  para obtener aprobación ni se inicia la Parte B antes de publicar.
 
 ## Ronda v25
 

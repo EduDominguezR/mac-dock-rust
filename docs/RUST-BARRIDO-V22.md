@@ -4,8 +4,9 @@
 
 La campaña continúa a partir de la
 [matriz v25](RUST-ESCENARIOS-V25.md). Los casos B0–B9 quedan
-pendientes del cierre de las puertas y de la publicación de v25.
-No se trasladan los resultados de un arnés anterior al release.
+pendientes: v25 no superó el límite de CPU en reposo COMPLETO y
+v23 conserva la publicación. No se trasladan los resultados de un
+arnés anterior al release.
 
 ## Ronda v25
 
