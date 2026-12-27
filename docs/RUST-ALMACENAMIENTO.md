@@ -1,5 +1,13 @@
 # Almacenamiento de las rondas Rust
 
+## Ronda v27
+
+Se preservan los respaldos `RUST-prev-v21` y `RUST-prev-v23` bajo
+`%TEMP%\opencode`. El segundo contiene los diez archivos sustituidos
+y el manifiesto verificado registrado en [RUST-RELEASE](RUST-RELEASE.md#ronda-v27-v26-publicada).
+El respaldo de los textos y LEEME anteriores quedó en
+`%TEMP%\opencode\README-prev`.
+
 ## Ronda v26
 
 Entrada: 38 577 664 000 B libres con `(Get-PSDrive C).Free`.

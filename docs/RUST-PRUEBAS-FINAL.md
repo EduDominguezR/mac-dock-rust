@@ -1,5 +1,13 @@
 # Pruebas finales de MacDock Rust · v9
 
+## Ronda v27
+
+La promoción de v26 reutilizó el candidato verificado de `1ad7c4f`.
+Se volvieron a cotejar PE, recursos, cadenas, hashes de ZIP y LEEME,
+y se escanearon las cuatro rutas exactas. El portable extraído abrió
+Dock, Ajustes y Lanzador; cerró los paneles y salió con código 0.
+La puerta absoluta de reposo COMPLETO sigue **NO APROBADA**.
+
 ## Ronda v26: puertas del candidato v25
 
 - `cargo fmt --all -- --check` y Clippy de workspace con `-D warnings`,

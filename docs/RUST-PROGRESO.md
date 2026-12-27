@@ -2,6 +2,13 @@
 
 ## Estado actual
 
+### Ronda v27
+
+Se publicó v26 con el EXE candidato v25, que corrige
+`Magnification=NaN`. La puerta de CPU COMPLETO continúa **NO APROBADA**.
+Véanse [la entrega](RUST-RELEASE.md#ronda-v27-v26-publicada) y
+[el registro de pendientes](RUST-PENDIENTES-V27.md).
+
 ### Ronda v26: cierre de las puertas v25
 
 v23 sigue publicada. El release compilado desde `1ad7c4f` coincide

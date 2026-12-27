@@ -2,6 +2,20 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v27
+
+- `TaskCreate` no está disponible; la lista está en
+  `%TEMP%\opencode\v27\tareas-v27.md`.
+- `master` entró en `88d3bde`. En los commits desde `e8b53c0`,
+  `1ad7c4f` cambia el producto y los otros siete son documentales.
+  No hay diferencias de código confirmado respecto de `1ad7c4f`.
+  El árbol de trabajo sí tenía cambios locales en los dos textos
+  bilingües, las reglas y el arnés de Espacio; no se descartan ni se
+  usan para atribuir el binario publicado.
+- La promoción del EXE candidato v25 como entrega v26 está
+  expresamente autorizada con la puerta absoluta de CPU **NO
+  APROBADA**. El umbral de 0,1 % no cambia.
+
 ## Ronda v26
 
 - No se encontró `TaskCreate` entre las herramientas disponibles; la

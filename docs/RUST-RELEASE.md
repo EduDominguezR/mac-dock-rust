@@ -1,5 +1,21 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
+## Ronda v27: v26 publicada
+
+`dist-rust` y `Releases-rust` contienen la entrega v26 con el EXE
+candidato v25 (`1ad7c4f`), SHA-256
+`14D7E7FE88501F832D1254C74E8E9A40EFCC9AB0F86ADBA21624E32C5B222B10`.
+Se cotejaron las doce copias (EXE, dos ZIP, LEEME, manifiesto y notas
+por destino). Los cuatro EXE de prueba pasaron el escaneo estático.
+El extraído del portable abrió el Dock, Ajustes y Lanzador y salió con
+código 0. Los dos EXE de mantenimiento no se ejecutaron.
+
+Respaldo de los diez archivos v23: `%TEMP%\opencode\RUST-prev-v23`.
+SHA-256 de su `SHA256SUMS.txt`:
+`53B01A6D96DEA1BE057E635340A29B47749FB1877952B0F2307B65D81DAA0F04`.
+La autorización de publicación no cambia la puerta de CPU COMPLETO:
+**NO APROBADA** (v23 0,723539 %; v26 0,672074 %; límite 0,1 %).
+
 ## Ronda v26: validación del candidato v25
 
 La compilación de `git archive 1ad7c4f`, sin `test-harness` ni
