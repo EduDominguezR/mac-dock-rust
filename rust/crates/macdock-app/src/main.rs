@@ -2650,6 +2650,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
             light,
         );
         let classes = macdock_native::window::finish_reentry_probe();
+        let expected_rounds = macdock_native::window::reentry_probe_rounds();
         for class in [
             "MacDockSettings",
             "MacDockLauncher",
@@ -2669,7 +2670,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         ] {
             let count = classes.get(class).copied().unwrap_or_default();
             emit(&format!("REENTRADA,{class},{count}"));
-            failures += usize::from(count != 300);
+            failures += usize::from(count != expected_rounds);
         }
     }
     if let Some(load) = load_worker {

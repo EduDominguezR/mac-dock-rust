@@ -978,11 +978,7 @@ pub(crate) fn run_glass_hover(cfg: &Config, light: bool, done: &std::sync::atomi
         0,
         light,
         cfg,
-        Some((
-            AppVolumeTarget::Path(r"?:\Prueba.exe".into()),
-            "Prueba".into(),
-            icon,
-        )),
+        Some((AppVolumeTarget::Pid(u32::MAX), "Prueba".into(), icon)),
     ) else {
         return;
     };
@@ -1019,11 +1015,7 @@ pub(crate) fn stability_cycles(cycles: usize, light: bool, emit: &dyn Fn(&str)) 
             0,
             light,
             &cfg,
-            Some((
-                AppVolumeTarget::Path(format!(r"?:\{name}.exe")),
-                name.to_owned(),
-                icon,
-            )),
+            Some((AppVolumeTarget::Pid(u32::MAX - 1), name.to_owned(), icon)),
         )
     };
     drop(open("Prueba"));
@@ -1039,11 +1031,7 @@ pub(crate) fn stability_cycles(cycles: usize, light: bool, emit: &dyn Fn(&str)) 
             return false;
         };
         let hwnd = popup.window.hwnd();
-        popup.retarget(
-            AppVolumeTarget::Path(r"?:\Segunda.exe".into()),
-            "Segunda app".into(),
-            icon,
-        );
+        popup.retarget(AppVolumeTarget::Pid(u32::MAX), "Segunda app".into(), icon);
         ok &= popup.tick() && popup.window.hwnd() == hwnd;
         let (visible, nonzero, drawn) = crate::verify_window_surface(hwnd);
         ok &= visible && nonzero && drawn;

@@ -361,7 +361,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> 
     };
     #[cfg(feature = "test-harness")]
     if msg == REENTRY_PROBE {
-        send_reentry_messages(hwnd);
+        send_reentry_messages(hwnd, w);
         let mut deferred = dispatch.deferred.borrow_mut();
         let captured = deferred
             .iter()
@@ -390,10 +390,11 @@ static CLASS_COUNTER: AtomicU32 = AtomicU32::new(1);
 const REENTRY_NOTIFICATIONS: [u32; 4] = [0x0006, 0x0007, 0x0008, 0x0215];
 
 #[cfg(any(test, feature = "test-harness"))]
-fn send_reentry_messages(hwnd: Hwnd) {
+fn send_reentry_messages(hwnd: Hwnd, round: usize) {
     use crate::win32::{send_message, set_window_pos};
-    for notification in REENTRY_NOTIFICATIONS {
-        send_message(hwnd, notification, 0, 0);
+    for i in 0..REENTRY_NOTIFICATIONS.len() {
+        let order = (round % REENTRY_NOTIFICATIONS.len() + i) % REENTRY_NOTIFICATIONS.len();
+        send_message(hwnd, REENTRY_NOTIFICATIONS[order], 0, 0);
     }
     set_window_pos(hwnd, 0, 0, 0, 0, 0, 0x0017);
     send_message(hwnd, 0x0086, 0, -1);
@@ -413,6 +414,15 @@ thread_local! {
 #[cfg(feature = "test-harness")]
 pub fn begin_reentry_probe() {
     REENTRY_CLASSES.with_borrow_mut(|classes| *classes = Some(Default::default()));
+}
+
+#[cfg(feature = "test-harness")]
+pub fn reentry_probe_rounds() -> usize {
+    std::env::var("MACDOCK_TEST_REENTRY_ALL")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(300)
+        .clamp(300, 2048)
 }
 
 #[cfg(feature = "test-harness")]
@@ -439,8 +449,8 @@ fn probe_window_class(base: &str, hwnd: Hwnd) {
         })
     });
     if first {
-        let passed = (0..300)
-            .take_while(|_| crate::win32::send_message(hwnd, REENTRY_PROBE, 0, 0) == 4)
+        let passed = (0..reentry_probe_rounds())
+            .take_while(|&round| crate::win32::send_message(hwnd, REENTRY_PROBE, round, 0) == 4)
             .count();
         REENTRY_CLASSES.with_borrow_mut(|state| {
             if let Some(classes) = state {
@@ -798,7 +808,7 @@ mod tests {
             Box::new(move |hwnd, msg, _, _| match msg {
                 RELEASE => {
                     let mut value = handler_state.borrow_mut();
-                    send_reentry_messages(hwnd);
+                    send_reentry_messages(hwnd, *value);
                     *value += 1;
                     Some(0)
                 }

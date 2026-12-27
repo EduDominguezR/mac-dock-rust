@@ -24,7 +24,8 @@ Una prueba parcial no cierra su fila.
 | B0 | Entradas numéricas: claves serializadas, gramática JSON y reloj SMTC | CERRADO con [pruebas de parser y dobles](RUST-ESCENARIOS-V25.md#b0-entradas-numéricas): 2256 lecturas de INI y dos regresiones antes/después. |
 | B0 | Geometría de Dock e Isla al arrancar con límites numéricos | CERRADO: [16 arranques del portable v26](RUST-ESCENARIOS-V25.md#b0-entradas-numéricas), cuatro claves de geometría y HUD por perfil. |
 | B0 | Aliases, trazas por clave y otros valores de FFI | PENDIENTE: la cobertura del parser y el humo no cubren todos los valores que entrega Windows. |
-| B1 | Pánicos, reentrada y mensajes de procedimientos de ventana propios | PENDIENTE |
+| B1 | Pánicos de Finder y reentrada en ventanas propias | CERRADO: [238 unitarias de aplicación, 49 de native y 2048 rondas en 15 clases](RUST-ESCENARIOS-V25.md#b1-pánicos-y-reentrada). La primera tanda falló en el selector del arnés; la siguiente pasó. |
+| B1 | Matriz exhaustiva de mensajes, destrucción reentrante, DPI, energía y sesión | PENDIENTE: la tanda solo cubrió notificaciones síncronas seguras y las superficies enumeradas. No se cambiaron ajustes reales. |
 | B2 | Archivos y carpetas límite, accesos inválidos, bloqueos y vistas previas dañadas | PENDIENTE |
 | B3 | Corrupción de configuración, cachés y datos persistentes | PENDIENTE |
 | B3/B4 | La salida redirigida del arnés Isla solo conserva la primera línea | PENDIENTE: [observación y ruta](RUST-ESCENARIOS-V25.md#continuación-v26). |

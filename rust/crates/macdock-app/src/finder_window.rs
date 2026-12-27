@@ -103,6 +103,19 @@ fn list_header_at(columns: [f32; 5], rel: f32) -> Option<usize> {
     None
 }
 
+fn finder_bitmap<'a>(
+    bitmaps: &'a mut HashMap<String, BitmapImage>,
+    key: &str,
+    create: impl FnOnce() -> Option<BitmapImage>,
+) -> Option<&'a BitmapImage> {
+    use std::collections::hash_map::Entry;
+
+    match bitmaps.entry(key.to_owned()) {
+        Entry::Occupied(bitmap) => Some(bitmap.into_mut()),
+        Entry::Vacant(slot) => Some(slot.insert(create()?)),
+    }
+}
+
 fn same_gallery_path(left: &str, right: &str) -> bool {
     left == right
 }
@@ -584,17 +597,19 @@ pub const TAG_NAMES: [&str; 5] = ["Roja", "Naranja", "Verde", "Azul", "Violeta"]
 pub const TAG_LIGHT: [u32; 5] = [0xFF800000, 0xFF8B4513, 0xFF006400, 0xFF000080, 0xFF800080];
 pub const TAG_DARK: [u32; 5] = [0xFFF08080, 0xFFFFDAB9, 0xFF90EE90, 0xFF87CEFA, 0xFFDDA0DD];
 
+fn tag_drive_root(path: &str) -> Option<&str> {
+    match path.as_bytes() {
+        [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic() => path.get(..3),
+        _ => None,
+    }
+}
+
 fn tag_path_exists(path: &str) -> bool {
     match std::fs::metadata(path) {
         Ok(_) => true,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             // Drive root ausente = unidad sin conexión, no borrado.
-            let b = path.as_bytes();
-            if b.len() >= 3 && b[1] == b':' {
-                !Path::new(&path[..3]).exists()
-            } else {
-                true
-            }
+            tag_drive_root(path).is_none_or(|root| !Path::new(root).exists())
         }
         Err(_) => true,
     }
@@ -3236,20 +3251,18 @@ fn draw_finder(
                 width: icon_size as f32,
                 height: icon_size as f32,
             };
-            let mut drew_icon = false;
-            if let Some(Some((iw, ih, pixels))) = state.icons.get(&e.path).cloned() {
-                let bmp = bitmaps.entry(e.path.clone()).or_insert_with(|| {
-                    BitmapImage::from_argb_pixels(iw, ih, &pixels).unwrap_or_else(|| {
-                        BitmapImage::from_argb_pixels(1, 1, &[0xFF808080]).unwrap()
-                    })
-                });
+            let bitmap = state.icons.get(&e.path).and_then(|entry| {
+                let (iw, ih, pixels) = entry.as_ref()?;
+                finder_bitmap(bitmaps, &e.path, || {
+                    BitmapImage::from_argb_pixels(*iw, *ih, pixels)
+                })
+            });
+            if let Some(bmp) = bitmap {
                 canvas.graphics().draw_image_full(
                     bmp,
                     (icon_rect.x as i32, icon_rect.y as i32, icon_size, icon_size),
                 );
-                drew_icon = true;
-            }
-            if !drew_icon {
+            } else {
                 canvas.fill_rounded_rect(
                     if e.is_dir {
                         argb(255, 120, 180, 255)
@@ -3908,14 +3921,19 @@ fn draw_gallery(
             Some(GalleryImage::Thumb(p)) | Some(GalleryImage::Icon(p)) => Some(p),
             _ => None,
         };
-        if let Some((iw, ih, pixels)) = pixels {
-            let bmp = bitmaps.entry("gallery".to_string()).or_insert_with(|| {
+        let thumbnail = pixels.and_then(|(iw, ih, pixels)| {
+            if *iw <= 0 || *ih <= 0 {
+                return None;
+            }
+            finder_bitmap(bitmaps, "gallery", || {
                 BitmapImage::from_argb_pixels(*iw, *ih, pixels)
-                    .unwrap_or_else(|| BitmapImage::from_argb_pixels(1, 1, &[0xFF808080]).unwrap())
-            });
-            let fit = (img_w / *iw as f32).min(img_h / *ih as f32);
-            let dw = *iw as f32 * fit;
-            let dh = *ih as f32 * fit;
+            })
+            .map(|bitmap| (bitmap, *iw, *ih))
+        });
+        if let Some((bmp, iw, ih)) = thumbnail {
+            let fit = (img_w / iw as f32).min(img_h / ih as f32);
+            let dw = iw as f32 * fit;
+            let dh = ih as f32 * fit;
             canvas.draw_image_rect_f(
                 bmp,
                 RectF {
@@ -3928,7 +3946,7 @@ fn draw_gallery(
         } else if let Some(GalleryImage::Blocked(reason)) = thumb {
             text.push('\n');
             text.push_str(reason);
-        } else if matches!(thumb, Some(GalleryImage::Unavailable)) {
+        } else if pixels.is_some() || matches!(thumb, Some(GalleryImage::Unavailable)) {
             text.push_str("\nVista previa no disponible");
         } else if loading {
             text.push_str("\nCargando vista previa.");
@@ -6561,6 +6579,21 @@ mod tests {
         let selected = r"C:\prueba\Foto.png";
         assert!(super::same_gallery_path(selected, selected));
         assert!(!super::same_gallery_path(selected, r"C:\prueba\foto.png"));
+    }
+
+    #[test]
+    fn unavailable_finder_bitmap_leaves_no_cache_entry() {
+        let mut bitmaps = std::collections::HashMap::new();
+        assert!(super::finder_bitmap(&mut bitmaps, "gallery", || None).is_none());
+        assert!(bitmaps.is_empty());
+    }
+
+    #[test]
+    fn tag_drive_root_only_accepts_absolute_drive_paths() {
+        assert_eq!(super::tag_drive_root(r"C:\álbum\imagen.png"), Some(r"C:\"));
+        assert_eq!(super::tag_drive_root("d:/álbum/imagen.png"), Some("d:/"));
+        assert_eq!(super::tag_drive_root("C:álbum.png"), None);
+        assert_eq!(super::tag_drive_root(r"\\equipo\archivo.png"), None);
     }
 
     #[test]

@@ -24,6 +24,9 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   ofrece bandeja en ese monitor, no se opera sobre la de otro.
   Se mantiene el trabajador MTA y el acceso manual a la bandeja
   de Windows como alternativa.
+- La reentrada de B1 se amplía mediante el arnés existente, con
+  ventanas propias y avisos Win32 que no requieren punteros ajenos.
+  Los cambios reales de pantalla, energía y sesión no se provocan.
 
 ## Ronda v26
 

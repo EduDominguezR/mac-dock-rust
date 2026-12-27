@@ -30,6 +30,29 @@ Dock conservó 877×154 e Isla 390×160. Los controles con efectos
 externos se mantuvieron desactivados. Evidencia:
 `%TEMP%\opencode\v27\numerico-humo-083917303\resultados.csv`.
 
+### B1: pánicos y reentrada
+
+- Finder deja el icono de reserva o la vista previa no disponible
+  si no consigue un bitmap; eliminó dos `unwrap` en el pintado.
+  Un nombre relativo Unicode ya no se toma como raíz de unidad al
+  comprobar etiquetas. Pasaron las dos pruebas dirigidas entre
+  238 unitarias de aplicación y 49 de `native`.
+- La primera campaña de reentrada ampliada salió con `0xc0000409`
+  durante el selector de volumen. El evento 1000, registro 29155,
+  identifica `windows.storage.dll`. No hubo `error.log` ni pila
+  Rust. No se atribuye este incidente a `CoreMessaging 0xE0464645`.
+  Evidencia: `%TEMP%\opencode\v27\arnes-Ciclos-085740-285`.
+- En el arnés, el selector usaba una ruta de unidad ficticia que
+  llegaba a la resolución de iconos del shell. Se sustituyó por
+  identificadores de proceso que no resuelven aplicaciones. Con
+  el mismo perfil de depuración, la segunda tanda completó dos
+  ciclos por tipo y 2048 rondas en cada una de las 15 clases,
+  con orden rotado de activación, foco y captura. Salió con código 0
+  en 8,00 s, sin eventos nuevos del ejecutable ni `error.log`.
+  Evidencia: `%TEMP%\opencode\v27\arnes-Ciclos-090030-975`.
+  El pase no identifica el fallo interno del proveedor del shell.
+  No se inyectaron punteros ni se destruyeron ventanas ajenas.
+
 ## Historial v25
 
 Base: `e8b53c0`. La entrega publicada sigue siendo v23. Las pruebas
