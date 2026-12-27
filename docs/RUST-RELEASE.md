@@ -1,5 +1,16 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
+## Ronda v26: validación del candidato v25
+
+La compilación de `git archive 1ad7c4f`, sin `test-harness` ni
+`herramientas-elevadas`, reprodujo el SHA-256 del candidato v25:
+`14D7E7FE88501F832D1254C74E8E9A40EFCC9AB0F86ADBA21624E32C5B222B10`.
+El candidato se conserva en `%TEMP%\opencode\v25\candidato-v25`.
+Los tres EXE extraídos coinciden con el suelto y las cuatro rutas
+pasaron el escaneo estático. Los dos LEEME son idénticos a
+`tools/README-usuario.txt`. v23 sigue publicada mientras se validan
+las puertas de ejecución.
+
 ## v23: publicada en la ronda v24
 
 Se publicaron cinco archivos en cada destino (`dist-rust` y
