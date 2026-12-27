@@ -141,6 +141,17 @@ modificaron ajustes. Evidencia: `lecturas-094819717\lecturas.txt`
 en `%TEMP%\opencode\v27`. No cubre dispositivos ausentes ni
 recuperación de proveedores.
 
+### B7: Espacio en Explorer
+
+En Windows 11, el conductor conservó la ventana preexistente de
+Explorer. Confirmó un HWND nuevo de `explorer.exe`, la carpeta
+aislada y la selección del archivo propio antes de enviar Espacio
+marcado. Quick Look abrió, se capturó y cerró con Escape. El
+conductor confirmó el cierre del Explorer de prueba. Evidencia:
+`%TEMP%\opencode\v27\toques-arnes-final-094903-768`.
+La aceptación de la marca en el hook solo se compila con
+`test-harness`; la tecla física queda sin verificar.
+
 ## Historial v25
 
 Base: `e8b53c0`. La entrega publicada sigue siendo v23. Las pruebas

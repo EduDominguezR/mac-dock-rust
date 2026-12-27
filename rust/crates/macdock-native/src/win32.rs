@@ -1963,7 +1963,7 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, w: usize, l: isize) -> i
     let injected = unsafe { *((l as *const u32).add(2)) } & 0x10 != 0;
     #[cfg(feature = "test-harness")]
     let injected = injected
-        && !(matches!(vk, 0x5B | 0x5C)
+        && !(matches!(vk, 0x5B | 0x5C | 0x20)
             && unsafe { ((l as *const u8).add(16) as *const usize).read_unaligned() }
                 == 0x4D44_2301
             && std::env::var_os("MACDOCK_TEST_ACCEPT_INJECTED_WIN").is_some());

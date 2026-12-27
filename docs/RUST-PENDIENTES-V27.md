@@ -37,7 +37,7 @@ Una prueba parcial no cierra su fila.
 | B5 | Uso mixto prolongado y evolución de recursos | CERRADO para v26: [1831,57 s y 424 aperturas](RUST-ESCENARIOS-V25.md#b5-presión-de-cpu-y-memoria). Pendiente en el candidato v27. |
 | B6 | Lecturas de plan de energía, batería y brillo | CERRADO: [contraste de solo lectura con Windows](RUST-ESCENARIOS-V25.md#b6-lecturas-de-windows). |
 | B6 | Dependencias ausentes, errores de proveedores y mensajes simulados de Windows | PENDIENTE |
-| B7 | Espacio en una ventana de Explorer propia | PENDIENTE |
+| B7 | Espacio en una ventana de Explorer propia | CERRADO con [entrada sintética marcada en el arnés](RUST-ESCENARIOS-V25.md#b7-espacio-en-explorer). |
 | B8 | Matriz Win y latencia en el arnés de la fuente actual | PENDIENTE |
 | B9 | Instancia única, autoocultación y esquinas, favoritos, pilas, vistas previas, animaciones, indicador de actividad y modo juego de prueba | PENDIENTE |
 | B9 | Lanzador por categorías y apertura de una app permitida; búsqueda, etiquetas, favoritos, portapapeles, Papelera y arrastre de Finder | PENDIENTE |
