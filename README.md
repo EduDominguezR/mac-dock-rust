@@ -51,11 +51,9 @@ New-Item -ItemType Directory -Force -Path $datos | Out-Null
 .\MacDock.exe --datos $datos
 ```
 
-No abras una segunda instancia si MacDock ya está activo. En v21, las
-medianas en reposo fueron **9,51 MiB / 0,00214 % CPU** en BASE y
-**12,91 MiB / 0,03634 %** en COMPLETO en su ronda de publicación.
-En la comparación posterior, el candidato v22 (sin publicar) midió
-**9,66 MiB / 0,00321 %** y **13,02 MiB / 0,03743 %**, respectivamente.
+No abras una segunda instancia si MacDock ya está activo. En v23,
+las medianas en reposo fueron **9,78 MiB / 0,00214 % CPU** en BASE
+y **13,30 MiB / 0,03741 %** en COMPLETO.
 Son perfiles de prueba. Consulta el protocolo, las muestras y la
 comparación intercalada con v21 en [RUST-MEMORIA](docs/RUST-MEMORIA.md).
 
@@ -156,11 +154,9 @@ New-Item -ItemType Directory -Force -Path $data | Out-Null
 .\MacDock.exe --datos $data
 ```
 
-Do not open a second instance while MacDock is active. The v21 idle
-medians were **9.51 MiB / 0.00214% CPU** in BASE and
-**12.91 MiB / 0.03634%** in COMPLETO during its release tests.
-In the later comparison, the unpublished v22 candidate measured
-**9.66 MiB / 0.00321%** and **13.02 MiB / 0.03743%**, respectively.
+Do not open a second instance while MacDock is active. The v23 idle
+medians were **9.78 MiB / 0.00214% CPU** in BASE and
+**13.30 MiB / 0.03741%** in COMPLETO.
 These are test profiles. See [RUST-MEMORIA](docs/RUST-MEMORIA.md)
 for the protocol, samples and interleaved comparison with v21.
 
