@@ -27,9 +27,11 @@ eludas el aviso. Registra SHA-256, hora y DetectionID si aparece.
 Revisión de Microsoft: consulta docs/RUST-DEFENDER.md en el proyecto.
 
 Si Inicio y el Lanzador se abren juntos, cierra MacDock y pon
-LanzadorTeclaWin=0 en config.ini. Quick Look en el Explorador tiene su propio
-interruptor. En la barra superior, ^ abre el desbordamiento de la
-bandeja; la verificación de ese origen sigue pendiente.
+LanzadorTeclaWin=0 en config.ini. Quick Look en el Explorador se
+desactiva por separado con QuickLookExplorer=0.
+En v23 se verificaron diez secuencias de apertura y cierre del
+desbordamiento de la bandeja desde el Dock y diez desde la barra
+superior. Consulta docs/RUST-BARRIDO-V22.md en el proyecto.
 
 ENGLISH
 
@@ -57,6 +59,8 @@ Record the SHA-256, time and DetectionID if shown. For a Microsoft
 review, see docs/RUST-DEFENDER.md in the project.
 
 If Start and Launcher open together, exit MacDock and set
-LanzadorTeclaWin=0 in config.ini. Quick Look in Explorer has its own switch.
-The MenuBar ^ opens the Windows tray overflow; the MenuBar path is
-still awaiting desktop verification.
+LanzadorTeclaWin=0 in config.ini. Disable Quick Look in Explorer
+separately with QuickLookExplorer=0.
+In v23, ten tray overflow open-and-close sequences were verified
+from the Dock and ten from MenuBar. See docs/RUST-BARRIDO-V22.md
+in the project.

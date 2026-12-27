@@ -12,6 +12,7 @@ original se conserva como referencia.
 
 - Windows 11 x64: probado en el entorno descrito en [las pruebas](docs/RUST-PRUEBAS-FINAL.md).
   Windows 10: **NO VERIFICADO**.
+- La entrega publicada es **v26**. Consulta sus [notas de publicación](docs/RUST-RELEASE.md#ronda-v27-v26-publicada).
 - Descarga `MacDock-Portable.zip` y `SHA256SUMS.txt` de la misma entrega
   en [Releases-rust](Releases-rust/). En la carpeta de descarga, ejecuta
   `Get-FileHash -Algorithm SHA256 .\MacDock-Portable.zip` en PowerShell
@@ -34,10 +35,10 @@ pruebas por componente está en [RUST-PRUEBAS-FINAL](docs/RUST-PRUEBAS-FINAL.md)
 |---|---|
 | Dock | Pasa el puntero por los iconos para usar la lupa. Haz clic para abrir o activar una ventana; arrastra para reordenar los favoritos. |
 | Barra superior e Isla | Actívalas en Ajustes. La barra ofrece reloj y accesos a paneles; la Isla cambia entre su vista compacta y la expandida. |
-| Lanzador | Ábrelo desde el Dock y escribe para buscar. En Rust, el toque Win se controla en `config.ini`. En v21 se ha registrado un cierre en el hook de teclado; deja esa opción apagada si te afecta. |
+| Lanzador | Ábrelo desde el Dock y escribe para buscar. `LanzadorTeclaWin` en `config.ini` controla el toque de la tecla Windows. |
 | Finder, Spotlight y Quick Look | Finder navega en iconos, lista, columnas o galería. Spotlight reúne búsqueda y calculadora. Espacio sobre un archivo admitido abre Quick Look; la integración con Explorer tiene su propio interruptor. |
 | Centro de Control, Ajustes y widgets | Elige Clásico o Cápsulas en Ajustes; activa allí también los widgets de reloj, calendario y batería. Los controles de hardware real tienen cobertura limitada. |
-| Modo juego y `^` | Modo juego suspende integraciones según su configuración. `^` abre el desbordamiento nativo de la bandeja. Se probó desde el Dock; desde la barra superior sigue pendiente. |
+| Modo juego y `^` | Modo juego suspende integraciones según su configuración. `^` abre el desbordamiento nativo de la bandeja. Se verificaron diez secuencias de apertura y cierre desde el Dock y diez desde la barra superior. |
 
 ## Datos y rendimiento
 
@@ -51,11 +52,10 @@ New-Item -ItemType Directory -Force -Path $datos | Out-Null
 .\MacDock.exe --datos $datos
 ```
 
-No abras una segunda instancia si MacDock ya está activo. En v23,
-las medianas en reposo fueron **9,78 MiB / 0,00214 % CPU** en BASE
-y **13,30 MiB / 0,03741 %** en COMPLETO.
-Son perfiles de prueba. Consulta el protocolo, las muestras y la
-comparación intercalada con v21 en [RUST-MEMORIA](docs/RUST-MEMORIA.md).
+No abras una segunda instancia si MacDock ya está activo. En tres
+mediciones de reposo con el perfil de prueba COMPLETO, v26 registró
+medianas de **11,24 MiB de memoria privada y 0,037895 % de CPU**.
+Consulta el [protocolo y las muestras](docs/RUST-PRUEBAS-FINAL.md#confirmación-intercalada-de-reposo).
 
 ## Límites, Defender y preguntas frecuentes
 
@@ -64,8 +64,8 @@ comparación intercalada con v21 en [RUST-MEMORIA](docs/RUST-MEMORIA.md).
   demanda, UNC/USB y mantenimiento real. Consulta
   [las comprobaciones manuales](docs/RUST-VERIFICACION-MANUAL.md).
 - **¿Aparece Inicio junto al Lanzador o MacDock se cierra?** Cierra
-  MacDock y pon `LanzadorTeclaWin=0` en `config.ini`. En v21 el
-  apartado Lanzador de Ajustes ofrece atajos, pero no este interruptor.
+  MacDock y pon `LanzadorTeclaWin=0` en `config.ini`. Consulta el
+  [informe del cierre registrado en v21](docs/RUST-FORENSE-V22.md).
 - **¿Win abre Inicio, pero no el Lanzador?** Si PowerToys Keyboard
   Manager, AutoHotkey, el software del teclado o un escritorio remoto
   reenvían Win como entrada inyectada, MacDock ignora ese toque. Windows
@@ -114,6 +114,7 @@ original C# code remains in the repository as a reference.
 
 - Windows 11 x64 was tested in the environment described in the
   [test report](docs/RUST-PRUEBAS-FINAL.md). Windows 10 is **UNVERIFIED**.
+- The published release is **v26**. See its [release notes](docs/RUST-RELEASE.md#ronda-v27-v26-publicada).
 - Download `MacDock-Portable.zip` and `SHA256SUMS.txt` from the same
   release in [Releases-rust](Releases-rust/). From the download folder
   in PowerShell, run `Get-FileHash -Algorithm SHA256 .\MacDock-Portable.zip`
@@ -137,10 +138,10 @@ features are implemented; coverage by component is in the
 |---|---|
 | Dock | Hover over icons to magnify them. Click to open or activate a window; drag to reorder favorites. |
 | MenuBar and Dynamic Island | Enable them in Settings. MenuBar provides a clock and panel shortcuts; the Island switches between compact and expanded views. |
-| Launcher | Open it from the Dock and type to search. In Rust, `config.ini` controls the Windows-key tap. A keyboard hook crash has been recorded in v21; leave the option off if affected. |
+| Launcher | Open it from the Dock and type to search. `LanzadorTeclaWin` in `config.ini` controls the Windows-key tap. |
 | Finder, Spotlight and Quick Look | Finder has icon, list, column and gallery views. Spotlight combines search and calculation. Space opens Quick Look for supported files; Explorer integration has its own switch. |
 | Control Center, Settings and widgets | Choose Classic or Capsules in Settings, where you can also enable clock, calendar and battery widgets. Physical hardware controls have limited coverage. |
-| Game mode and `^` | Game mode suspends integrations according to its settings. `^` opens the Windows tray overflow. The Dock entry was tested; the MenuBar entry is still pending. |
+| Game mode and `^` | Game mode suspends integrations according to its settings. `^` opens the Windows tray overflow. Ten open-and-close sequences were verified from the Dock and ten from MenuBar. |
 
 ### Data and performance
 
@@ -154,11 +155,10 @@ New-Item -ItemType Directory -Force -Path $data | Out-Null
 .\MacDock.exe --datos $data
 ```
 
-Do not open a second instance while MacDock is active. The v23 idle
-medians were **9.78 MiB / 0.00214% CPU** in BASE and
-**13.30 MiB / 0.03741%** in COMPLETO.
-These are test profiles. See [RUST-MEMORIA](docs/RUST-MEMORIA.md)
-for the protocol, samples and interleaved comparison with v21.
+Do not open a second instance while MacDock is active. Across three
+idle measurements with the COMPLETO test profile, v26 recorded
+medians of **11.24 MiB private memory and 0.037895% CPU**.
+See the [protocol and samples](docs/RUST-PRUEBAS-FINAL.md#confirmación-intercalada-de-reposo).
 
 ### Limitations, Defender and FAQ
 
@@ -167,8 +167,8 @@ for the protocol, samples and interleaved comparison with v21.
   OneDrive on-demand, UNC/USB and real setup or removal. See the
   [manual checks](docs/RUST-VERIFICACION-MANUAL.md).
 - **Start opens with the Launcher, or MacDock closes?** Exit MacDock
-  and set `LanzadorTeclaWin=0` in `config.ini`. In v21, Launcher
-  Settings offers keyboard shortcuts, but no switch for this option.
+  and set `LanzadorTeclaWin=0` in `config.ini`. See the
+  [report on the crash recorded in v21](docs/RUST-FORENSE-V22.md).
 - **Win opens Start, but not the Launcher?** If PowerToys Keyboard
   Manager, AutoHotkey, keyboard software or a remote desktop forwards Win
   as injected input, MacDock ignores the tap. Windows may open Start,

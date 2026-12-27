@@ -40,7 +40,8 @@ Una prueba parcial no cierra su fila.
 | B7 | Espacio en una ventana de Explorer propia | CERRADO con [entrada sintética marcada en el arnés](RUST-ESCENARIOS-V25.md#b7-espacio-en-explorer). |
 | B8 | Matriz Win y latencia en el arnés | CERRADO: [300 toques marcados y sus latencias](RUST-ESCENARIOS-V25.md#b8-tecla-windows). |
 | B9 | Favoritos del Dock, búsqueda del Lanzador y acceso a Ajustes | CERRADO para [arrastre, búsqueda y cierre](RUST-ESCENARIOS-V25.md#b9-barrido-del-dock-y-paneles). |
-| B9 | Autoocultación, esquinas, pilas, vistas previas, animaciones, indicador de actividad y modo juego | PENDIENTE: instancia única en B4; WindowsForms no acredita cobertura ni pantalla completa exclusiva. |
+| B9 | Vistas previas del Dock, animaciones y modo juego simulado | CERRADO en arnés: `VistaPreviaDock`, `AnimVentanas` y `ModoJuego`. |
+| B9 | Autoocultación, esquinas, pilas, indicador de actividad y juego real | PENDIENTE: WindowsForms no acredita cobertura ni pantalla completa exclusiva. |
 | B9 | Lanzador por categorías y apertura de una app permitida; búsqueda, etiquetas, favoritos, portapapeles, Papelera y arrastre de Finder | PENDIENTE |
 | B9 | Menús de barra, Centro con sesión propia y volumen reversible, periféricos, Ajustes y persistencia de widgets tras recarga | PENDIENTE |
 | 5 | Lanzador: catálogo, invalidación, cachés, iconos, primer fotograma y tiempos frío/caliente | PENDIENTE |
@@ -52,7 +53,7 @@ Una prueba parcial no cierra su fila.
 | 5 | Auditoría defensiva de FFI, COM, UIA, GDI+, hilos y vida útil de recursos | PENDIENTE |
 | 5 | Bitmap decodificado desde bytes y sesión WASAPI/SMTC propia | CERRADO con [pruebas nativas y de aplicación](RUST-PRUEBAS-FINAL.md#vida-útil-de-imágenes-gdi). |
 | 5 | `CoreMessaging 0xE0464645`, origen y reproducción | BLOQUEADO: [sin recurrencia en los registros ni en B4](RUST-PRUEBAS-FINAL.md#seguimiento-de-coremessaging); falta una reproducción con pila. |
-| 6 | Equivalencia de README y LEEME, enlaces y comandos | PENDIENTE |
+| 6 | Equivalencia de README y LEEME, enlaces y comandos | CERRADO para v26: README bilingüe actualizado al paquete publicado; LEEME fuente y copias publicadas idénticos. |
 | 7 | Verificación, compatibilidad y publicación de v27 | PENDIENTE |
 | Manual | Win y Espacio físicos | BLOQUEADO: las pruebas automatizadas solo envían entrada sintética |
 | Compatibilidad | Windows 10, monitor secundario, escala física, 144 Hz, dispositivos/radios, juegos reales, Explorer reiniciado, UNC/USB/OneDrive y mantenimiento real | BLOQUEADO: fuera del entorno o de las acciones autorizadas |
