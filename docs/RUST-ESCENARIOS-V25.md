@@ -21,6 +21,15 @@ Pasaron 30 unitarias de `core`, 14 de `media` y 49 de `native`.
 No se certifica cada conversión de FFI, cada alias de INI ni el mensaje
 de error por clave. Los casos pendientes permanecen en el registro v27.
 
+El portable publicado de v26 completó 16 arranques aislados con
+esos mismos valores aplicados a `IconSize`, `Magnification`,
+`IslaEscala` y `VolumenAppOsdSeg`. Dock e Isla aparecieron con
+dimensiones dentro de la pantalla y los 16 procesos salieron con
+código 0, sin eventos 1000/1001/1002. Con valor vacío y con `NaN`,
+Dock conservó 877×154 e Isla 390×160. Los controles con efectos
+externos se mantuvieron desactivados. Evidencia:
+`%TEMP%\opencode\v27\numerico-humo-083917303\resultados.csv`.
+
 ## Historial v25
 
 Base: `e8b53c0`. La entrega publicada sigue siendo v23. Las pruebas

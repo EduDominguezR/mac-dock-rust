@@ -22,7 +22,8 @@ Una prueba parcial no cierra su fila.
 | 3.4 | Finder: cancelar operación de shell, conservar portapapeles al fallar, Abrir con, Propiedades y arrastre de salida | PENDIENTE de verificación con fixtures. |
 | 3.5 | OneDrive a demanda, UNC, USB, archivos remotos y rutas reparse en entornos reales | BLOQUEADO: sin medios aislados para la prueba y con hidratación prohibida. La simulación no certifica los proveedores. |
 | B0 | Entradas numéricas: claves serializadas, gramática JSON y reloj SMTC | CERRADO con [pruebas de parser y dobles](RUST-ESCENARIOS-V25.md#b0-entradas-numéricas): 2256 lecturas de INI y dos regresiones antes/después. |
-| B0 | Geometría de Dock e Isla al arrancar con límites numéricos; aliases, trazas y otros valores de FFI | PENDIENTE: prueba de arranque aislado en curso; cobertura de aliases, FFI y mensajes por clave incompleta. |
+| B0 | Geometría de Dock e Isla al arrancar con límites numéricos | CERRADO: [16 arranques del portable v26](RUST-ESCENARIOS-V25.md#b0-entradas-numéricas), cuatro claves de geometría y HUD por perfil. |
+| B0 | Aliases, trazas por clave y otros valores de FFI | PENDIENTE: la cobertura del parser y el humo no cubren todos los valores que entrega Windows. |
 | B1 | Pánicos, reentrada y mensajes de procedimientos de ventana propios | PENDIENTE |
 | B2 | Archivos y carpetas límite, accesos inválidos, bloqueos y vistas previas dañadas | PENDIENTE |
 | B3 | Corrupción de configuración, cachés y datos persistentes | PENDIENTE |
