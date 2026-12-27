@@ -17,13 +17,22 @@ Una prueba parcial no cierra su fila.
 | B1 | Pánicos, reentrada y mensajes de procedimientos de ventana propios | PENDIENTE |
 | B2 | Archivos y carpetas límite, accesos inválidos, bloqueos y vistas previas dañadas | PENDIENTE |
 | B3 | Corrupción de configuración, cachés y datos persistentes | PENDIENTE |
+| B3/B4 | La salida redirigida del arnés Isla solo conserva la primera línea | PENDIENTE: [observación y ruta](RUST-ESCENARIOS-V25.md#continuación-v26). |
 | B4 | Ciclo de vida, concurrencia, foco y ráfagas de entrada | PENDIENTE |
 | B5 | Presión de CPU y memoria, uso prolongado y evolución de recursos | PENDIENTE |
 | B6 | Dependencias ausentes, errores de proveedores y mensajes simulados de Windows | PENDIENTE |
 | B7 | Espacio en una ventana de Explorer propia | PENDIENTE |
 | B8 | Matriz Win y latencia en el arnés de la fuente actual | PENDIENTE |
-| B9 | Filas abiertas del barrido: instancia única, Dock, barra, Isla, Lanzador, Spotlight, Quick Look, Finder, Centro, Ajustes, widgets y cristal | PENDIENTE |
-| 5 | Lanzador; integración de ventanas; medios/audio; widgets; cristal; Quick Look/Spotlight; FFI y recursos | PENDIENTE |
+| B9 | Instancia única, autoocultación y esquinas, favoritos, pilas, vistas previas, animaciones, indicador de actividad y modo juego de prueba | PENDIENTE |
+| B9 | Lanzador por categorías y apertura de una app permitida; búsqueda, etiquetas, favoritos, portapapeles, Papelera y arrastre de Finder | PENDIENTE |
+| B9 | Menús de barra, Centro con sesión propia y volumen reversible, periféricos, Ajustes y persistencia de widgets tras recarga | PENDIENTE |
+| 5 | Lanzador: catálogo, invalidación, cachés, iconos, primer fotograma y tiempos frío/caliente | PENDIENTE |
+| 5 | Dock, barra, Isla y Centro: foco, DPI simulado, transiciones y servicios compartidos | PENDIENTE |
+| 5 | Reloj, calendario, batería y reproductor; posición, orden de ventanas, Win+D y Peek | PENDIENTE |
+| 5 | Música, PCM, letras y volumen por aplicación con sesión propia | PENDIENTE |
+| 5 | Cristal Estático/Esmerilado/Vivo: fondo, captura, suspensión, DPI y recursos | PENDIENTE |
+| 5 | Quick Look y Spotlight: formatos, proveedores, cancelación, resultados y orden | PENDIENTE |
+| 5 | Auditoría defensiva de FFI, COM, UIA, GDI+, hilos y vida útil de recursos | PENDIENTE |
 | 5 | `CoreMessaging 0xE0464645`, origen y reproducción | PENDIENTE |
 | 6 | Equivalencia de README y LEEME, enlaces y comandos | PENDIENTE |
 | 7 | Verificación, compatibilidad y publicación de v27 | PENDIENTE |

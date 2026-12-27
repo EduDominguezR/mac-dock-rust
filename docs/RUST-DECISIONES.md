@@ -15,6 +15,10 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 - La promoción del EXE candidato v25 como entrega v26 está
   expresamente autorizada con la puerta absoluta de CPU **NO
   APROBADA**. El umbral de 0,1 % no cambia.
+- Los INI histórico y reciente son idénticos. El par diagnóstico
+  usa Vivo y Estático para medir una diferencia real de configuración.
+  La confirmación intercalada usa los mismos INI originales y omite
+  `Diagnostico=1`; no se usa Estático para aprobar COMPLETO.
 
 ## Ronda v26
 

@@ -33,7 +33,11 @@ Con el mismo EXE v23 y el mismo INI COMPLETO, la mediana pasó de
 no identifica qué hacía ese hilo. En v27 se observó
 `wallpaperservice64.exe`, iniciado antes de ambas rondas; la presencia
 del proceso no demuestra que el fondo estuviera animado durante las
-mediciones. Evidencia: `%TEMP%\opencode\v23\comparacion-v23.json`,
+mediciones. El plan activo observado en v27 fue «Ceito Notebook Gamer»;
+no consta el plan activo en las ventanas anteriores. Los seis
+ensayos históricos con el EXE v23 registraron 1920 × 1080, el
+puntero en `(960, 454)` y ocho zonas excluidas. Evidencia:
+`%TEMP%\opencode\v23\comparacion-v23.json`,
 `%TEMP%\opencode\v26\comparacion-v26.json` y `hilos.csv` en cada ventana.
 
 ### Primera comparación diagnóstica en v27
@@ -52,6 +56,22 @@ acota el coste del modo Vivo en estas dos ventanas; no identifica
 la causa del pico anterior ni cierra la puerta intercalada.
 Registros en `%TEMP%\opencode\v27`: `cpu-COMPLETO.txt`,
 `cpu-ESTATICO.txt` y los directorios de las respectivas ventanas.
+
+Una tercera ventana (185,55 s) conservó Vivo y activó
+`Diagnostico=1`. MacDock registró 0,035790 % de CPU y 11,26 MiB
+de memoria privada; la CPU total del sistema fue 3,655366 % en
+esa ventana. MacDock acumula 281,25 ms en modo usuario y 250 ms en
+modo kernel. No hubo muestra de memoria GPU y Windows no devolvió
+nombres para los hilos muestreados.
+
+Entre las dos muestras estables separadas por 120 s hubo
+168 comprobaciones de cristal (1,4 por segundo), 0 capturas completas
+y 0 fotogramas procesados adicionales. Las cinco capturas completas
+ocurrieron antes de ese tramo. La actividad medida no reproduce
+la CPU alta de la ronda v26. Evidencia: `ventana-v25-CRISTAL-20261226-223630-434`,
+`resultado.json`, `hilos.csv` y `datos/error.log`. Se inició una
+comparación intercalada de tres ventanas por versión y perfil,
+sin `Diagnostico`, con el publicado v26 y el respaldo v23.
 
 ## Ronda v26: puertas del candidato v25
 
