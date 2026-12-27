@@ -121,6 +121,26 @@ La carga se cerró al terminar. Evidencia: `carga-091521232` y
 `arnes-Ciclos-091545-674` en `%TEMP%\opencode\v27`. El uso mixto
 prolongado se mide por separado, sin el proceso de carga.
 
+El portable v26 extraído completó 1831,57 s sin carga sintética:
+144 aperturas y cierres de Ajustes, 144 de Lanzador y 136 de
+Spotlight. El Dock respondió en cada vuelta; el proceso cerró
+normalmente y no se registraron eventos de aplicación asociados.
+La memoria privada media por tramo de cinco minutos fue de
+13,03 a 14,51 MiB; los handles acabaron en 572 (rango 379–583).
+El recuento total no identifica los propietarios de los handles.
+Evidencia: `%TEMP%\opencode\v27\soak-b5`. Este pase corresponde
+a v26; la puerta del candidato v27 requiere su propio ensayo.
+
+### B6: lecturas de Windows
+
+El arnés de solo lectura informó el mismo plan activo que `powercfg`
+y la misma batería que WMI (100 %). Tanto MacDock como WMI
+informaron un brillo de 0; el comparador inicial de PowerShell
+interpretó el cero devuelto por el filtro como falso. No se
+modificaron ajustes. Evidencia: `lecturas-094819717\lecturas.txt`
+en `%TEMP%\opencode\v27`. No cubre dispositivos ausentes ni
+recuperación de proveedores.
+
 ## Historial v25
 
 Base: `e8b53c0`. La entrega publicada sigue siendo v23. Las pruebas

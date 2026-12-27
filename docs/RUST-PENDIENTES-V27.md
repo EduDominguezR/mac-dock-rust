@@ -34,7 +34,8 @@ Una prueba parcial no cierra su fila.
 | B4 | Arranque, instancia única y cierre del Dock | CERRADO: [50 arranques y cierres](RUST-ESCENARIOS-V25.md#b4-arranque-y-cierre) y segunda invocación con el Dock de prueba vivo. |
 | B4 | 200 ciclos por ventana, cerrar durante operaciones, ráfagas y pérdida de foco | PENDIENTE: no los cubre el pase de arranque y cierre. |
 | B5 | Presión limitada de CPU y memoria | CERRADO: [proceso de carga propio y ciclos](RUST-ESCENARIOS-V25.md#b5-presión-de-cpu-y-memoria). |
-| B5 | Uso mixto prolongado y evolución de recursos | PENDIENTE de ensayo de 30 minutos sin carga. |
+| B5 | Uso mixto prolongado y evolución de recursos | CERRADO para v26: [1831,57 s y 424 aperturas](RUST-ESCENARIOS-V25.md#b5-presión-de-cpu-y-memoria). Pendiente en el candidato v27. |
+| B6 | Lecturas de plan de energía, batería y brillo | CERRADO: [contraste de solo lectura con Windows](RUST-ESCENARIOS-V25.md#b6-lecturas-de-windows). |
 | B6 | Dependencias ausentes, errores de proveedores y mensajes simulados de Windows | PENDIENTE |
 | B7 | Espacio en una ventana de Explorer propia | PENDIENTE |
 | B8 | Matriz Win y latencia en el arnés de la fuente actual | PENDIENTE |
