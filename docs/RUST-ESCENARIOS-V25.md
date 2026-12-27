@@ -152,6 +152,19 @@ conductor confirmó el cierre del Explorer de prueba. Evidencia:
 La aceptación de la marca en el hook solo se compila con
 `test-harness`; la tecla física queda sin verificar.
 
+### B8: tecla Windows
+
+El mismo arnés de B7 registró 300 toques marcados: 150 de cada
+tecla, 150 aperturas y 150 cierres del Lanzador. Cada uno produjo
+una transición; no se observó Inicio ni cierre de MacDock.
+El p95 desde la pulsación hasta el sondeo fue de 123 ms al abrir
+y 110 ms al cerrar (máximos 139 y 125 ms). Incluye la duración
+del toque; no mide el primer fotograma. Se conservan seis lotes
+completos, uno iniciado con Ajustes visible; el lote 3 interrumpido
+por el límite del conductor no se suma. Evidencia:
+`%TEMP%\opencode\v27\win-matriz.json` y `toques-lote-1.csv` a
+`toques-lote-6.csv`.
+
 ## Historial v25
 
 Base: `e8b53c0`. La entrega publicada sigue siendo v23. Las pruebas

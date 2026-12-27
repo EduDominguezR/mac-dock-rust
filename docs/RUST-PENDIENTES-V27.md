@@ -38,7 +38,7 @@ Una prueba parcial no cierra su fila.
 | B6 | Lecturas de plan de energía, batería y brillo | CERRADO: [contraste de solo lectura con Windows](RUST-ESCENARIOS-V25.md#b6-lecturas-de-windows). |
 | B6 | Dependencias ausentes, errores de proveedores y mensajes simulados de Windows | PENDIENTE |
 | B7 | Espacio en una ventana de Explorer propia | CERRADO con [entrada sintética marcada en el arnés](RUST-ESCENARIOS-V25.md#b7-espacio-en-explorer). |
-| B8 | Matriz Win y latencia en el arnés de la fuente actual | PENDIENTE |
+| B8 | Matriz Win y latencia en el arnés | CERRADO: [300 toques marcados y sus latencias](RUST-ESCENARIOS-V25.md#b8-tecla-windows). |
 | B9 | Instancia única, autoocultación y esquinas, favoritos, pilas, vistas previas, animaciones, indicador de actividad y modo juego de prueba | PENDIENTE |
 | B9 | Lanzador por categorías y apertura de una app permitida; búsqueda, etiquetas, favoritos, portapapeles, Papelera y arrastre de Finder | PENDIENTE |
 | B9 | Menús de barra, Centro con sesión propia y volumen reversible, periféricos, Ajustes y persistencia de widgets tras recarga | PENDIENTE |
