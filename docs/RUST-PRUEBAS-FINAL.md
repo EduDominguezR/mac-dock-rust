@@ -17,6 +17,9 @@
   arnés ya compilado y completó las 18 celdas.
 - Evidencia de lupa: `%TEMP%\opencode\v26\lupa-150-200.csv` y
   `%TEMP%\opencode\validar-rust-20261226-201316-350`.
+- Lupa, 100 y 125 % simulados: 18 celdas. Máximos p95: Automática
+  8,5129 ms, Rápida 7,7542 ms y Exacta 8,4883 ms. En total pasaron
+  las 36 celdas de 100 a 200 %. Evidencia: `v26\lupa-100-125.csv`.
 - Ciclos: 60 por tipo de ventana y 300 rondas de reentrada por cada
   una de las 15 clases de ventana del arnés. Código 0; `fallos=0`
   en `%TEMP%\opencode\v26\arnes-Ciclos-201645-815\stability.txt`.
@@ -26,6 +29,8 @@
   ningún fundido. La salida redirigida solo conservó `25/300`;
   el resultado y el SHA-256 están en
   `%TEMP%\opencode\v26\arnes-Isla-202842-727\resultado.json`.
+- `CentroEsquinas`: código 0 en 3,76 s, con evidencia en
+  `%TEMP%\opencode\v26\arnes-Centro-203534-898`.
 
 ## Ronda v25: comprobaciones parciales
 
