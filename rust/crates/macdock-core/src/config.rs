@@ -491,7 +491,7 @@ impl Config {
     pub fn parse(text: &str) -> Config {
         let mut cfg = Config::default();
         let mut have_master = false;
-        for line in text.lines() {
+        for line in text.trim_start_matches('\u{feff}').lines() {
             let Some(eq) = line.find('=') else { continue };
             let k = line[..eq].trim().to_lowercase();
             let v = line[eq + 1..].trim();
@@ -1466,6 +1466,13 @@ mod tests {
     fn master_animation_wins_over_legacy() {
         let cfg = Config::parse("AnimApertura=1\nAnimVentanas=0\n");
         assert!(!cfg.anim_ventanas);
+    }
+
+    #[test]
+    fn utf8_bom_does_not_hide_the_first_ini_key() {
+        let cfg = Config::parse("\u{feff}IconSize=56\r\nMagnification=1.5\r\nMagnification=2.2\n");
+        assert_eq!(cfg.icon_size, 56);
+        assert_eq!(cfg.magnification, 2.2);
     }
 
     #[test]

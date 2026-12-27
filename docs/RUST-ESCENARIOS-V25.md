@@ -76,6 +76,23 @@ proveedor produjo el contenido ni acredita un PDF válido.
 Evidencia en `toques-arnes-final-090606-051`,
 `toques-arnes-final-090648-015` y `toques-arnes-final-090728-452`.
 
+### B3: configuración ilegible
+
+La lectura anterior sustituía un INI con UTF-8 inválido por los
+valores de fábrica. La regresión falló en
+`%TEMP%\opencode\v27\finder-tests-app-091003611`. El inicio ahora
+registra el error, usa valores de fábrica en memoria y conserva
+el archivo. Si no existe, `create_new` evita sobrescribir un INI
+que aparezca durante la inicialización.
+
+Pasaron la conservación byte a byte del archivo inválido y del
+archivo válido bloqueado, y la lectura del primer campo tras un
+BOM UTF-8. La prueba de BOM usa finales mixtos CRLF/LF y dos
+entradas de magnificación (se conserva la última). También pasó
+la prueba existente del paquete de iconos truncado. Suites:
+31 unitarias de `core`, 241 de aplicación; evidencia en
+`numericos-tests-core-091119243` y `finder-tests-app-091145039`.
+
 ## Historial v25
 
 Base: `e8b53c0`. La entrega publicada sigue siendo v23. Las pruebas

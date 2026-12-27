@@ -278,20 +278,32 @@ fn install_crash_log(data_dir: &str) {
 
 fn load_or_create_config(data_dir: &str) -> Config {
     let path = PathBuf::from(data_dir).join("config.ini");
-    match std::fs::read_to_string(&path) {
-        Ok(text) => Config::parse(&text),
-        Err(_) => {
-            // Como el ctor de Config: sin archivo, anclados iniciales y Save().
-            let cfg = Config {
-                lanzador_anclados_iniciales: true,
-                ..Default::default()
-            };
-            if std::fs::create_dir_all(data_dir).is_ok() {
-                let _ = std::fs::write(&path, cfg.to_ini_text());
-            }
-            cfg
-        }
+    let error = match std::fs::read_to_string(&path) {
+        Ok(text) => return Config::parse(&text),
+        Err(error) => error,
+    };
+    let cfg = Config {
+        lanzador_anclados_iniciales: true,
+        ..Default::default()
+    };
+    if error.kind() != std::io::ErrorKind::NotFound {
+        log_error(data_dir, &format!("No se pudo leer config.ini: {error}"));
+        return cfg;
     }
+    let created = std::fs::create_dir_all(data_dir).and_then(|()| {
+        use std::io::Write;
+
+        std::fs::File::create_new(&path)?.write_all(cfg.to_ini_text().as_bytes())
+    });
+    if let Err(error) = created {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                return Config::parse(&text);
+            }
+        }
+        log_error(data_dir, &format!("No se pudo crear config.ini: {error}"));
+    }
+    cfg
 }
 
 /// Carpetas Windows/System para el respaldo de iconos.
@@ -4005,6 +4017,36 @@ mod tests {
             format_log_line("01/01/2026 00:00:00", "hola"),
             "01/01/2026 00:00:00  hola\r\n\r\n"
         );
+    }
+
+    #[test]
+    fn unreadable_config_is_preserved() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir =
+            std::env::temp_dir().join(format!("macdock-config-ilegible-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("config.ini");
+        let corrupt = b"IconSize=56\r\n\r\nmalformado=\xff\r\n";
+        std::fs::write(&path, corrupt).unwrap();
+        let _ = load_or_create_config(&dir.to_string_lossy());
+        let corrupt_after = std::fs::read(&path).unwrap();
+        let intact = b"IconSize=60\nMagnification=2.1\n";
+        std::fs::write(&path, intact).unwrap();
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(2)
+            .open(&path)
+            .unwrap();
+        let _ = load_or_create_config(&dir.to_string_lossy());
+        drop(lock);
+        let intact_after = std::fs::read(&path).unwrap();
+        let log = std::fs::read_to_string(dir.join("error.log")).unwrap_or_default();
+        std::fs::remove_dir_all(dir).unwrap();
+
+        assert_eq!(corrupt_after, corrupt, "el INI corrupto se cambió al leer");
+        assert_eq!(intact_after, intact, "el INI bloqueado se cambió al leer");
+        assert!(log.contains("config.ini"));
     }
 
     #[test]
