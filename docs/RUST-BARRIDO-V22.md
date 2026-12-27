@@ -35,6 +35,15 @@ herramientas de navegador para controlar ventanas nativas.
 | Autoocultación | Maximizar una ventana de prueba con `AutoHide=1` y observar su rectángulo y el del Dock | Se oculta si una ventana elegible lo cubre | Dock inmóvil. La ventana de prueba WinForms pertenece a una clase excluida por `dock_covered`; no se ejerció el caso elegible. | PENDIENTE | `toques-release-172435-982\autoocultar.json` | — |
 | Retirar favorito, lupa, indicador, rebote, vista previa, pila y esquina | Restantes escenarios de Dock | Efecto visible y limitado a datos de prueba | Sin evidencia suficiente en este lote. | PENDIENTE | — | — |
 
+### Lote 2: Lanzador, Spotlight y Quick Look
+
+| Función | Pasos | Esperado | Observado | Estado | Evidencia en `v24` | Cambio |
+|---|---|---|---|---|---|---|
+| Lanzador: búsqueda y pie | Buscar `notepad`; abrir el pie desde el icono del Dock y cancelar | Consulta visible, Energía cancelada y Ajustes abre y cierra | Texto visible en las capturas. Ajustes abrió y Energía se canceló con Esc. No se pulsó Bloquear, que ejecuta la acción sin preguntar. | APROBADO | `toques-release-172537-458`, `toques-release-172610-169` | — |
+| Lanzador: categorías y ejecutar | Elegir categoría y abrir una app del sistema | Una sola apertura de una app identificada | Sin comprobar. | PENDIENTE | — | — |
+| Spotlight | Alt+Espacio, teclear `2+2` y cerrar con Esc | Consulta, resultado y cierre | Tres aperturas y cierres. `CapturePanel` no produjo imagen del resultado: exige que las esquinas del recorte pertenezcan al HWND. No se acredita el cálculo. | PENDIENTE | `toques-release-172537-458`, `toques-release-172705-968` | — |
+| Quick Look en Explorer | Espacio sobre un archivo aislado | Se abre vista previa por el hook | El release descarta Espacio inyectado. La comprobación física queda pendiente; la de Finder se hace en el lote 3. | PENDIENTE | `dock_window.rs`, condición `!injected` | — |
+
 ## Continuación v23
 
 La matriz histórica se conserva debajo (4 aprobados, 15
