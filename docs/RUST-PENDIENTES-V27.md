@@ -9,11 +9,18 @@ Una prueba parcial no cierra su fila.
 |---|---|---|
 | 0 | Verificación del candidato, respaldo y publicación v26 | CERRADO: [publicación y manifiesto de respaldo](RUST-RELEASE.md#ronda-v27-v26-publicada). |
 | 1 | CPU COMPLETO, perfiles históricos, sesiones, contadores y comparación intercalada | PENDIENTE |
+| 1.1 | Comparar los INI históricos con los de la ronda v26 | CERRADO: [mismos SHA-256 por perfil](RUST-PRUEBAS-FINAL.md#comparación-histórica-ampliada-del-reposo). |
 | 2 | Bandeja: monitor, conciliación, apertura/cierre, proveedor y recuperación | PENDIENTE |
 | 3 | Finder: columnas, galería, búsqueda, operaciones, archivos externos y escala | PENDIENTE |
-| B0–B3 | Entradas numéricas, pánicos, archivos límite y corrupción | PENDIENTE |
-| B4–B6 | Ciclo de vida, presión, recursos y dependencias ausentes | PENDIENTE |
-| B7–B8 | Espacio en Explorer propio y matriz Win con arnés | PENDIENTE |
+| B0 | Entradas numéricas externas, incluidos todos los campos de configuración | PENDIENTE |
+| B1 | Pánicos, reentrada y mensajes de procedimientos de ventana propios | PENDIENTE |
+| B2 | Archivos y carpetas límite, accesos inválidos, bloqueos y vistas previas dañadas | PENDIENTE |
+| B3 | Corrupción de configuración, cachés y datos persistentes | PENDIENTE |
+| B4 | Ciclo de vida, concurrencia, foco y ráfagas de entrada | PENDIENTE |
+| B5 | Presión de CPU y memoria, uso prolongado y evolución de recursos | PENDIENTE |
+| B6 | Dependencias ausentes, errores de proveedores y mensajes simulados de Windows | PENDIENTE |
+| B7 | Espacio en una ventana de Explorer propia | PENDIENTE |
+| B8 | Matriz Win y latencia en el arnés de la fuente actual | PENDIENTE |
 | B9 | Filas abiertas del barrido: instancia única, Dock, barra, Isla, Lanzador, Spotlight, Quick Look, Finder, Centro, Ajustes, widgets y cristal | PENDIENTE |
 | 5 | Lanzador; integración de ventanas; medios/audio; widgets; cristal; Quick Look/Spotlight; FFI y recursos | PENDIENTE |
 | 5 | `CoreMessaging 0xE0464645`, origen y reproducción | PENDIENTE |

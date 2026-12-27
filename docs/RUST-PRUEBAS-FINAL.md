@@ -8,6 +8,34 @@ y se escanearon las cuatro rutas exactas. El portable extraído abrió
 Dock, Ajustes y Lanzador; cerró los paneles y salió con código 0.
 La puerta absoluta de reposo COMPLETO sigue **NO APROBADA**.
 
+### Comparación histórica ampliada del reposo
+
+Las 24 ventanas conservadas, que comparan v21/v23 en la ronda v23 y
+v23/v25 en la ronda v26, usaron el mismo INI por perfil. No cambió
+ninguna clave:
+
+| Perfil | SHA-256 del INI |
+|---|---|
+| BASE | `B0A4EFF07CD94FD567F201406B1A87FA2174A3B17F3C0BFC1CF4B5021BA695F8` |
+| COMPLETO | `99FBB25C9295B7811EAECF1020E43431AB2EDAB4145A249D2A8BA1AFAE43F362` |
+
+Los dos medidores importan las mismas definiciones de
+`perfiles-reposo-v20.ps1` y llaman a `tools/medir.ps1` con siete muestras
+e intervalos de 26 s. La ronda v26 cambia las rutas y versiones,
+registra la identidad del proceso y añade guardas de Defender y de
+ventanas de seguridad a los controles de sesión y reposo.
+`tools/medir.ps1` y `tools/validar-rust.ps1` no tienen diferencias entre
+`e8b53c0` y `9928007`.
+
+Con el mismo EXE v23 y el mismo INI COMPLETO, la mediana pasó de
+0,037408 % a 0,723539 %. El hilo de mayor consumo pasó de
+266–344 ms a 7016–8906 ms de CPU por ventana. La evidencia histórica
+no identifica qué hacía ese hilo. En v27 se observó
+`wallpaperservice64.exe`, iniciado antes de ambas rondas; la presencia
+del proceso no demuestra que el fondo estuviera animado durante las
+mediciones. Evidencia: `%TEMP%\opencode\v23\comparacion-v23.json`,
+`%TEMP%\opencode\v26\comparacion-v26.json` y `hilos.csv` en cada ventana.
+
 ## Ronda v26: puertas del candidato v25
 
 - `cargo fmt --all -- --check` y Clippy de workspace con `-D warnings`,
