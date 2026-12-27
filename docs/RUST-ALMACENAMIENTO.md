@@ -9,6 +9,15 @@ para las puertas y las extracciones de los ZIP se crearon bajo
 `README-prev` conserva los tres textos sueltos existentes y los dos
 LEEME de los ZIP publicados. Los cinco respaldos se cotejaron por
 SHA-256 contra sus originales.
+El mínimo registrado fue de 37 994 934 272 B libres. Con las
+compilaciones terminadas se retiraron cinco rutas regenerables:
+el target compartido, el árbol exportado, su TAR y las dos
+extracciones de ZIP. Contenían 1 192 079 398 B según el inventario.
+Se conservaron el candidato v25, los respaldos y la evidencia de
+ejecución.
+Tras 120 s, C: tenía 39 326 912 512 B libres, un saldo de
++749 248 512 B respecto a la entrada. El detalle se guarda en
+`%TEMP%\opencode\v26\disco-final-v26.json` y `limpieza-v26.csv`.
 
 ## Ronda v25
 
