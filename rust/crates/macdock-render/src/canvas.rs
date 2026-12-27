@@ -483,6 +483,46 @@ impl Canvas {
         argb: u32,
         align_center: bool,
     ) -> (f32, f32) {
+        let Some(format) = StringFormat::new() else {
+            return (0.0, 0.0);
+        };
+        format.set_hotkey_prefix(1);
+        if align_center {
+            format.set_align(1);
+            format.set_line_align(1);
+        }
+        self.draw_text_with_format(text, kind, size_px, rect, argb, &format)
+    }
+
+    pub fn draw_text_ellipsized(
+        &self,
+        text: &str,
+        kind: FontKind,
+        size_px: f32,
+        rect: RectF,
+        argb: u32,
+        align_right: bool,
+    ) {
+        let Some(format) = StringFormat::with_flags(0x1000) else {
+            return;
+        };
+        format.set_hotkey_prefix(1);
+        format.set_trimming(3);
+        if align_right {
+            format.set_align(2);
+        }
+        self.draw_text_with_format(text, kind, size_px, rect, argb, &format);
+    }
+
+    fn draw_text_with_format(
+        &self,
+        text: &str,
+        kind: FontKind,
+        size_px: f32,
+        rect: RectF,
+        argb: u32,
+        format: &StringFormat,
+    ) -> (f32, f32) {
         let key = (
             format!("k{}", kind_tag(kind)),
             bucket_size(size_px).to_bits(),
@@ -491,17 +531,9 @@ impl Canvas {
             key,
             || make_font(kind, size_px),
             |(_family, font)| {
-                let Some(format) = StringFormat::new() else {
-                    return (0.0, 0.0);
-                };
-                format.set_hotkey_prefix(1); // ShowAll, como el StringFormat de .NET
-                if align_center {
-                    format.set_align(1);
-                    format.set_line_align(1);
-                }
-                let measured = self.graphics.measure_string(text, font, rect, &format);
+                let measured = self.graphics.measure_string(text, font, rect, format);
                 if let Some(brush) = Brush::solid(argb) {
-                    self.graphics.draw_string(text, font, rect, &format, &brush);
+                    self.graphics.draw_string(text, font, rect, format, &brush);
                 }
                 measured
             },

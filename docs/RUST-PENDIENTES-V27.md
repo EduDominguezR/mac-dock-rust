@@ -14,7 +14,13 @@ Una prueba parcial no cierra su fila.
 | 2.1 | Selección y conciliación de bandeja por monitor | CERRADO con dobles: 300 rondas de selección y 300 de respuesta de otro monitor. Monitor secundario real no verificado. |
 | 2.2 | Plazo, proveedor ausente/no responsivo, recuperación y acceso nativo | CERRADO con dobles: 300 rondas de caducidad y recuperación. Bloqueo real del proveedor no provocado; un proveedor que no retorna puede retener el trabajador. |
 | 2.3 | Apertura y cierre por ambos controles y por clic exterior | CERRADO: [10 rondas por origen en Windows 11](RUST-PRUEBAS-FINAL.md#bandeja-en-windows-11). Tooltip y menú de icono propios no comprobados. |
-| 3 | Finder: columnas, galería, búsqueda, operaciones, archivos externos y escala | PENDIENTE |
+| 3.1 | Finder: mínimos, recorte, orden y desplazamiento de Lista | CERRADO: [geometría y ventana de prueba](RUST-PRUEBAS-FINAL.md#finder), 75→0 px en horizontal. |
+| 3.1 | Finder: estado independiente y recuperación de la rama activa en Columnas | PENDIENTE de comprobación visual directa al volver al padre. |
+| 3.2 | Finder: identidad de selección y descarte en Galería | CERRADO con prueba antes/después de rutas y matriz visual. Fallo de proveedor y cambio rápido reales no verificados. |
+| 3.3 | Finder: búsqueda de 20 000 entradas y entrega progresiva | CERRADO con el trabajador de búsqueda local; cancelación y ubicación prueban casos parciales en unitarias. |
+| 3.4 | Finder: copia, movimiento, renombrado, Papelera, carpeta nueva, apertura por arrastre | CERRADO: arnés sobre archivos propios y cuatro renombrados de escritorio con SHA-256. |
+| 3.4 | Finder: cancelar operación de shell, conservar portapapeles al fallar, Abrir con, Propiedades y arrastre de salida | PENDIENTE de verificación con fixtures. |
+| 3.5 | OneDrive a demanda, UNC, USB, archivos remotos y rutas reparse en entornos reales | BLOQUEADO: sin medios aislados para la prueba y con hidratación prohibida. La simulación no certifica los proveedores. |
 | B0 | Entradas numéricas externas, incluidos todos los campos de configuración | PENDIENTE |
 | B1 | Pánicos, reentrada y mensajes de procedimientos de ventana propios | PENDIENTE |
 | B2 | Archivos y carpetas límite, accesos inválidos, bloqueos y vistas previas dañadas | PENDIENTE |

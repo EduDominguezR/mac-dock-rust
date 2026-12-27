@@ -113,6 +113,45 @@ Registros en `%TEMP%\opencode\v27`: `resumen-bandeja.json`,
 NO VERIFICADOS: monitor secundario físico, reinicio real de Explorer,
 proveedor UIA colgado, tooltip y menú contextual de un icono.
 
+### Finder
+
+La comparación anterior de rutas de Galería confundía `Foto.png`
+con `foto.png` en el doble de un directorio sensible a mayúsculas.
+La regresión falló antes y pasó después de exigir coincidencia exacta.
+Cambiar de selección, vista o búsqueda invalida la miniatura; un
+resultado cancelado no reemplaza la vista actual. Evidencia:
+`%TEMP%\opencode\v27\galeria-antes.txt` y `galeria-despues.txt`.
+El doble no certifica un directorio NTFS real sensible a mayúsculas.
+
+En el primer pase de rueda, el conductor dejó `FinderDefaultView`
+por defecto (Iconos). El arnés requiere Lista y salió con código 1.
+Con `FinderDefaultView=1` y el mismo EXE pasó sobre 2048 archivos:
+rueda 3 filas, teclado 0→10 y arrastre vertical 2027/2027.
+También pasaron copia, movimiento, renombrado y Papelera con archivos
+propios. El arnés de Papelera usa `FOFX_RECYCLEONDELETE`.
+
+El arnés final repitió los tres casos con el mismo binario: 72
+renderizados, sin eventos 1000/1001/1002, y un desplazamiento
+horizontal de 75→0 px en una Lista estrecha. La cabecera y la zona
+clicable comparten los anchos mínimos y el desplazamiento. Las
+pruebas de geometría usan escalas simuladas del 100, 125, 150 y
+200 %. Las suites normales dieron 236 pruebas de aplicación y
+5 de renderizado aprobadas.
+
+En Windows 11, el conductor abrió Finder por arrastre de una
+carpeta propia de 2000 archivos y envió los cuatro cambios de vista.
+Abrió y cerró Quick Look; cuatro casos de renombrado conservaron
+los SHA-256 y el destino de colisión. Creó una carpeta. No hubo
+eventos de aplicación ni cambios en el área de trabajo. Evidencia:
+`finder-arnes-083104879` y `toques-arnes-final-083144-855` en
+`%TEMP%\opencode\v27`.
+
+La prueba explícita del trabajador recorrió 20 000 archivos en
+la carpeta propia y una subcarpeta, en lotes de hasta 64 filas:
+primer lote a 1 ms y 81 ms hasta el resultado completo. Esto mide
+el trabajador de búsqueda en archivos locales, no la latencia de
+interacción con la ventana. Evidencia: `finder-busqueda-082944648`.
+
 ## Ronda v26: puertas del candidato v25
 
 - `cargo fmt --all -- --check` y Clippy de workspace con `-D warnings`,

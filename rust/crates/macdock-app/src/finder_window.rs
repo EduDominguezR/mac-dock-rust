@@ -40,6 +40,7 @@ const WM_LBUTTONUP: u32 = 0x0202;
 const WM_LBUTTONDBLCLK: u32 = 0x0203;
 const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_MOUSEWHEEL: u32 = 0x020A;
+const WM_MOUSEHWHEEL: u32 = 0x020E;
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_CHAR: u32 = 0x0102;
 const VK_BACK: usize = 0x08;
@@ -78,16 +79,32 @@ fn list_column_widths(content_width: f32, scale: f32) -> [f32; 5] {
     let available = (content_width / scale).max(0.0);
     let mut widths = [136.0, 82.0, 62.0, 50.0, 42.0];
     let minimum = widths.iter().sum::<f32>();
-    if available < minimum {
-        return widths.map(|width| width * content_width.max(0.0) / minimum);
-    }
-    let mut remaining = available - minimum;
+    let mut remaining = (available - minimum).max(0.0);
     for (width, preferred) in widths.iter_mut().zip(LIST_COL_W) {
         let grow = remaining.min(preferred - *width);
         *width += grow;
         remaining -= grow;
     }
     widths.map(|width| width * scale)
+}
+
+fn list_scroll_limit(columns: [f32; 5], content_width: f32) -> f32 {
+    (columns.iter().sum::<f32>() - content_width).max(0.0)
+}
+
+fn list_header_at(columns: [f32; 5], rel: f32) -> Option<usize> {
+    let mut edge = 0.0;
+    for (col, width) in columns.into_iter().take(4).enumerate() {
+        edge += width;
+        if rel >= 0.0 && rel < edge {
+            return Some(col);
+        }
+    }
+    None
+}
+
+fn same_gallery_path(left: &str, right: &str) -> bool {
+    left == right
 }
 
 /// Origen vertical del contenido y de la barra lateral: bajo la barra
@@ -329,6 +346,7 @@ enum SearchMsg {
 struct FinderState {
     listing_issue: Option<String>,
     content_scroll: usize,
+    list_scroll_x: f32,
     scroll_drag: Option<ScrollDrag>,
     load_gen: u64,
     load_rx: Option<DirectoryReply<ListMsg>>,
@@ -947,21 +965,10 @@ fn finder_hit(px: f32, py: f32, width: i32, height: i32, scale: f32, st: &Finder
         .filter(|&vi| vi < visible_len)
         .map_or(Hit::None, Hit::Item);
     }
-    // Lista: cabecera ordenable por columna (340/160/140/90/132·s).
     if py >= top && py < top + 22.0 * scale {
-        let rel = px - content_x;
-        let mut acc = 0.0f32;
-        for (col, w) in list_column_widths(content_w, scale)
-            .into_iter()
-            .enumerate()
-            .take(4)
-        {
-            acc += w;
-            if rel >= 0.0 && rel < acc {
-                return Hit::SortCol(col);
-            }
-        }
-        return Hit::None;
+        let columns = list_column_widths(content_w, scale);
+        let offset = st.list_scroll_x.min(list_scroll_limit(columns, content_w));
+        return list_header_at(columns, px - content_x + offset).map_or(Hit::None, Hit::SortCol);
     }
     let ry0 = top + 22.0 * scale;
     if py >= ry0 && px >= content_x {
@@ -1426,6 +1433,9 @@ impl FinderState {
         self.icon_cancel = Arc::new(AtomicBool::new(false));
         self.icon_pending.clear();
         self.icons_deferred = false;
+        self.cancel_gallery();
+    }
+    fn cancel_gallery(&mut self) {
         self.gallery_gen += 1;
         self.gallery_cancel.store(true, Ordering::Relaxed);
         self.gallery_cancel = Arc::new(AtomicBool::new(false));
@@ -1714,8 +1724,7 @@ impl FinderState {
         self.scroll_drag = None;
         self.rename_buf = None;
         self.search_focus = false;
-        self.gallery_loaded = None;
-        self.gallery_thumb = None;
+        self.cancel_gallery();
         if view == FinderView::Columns {
             self.tag_filter = None;
             self.search_mode = false;
@@ -1750,13 +1759,20 @@ impl FinderState {
         } else {
             col_path
         };
-        self.columns.truncate(ci + 1);
+        let keep_child = entry.is_dir
+            && self
+                .columns
+                .get(ci + 1)
+                .is_some_and(|child| child.path == entry.path);
+        if !keep_child {
+            self.columns.truncate(ci + 1);
+        }
         if !target.eq_ignore_ascii_case(&self.current) {
             self.back.push(self.current.clone());
             self.fwd.clear();
             self.current = target;
         }
-        if entry.is_dir {
+        if entry.is_dir && !keep_child {
             self.columns.push(Self::column_new(&entry.path));
             self.request_column(ci + 1);
         }
@@ -1795,59 +1811,64 @@ impl FinderState {
         }
         let path = self.gallery_single_entry().map(|e| e.path.clone());
         let same = match (self.gallery_loaded.as_deref(), path.as_deref()) {
-            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            (Some(a), Some(b)) => same_gallery_path(a, b),
             (None, None) => true,
             _ => false,
         };
         if same {
             return false;
         }
-        let permit = if path.is_some() {
-            let Some(permit) = images::ImagePermit::acquire() else {
-                return false;
-            };
-            Some(permit)
-        } else {
-            None
+        let discarded = self.gallery_loaded.is_some() || self.gallery_thumb.is_some();
+        if discarded {
+            self.cancel_gallery();
+            self.dirty = true;
+        }
+        let Some(p) = path else {
+            return discarded;
         };
-        self.gallery_loaded = path.clone();
-        self.gallery_thumb = None;
-        self.gallery_gen += 1;
+        let Some(permit) = images::ImagePermit::acquire() else {
+            return discarded;
+        };
+        self.gallery_loaded = Some(p.clone());
         let gen = self.gallery_gen;
-        self.gallery_cancel.store(true, Ordering::Relaxed);
-        self.gallery_cancel = Arc::new(AtomicBool::new(false));
-        if let (Some(p), Some(permit)) = (path, permit) {
-            let cancel = self.gallery_cancel.clone();
-            let tx = self.gallery_tx.clone();
-            let gw = gallery_width(width, scale, self.side_width);
-            let size = ((gw - 24.0 * scale).round() as i32).clamp(128, 384);
-            crate::ui_worker::submit(move || {
-                if cancel.load(Ordering::Relaxed) {
-                    return;
-                }
-                let image = if let Some(reason) = preview_blocked(&p) {
-                    GalleryImage::Blocked(reason)
-                } else if media_thumbnail_eligible(&p) {
-                    match finder_thumbnail(&p, size) {
-                        Some(t) => GalleryImage::Thumb(t),
-                        None => match finder_icon_image(&p, size.min(128)) {
-                            Some(i) => GalleryImage::Icon(i),
-                            None => GalleryImage::Unavailable,
-                        },
-                    }
-                } else {
-                    match finder_icon_image(&p, size.min(128)) {
+        let cancel = self.gallery_cancel.clone();
+        let tx = self.gallery_tx.clone();
+        let gw = gallery_width(width, scale, self.side_width);
+        let size = ((gw - 24.0 * scale).round() as i32).clamp(128, 384);
+        let job = crate::ui_worker::submit(move || {
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
+            let image = if let Some(reason) = preview_blocked(&p) {
+                GalleryImage::Blocked(reason)
+            } else if media_thumbnail_eligible(&p) {
+                match finder_thumbnail(&p, size) {
+                    Some(t) => GalleryImage::Thumb(t),
+                    None => match finder_icon_image(&p, size.min(128)) {
                         Some(i) => GalleryImage::Icon(i),
                         None => GalleryImage::Unavailable,
-                    }
-                };
+                    },
+                }
+            } else {
+                match finder_icon_image(&p, size.min(128)) {
+                    Some(i) => GalleryImage::Icon(i),
+                    None => GalleryImage::Unavailable,
+                }
+            };
+            if !cancel.load(Ordering::Relaxed) {
                 let _ = tx.send(GalleryMsg {
                     gen,
                     path: p,
                     image,
                     _permit: permit,
                 });
-            });
+            }
+        });
+        if let Err(std::sync::mpsc::TryRecvError::Disconnected) = job.try_recv() {
+            self.gallery_thumb = self
+                .gallery_loaded
+                .clone()
+                .map(|path| (path, GalleryImage::Unavailable));
         }
         self.dirty = true;
         true
@@ -2336,8 +2357,7 @@ impl FinderState {
         self.multi.clear();
         self.selected = 0;
         self.rename_buf = None;
-        self.gallery_loaded = None;
-        self.gallery_thumb = None;
+        self.cancel_gallery();
         self.status_cache = "Buscando.".to_string();
         self.dirty = true;
         let Some(permit) = DirectoryPermit::acquire() else {
@@ -3270,7 +3290,17 @@ fn draw_finder(
     } else {
         let row_h = 26.0 * scale;
         let columns = list_column_widths(content_w, scale);
-        let hx = |i: usize| -> f32 { content_x + columns[..i].iter().sum::<f32>() };
+        let limit = list_scroll_limit(columns, content_w);
+        let offset = state.list_scroll_x.min(limit);
+        let clip = canvas.save();
+        canvas.graphics().set_clip_rect(
+            content_x as i32,
+            top as i32,
+            content_w as i32,
+            (bottom - top).max(0.0) as i32,
+            true,
+        );
+        let hx = |i: usize| -> f32 { content_x - offset + columns[..i].iter().sum::<f32>() };
         let font_px = 13.0 * scale;
         let size_right = hx(4) - 6.0 * scale;
         for (i, label) in [
@@ -3286,26 +3316,38 @@ fn draw_finder(
             if columns[i] <= 0.0 {
                 continue;
             }
-            let (tw, _) = canvas.measure_text_named(label, "Inter", 12.0 * scale);
-            let x = if i == 3 {
-                size_right - tw
-            } else {
-                hx(i) + if i == 0 { 12.0 * scale } else { 0.0 }
-            };
-            let x = if i == 4 { hx(4) } else { x };
-            canvas.draw_text(
+            let sorted = i == state.sort.col;
+            let arrow_width = if sorted { 15.0 * scale } else { 0.0 };
+            let right = hx(i + 1) - arrow_width - 4.0 * scale;
+            let x = hx(i) + if i == 0 { 12.0 * scale } else { 0.0 };
+            canvas.draw_text_ellipsized(
                 label,
                 FontKind::SemiBold,
                 12.0 * scale,
                 RectF {
                     x,
                     y: top,
-                    width: columns[i],
+                    width: (right - x).max(1.0),
                     height: 18.0 * scale,
                 },
                 sub,
-                false,
+                i == 3,
             );
+            if sorted {
+                canvas.draw_text(
+                    if state.sort.desc { "↓" } else { "↑" },
+                    FontKind::SemiBold,
+                    11.0 * scale,
+                    RectF {
+                        x: hx(i + 1) - arrow_width,
+                        y: top,
+                        width: arrow_width,
+                        height: 18.0 * scale,
+                    },
+                    sub,
+                    false,
+                );
+            }
         }
         let scroll = state.content_scroll;
         for (vi, &ei) in state.visible.iter().enumerate().skip(scroll) {
@@ -3333,7 +3375,7 @@ fn draw_finder(
             } else {
                 e.name.clone()
             };
-            canvas.draw_text(
+            canvas.draw_text_ellipsized(
                 &name_shown,
                 FontKind::Regular,
                 font_px,
@@ -3357,14 +3399,14 @@ fn draw_finder(
                 } else {
                     &e.type_name
                 };
-                canvas.draw_text(
+                canvas.draw_text_ellipsized(
                     text,
                     FontKind::Regular,
                     font_px,
                     RectF {
                         x: hx(col),
                         y: ry + 4.0 * scale,
-                        width: columns[col],
+                        width: columns[col] - 4.0 * scale,
                         height: 18.0 * scale,
                     },
                     row_fg,
@@ -3377,19 +3419,18 @@ fn draw_finder(
                 } else {
                     macdock_finder::ops::human_size(e.size)
                 };
-                let (sw_txt, _) = canvas.measure_text_named(&sz, "Inter", font_px);
-                canvas.draw_text(
+                canvas.draw_text_ellipsized(
                     &sz,
                     FontKind::Regular,
                     font_px,
                     RectF {
-                        x: size_right - sw_txt,
+                        x: hx(3),
                         y: ry + 4.0 * scale,
-                        width: sw_txt.max(1.0),
+                        width: (size_right - hx(3)).max(1.0),
                         height: 18.0 * scale,
                     },
                     row_fg,
-                    false,
+                    true,
                 );
             }
             if let Some(&mask) = state
@@ -3413,7 +3454,7 @@ fn draw_finder(
                     } else {
                         TAG_DARK[f]
                     };
-                    canvas.draw_text(
+                    canvas.draw_text_ellipsized(
                         &names.join(", "),
                         FontKind::Regular,
                         font_px,
@@ -3429,6 +3470,17 @@ fn draw_finder(
                 }
             }
         }
+        if limit > 0.0 {
+            let total_width = content_w + limit;
+            canvas.fill_rect(
+                sub,
+                (content_x + offset * content_w / total_width) as i32,
+                (top + 19.0 * scale) as i32,
+                (content_w * content_w / total_width).ceil() as i32,
+                scale.ceil() as i32,
+            );
+        }
+        canvas.restore(clip);
     }
     if state.view == FinderView::Gallery {
         draw_gallery(
@@ -3839,12 +3891,12 @@ fn draw_gallery(
         let thumb = state
             .gallery_thumb
             .as_ref()
-            .filter(|(tp, _)| tp.eq_ignore_ascii_case(&e.path))
+            .filter(|(tp, _)| same_gallery_path(tp, &e.path))
             .map(|(_, img)| img);
         let loading = state
             .gallery_loaded
             .as_deref()
-            .is_some_and(|p| p.eq_ignore_ascii_case(&e.path));
+            .is_some_and(|p| same_gallery_path(p, &e.path));
         let mut text = format!(
             "{}\n{} - {}\n{}",
             e.name,
@@ -4492,6 +4544,7 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
     let state = Rc::new(RefCell::new(FinderState {
         listing_issue: None,
         content_scroll: 0,
+        list_scroll_x: 0.0,
         scroll_drag: None,
         load_gen: 0,
         load_rx: None,
@@ -4991,6 +5044,7 @@ pub(crate) fn run_finder_window_with_reopen(
     let state = Rc::new(RefCell::new(FinderState {
         listing_issue: None,
         content_scroll: 0,
+        list_scroll_x: 0.0,
         scroll_drag: None,
         load_gen: 0,
         load_rx: None,
@@ -5690,7 +5744,7 @@ pub(crate) fn run_finder_window_with_reopen(
                     }
                     Some(0)
                 }
-                WM_MOUSEWHEEL => {
+                WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
                     let delta = ((w >> 16) & 0xFFFF) as i16 as i32;
                     let spx = (l & 0xFFFF) as i16 as i32;
                     let spy = ((l >> 16) & 0xFFFF) as i16 as i32;
@@ -5698,6 +5752,30 @@ pub(crate) fn run_finder_window_with_reopen(
                     let mcy = (spy - y) as f32;
                     let top = content_top(st.filters_shown, scale);
                     let bottom = height as f32 - PATH_H * scale;
+                    let horizontal = msg == WM_MOUSEHWHEEL || w & 0x0004 != 0;
+                    if horizontal && matches!(st.view, FinderView::List | FinderView::Gallery) {
+                        let content_w = st.content_width(width, scale);
+                        let content_x = st.side_width + scale;
+                        if mcx >= content_x
+                            && mcx < content_x + content_w
+                            && mcy >= top
+                            && mcy < bottom
+                        {
+                            let columns = list_column_widths(content_w, scale);
+                            let limit = list_scroll_limit(columns, content_w);
+                            if limit > 0.0 {
+                                let movement = if msg == WM_MOUSEHWHEEL { delta } else { -delta };
+                                st.list_scroll_x = (st.list_scroll_x.min(limit)
+                                    + movement as f32 * scale / 2.0)
+                                    .clamp(0.0, limit);
+                                st.dirty = true;
+                                return Some(0);
+                            }
+                        }
+                    }
+                    if msg == WM_MOUSEHWHEEL {
+                        return Some(0);
+                    }
                     if delta != 0 && mcx >= 0.0 && mcx < st.side_width && mcy >= top && mcy < bottom
                     {
                         let rows = sidebar_visible_rows(height, scale, st.filters_shown);
@@ -6172,10 +6250,10 @@ pub(crate) fn run_finder_window_with_reopen(
         {
             {
                 let mut st = state.borrow_mut();
-                if st.view != FinderView::Gallery {
-                    bitmaps.remove("gallery");
-                }
-                if st.update_gallery(width, scale) {
+                if st.update_gallery(width, scale)
+                    || st.view != FinderView::Gallery
+                    || st.gallery_loaded.is_none()
+                {
                     bitmaps.remove("gallery");
                 }
                 if st.icons_deferred && images::ImagePermit::available() {
@@ -6230,6 +6308,7 @@ pub(crate) fn run_finder_window_with_reopen(
         );
         crate::log_error(data_dir, &format!("Finder fotogramas {summary}"));
     }
+    state.borrow().gallery_cancel.store(true, Ordering::Relaxed);
     window.destroy();
     0
 }
@@ -6283,10 +6362,29 @@ fn test_runtime_scroll(
     post(WM_LBUTTONUP, 0, end);
     pump_for(30, &mut || {});
     let dragged = state.borrow().content_scroll;
+    state.borrow_mut().side_width = width as f32 - 121.0 * scale;
+    let narrow_point = point(x + width - (60.0 * scale) as i32, y + top + 1);
+    post(WM_MOUSEHWHEEL, 120 << 16, narrow_point);
+    pump_for(30, &mut || {});
+    let horizontal = state.borrow().list_scroll_x;
+    post(
+        WM_MOUSEHWHEEL,
+        usize::from((-120i16) as u16) << 16,
+        narrow_point,
+    );
+    pump_for(30, &mut || {});
+    let horizontal_reset = state.borrow().list_scroll_x;
     crate::out(&format!(
-        "FINDER_SCROLL rueda={wheel} teclado={selection}->{key} barra={dragged}/{max}"
+        "FINDER_SCROLL rueda={wheel} teclado={selection}->{key} barra={dragged}/{max} \
+         horizontal={horizontal}->{horizontal_reset}"
     ));
-    i32::from(wheel == 0 || key <= selection || dragged != max)
+    i32::from(
+        wheel == 0
+            || key <= selection
+            || dragged != max
+            || horizontal <= 0.0
+            || horizontal_reset != 0.0,
+    )
 }
 
 fn save_named(window: &LayeredWindow, dir: &Path, name: &str) -> String {
@@ -6429,19 +6527,40 @@ mod tests {
     }
 
     #[test]
-    fn narrow_list_keeps_name_and_date_inside_the_viewport() {
+    fn narrow_list_preserves_minimums_and_scrolls_later_columns_into_view() {
         for scale in [1.0, 1.25, 1.5, 2.0] {
             for available in [90.0, 225.0, 450.0] {
                 let widths = super::list_column_widths(available * scale, scale);
-                assert!(widths.iter().all(|&width| width > 0.0));
-                assert!((widths.iter().sum::<f32>() - available * scale).abs() < 0.01);
+                assert!(widths[0] >= 136.0 * scale);
+                assert!(widths[1] >= 82.0 * scale);
                 assert!(widths[0] > widths[1] && widths[1] > widths[2]);
+                let limit = super::list_scroll_limit(widths, available * scale);
+                if available < 372.0 {
+                    assert!((limit - (372.0 - available) * scale).abs() < 0.01);
+                    assert_eq!(
+                        super::list_header_at(widths, limit + (available - 50.0) * scale),
+                        Some(3)
+                    );
+                    assert_eq!(
+                        super::list_header_at(widths, limit + (available - 10.0) * scale),
+                        None
+                    );
+                } else {
+                    assert_eq!(limit, 0.0);
+                }
             }
             assert_eq!(
                 super::list_column_widths(900.0 * scale, scale),
                 LIST_COL_W.map(|width| width * scale)
             );
         }
+    }
+
+    #[test]
+    fn gallery_paths_that_only_differ_in_case_can_be_distinct_files() {
+        let selected = r"C:\prueba\Foto.png";
+        assert!(super::same_gallery_path(selected, selected));
+        assert!(!super::same_gallery_path(selected, r"C:\prueba\foto.png"));
     }
 
     #[test]
@@ -6585,6 +6704,70 @@ mod tests {
         assert_eq!(run(3, false), vec!["a.txt", "c.txt"]);
         assert_eq!(run(3, true), vec!["a.txt"]);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[ignore = "prueba explícita de Finder con 20 000 archivos"]
+    fn search_streams_twenty_thousand_entries() {
+        use super::{walk_search, SearchMsg};
+        use std::time::{Duration, Instant};
+
+        let root =
+            std::env::temp_dir().join(format!("macdock-search-20000-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let result = (|| {
+            let sub = root.join("sub");
+            std::fs::create_dir(&sub)?;
+            for index in 0..20_000 {
+                let parent = if index % 2 == 0 { &root } else { &sub };
+                std::fs::write(parent.join(format!("{index:05}.txt")), b"")?;
+            }
+            let (tx, rx) = std::sync::mpsc::sync_channel(super::PENDING_LIST_BATCHES);
+            let search_root = root.to_string_lossy().into_owned();
+            let started = Instant::now();
+            let worker = std::thread::spawn(move || {
+                walk_search(
+                    search_root,
+                    ".txt".into(),
+                    0,
+                    None,
+                    false,
+                    false,
+                    Default::default(),
+                    tx,
+                );
+            });
+            let mut total = 0;
+            let mut first = None;
+            let mut complete = false;
+            let mut bounded = true;
+            while let Ok(message) = rx.recv_timeout(Duration::from_secs(15)) {
+                match message {
+                    SearchMsg::Rows(rows) => {
+                        first.get_or_insert_with(|| started.elapsed());
+                        bounded &= !rows.is_empty() && rows.len() <= 64;
+                        total += rows.len();
+                    }
+                    SearchMsg::Progress => {}
+                    SearchMsg::Done { issue, empty } => {
+                        complete = issue.is_none() && !empty;
+                        break;
+                    }
+                }
+            }
+            drop(rx);
+            worker
+                .join()
+                .map_err(|_| std::io::Error::other("hilo de búsqueda"))?;
+            println!(
+                "FINDER_BUSQUEDA filas={total} primer_lote_ms={} total_ms={}",
+                first.unwrap_or_default().as_millis(),
+                started.elapsed().as_millis()
+            );
+            Ok::<_, std::io::Error>((complete && bounded, total))
+        })();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(result.unwrap(), (true, 20_000));
     }
 
     #[test]
