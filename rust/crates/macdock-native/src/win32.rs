@@ -1889,11 +1889,12 @@ pub fn attach_parent_console() -> bool {
 pub fn console_println(text: &str) {
     unsafe {
         let name = wide("CONOUT$");
-        let handle = CreateFileW(name.as_ptr(), 0x4000, 0x3, std::ptr::null(), 3, 0x80, 0);
-        let handle = if handle == -1 || handle == 0 {
-            GetStdHandle(u32::MAX.wrapping_sub(10)) // STD_OUTPUT_HANDLE (-11)
+        let console = CreateFileW(name.as_ptr(), 0x4000, 0x3, std::ptr::null(), 3, 0x80, 0);
+        let owns_handle = console != -1 && console != 0;
+        let handle = if owns_handle {
+            console
         } else {
-            handle
+            GetStdHandle(u32::MAX.wrapping_sub(10)) // STD_OUTPUT_HANDLE (-11)
         };
         if handle == -1 || handle == 0 {
             return;
@@ -1921,7 +1922,9 @@ pub fn console_println(text: &str) {
                 std::ptr::null_mut(),
             );
         }
-        CloseHandle(handle);
+        if owns_handle {
+            CloseHandle(handle);
+        }
     }
 }
 

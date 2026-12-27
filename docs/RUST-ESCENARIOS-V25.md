@@ -93,6 +93,14 @@ la prueba existente del paquete de iconos truncado. Suites:
 31 unitarias de `core`, 241 de aplicación; evidencia en
 `numericos-tests-core-091119243` y `finder-tests-app-091145039`.
 
+La salida redirigida de la campaña de ciclos guardaba solo la primera
+línea. `console_println` cerraba el identificador prestado por
+`GetStdHandle` al fallar la apertura de `CONOUT$`. En la repetición,
+el arnés escribió las 73 líneas del informe por stdout, incluidas las
+15 clases y el resumen final con cero fallos. Evidencia:
+`arnes-Ciclos-090030-975\salida.txt` (antes) y
+`arnes-Ciclos-091244-295\salida.txt` (después), en `%TEMP%\opencode\v27`.
+
 ## Historial v25
 
 Base: `e8b53c0`. La entrega publicada sigue siendo v23. Las pruebas
