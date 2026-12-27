@@ -9,6 +9,8 @@ bloqueados ni IDs nuevos de Defender. El manifiesto publicado es
 incluye las notas ampliadas de v23. EXE y ZIP conservan los hashes
 del candidato de abajo. El barrido pendiente no condicionó esta
 publicación; la tecla Win física sigue sin verificar.
+SHA-256 de `NOTAS-v23.md` en ambos destinos:
+`6C27FE4AB987A749DD9C12379EA5641CBEBA9662F63491A4DD4CAE5297644C89`.
 
 Respaldo previo en `%TEMP%\opencode\RUST-prev-v21`. SHA-256 del
 manifiesto: `EACB8359E121D89FE378F4E3C2E78C0C8B906423981E4ADAE903A190784724B8`.

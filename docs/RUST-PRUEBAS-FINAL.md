@@ -11,6 +11,11 @@ portable arrancó, abrió y cerró Ajustes y Lanzador y salió con código
 `candidato-v23-verificado.json` y `publicacion.csv`. No se ejecutaron
 los EXE de mantenimiento.
 
+Los puntos de control de escritorio conservan resultados por
+subprueba, incluido el watchdog. Véase
+[RUST-BARRIDO-V22](RUST-BARRIDO-V22.md#ronda-v24). Esta ronda no
+modificó el código de producto; no generó ni publicó un EXE v24.
+
 ## Ronda v23
 
 | Prueba | Resultado |
