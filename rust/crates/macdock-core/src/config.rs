@@ -526,7 +526,7 @@ impl Config {
                     }
                 }
                 "magnification" => {
-                    if let Ok(f) = v.parse::<f32>() {
+                    if let Some(f) = v.parse::<f32>().ok().filter(|f| !f.is_nan()) {
                         cfg.magnification = f.clamp(1.0, 2.5)
                     }
                 }
@@ -1398,6 +1398,21 @@ mod tests {
             "sizes inválidos -> defecto"
         );
         assert_eq!(cfg.isla_ciudad, "Madrid");
+    }
+
+    #[test]
+    fn invalid_magnification_keeps_the_last_valid_value() {
+        let defaults = Config::default();
+        assert_eq!(
+            Config::parse("Magnification=NaN\n").magnification,
+            defaults.magnification
+        );
+        assert_eq!(
+            Config::parse("Magnification=2.2\nMagnification=NaN\n").magnification,
+            2.2
+        );
+        assert_eq!(Config::parse("Magnification=inf").magnification, 2.5);
+        assert_eq!(Config::parse("Magnification=-inf").magnification, 1.0);
     }
 
     #[test]
