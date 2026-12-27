@@ -4050,6 +4050,32 @@ impl QuickLookText {
     }
 }
 
+const QUICKLOOK_TEXT_BYTES: usize = 256 * 1024;
+
+fn read_quicklook_text(path: &Path) -> Option<(String, bool)> {
+    use std::io::Read;
+
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take((QUICKLOOK_TEXT_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let truncated = bytes.len() > QUICKLOOK_TEXT_BYTES;
+    bytes.truncate(QUICKLOOK_TEXT_BYTES);
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(text) => text,
+        Err(error) if truncated && error.error_len().is_none() => {
+            std::str::from_utf8(&bytes[..error.valid_up_to()]).ok()?
+        }
+        Err(_) => return None,
+    };
+    if text.chars().take(4096).any(|c| c == '\0') {
+        return None;
+    }
+    Some((text.to_owned(), truncated))
+}
+
 fn draw_quicklook_text(
     canvas: &Canvas,
     text: &QuickLookText,
@@ -4270,14 +4296,15 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
     let line_h = 22.0 * scale;
     let visible_lines = ((box_r.height / line_h).floor() as usize).max(1);
     let paint_text = |canvas: &Canvas| -> bool {
-        if let Ok(text) = std::fs::read_to_string(path) {
-            if !text.chars().take(4096).any(|c| c == '\0') {
-                let lines: Vec<String> = text.lines().map(str::to_string).collect();
-                let tp = QuickLookText::new(lines, visible_lines);
-                draw_quicklook_text(canvas, &tp, box_r, line_h, scale, fg);
-                *text_state.borrow_mut() = Some(tp);
-                return true;
+        if let Some((text, truncated)) = read_quicklook_text(Path::new(path)) {
+            let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+            if truncated {
+                lines.push("Vista previa limitada a 256 KiB.".into());
             }
+            let tp = QuickLookText::new(lines, visible_lines);
+            draw_quicklook_text(canvas, &tp, box_r, line_h, scale, fg);
+            *text_state.borrow_mut() = Some(tp);
+            return true;
         }
         false
     };
@@ -6862,6 +6889,71 @@ mod tests {
         assert!(!from.exists());
         assert_eq!(std::fs::read(&free).unwrap(), b"origen");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rename_in_deep_unicode_folder_respects_a_locked_source() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let root = std::env::temp_dir().join(format!("macdock-ruta-larga-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let result = (|| {
+            let mut nested = root.clone();
+            for _ in 0..40 {
+                nested.push("nivel");
+            }
+            std::fs::create_dir_all(&nested)?;
+            let source = nested.join("📁 e\u{0301} عربي.txt");
+            let target = nested.join("Álbum final.txt");
+            std::fs::write(&source, b"fixture")?;
+            let lock = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&source)?;
+            let refusal = macdock_native::rename_without_replacing(&source, &target).is_err()
+                && !target.exists();
+            drop(lock);
+            macdock_native::rename_without_replacing(&source, &target)?;
+            Ok::<_, std::io::Error>((
+                source.to_string_lossy().encode_utf16().count(),
+                refusal,
+                !source.exists() && std::fs::read(&target)? == b"fixture",
+            ))
+        })();
+        std::fs::remove_dir_all(root).unwrap();
+        let (path_len, refused, intact) = result.unwrap();
+        assert!(path_len > 260 && refused && intact);
+        println!("Finder: 40 niveles, ruta de {path_len} unidades UTF-16");
+    }
+
+    #[test]
+    fn quicklook_reads_a_bounded_utf8_prefix() {
+        use super::{read_quicklook_text, QUICKLOOK_TEXT_BYTES};
+
+        let root =
+            std::env::temp_dir().join(format!("macdock-vista-grande-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("vista.txt");
+        let mut bytes = vec![b'a'; QUICKLOOK_TEXT_BYTES - 1];
+        bytes.extend_from_slice("á\n".as_bytes());
+        bytes.resize(1024 * 1024, b'a');
+        std::fs::write(&path, &bytes).unwrap();
+        let before = std::fs::read_to_string(&path).unwrap().len();
+        let preview = read_quicklook_text(&path);
+        std::fs::write(&path, [0xC3]).unwrap();
+        let malformed = read_quicklook_text(&path);
+        std::fs::write(&path, []).unwrap();
+        let empty = read_quicklook_text(&path);
+        std::fs::remove_dir_all(root).unwrap();
+
+        let (text, truncated) = preview.unwrap();
+        assert!(truncated && text.len() == QUICKLOOK_TEXT_BYTES - 1);
+        assert!(malformed.is_none());
+        assert_eq!(empty, Some((String::new(), false)));
+        println!(
+            "Quick Look bytes: lectura completa {before}, vista previa {}",
+            text.len()
+        );
     }
 
     #[test]

@@ -26,7 +26,8 @@ Una prueba parcial no cierra su fila.
 | B0 | Aliases, trazas por clave y otros valores de FFI | PENDIENTE: la cobertura del parser y el humo no cubren todos los valores que entrega Windows. |
 | B1 | Pánicos de Finder y reentrada en ventanas propias | CERRADO: [238 unitarias de aplicación, 49 de native y 2048 rondas en 15 clases](RUST-ESCENARIOS-V25.md#b1-pánicos-y-reentrada). La primera tanda falló en el selector del arnés; la siguiente pasó. |
 | B1 | Matriz exhaustiva de mensajes, destrucción reentrante, DPI, energía y sesión | PENDIENTE: la tanda solo cubrió notificaciones síncronas seguras y las superficies enumeradas. No se cambiaron ajustes reales. |
-| B2 | Archivos y carpetas límite, accesos inválidos, bloqueos y vistas previas dañadas | PENDIENTE |
+| B2 | Unicode, 40 niveles, ruta larga, bloqueo y vistas previas truncadas | CERRADO: [pruebas de archivos propios](RUST-ESCENARIOS-V25.md#b2-límites-de-archivos). El contenido del proveedor PDF no se certifica. |
+| B2 | Accesos `.lnk` rotos, 200+ favoritos, junction real, medios de gran tamaño y proveedores | PENDIENTE: faltan fixtures representativas y la comprobación de los respectivos proveedores. |
 | B3 | Corrupción de configuración, cachés y datos persistentes | PENDIENTE |
 | B3/B4 | La salida redirigida del arnés Isla solo conserva la primera línea | PENDIENTE: [observación y ruta](RUST-ESCENARIOS-V25.md#continuación-v26). |
 | B4 | Ciclo de vida, concurrencia, foco y ráfagas de entrada | PENDIENTE |

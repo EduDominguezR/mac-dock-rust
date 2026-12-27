@@ -53,6 +53,29 @@ externos se mantuvieron desactivados. Evidencia:
   El pase no identifica el fallo interno del proveedor del shell.
   No se inyectaron punteros ni se destruyeron ventanas ajenas.
 
+### B2: límites de archivos
+
+Quick Look leía el texto completo antes de dibujar la vista previa.
+Limita ahora la lectura a 256 KiB más un byte de comprobación y
+avisa si queda contenido. Con una entrada de 1 048 576 B, el lector
+anterior entregó el archivo completo y el nuevo conservó 262 143 B
+de texto, respetando el carácter UTF-8 cortado en el límite. También
+pasaron el caso vacío y el texto con UTF-8 truncado.
+
+En un árbol propio de 40 niveles, Windows bloqueó el renombrado
+mientras otro manejador mantenía el archivo abierto sin compartirlo.
+Al soltarlo, se renombró sin alterar el contenido. La ruta de prueba
+tenía 353 unidades UTF-16, con emoji, marca combinante y texto árabe.
+Evidencia: `%TEMP%\opencode\v27\finder-tests-app-090448294`.
+
+En Windows 11, Quick Look abrió y cerró el texto propio de
+1 248 000 B, un PNG truncado de 8 B y un PDF truncado de 9 B.
+Hubo una captura de cada ventana propia y Finder siguió vivo.
+Esto verifica el ciclo de vista previa sin caída; no identifica qué
+proveedor produjo el contenido ni acredita un PDF válido.
+Evidencia en `toques-arnes-final-090606-051`,
+`toques-arnes-final-090648-015` y `toques-arnes-final-090728-452`.
+
 ## Historial v25
 
 Base: `e8b53c0`. La entrega publicada sigue siendo v23. Las pruebas
