@@ -11,6 +11,12 @@ pasaron el escaneo estático. Los dos LEEME son idénticos a
 `tools/README-usuario.txt`. v23 sigue publicada mientras se validan
 las puertas de ejecución.
 
+`MacDock-Instalador.zip` contiene dos copias del mismo binario con
+nombres de instalación y desinstalación. El nombre selecciona la
+operación; `--dry-run` muestra el plan. Las operaciones reales
+requieren confirmación y afectan a archivos, accesos y registro del
+usuario. No se ejecutaron los dos binarios de mantenimiento.
+
 ## v23: publicada en la ronda v24
 
 Se publicaron cinco archivos en cada destino (`dist-rust` y

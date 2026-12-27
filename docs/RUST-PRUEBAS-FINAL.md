@@ -1,5 +1,67 @@
 # Pruebas finales de MacDock Rust · v9
 
+## Ronda v26: puertas del candidato v25
+
+- `cargo fmt --all -- --check` y Clippy de workspace con `-D warnings`,
+  con y sin arnés, aprobados sobre la exportación de `1ad7c4f`.
+- Unitarias: 414 aprobadas y 0 fallidas en cada configuración; se
+  escanearon los 15 EXE de cada suite. Pasaron el hash de Static, la
+  prueba de alfa premultiplicada, las 300 reentradas por callback
+  de teclado, ratón y WinEvent y las 300 rondas con doble de bandeja.
+  Registros: `unitarias-normal-203314358` y `unitarias-arnes-203430427`
+  en `%TEMP%\opencode\v26`.
+- Lupa, 150 y 200 % simulados: 18 celdas. Máximos p95: Automática
+  11,5061 ms y Rápida 14,2129 ms, dentro de 16,7 ms; Exacta
+  16,0008 ms, informativo. La primera llamada terminó por plazo
+  durante el escaneo tras compilar; el pase posterior usó el mismo
+  arnés ya compilado y completó las 18 celdas.
+- Evidencia de lupa: `%TEMP%\opencode\v26\lupa-150-200.csv` y
+  `%TEMP%\opencode\validar-rust-20261226-201316-350`.
+- Ciclos: 60 por tipo de ventana y 300 rondas de reentrada por cada
+  una de las 15 clases de ventana del arnés. Código 0; `fallos=0`
+  en `%TEMP%\opencode\v26\arnes-Ciclos-201645-815\stability.txt`.
+  Los tres callbacks y la bandeja se validan aparte en unitarias.
+- Isla: la ruta de 300 ciclos terminó con código 0 en 221,27 s.
+  En esa ruta el código 0 requiere completar el bucle, sin fallar
+  ningún fundido. La salida redirigida solo conservó `25/300`;
+  el resultado y el SHA-256 están en
+  `%TEMP%\opencode\v26\arnes-Isla-202842-727\resultado.json`.
+
+## Ronda v25: comprobaciones parciales
+
+- Formato y Clippy `--workspace --all-targets -D warnings`: aprobados
+  con y sin `test-harness`.
+- Pruebas unitarias de biblioteca: 180 aprobadas y 0 fallidas.
+  La aplicación con arnés añadió 234 aprobadas y 0 fallidas.
+  Se escanearon los 15 ejecutables por su ruta exacta.
+- `git archive e8b53c0` y `build-rust.ps1 -SoloCompilar` reprodujeron
+  el EXE v23 byte por byte: SHA-256
+  `3D7A5C4CC3965D39B6B26B74F5F2D7530506E9325847D7C6C851315F89781381`.
+  PE x64 GUI, recursos y versión `3.7.0.0`; sin las cuatro marcas de
+  arnés comprobadas en ASCII y UTF-16LE.
+- La comprobación previa de los LEEME bilingües usó ambos ZIP con el
+  EXE v23. Se cotejaron los tres EXE internos y ambos LEEME por SHA-256.
+- La corrección de `Magnification=NaN` se compiló desde el árbol
+  exportado con los cambios de código, sin funciones de pruebas ni
+  herramientas elevadas. El EXE es `14D7E7FE…22B10`, PE x64 GUI con
+  manifiesto `asInvoker` y `PerMonitorV2`, versión `3.7.0.0` y sin las
+  cuatro marcas de arnés comprobadas.
+- Con el release candidato, un INI con `Magnification=1.8` y otro
+  que añade `Magnification=NaN` produjeron el mismo rectángulo lógico
+  `(247,710)–(1289,864)`. En v23, el INI que añade `NaN` daba
+  `(0,719)–(1536,864)`. Evidencia: `humo-magnification-antes.csv`
+  y `humo-magnification-despues.csv`.
+- Los dos ZIP de `%TEMP%\opencode\v25\candidato-v25` incluyen los LEEME
+  revisados. Sus tres EXE internos coinciden por SHA-256 con el suelto.
+  Las cuatro rutas exactas pasaron el escaneo de Defender.
+- El EXE extraído del portable arrancó con datos aislados, abrió y cerró
+  Ajustes y Lanzador y terminó con código 0. Evidencia:
+  `humo-portable.json`. Sigue pendiente la prueba de 30 minutos.
+- La [matriz v25](RUST-ESCENARIOS-V25.md) y el
+  [barrido](RUST-BARRIDO-V22.md#ronda-v25) distinguen las pruebas
+  realizadas de las puertas pendientes. La entrega publicada sigue
+  siendo v23.
+
 ## Ronda v24
 
 Publicación de v23: coincidieron EXE y ZIP con los hashes documentados;

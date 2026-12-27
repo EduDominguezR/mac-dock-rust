@@ -1,5 +1,24 @@
 # MacDock Rust y Microsoft Defender
 
+## Ronda v26: verificación del paquete de v25
+
+La línea base tiene 14 DetectionIDs exactos. Al iniciar se observaron
+10 de esos IDs y ninguno nuevo. El EXE suelto de v25 y sus tres copias
+extraídas de los ZIP pasaron el escaneo por separado. También se escaneó
+por su ruta el arnés de lupa compilado desde la exportación de `1ad7c4f`.
+
+## Ronda v25: arnés Win y Espacio
+
+La build de arnés acepta Win y Espacio marcados con `0x4D442301`
+cuando se activa `MACDOCK_TEST_ACCEPT_INJECTED_WIN`. El release
+candidato `14D7E7FE…22B10` no contiene los bytes de esa constante
+ni las marcas de arnés comprobadas en ASCII y UTF-16LE.
+Cada ejecución del candidato de escritorio se precedió de un
+escaneo por la ruta exacta y de un cotejo por DetectionID con los
+14 IDs admitidos. La evidencia de las pruebas está en
+`%TEMP%\opencode\v25`. El punto de control registró 10 IDs observados,
+0 nuevos y 0 procesos MacDock vivos.
+
 ## Ronda v23: arnés Win
 
 Solo `test-harness` admite un Win inyectado si coinciden el sello
