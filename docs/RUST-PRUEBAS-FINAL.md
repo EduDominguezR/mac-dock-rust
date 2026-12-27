@@ -36,6 +36,23 @@ del proceso no demuestra que el fondo estuviera animado durante las
 mediciones. Evidencia: `%TEMP%\opencode\v23\comparacion-v23.json`,
 `%TEMP%\opencode\v26\comparacion-v26.json` y `hilos.csv` en cada ventana.
 
+### Primera comparación diagnóstica en v27
+
+Se mantuvieron el EXE publicado de v26 y los datos aislados. En
+ESTÁTICO solo cambió el modo de cristal de seis superficies y tres
+widgets. Hubo una ventana válida por perfil, sin reproducción SMTC:
+
+| Perfil | Ventana | CPU de toda la ventana | Private (mediana) |
+|---|---:|---:|---:|
+| COMPLETO, Vivo | 186,02 s | 0,041999 % | 11,82 MiB |
+| COMPLETO, Estático | 185,48 s | 0,023166 % | 10,85 MiB |
+
+El pico de la ronda v26 no se reprodujo en este par. La diferencia
+acota el coste del modo Vivo en estas dos ventanas; no identifica
+la causa del pico anterior ni cierra la puerta intercalada.
+Registros en `%TEMP%\opencode\v27`: `cpu-COMPLETO.txt`,
+`cpu-ESTATICO.txt` y los directorios de las respectivas ventanas.
+
 ## Ronda v26: puertas del candidato v25
 
 - `cargo fmt --all -- --check` y Clippy de workspace con `-D warnings`,

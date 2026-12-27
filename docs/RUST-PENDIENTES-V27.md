@@ -10,6 +10,7 @@ Una prueba parcial no cierra su fila.
 | 0 | Verificación del candidato, respaldo y publicación v26 | CERRADO: [publicación y manifiesto de respaldo](RUST-RELEASE.md#ronda-v27-v26-publicada). |
 | 1 | CPU COMPLETO, perfiles históricos, sesiones, contadores y comparación intercalada | PENDIENTE |
 | 1.1 | Comparar los INI históricos con los de la ronda v26 | CERRADO: [mismos SHA-256 por perfil](RUST-PRUEBAS-FINAL.md#comparación-histórica-ampliada-del-reposo). |
+| 1.2–1.4 | Atribuir el pico de CPU y medir por función | PENDIENTE: [primer par Vivo/Estático](RUST-PRUEBAS-FINAL.md#primera-comparación-diagnóstica-en-v27); el pico no se reprodujo. |
 | 2 | Bandeja: monitor, conciliación, apertura/cierre, proveedor y recuperación | PENDIENTE |
 | 3 | Finder: columnas, galería, búsqueda, operaciones, archivos externos y escala | PENDIENTE |
 | B0 | Entradas numéricas externas, incluidos todos los campos de configuración | PENDIENTE |
