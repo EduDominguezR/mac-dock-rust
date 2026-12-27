@@ -31,7 +31,8 @@ Una prueba parcial no cierra su fila.
 | B3 | INI inválido o bloqueado, BOM y paquete de iconos truncado | CERRADO con [pruebas de archivos propios](RUST-ESCENARIOS-V25.md#b3-configuración-ilegible). |
 | B3 | Catálogo dañado, favoritos, etiquetas, historial y permisos del directorio de datos | PENDIENTE: la suite de INI no acredita esas rutas. |
 | B3/B4 | Salida redirigida truncada | CERRADO: [73 líneas y resumen final en la ruta compartida](RUST-ESCENARIOS-V25.md#b3-configuración-ilegible). |
-| B4 | Ciclo de vida, concurrencia, foco y ráfagas de entrada | PENDIENTE |
+| B4 | Arranque, instancia única y cierre del Dock | CERRADO: [50 arranques y cierres](RUST-ESCENARIOS-V25.md#b4-arranque-y-cierre) y segunda invocación con el Dock de prueba vivo. |
+| B4 | 200 ciclos por ventana, cerrar durante operaciones, ráfagas y pérdida de foco | PENDIENTE: no los cubre el pase de arranque y cierre. |
 | B5 | Presión de CPU y memoria, uso prolongado y evolución de recursos | PENDIENTE |
 | B6 | Dependencias ausentes, errores de proveedores y mensajes simulados de Windows | PENDIENTE |
 | B7 | Espacio en una ventana de Explorer propia | PENDIENTE |

@@ -101,6 +101,16 @@ el arnés escribió las 73 líneas del informe por stdout, incluidas las
 `arnes-Ciclos-090030-975\salida.txt` (antes) y
 `arnes-Ciclos-091244-295\salida.txt` (después), en `%TEMP%\opencode\v27`.
 
+### B4: arranque y cierre
+
+El arnés con los datos aislados completó 50 arranques con PID
+distinto y 50 cierres con código 0. El sondeo encontró la ventana
+del Dock en 185–286 ms; había 361–398 handles al tomar la muestra.
+En el primer caso, la segunda instancia terminó con código 0
+mientras el Dock original de prueba seguía vivo. No hubo registros
+1000/1001/1002 ni `error.log`. Evidencia:
+`%TEMP%\opencode\v27\ciclo-vida-091318577\resultados.csv`.
+
 ## Historial v25
 
 Base: `e8b53c0`. La entrega publicada sigue siendo v23. Las pruebas
