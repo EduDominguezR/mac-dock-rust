@@ -27,6 +27,12 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 - La reentrada de B1 se amplía mediante el arnés existente, con
   ventanas propias y avisos Win32 que no requieren punteros ajenos.
   Los cambios reales de pantalla, energía y sesión no se provocan.
+- Los INI del comparativo histórico tenían BOM. En v26 el
+  parser descartaba la primera clave (`MenuBar`), cuyo valor
+  por defecto es `1`: COMPLETO conservó la barra prevista,
+  pero `MenuBar=0` de BASE no se aplicó. El nuevo comparativo
+  v26/v27 debe escribir los mismos perfiles sin BOM para ambos
+  ejecutables. Se conserva la medición histórica con esta salvedad.
 
 ## Ronda v26
 

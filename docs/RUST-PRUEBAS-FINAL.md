@@ -93,6 +93,12 @@ mediana de CPU total del sistema en las ventanas COMPLETO fue
 Evidencia: `%TEMP%\opencode\v27\intercalado\REPOSO-v27.md`,
 `comparacion-v27.json` y `presupuestos-v27.json`.
 
+Revisión posterior (B3): los INI tenían BOM UTF-8 delante de
+`MenuBar`. El parser de v23 y v26 omitía esa primera clave y usaba
+el valor por defecto (`1`). La configuración efectiva de COMPLETO
+coincidió con la prevista; BASE mantuvo la barra habilitada en ambas
+versiones. Las cifras de BASE corresponden a ese perfil efectivo.
+
 ### Bandeja en Windows 11
 
 La selección por monitor y las respuestas de generaciones anteriores
