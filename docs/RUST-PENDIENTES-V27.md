@@ -50,7 +50,8 @@ Una prueba parcial no cierra su fila.
 | 5 | Cristal Estático/Esmerilado/Vivo: fondo, captura, suspensión, DPI y recursos | PENDIENTE |
 | 5 | Quick Look y Spotlight: formatos, proveedores, cancelación, resultados y orden | PENDIENTE |
 | 5 | Auditoría defensiva de FFI, COM, UIA, GDI+, hilos y vida útil de recursos | PENDIENTE |
-| 5 | `CoreMessaging 0xE0464645`, origen y reproducción | PENDIENTE |
+| 5 | Bitmap decodificado desde bytes y sesión WASAPI/SMTC propia | CERRADO con [pruebas nativas y de aplicación](RUST-PRUEBAS-FINAL.md#vida-útil-de-imágenes-gdi). |
+| 5 | `CoreMessaging 0xE0464645`, origen y reproducción | BLOQUEADO: [sin recurrencia en los registros ni en B4](RUST-PRUEBAS-FINAL.md#seguimiento-de-coremessaging); falta una reproducción con pila. |
 | 6 | Equivalencia de README y LEEME, enlaces y comandos | PENDIENTE |
 | 7 | Verificación, compatibilidad y publicación de v27 | PENDIENTE |
 | Manual | Win y Espacio físicos | BLOQUEADO: las pruebas automatizadas solo envían entrada sintética |

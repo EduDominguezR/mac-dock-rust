@@ -507,6 +507,15 @@ pub const FORMAT_32BPP_ARGB: i32 = 0x26200A;
 /// PixelFormat32bppPArgb (0xE200B): BGRA premultiplicado.
 pub const FORMAT_32BPP_PARGB: i32 = 0xE200B;
 
+struct ImageStream {
+    _inner: windows::Win32::System::Com::IStream,
+}
+
+// SAFETY: only SHCreateMemStream constructs this wrapper; that stream is thread-safe on Windows 8+.
+unsafe impl Send for ImageStream {}
+// SAFETY: the stream is not exposed, and its implementation synchronizes access.
+unsafe impl Sync for ImageStream {}
+
 pub struct BitmapImage {
     handle: usize,
     pub width: i32,
@@ -515,6 +524,8 @@ pub struct BitmapImage {
     // que conservar la copia mientras viva el bitmap.
     #[allow(dead_code)]
     pixels: Vec<u32>,
+    // GDI+ may read the stream until GdipDisposeImage.
+    _stream: Option<ImageStream>,
 }
 
 impl BitmapImage {
@@ -536,6 +547,7 @@ impl BitmapImage {
                 width: width as i32,
                 height: height as i32,
                 pixels: Vec::new(),
+                _stream: None,
             })
         }
     }
@@ -545,33 +557,14 @@ impl BitmapImage {
     /// memoria — el mismo camino que el `Bitmap(Stream)` del juez.
     pub fn from_image_bytes(bytes: &[u8]) -> Option<BitmapImage> {
         use windows::core::Interface;
-        use windows::Win32::Foundation::HGLOBAL;
-        use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
-        extern "system" {
-            fn GlobalAlloc(flags: u32, bytes: usize) -> isize;
-            fn GlobalLock(handle: isize) -> *mut u8;
-            fn GlobalUnlock(handle: isize) -> i32;
-        }
+        use windows::Win32::UI::Shell::SHCreateMemStream;
         if bytes.is_empty() || bytes.len() > 16 * 1024 * 1024 {
             return None;
         }
         unsafe {
-            // SAFETY: GMEM_MOVEABLE=2; el HGLOBAL pasa a ser dueño del
-            // IStream (fdeleteonrelease=1) y se libera con el stream.
-            let hg = GlobalAlloc(2, bytes.len());
-            if hg == 0 {
-                return None;
-            }
-            let dst = GlobalLock(hg);
-            if dst.is_null() {
-                return None;
-            }
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
-            let _ = GlobalUnlock(hg);
-            let stream = CreateStreamOnHGlobal(HGLOBAL(hg as *mut _), true).ok()?;
-            let iface: windows::core::IUnknown = stream.cast().ok()?;
+            let stream = SHCreateMemStream(Some(bytes))?;
             let mut img: usize = 0;
-            let rc = GdipCreateBitmapFromStream(iface.as_raw() as *const _, &mut img);
+            let rc = GdipCreateBitmapFromStream(stream.as_raw() as *const _, &mut img);
             if !ok(rc) || img == 0 {
                 return None;
             }
@@ -587,6 +580,7 @@ impl BitmapImage {
                 width: w as i32,
                 height: h as i32,
                 pixels: Vec::new(),
+                _stream: Some(ImageStream { _inner: stream }),
             })
         }
     }
@@ -622,6 +616,7 @@ impl BitmapImage {
                 width,
                 height,
                 pixels: owned,
+                _stream: None,
             })
         }
     }
@@ -650,6 +645,7 @@ impl BitmapImage {
                 width,
                 height,
                 pixels: owned,
+                _stream: None,
             })
         }
     }
@@ -686,6 +682,7 @@ impl BitmapImage {
                 width,
                 height,
                 pixels: Vec::new(),
+                _stream: None,
             })
         }
     }
@@ -713,6 +710,7 @@ impl BitmapImage {
                 width,
                 height,
                 pixels: Vec::new(),
+                _stream: None,
             })
         }
     }
@@ -1106,6 +1104,28 @@ impl StringFormat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bitmap_stream_survives_its_input_buffer() {
+        let _token = Token::start().expect("GDI+");
+        let bitmap = {
+            // BMP de 1x1, BGR rojo y un byte de relleno.
+            let mut bytes = vec![0; 58];
+            bytes[..2].copy_from_slice(b"BM");
+            bytes[2] = 58;
+            bytes[10] = 54;
+            bytes[14] = 40;
+            bytes[18] = 1;
+            bytes[22] = 1;
+            bytes[26] = 1;
+            bytes[28] = 24;
+            bytes[56] = 255;
+            BitmapImage::from_image_bytes(&bytes).expect("BMP de prueba")
+        };
+        assert!(bitmap._stream.is_some());
+        assert_eq!(bitmap.read_argb_pixels().unwrap(), [0xffff_0000]);
+        assert!(BitmapImage::from_image_bytes(b"BM").is_none());
+    }
 
     #[test]
     fn bitmap_from_scan0_roundtrip() {

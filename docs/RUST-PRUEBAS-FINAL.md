@@ -99,6 +99,31 @@ el valor por defecto (`1`). La configuración efectiva de COMPLETO
 coincidió con la prevista; BASE mantuvo la barra habilitada en ambas
 versiones. Las cifras de BASE corresponden a ese perfil efectivo.
 
+### Seguimiento de CoreMessaging
+
+El registro de Aplicación todavía muestra el evento 1000 `28246`
+del 20/12/2026 y sus dos informes WER `28247` y `28248`.
+La consulta hasta esta ronda no encontró otro `CoreMessaging.dll`
+con `0xE0464645` asociado a MacDock. Los 50 arranques y cierres
+aislados de B4 tampoco lo reprodujeron. `0xC0000409` en
+`windows.storage.dll` pertenece al selector del arnés de B1.
+El origen de `0xE0464645` sigue abierto; no se modificó la
+activación de Ajustes. Evidencia:
+`%TEMP%\opencode\v27\coremessaging-eventos.json`.
+
+### Vida útil de imágenes GDI+
+
+Los bitmaps de bytes conservan su `IStream` hasta que se destruye
+la imagen. La llamada a GDI+ recibe el puntero a `IStream` y
+`SHCreateMemStream` copia los bytes sin un `HGLOBAL` manual.
+El cambio cubre carátulas de Isla, Centro y Reproductor, y el
+decodificador de imágenes de Quick Look. Pasaron 50 pruebas
+nativas y 241 de aplicación (una ignorada). La prueba nueva
+leyó el píxel de un BMP después de liberar el búfer de entrada
+y rechazó un BMP truncado. También pasó el ensayo WASAPI/SMTC
+con sesión propia. Evidencia: `ffi-tests-native-100705394` y
+`ffi-tests-app-100754104` en `%TEMP%\opencode\v27`.
+
 ### Bandeja en Windows 11
 
 La selección por monitor y las respuestas de generaciones anteriores
