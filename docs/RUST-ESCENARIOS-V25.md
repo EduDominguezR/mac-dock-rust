@@ -111,6 +111,16 @@ mientras el Dock original de prueba seguía vivo. No hubo registros
 1000/1001/1002 ni `error.log`. Evidencia:
 `%TEMP%\opencode\v27\ciclo-vida-091318577\resultados.csv`.
 
+### B5: presión de CPU y memoria
+
+El proceso propio reservó 128 MiB y registró 195 739 648 B de memoria
+privada al cerrar. Promedió 2,700142 % de la CPU del equipo durante
+32,98 s. El arnés completó durante esa carga dos ciclos por tipo y
+2048 pruebas de reentrada por clase en 7,97 s, con salida 0.
+La carga se cerró al terminar. Evidencia: `carga-091521232` y
+`arnes-Ciclos-091545-674` en `%TEMP%\opencode\v27`. El uso mixto
+prolongado se mide por separado, sin el proceso de carga.
+
 ## Historial v25
 
 Base: `e8b53c0`. La entrega publicada sigue siendo v23. Las pruebas
