@@ -41,6 +41,13 @@ Máximo p95 de lupa entre Estático, Esmerilado y Vivo (ms):
 | 150 % | 9,0425 | 9,6389 | 10,4137 |
 | 200 % | 11,5061 | 14,2129 | 16,0008 |
 
+Win marcado: 300/300 toques en seis lotes de 50, 150 por cada tecla.
+Hubo una transición del Lanzador por toque, sin Inicio observado ni
+cierre. El primer toque del lote 4 cerró Ajustes y abrió el Lanzador.
+Tiempo al sondeo de apertura/cierre: p95 de 125/123 ms y máximos de
+129/141 ms; incluye el tiempo de pulsación y no mide el callback.
+Evidencia: `%TEMP%\opencode\v26\toques-lote-1.csv` a `toques-lote-6.csv`.
+
 ## Ronda v25: comprobaciones parciales
 
 - Formato y Clippy `--workspace --all-targets -D warnings`: aprobados
