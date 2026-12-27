@@ -19,7 +19,13 @@ varias subpruebas nuevas quedaron acreditadas y el resto se detuvo en
 límites del arnés (foco de fixture, hit-test de superficies propias,
 texto de resultado no capturado y fondo de cristal sin diferencia).
 No cambió el código de producto, así que la Parte C no aplicó y v23
-sigue publicada.
+sigue publicada. [RUST-ALMACENAMIENTO](RUST-ALMACENAMIENTO.md#ronda-v24)
+registró **39 339 937 792 B** libres al entrar, un mínimo de
+**39 321 690 112 B** y **39 380 041 728 B** al cerrar tras retirar
+**16 920 586 B** regenerables (**+40 103 936 B** de saldo neto). Al
+cierre se verificaron 39 hashes C#, las 10 copias publicadas, el
+respaldo v21, 0 procesos propios vivos, 10 IDs observados de Defender
+y 0 nuevos.
 
 ### Ronda v23, 26/12/2026
 

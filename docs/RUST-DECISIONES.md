@@ -9,6 +9,13 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 - Se publicó v23 antes del barrido, como se autorizó para el cierre
   de Win. El release en el barrido es el EXE de v23: desde `893191d`
   los cambios en HEAD son documentales y no cambian el producto.
+- Las subpruebas parciales no cierran filas completas: el barrido v24
+  dejó 5 aprobadas, 14 pendientes y 1 no disponible. Los fallos de
+  foco, hit-test, captura de resultado o diferencia de fondo se
+  registraron como límites del arnés, sin cambiar el producto.
+- La Parte C no se ejecutó porque `rust\` y `build-rust.ps1` no
+  cambiaron respecto de `893191d`; v23 sigue publicada y su respaldo
+  v21 está verificado.
 
 ## Ronda v23
 

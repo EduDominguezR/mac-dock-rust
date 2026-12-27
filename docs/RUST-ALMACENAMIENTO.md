@@ -260,6 +260,35 @@ Detalle por ruta: `%TEMP%\opencode\v16\almacenamiento-cambios.csv`.
 
 Tras los 30 minutos de Interaction, se retiró `v16\MacDock-Portable-extraido` (**2 042 560 → 0 B**). El volumen pasó de **40 625 741 824** a **40 627 802 112 B** libres (**2 060 288 B** más). Total de los dos intervalos de limpieza: **6 598 950 912 B** de espacio libre recuperado; **6 661 887 729 B** lógicos retirados. Se comprobó `SHA256SUMS.txt` después de borrar el duplicado. Evidencia complementaria: `%TEMP%\opencode\v16\almacenamiento-portable-extraido.json`.
 
+## Ronda v24
+
+Espacio libre en C: al entrar: **39 339 937 792 B**. Punto más bajo
+registrado durante la ronda: **39 321 690 112 B** (18 247 680 B menos
+que la entrada). Tras retirar los artefactos propios regenerables y
+esperar 120 s, el cierre quedó en **39 380 041 728 B** libres:
+**+40 103 936 B / +38,25 MiB** de saldo neto frente a la entrada.
+
+| Ruta retirada | Bytes lógicos |
+|---|---:|
+| 8 copias `copia-*-previo` de `v24` | 10 578 592 |
+| `extraidos-171832506` (portable extraído para el humo) | 6 319 104 |
+| `toques-release-172812-930\archivos` (fixture de 2 000 archivos) | 22 890 |
+| **Total lógico retirado** | **16 920 586** |
+
+Se conservaron la evidencia de los cinco lotes (`toques-*`,
+`conductor.ps1`, CSV, JSON y capturas), `README-prev`, `humo`,
+`SHA256SUMS.txt`, el candidato v23 verificado en `v23\candidato-final`,
+el respaldo v21 en `RUST-prev-v21`, la caché de Cargo y las
+toolchains. Antes y después de los 120 s se comprobaron 39 hashes de
+`src\*.cs`, las 10 copias publicadas en `dist-rust\` y `Releases-rust\`,
+las 10 entradas del respaldo v21 (`SHA256SUMS.txt`
+`EACB8359E121D89FE378F4E3C2E78C0C8B906423981E4ADAE903A190784724B8`),
+0 procesos MacDock propios vivos y 10 IDs observados de Defender con
+**0 nuevos**. No se modificó `dist-rust\` ni `Releases-rust\` ni se
+publicó un EXE v24: el código de producto no cambió respecto de
+`893191d`, por lo que la Parte C no aplicaba. Evidencia:
+`%TEMP%\opencode\v24\salida.json`, `retirados.csv` y `espacio.csv`.
+
 ## Ronda v18
 
 Espacio libre en C: al entrar: **39 578 808 320 B**. Punto más bajo (pico de uso durante la compilación release con destino compartido único): **38 673 518 592 B** (~905 MB de pico). Espacio libre al cierre tras limpieza: **39 584 849 920 B** (**+6 041 600 B / +5,76 MiB de ganancia neta** frente a la entrada).

@@ -74,7 +74,7 @@ los escenarios solicitados o constar su exclusión expresa.
 | Modo juego | Con `ModoJuego=1`, ventana de prueba a pantalla completa `0,0,1536,864` | Ventana propia activa y Dock oculto o atenuado según la política | `FocoFixture=false`; la ventana de prueba estaba maximizada pero el foco no era suyo. Dock `219,710,1316,864` antes y durante, visible y responde. No se ejerció la condición de juego. | PENDIENTE | `toques-release-173259-302\juego.json` | — |
 | Liquid Glass | Perfiles 1, 2 y 3 (`Static`, `Frosted`, `Live`), fondo de fixture blanco y negro, captura de 130x22 del Dock y lupa | Cambio visible con el fondo, sin halo ni parpadeo | 3/3 con dos capturas por perfil; `Captura=true` y `lupa.json` con captura, pero 0 píxeles distintos entre fondo blanco y negro en cada perfil (700, 214 y 214 colores). No se acreditó respuesta al fondo, halo ni suspensión. | PENDIENTE | `toques-release-173329-408`, `toques-release-173401-372`, `toques-release-173433-910` | — |
 
-Los dieciséis pases del lote 5 no dejaron `error.log`, eventos 1000/1001 de la instancia, ventanas sobrantes ni incidencias del watchdog; todos los procesos propios terminaron. El producto no cambió en esta ronda: `git diff --name-only 893191d HEAD -- rust build-rust.ps1` no devolvió rutas, por lo que no se ejecutó la Parte C ni se reemplazó v23.
+Los seis pases del lote 5 no dejaron `error.log`, eventos 1000/1001 de la instancia, ventanas sobrantes ni incidencias del watchdog; todos los procesos propios terminaron. El producto no cambió en esta ronda: `git diff --name-only 893191d HEAD -- rust build-rust.ps1` no devolvió rutas, por lo que no se ejecutó la Parte C ni se reemplazó v23.
 
 ## Continuación v23
 
