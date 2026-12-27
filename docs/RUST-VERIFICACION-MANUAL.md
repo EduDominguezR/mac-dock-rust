@@ -1,5 +1,14 @@
 # Verificación manual de MacDock Rust
 
+## Ronda v24: comprobación física de v23 publicada
+
+Identificar primero el EXE por SHA-256
+`3D7A5C4CC3965D39B6B26B74F5F2D7530506E9325847D7C6C851315F89781381`
+y usar datos aislados. Sigue pendiente aplicar la lista de tecla
+Windows física de abajo a ese ejecutable. El arranque del ZIP
+portable y la apertura y cierre de Ajustes y Lanzador ya se
+comprobaron en esta ronda.
+
 ## Tecla Windows física, pendiente tras v23
 
 - Con el EXE y SHA-256 de la ronda, datos aislados y `LanzadorTeclaWin=1`,

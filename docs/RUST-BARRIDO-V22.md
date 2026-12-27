@@ -1,5 +1,40 @@
 # Barrido v22
 
+## Ronda v24
+
+Punto de partida: 5 aprobadas, 14 pendientes y 1 no disponible.
+El conductor `%TEMP%\opencode\v24\conductor.ps1` usa PowerShell/C#:
+`SendInput`, `SetCursorPos`, comprobación del HWND y PID bajo el
+puntero, lectura del foco y de recursos de la instancia, y
+`CopyFromScreen` limitado a superficies propias. No usa las
+herramientas de navegador para controlar ventanas nativas.
+
+| Pendiente al entrar | Motivo registrado en v23 |
+|---|---|
+| Win izquierda/derecha | Foco del Dock y pulsaciones físicas pendientes. |
+| Win y coexistencia | Menú, vista previa y arrastre sin probar; en pantalla completa no se recuperó el foco tras un toque. |
+| Toques repetidos y combinaciones | Faltaban ráfagas y combinaciones; Win+E no mostró un HWND nuevo en plazo. |
+| Instancia única y barra de tareas | Sin prueba de ocultación; guardas del sistema. |
+| Dock | Solo se cerró el fallo de clic exterior; faltaban los demás escenarios. |
+| MenuBar | Centro verificado; faltaban los demás controles. |
+| Isla dinámica | Expansión visual, avisos y sesión propia no acreditados. |
+| Lanzador | Faltaban búsqueda, categorías y apertura de una app. |
+| Spotlight y Quick Look | Faltaban resultados, otros formatos y Espacio en Explorer, que el release filtra si es inyectado. |
+| Finder | Faltaban búsqueda, operaciones y verificación visual de las vistas. |
+| Centro | Faltaban sesión propia, dispositivos y valores reversibles. |
+| Ajustes | Faltaban secciones, persistencia y restablecimiento. |
+| Widgets | Punto de arrastre fuera del HWND; faltaban desplazamiento y guardado. |
+| Liquid Glass | Faltaban fondos de prueba. |
+
+### Lote 1: Dock
+
+| Función | Pasos | Esperado | Observado | Estado | Evidencia en `v24` | Cambio |
+|---|---|---|---|---|---|---|
+| Menú contextual | Diez clics derechos y clic exterior de 65 ms | Diez aperturas y diez cierres | 10/10, sin ventanas sobrantes ni eventos; 377 handles, 49 GDI y 17 USER | APROBADO | `toques-release-172209-035` | `893191d` |
+| Favoritos: reordenar y añadir | Arrastrar dos accesos de prueba y soltar un tercero desde una ventana propia | Guardar orden e incorporar un único acceso | `A,B` → `B,A` → `B,C,A`; una copia de C. El primer arrastre exterior no llegó al Dock; se corrigieron foco y altura del punto de prueba. | APROBADO | `toques-release-172259-857`, `toques-release-172357-487` | Conductor |
+| Autoocultación | Maximizar una ventana de prueba con `AutoHide=1` y observar su rectángulo y el del Dock | Se oculta si una ventana elegible lo cubre | Dock inmóvil. La ventana de prueba WinForms pertenece a una clase excluida por `dock_covered`; no se ejerció el caso elegible. | PENDIENTE | `toques-release-172435-982\autoocultar.json` | — |
+| Retirar favorito, lupa, indicador, rebote, vista previa, pila y esquina | Restantes escenarios de Dock | Efecto visible y limitado a datos de prueba | Sin evidencia suficiente en este lote. | PENDIENTE | — | — |
+
 ## Continuación v23
 
 La matriz histórica se conserva debajo (4 aprobados, 15

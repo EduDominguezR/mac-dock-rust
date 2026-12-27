@@ -2,6 +2,14 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v24
+
+- `TaskCreate` no está disponible; lista de trabajo en
+  `%TEMP%\opencode\v24\tareas-v24.md`.
+- Se publicó v23 antes del barrido, como se autorizó para el cierre
+  de Win. El release en el barrido es el EXE de v23: desde `893191d`
+  los cambios en HEAD son documentales y no cambian el producto.
+
 ## Ronda v23
 
 - `TaskCreate` no está disponible: lista en `%TEMP%\opencode\v23\tareas-v23.md`.
