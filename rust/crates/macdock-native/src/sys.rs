@@ -3226,6 +3226,13 @@ fn media_owner(requests: std::sync::mpsc::Receiver<MediaRequest>) {
     }
 }
 
+fn gsmc_update_delta(now_ticks: i64, updated_ticks: i64) -> f64 {
+    if updated_ticks <= 0 || updated_ticks >= now_ticks {
+        return 0.0;
+    }
+    (now_ticks - updated_ticks) as f64 / 10_000_000.0
+}
+
 fn gsmc_now_playing(mgr: &MediaManager, previous: Option<&NowPlaying>) -> Option<NowPlaying> {
     // Sin sesión actual, GetCurrentSession devuelve error (nulo).
     let session = mgr.GetCurrentSession().ok()?;
@@ -3252,8 +3259,7 @@ fn gsmc_now_playing(mgr: &MediaManager, previous: Option<&NowPlaying>) -> Option
                         (unix.as_secs() + 11_644_473_600) * 10_000_000
                             + (unix.subsec_nanos() / 100) as u64
                     } as i64;
-                    let delta = ((now_ft - upd.UniversalTime).max(0) as f64) / 10_000_000.0;
-                    pos += delta;
+                    pos += gsmc_update_delta(now_ft, upd.UniversalTime);
                 }
             }
             position = pos.min(end).max(0.0);
@@ -3699,6 +3705,13 @@ mod tests {
         track.position = 2.0;
         track.advance(std::time::Duration::from_secs(1));
         assert_eq!(track.position, 2.0);
+    }
+
+    #[test]
+    fn timeline_ignores_out_of_range_sample_time() {
+        assert_eq!(gsmc_update_delta(20_000_000, 10_000_000), 1.0);
+        assert_eq!(gsmc_update_delta(20_000_000, 30_000_000), 0.0);
+        assert_eq!(gsmc_update_delta(20_000_000, i64::MIN), 0.0);
     }
 
     #[test]

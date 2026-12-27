@@ -1416,6 +1416,53 @@ mod tests {
     }
 
     #[test]
+    fn serialized_ini_keys_accept_boundary_inputs_without_unbounded_geometry() {
+        let mut defaults = Config::default();
+        defaults.set_battery_name("dispositivo-prueba", "Batería");
+        let ini = defaults.to_ini_text();
+        let keys: Vec<_> = ini
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .collect();
+        let values = [
+            "",
+            "NaN",
+            "inf",
+            "-inf",
+            "-0",
+            "1e-45",
+            "1e999",
+            "-1",
+            "0x20",
+            "4,5",
+            "255",
+            "256",
+            "2147483647",
+            "-2147483648",
+            "2147483648",
+            "999999999999999999999999",
+        ];
+        assert!(keys.len() > 100);
+        for (key, _) in &keys {
+            for value in values {
+                let parsed = Config::parse(&format!("{key}={value}\n"));
+                assert!((24..=96).contains(&parsed.icon_size), "{key}={value}");
+                assert!((1.0..=2.5).contains(&parsed.magnification), "{key}={value}");
+                assert!((80..=130).contains(&parsed.isla_escala), "{key}={value}");
+                assert!(
+                    (0.5..=5.0).contains(&parsed.volumen_app_osd_seg),
+                    "{key}={value}"
+                );
+            }
+        }
+        println!(
+            "INI límites: {} claves × {} valores",
+            keys.len(),
+            values.len()
+        );
+    }
+
+    #[test]
     fn master_animation_wins_over_legacy() {
         let cfg = Config::parse("AnimApertura=1\nAnimVentanas=0\n");
         assert!(!cfg.anim_ventanas);

@@ -134,34 +134,47 @@ impl Parser {
             't' => self.keyword("true").map(|_| Json::Bool(true)),
             'f' => self.keyword("false").map(|_| Json::Bool(false)),
             'n' => self.keyword("null").map(|_| Json::Null),
-            '-' | '0'..='9' => {
-                let start = self.i;
-                if self.peek() == Some('-') {
-                    self.i += 1;
-                }
-                while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
-                    self.i += 1;
-                }
-                if self.peek() == Some('.') {
-                    self.i += 1;
-                    while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
-                        self.i += 1;
-                    }
-                }
-                if matches!(self.peek(), Some('e') | Some('E')) {
-                    self.i += 1;
-                    if matches!(self.peek(), Some('+') | Some('-')) {
-                        self.i += 1;
-                    }
-                    while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
-                        self.i += 1;
-                    }
-                }
-                let text: String = self.chars[start..self.i].iter().collect();
-                text.parse::<f64>().ok().map(Json::Num)
-            }
+            '-' | '0'..='9' => self.number(),
             _ => None,
         }
+    }
+    fn number(&mut self) -> Option<Json> {
+        let start = self.i;
+        if self.peek() == Some('-') {
+            self.i += 1;
+        }
+        if self.peek() == Some('0') {
+            self.i += 1;
+        } else if !self.digits() {
+            return None;
+        }
+        if self.peek() == Some('.') {
+            self.i += 1;
+            if !self.digits() {
+                return None;
+            }
+        }
+        if matches!(self.peek(), Some('e' | 'E')) {
+            self.i += 1;
+            if matches!(self.peek(), Some('+' | '-')) {
+                self.i += 1;
+            }
+            if !self.digits() {
+                return None;
+            }
+        }
+        let text: String = self.chars[start..self.i].iter().collect();
+        text.parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite())
+            .map(Json::Num)
+    }
+    fn digits(&mut self) -> bool {
+        let start = self.i;
+        while matches!(self.peek(), Some('0'..='9')) {
+            self.i += 1;
+        }
+        self.i != start
     }
     fn keyword(&mut self, word: &str) -> Option<()> {
         for expected in word.chars() {
@@ -260,5 +273,17 @@ mod tests {
         assert!(parse("[1,]").is_none());
         assert!(parse("{\"a\":}").is_none());
         assert!(parse("").is_none());
+    }
+
+    #[test]
+    fn numbers_must_match_json_and_be_finite() {
+        for invalid in ["1e309", "-1e309", "01", "-.5", "1.", "1e+", "0x10", "NaN"] {
+            assert!(parse(invalid).is_none(), "{invalid}");
+        }
+        assert_eq!(
+            parse("-0").unwrap().as_num().unwrap().to_bits(),
+            (-0.0f64).to_bits()
+        );
+        assert_eq!(parse("5e-324").unwrap().as_num(), Some(f64::from_bits(1)));
     }
 }

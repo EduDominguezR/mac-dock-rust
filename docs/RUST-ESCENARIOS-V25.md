@@ -1,5 +1,28 @@
 # Escenarios de la ronda v25
 
+## Continuación v27
+
+La entrega v26 ya está publicada. El
+[registro v27](RUST-PENDIENTES-V27.md) conserva el estado por fila.
+
+### B0: entradas numéricas
+
+El inventario `%TEMP%\opencode\v27\inventario-numeros.txt` registra
+74 coincidencias de `parse` y `from_str_radix` en Rust, incluidas
+pruebas y CLI. No es un inventario de todas las conversiones de FFI.
+
+| Ruta | Evidencia antes y después |
+|---|---|
+| JSON de clima y letras | `1e309` se convertía en infinito. El lector ahora exige sintaxis numérica JSON y valores finitos; conserva cero negativo y subnormales. `json-antes.txt`, `json-despues.txt`. |
+| Reloj de SMTC | Un tiempo de actualización fuera de rango causaba desbordamiento en la resta de una prueba de depuración. Se omite el avance con marcas no positivas o futuras. `gsmc-antes.txt` conserva el fallo; la regresión pasó en `numericos-tests-native-083849348`. Caso con doble, sin leer ni controlar sesiones ajenas. |
+| INI | 141 claves emitidas por `to_ini_text` × 16 valores. En las 2256 lecturas se comprobaron tamaño de iconos, magnificación, escala de Isla y duración del HUD por aplicación. Las claves con acciones del escritorio solo se prueban aquí mediante el parser. |
+
+Pasaron 30 unitarias de `core`, 14 de `media` y 49 de `native`.
+No se certifica cada conversión de FFI, cada alias de INI ni el mensaje
+de error por clave. Los casos pendientes permanecen en el registro v27.
+
+## Historial v25
+
 Base: `e8b53c0`. La entrega publicada sigue siendo v23. Las pruebas
 interactivas usan una instancia con `--datos` en `%TEMP%\opencode\v25`
 y verifican el propietario de la ventana antes de enviar entrada.
