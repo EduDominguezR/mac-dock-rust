@@ -53,6 +53,14 @@ herramientas de navegador para controlar ventanas nativas.
 | Renombrar y crear carpeta | F2 con nombre inválido, colisión, solo mayúsculas y nombre nuevo; Ctrl+Mayús+N | Rechazar los dos primeros, conservar contenido y crear una sola carpeta | 4/4 nombres y SHA-256 esperados, destino de colisión intacto, una carpeta nueva. El texto de error no se capturó. | APROBADO | `toques-release-172812-930\renombrar.csv`, `carpeta.json` | — |
 | Búsqueda, portapapeles, Papelera, favoritos, etiquetas y arrastre de salida | Operaciones con datos aislados | Sin alteraciones fuera de la carpeta de prueba | Sin evidencia suficiente; no se accedió al portapapeles del usuario. | PENDIENTE | — | — |
 
+### Lote 4: Centro y Ajustes
+
+| Función | Pasos | Esperado | Observado | Estado | Evidencia en `v24` | Cambio |
+|---|---|---|---|---|---|---|
+| Centro Clásico y Cápsulas | Clic en el control de MenuBar y luego en la ventana de prueba, tres veces por estilo | Abrir y cerrar cada estilo | 3/3 por estilo; GDI 51, USER 22/24 respectivamente, sin eventos ni `error.log`. | APROBADO | `toques-release-173027-763`, `toques-release-173057-962` | — |
+| Centro: controles y sesión propia | Variar y restaurar valores; inspeccionar el cajón y periféricos | Variación limitada y restauración comprobada | Pendiente la sesión propia. No se cambiaron volumen, brillo, mute ni radios. | PENDIENTE | — | — |
+| Ajustes con Isla | Abrir desde el contexto y ajustar el tamaño de iconos | Aplicar 56, reabrir y restaurar 48 | El conductor envió los clics y detectó Isla activa; `IconSize` quedó en 48. Se detuvo con «No se confirmó el tamaño del icono». No se confirmó que el clic alcanzara el deslizador. | PENDIENTE | `toques-release-172959-247\ajustes-persistencia.csv` | — |
+
 ## Continuación v23
 
 La matriz histórica se conserva debajo (4 aprobados, 15
