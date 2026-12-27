@@ -1,5 +1,40 @@
 # Barrido v22
 
+## Ronda v26
+
+La campaña continúa a partir de la
+[matriz v25](RUST-ESCENARIOS-V25.md). Los casos B0–B9 quedan
+pendientes del cierre de las puertas y de la publicación de v25.
+No se trasladan los resultados de un arnés anterior al release.
+
+## Ronda v25
+
+Matriz: [RUST-ESCENARIOS-V25](RUST-ESCENARIOS-V25.md). Evidencia en
+`%TEMP%\opencode\v25`. Estos pases no cierran las filas completas de v24.
+
+| Escenario | Resultado | Evidencia |
+|---|---|---|
+| Ajustes con Isla | El conductor pulsaba la fila Restablecer, situada antes de Tamaño de iconos. Al corregir la altura del clic, se guardó `48 → 56 → 48`, reabriendo Ajustes entre ambos cambios y con el mismo HWND de Isla. | `toques-release-192938-473\ajustes-persistencia.csv` |
+| Hover en Isla | La ventana conserva el mismo rectángulo. Los puntos de la rejilla que pertenecen a la superficie subieron de 102 a 1124 al mantener el puntero sobre ella. Tras retirar el puntero siguió expandida con la contracción automática desactivada. | `toques-arnes-final-194412-001\superficies.csv` |
+| Arrastre del reloj | Con el reloj por encima de las ventanas, `(15,60)` pasó a `(85,110)`, se escribió `85 110 100` y el arrastre inverso recuperó `(15,60)`. El conductor espera el último sondeo del widget antes de devolver el puntero. Falta verificar la colocación en el escritorio y la recarga de la posición. | `toques-arnes-final-194412-001\widget-mover.json` |
+| Lanzador y Spotlight | Los atajos abrieron ambos paneles y Esc los cerró. La captura de Spotlight muestra `2+2` y `= 4`. | `toques-arnes-final-194442-761\atajos.csv`, `resultado-2.png` |
+| Win izquierda y derecha | Cuatro toques marcados alternaron el Lanzador, con una transición por toque, sin Inicio observado. | `toques-arnes-final-194602-377\toques.csv` |
+| Modo juego | La ventana propia sin bordes obtuvo el foco a `1920 × 1080`. En modo permanente, el Dock siguió visible y respondió. No se acreditó modo exclusivo. | `toques-arnes-final-194532-487\juego.json` |
+| Espacio en Explorer | El conductor encontró ventanas de Explorer abiertas y detuvo ese caso antes de abrir el archivo o enviar entrada. | `toques-arnes-final-194750-106\watchdog.csv` |
+| Cristal Vivo | Con fondo propio enfocado y 5,5 s por fondo, cambiaron 1905 de 2860 píxeles del recorte del Dock al pasar de blanco a negro. No mide el halo ni la suspensión al ocultar. | `toques-arnes-final-194851-518\cristal.csv` y `cristal-True.png` / `cristal-False.png` |
+| Magnificación en INI inválido | El analizador aceptaba `NaN` como factor de lupa. Con v23 el Dock pasó de 1042 a 1536 px lógicos de ancho, todo el ancho de la pantalla. El candidato conserva 1042 px con y sin la entrada inválida. La regresión reprodujo `NaN` en lugar de `1,8` antes del cambio y pasó después. | `magnification-antes.txt`, `magnification-despues.txt`, `humo-magnification-antes.csv`, `humo-magnification-despues.csv` |
+
+Los arneses de Modo juego, operaciones aisladas de Finder, Isla y
+Ajustes con Isla devolvieron código 0. El modo exclusivo fue simulado
+por el arnés; Finder comprobó copia, movimiento, renombrado y borrado
+de archivos propios. En Isla, p95 máximo de 3,56 ms en los cinco pasos
+del arnés a escala 125 %.
+
+La compilación de `git archive e8b53c0` sin funciones de prueba produjo
+el SHA-256 exacto del EXE v23 publicado. No aparecieron `MACDOCK_TEST_`,
+`PERF_TEST`, `4D442301` ni `4D44_2301` en ASCII o UTF-16LE. La comprobación
+de ese ejecutable no sustituye las puertas de publicación de v25.
+
 ## Ronda v24
 
 Punto de partida: 5 aprobadas, 14 pendientes y 1 no disponible.

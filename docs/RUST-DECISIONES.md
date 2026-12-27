@@ -2,6 +2,47 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v26
+
+- No se encontró `TaskCreate` entre las herramientas disponibles; la
+  lista de trabajo está en `%TEMP%\opencode\v26\tareas-v26.md`.
+- La Parte A usa el árbol de `1ad7c4f` exportado con `git archive`.
+  El cambio local del arnés para Espacio queda fuera de ese árbol.
+  El release limpio reprodujo exactamente el EXE del candidato v25.
+- El LEEME suelto de `dist-rust` todavía contiene texto de la versión
+  C#. Se conserva la publicación v23 hasta superar las puertas; el
+  LEEME bilingüe de v25 coincide en fuente y ambos ZIP.
+- `README.nuevo.md` no existe. Se comprobaron 30 enlaces locales
+  y anclas, cuatro cercas de código y 16 filas de tabla en `README.md`.
+  Las dos versiones tienen siete secciones y 11 enlaces a documentos
+  cada una. El respaldo previo a cualquier edición está en
+  `%TEMP%\opencode\v26\README-prev`.
+- Para el reposo se reutilizan los perfiles y ventanas del
+  comparativo v23. COMPLETO mantiene 13,5 MiB, 0,1 % de CPU y el
+  margen histórico de 1,5 MiB y 20 % relativo frente a v23.
+  BASE usa 11,5 MiB como techo de ruido sobre 10 MiB y compara CPU
+  con el máximo de v23 más una marca de planificación de 15,625 ms
+  por ventana de 180 s, normalizada por procesadores lógicos.
+
+## Ronda v25
+
+- La expansión de Isla se comprueba por el área que recibe entrada.
+  El HWND conserva el rectángulo reservado al panel expandido.
+- Una ventana sin bordes de prueba no acredita pantalla completa
+  exclusiva. El modo permanente puede dejar el Dock visible;
+  la prueba de foco por sí sola no acredita la retirada del hook.
+- Un resultado con `test-harness` acredita la ruta probada con
+  entrada sintética. No se imputa a Win o Espacio físicos.
+- Espacio en Explorer se detuvo ante ventanas preexistentes. El
+  Bloc de notas moderno está registrado para este usuario y su
+  arranque podría restaurar pestañas; no se usó como fixture.
+- Los textos corregidos se mantienen en el repositorio mientras v25
+  no supere las puertas. Los LEEME de los ZIP publicados pertenecen
+  a la entrega v23 y se conservan con sus hashes.
+- Al corregir `Magnification=NaN` se mantienen los límites existentes
+  de `1,0–2,5`, incluidos `-inf` e `inf`, y se conserva el último
+  factor válido cuando hay claves repetidas.
+
 ## Ronda v24
 
 - `TaskCreate` no está disponible; lista de trabajo en

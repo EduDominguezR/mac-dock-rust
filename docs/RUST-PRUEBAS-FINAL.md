@@ -32,6 +32,15 @@
 - `CentroEsquinas`: código 0 en 3,76 s, con evidencia en
   `%TEMP%\opencode\v26\arnes-Centro-203534-898`.
 
+Máximo p95 de lupa entre Estático, Esmerilado y Vivo (ms):
+
+| Escala simulada | Automática | Rápida | Exacta (informativo) |
+|---|---:|---:|---:|
+| 100 % | 6,4675 | 7,3968 | 6,3250 |
+| 125 % | 8,5129 | 7,7542 | 8,4883 |
+| 150 % | 9,0425 | 9,6389 | 10,4137 |
+| 200 % | 11,5061 | 14,2129 | 16,0008 |
+
 ## Ronda v25: comprobaciones parciales
 
 - Formato y Clippy `--workspace --all-targets -D warnings`: aprobados

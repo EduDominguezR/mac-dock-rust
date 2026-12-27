@@ -1,5 +1,31 @@
 # Verificación manual de MacDock Rust
 
+## Ronda v26: teclas físicas Win y Espacio
+
+- Identificar el EXE por SHA-256 y arrancarlo con `--datos` en una
+  carpeta de prueba. Verificar Win izquierda y derecha con la lista
+  de abajo; las pulsaciones marcadas del arnés no cuentan.
+- En una ventana dedicada de Explorer, seleccionar un archivo de
+  texto de prueba y pulsar Espacio con `QuickLookExplorer=1`. Debe
+  abrirse una sola vista previa de ese archivo; Esc debe cerrarla.
+  Repetir con `QuickLookExplorer=0`: no debe abrirse Quick Look
+  desde Explorer. Quick Look desde Finder se verifica por separado.
+- El incidente histórico de `CoreMessaging 0xE0464645` sigue abierto;
+  registrar ruta, SHA-256 y eventos si reaparece en una prueba aislada.
+
+## Pendientes de escritorio de v25
+
+- Espacio en Explorer: usar una ventana de prueba dedicada con un
+  archivo propio seleccionado. El conductor v25 se detuvo al detectar
+  ventanas de Explorer ya abiertas. Abrir y cerrar Quick Look desde
+  Finder no verifica esta ruta del hook.
+- Win: los cuatro toques marcados de v25 verificaron la conmutación
+  del Lanzador en el arnés. La lista de comprobación física sigue
+  pendiente.
+- Widgets: se comprobó mover y restaurar el reloj por encima de
+  ventanas. Falta verificar su colocación en el escritorio y
+  recuperar el archivo de posición en un nuevo arranque.
+
 ## Ronda v24: comprobación física de v23 publicada
 
 Identificar primero el EXE por SHA-256

@@ -1,5 +1,29 @@
 # Almacenamiento de las rondas Rust
 
+## Ronda v26
+
+Entrada: 38 577 664 000 B libres con `(Get-PSDrive C).Free`.
+Se reutilizó `%TEMP%\opencode\macdock-rust-target`. El árbol exportado
+para las puertas y las extracciones de los ZIP se crearon bajo
+`%TEMP%\opencode\v26`; el candidato se conserva en la carpeta de v25.
+`README-prev` conserva los tres textos sueltos existentes y los dos
+LEEME de los ZIP publicados. Los cinco respaldos se cotejaron por
+SHA-256 contra sus originales.
+
+## Ronda v25
+
+Entrada: 39 373 271 040 B libres en C: con `(Get-PSDrive C).Free`.
+La ronda usa un solo target bajo `%TEMP%\opencode\macdock-rust-target`.
+En `%TEMP%\opencode\v25` se conservan el respaldo de los textos
+originales, los LEEME extraídos de los dos ZIP publicados y la
+evidencia de las pruebas. Las publicaciones v23 conservan sus hashes.
+Se retiraron 80 769 043 B del árbol exportado y su TAR, ambos
+regenerables. Se conservaron el diff de compilación, los candidatos
+y el respaldo v21.
+Tras 120 s se midieron 38 568 693 760 B libres, un saldo de
+−804 577 280 B respecto a la entrada. El target sigue disponible
+para continuar la campaña.
+
 ## Ronda v24
 
 Entrada: 39 339 937 792 B libres en C: con `(Get-PSDrive C).Free`.

@@ -2,6 +2,38 @@
 
 ## Estado actual
 
+### Ronda v26: cierre de las puertas v25
+
+v23 sigue publicada. El release compilado desde `1ad7c4f` coincide
+byte por byte con el candidato `14D7E7FE…22B10`. El paquete superó
+el cotejo de binarios, LEEME, recursos, marcas de arnés y escaneo
+estático por ruta. La campaña de fallos continúa después de la
+publicación de v25. Véase [RUST-RELEASE](RUST-RELEASE.md#ronda-v26-validación-del-candidato-v25).
+
+Pasaron las dos suites de 414 unitarias, las 36 celdas de lupa,
+los 60 ciclos por tipo, las 300 reentradas por clase y los 300
+ciclos de Isla. Las comprobaciones restantes constan en
+`%TEMP%\opencode\v26\tareas-v26.md`.
+
+### Ronda v25 en curso
+
+El [barrido v25](RUST-BARRIDO-V22.md#ronda-v25) verifica el cambio
+de tamaño de iconos con Isla activa, la expansión por hover, el
+arrastre del reloj por encima de ventanas, el cálculo de Spotlight
+y la respuesta de Cristal Vivo a dos fondos propios. Se corrigieron
+los puntos de prueba y las comprobaciones de estado del conductor.
+`cargo fmt --check` y Clippy con y sin `test-harness` terminaron bien.
+
+La campaña de configuración encontró que `Magnification=NaN` dejaba
+un factor inválido en el modelo del Dock. La corrección conserva el
+valor válido anterior y tiene regresión antes/después.
+
+v23 sigue publicada. En `%TEMP%\opencode\v25\candidato-v25` quedan el
+EXE corregido y ambos ZIP con los LEEME bilingües revisados. Los tres
+EXE extraídos coinciden por SHA-256 con el suelto y las cuatro rutas
+pasaron el escaneo estático. El binario de pruebas previo a la corrección
+está en `%TEMP%\opencode\v25\candidato`.
+
 ### Ronda v24
 
 v23 está publicada en `dist-rust` y `Releases-rust`; el EXE conserva
