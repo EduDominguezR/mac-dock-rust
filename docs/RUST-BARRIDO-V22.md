@@ -8,6 +8,9 @@ El conductor `%TEMP%\opencode\v24\conductor.ps1` usa PowerShell/C#:
 puntero, lectura del foco y de recursos de la instancia, y
 `CopyFromScreen` limitado a superficies propias. No usa las
 herramientas de navegador para controlar ventanas nativas.
+Los estados por subprueba no cambian automáticamente el estado
+de su fila original: para cerrar una fila deben estar acreditados
+los escenarios solicitados o constar su exclusión expresa.
 
 | Pendiente al entrar | Motivo registrado en v23 |
 |---|---|
@@ -60,6 +63,18 @@ herramientas de navegador para controlar ventanas nativas.
 | Centro Clásico y Cápsulas | Clic en el control de MenuBar y luego en la ventana de prueba, tres veces por estilo | Abrir y cerrar cada estilo | 3/3 por estilo; GDI 51, USER 22/24 respectivamente, sin eventos ni `error.log`. | APROBADO | `toques-release-173027-763`, `toques-release-173057-962` | — |
 | Centro: controles y sesión propia | Variar y restaurar valores; inspeccionar el cajón y periféricos | Variación limitada y restauración comprobada | Pendiente la sesión propia. No se cambiaron volumen, brillo, mute ni radios. | PENDIENTE | — | — |
 | Ajustes con Isla | Abrir desde el contexto y ajustar el tamaño de iconos | Aplicar 56, reabrir y restaurar 48 | El conductor envió los clics y detectó Isla activa; `IconSize` quedó en 48. Se detuvo con «No se confirmó el tamaño del icono». No se confirmó que el clic alcanzara el deslizador. | PENDIENTE | `toques-release-172959-247\ajustes-persistencia.csv` | — |
+
+### Lote 5: Isla, MenuBar, Widgets, Modo juego y Liquid Glass
+
+| Función | Pasos | Esperado | Observado | Estado | Evidencia en `v24` | Cambio |
+|---|---|---|---|---|---|---|
+| Isla dinámica | Con `IslaExpandirHover=1` e `IslaExpandirHoverMs=200`, dos pases de reposo, hover y salida | El rectángulo cambia al entrar y vuelve al salir | 2/2: `573,-8,963,152` sin variación; 372 handles, 50 GDI y 14 USER; sin eventos ni `error.log`. No se acreditó expansión visual. | PENDIENTE | `toques-release-173225-421\superficies.csv` | — |
+| MenuBar | Clic en el icono de MenuBar (lote 4) y Win+D en este lote | Centro abre y los demás controles propios responden | Centro abrió 3/3 por estilo en el lote 4. En este lote solo se comprobó Win+D con ventana maximizada y Widget. Reloj, calendario, menús, radio, audio, batería y ocultar/mostrar siguen pendientes. | PENDIENTE | `toques-release-173225-421\win-d.json` | — |
+| Widgets | Win+D, segundo Win+D y arrastre de 70x50 px con restauración | Escritorio con reloj visible, foco devuelto y posición persistente | Escritorio mostrado, Widget 591654 visible y `Topmost=False`, foco devuelto a la fixture. `MoveWidget` devolvió `Entrada=false`: el punto de prueba no alcanzó el HWND del Widget, sin desplazamiento ni guardado. | PENDIENTE | `superficies.csv`, `widget-mover.json`, `win-d.json` | — |
+| Modo juego | Con `ModoJuego=1`, ventana de prueba a pantalla completa `0,0,1536,864` | Ventana propia activa y Dock oculto o atenuado según la política | `FocoFixture=false`; la ventana de prueba estaba maximizada pero el foco no era suyo. Dock `219,710,1316,864` antes y durante, visible y responde. No se ejerció la condición de juego. | PENDIENTE | `toques-release-173259-302\juego.json` | — |
+| Liquid Glass | Perfiles 1, 2 y 3 (`Static`, `Frosted`, `Live`), fondo de fixture blanco y negro, captura de 130x22 del Dock y lupa | Cambio visible con el fondo, sin halo ni parpadeo | 3/3 con dos capturas por perfil; `Captura=true` y `lupa.json` con captura, pero 0 píxeles distintos entre fondo blanco y negro en cada perfil (700, 214 y 214 colores). No se acreditó respuesta al fondo, halo ni suspensión. | PENDIENTE | `toques-release-173329-408`, `toques-release-173401-372`, `toques-release-173433-910` | — |
+
+Los dieciséis pases del lote 5 no dejaron `error.log`, eventos 1000/1001 de la instancia, ventanas sobrantes ni incidencias del watchdog; todos los procesos propios terminaron. El producto no cambió en esta ronda: `git diff --name-only 893191d HEAD -- rust build-rust.ps1` no devolvió rutas, por lo que no se ejecutó la Parte C ni se reemplazó v23.
 
 ## Continuación v23
 

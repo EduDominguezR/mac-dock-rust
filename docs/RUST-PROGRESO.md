@@ -10,6 +10,17 @@ arranque del Dock, apertura y cierre de Ajustes y Lanzador, y salida
 0. El respaldo v21 y su manifiesto están en
 [RUST-RELEASE](RUST-RELEASE.md#v23-publicada-en-la-ronda-v24).
 
+El barrido de escritorio cerró cinco lotes con puntos de control en
+[RUST-BARRIDO-V22](RUST-BARRIDO-V22.md#ronda-v24): Dock y favoritos,
+Lanzador/Spotlight/Quick Look, Finder, Centro/Ajustes e
+Isla/MenuBar/Widgets/Modo juego/Liquid Glass. Con el criterio de filas
+completas se mantienen 5 aprobadas, 14 pendientes y 1 no disponible;
+varias subpruebas nuevas quedaron acreditadas y el resto se detuvo en
+límites del arnés (foco de fixture, hit-test de superficies propias,
+texto de resultado no capturado y fondo de cristal sin diferencia).
+No cambió el código de producto, así que la Parte C no aplicó y v23
+sigue publicada.
+
 ### Ronda v23, 26/12/2026
 
 El [hook instalado](RUST-FORENSE-V22.md#ronda-v23-hook-instalado-en-windows-11)
