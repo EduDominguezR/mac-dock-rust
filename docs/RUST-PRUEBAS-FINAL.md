@@ -73,6 +73,26 @@ la CPU alta de la ronda v26. Evidencia: `ventana-v25-CRISTAL-20261226-223630-434
 comparación intercalada de tres ventanas por versión y perfil,
 sin `Diagnostico`, con el publicado v26 y el respaldo v23.
 
+### Confirmación intercalada de reposo
+
+Doce ventanas válidas de 185,52–185,62 s, sin descartes ni sesiones
+en 132 consultas SMTC. Los INI de BASE y COMPLETO conservan los
+SHA-256 históricos. Medianas por celda:
+
+| Perfil | v23 Private / CPU | v26 Private / CPU |
+|---|---:|---:|
+| BASE | 8,00 MiB / 0,002105 % | 8,04 MiB / 0,001053 % |
+| COMPLETO | 11,31 MiB / 0,045270 % | 11,24 MiB / 0,037895 % |
+
+**APROBADA** la puerta en la repetición: las tres ventanas COMPLETO
+de v26 quedaron en 0,030530–0,047365 % de CPU y 11,05–11,83 MiB
+de memoria privada. No se cambió el producto ni el límite de 0,1 %.
+La causa de la medición alta anterior sigue sin identificar. La
+mediana de CPU total del sistema en las ventanas COMPLETO fue
+2,2852 % con v23 y 1,8691 % con v26. No hubo muestras de GPU.
+Evidencia: `%TEMP%\opencode\v27\intercalado\REPOSO-v27.md`,
+`comparacion-v27.json` y `presupuestos-v27.json`.
+
 ## Ronda v26: puertas del candidato v25
 
 - `cargo fmt --all -- --check` y Clippy de workspace con `-D warnings`,

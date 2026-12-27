@@ -5,7 +5,8 @@
 ### Ronda v27
 
 Se publicó v26 con el EXE candidato v25, que corrige
-`Magnification=NaN`. La puerta de CPU COMPLETO continúa **NO APROBADA**.
+`Magnification=NaN`. La repetición intercalada de v27 aprobó COMPLETO:
+11,24 MiB y 0,037895 % de CPU. El pico de la ronda anterior no se reprodujo.
 Véanse [la entrega](RUST-RELEASE.md#ronda-v27-v26-publicada) y
 [el registro de pendientes](RUST-PENDIENTES-V27.md).
 
