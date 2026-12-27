@@ -1,0 +1,26 @@
+# Registro de pendientes v28
+
+Punto de partida: `b2593c4`. Sigue publicada v26. El candidato v27
+se conserva. El historial de evidencias está en el
+[registro v27](RUST-PENDIENTES-V27.md).
+
+| Bloque | Comprobación | Estado |
+|---|---|---|
+| 0 | Identidad de v26 y v27, 39 archivos C#, Defender y disco | CERRADO: `%TEMP%\opencode\v28\entrada.json`. |
+| A | Reproducción, atribución y límite de captura de cristal Vivo | PENDIENTE. |
+| B1 | Finder: Columnas, operaciones de shell, portapapeles, Abrir con, Propiedades y arrastre | PENDIENTE. |
+| B2 | Alias, trazas numéricas y conversiones FFI | PENDIENTE. |
+| B3 | Mensajes, destrucción, reentrada y perfil con desenrollado | PENDIENTE. |
+| B4 | Accesos rotos, favoritos, unión de directorios, medios grandes y PDF | PENDIENTE. |
+| B5 | Corrupción de datos, bloqueos y rutas largas o Unicode | PENDIENTE. |
+| B6 | Ciclos por ventana, ráfagas y pérdida de foco | PENDIENTE. |
+| B7 | Dispositivos ausentes, errores y disposiciones del teclado con dobles | PENDIENTE. |
+| B8 | Espacio en un Explorer de prueba en la fuente actual | PENDIENTE. |
+| B9 | Barrido de escritorio con datos propios | PENDIENTE. |
+| B10 | Validación restante de superficies, medios, búsqueda y Lanzador | PENDIENTE. |
+| B11 | Revisión defensiva de FFI, COM, UIA y GDI+ | PENDIENTE. |
+| B12 | CoreMessaging `0xE0464645` | ABIERTO: sin reproducción con pila en v27. |
+| B13 | Regresión de Win y latencia del hook | PENDIENTE. |
+| C | Guías bilingües y cotejo del LEEME | PENDIENTE. |
+| D | Puertas del candidato v28 y publicación condicional | PENDIENTE. La prueba de uso mixto dura exactamente 900 s. |
+| Manual | Win y Espacio físicos, Windows 10, segundo monitor, DPI real, hardware/radios, Explorer reiniciado, juegos, UNC/USB, OneDrive e instalación/desinstalación real | NO VERIFICADO por alcance. |

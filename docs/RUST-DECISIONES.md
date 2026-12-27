@@ -2,6 +2,22 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v28
+
+- Por decisión del propietario, cada prueba de uso mixto dura exactamente
+  900 s y ninguna prueba ni vigilancia supera ese plazo. Las ventanas de
+  reposo siguen siendo de 180 s como mínimo. Los ensayos anteriores de
+  30 minutos quedan como evidencia histórica.
+- `TaskCreate` no está disponible. La lista de tareas y las evidencias
+  están en `%TEMP%\opencode\v28`, con la lista en `tareas.md`.
+- Se verificaron los 12 archivos publicados de v26, los 39 C# y el
+  candidato retenido de v27. Inicio: `b2593c4`, 36 425 420 800 B
+  libres, 10 detecciones observadas entre los 14 IDs aceptados.
+- Los INI de las dos campañas de CPU de v26 difieren en el BOM. El
+  texto de COMPLETO es idéntico y el valor por defecto de `MenuBar`
+  coincide con el escrito. El servicio de fondo ya estaba arrancado
+  durante ambas campañas. Su presencia no distingue los dos casos.
+
 ## Ronda v27
 
 - `TaskCreate` no está disponible; la lista está en
