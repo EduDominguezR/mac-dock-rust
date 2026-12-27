@@ -1,5 +1,28 @@
 # RUST-MEMORIA — Presupuesto y desglose de memoria (MacDock Rust)
 
+## Ronda v23: reposo intercalado
+
+Doce ventanas válidas de 182,655–182,816 s, tres por celda,
+en orden v21 BASE, v23 BASE, v21 COMPLETO, v23 COMPLETO.
+Sin descartes ni cambios de foco o entrada durante las ventanas.
+Las 132 consultas SMTC no encontraron sesiones. Se utilizó
+`tools/medir.ps1` con datos aislados y el puntero aparcado.
+
+| Perfil | v21 Private / CPU | v23 Private / CPU |
+|---|---:|---:|
+| BASE | 9,88 MiB / 0,002137 % | 9,78 MiB / 0,002139 % |
+| COMPLETO | 13,08 MiB / 0,042746 % | 13,30 MiB / 0,037408 % |
+
+COMPLETO cumple 13,5 MiB / 0,1 %. Frente a v21: +0,22 MiB y
+−12,49 % relativo de CPU. Frente al candidato v22 de la ronda
+anterior: BASE +0,12 MiB y −0,001070 puntos de CPU; COMPLETO
++0,28 MiB y −0,000018 puntos. En BASE la variación frente a v22
+supera el 20 % relativo sobre CPU casi nula; la comparación
+intercalada con v21 queda dentro del ruido.
+
+Detalle por ventana y hashes en `%TEMP%\opencode\v23\REPOSO-v23.md`,
+`comparacion-v23.json` y `presupuestos-v23.json`.
+
 ## Ronda v22: reposo frente a v21
 
 Doce ventanas válidas, tres por celda, con `tools/medir.ps1` después

@@ -14,6 +14,7 @@
 | Isla y Centro | Aprobadas la ruta de 300 ciclos de Isla y `CentroEsquinas`, con registros `v23\arnes-v23-IslaCiclos.txt` y `v23\arnes-v23-CentroEsquinas.txt`. |
 | Lupa | 36/36 celdas, escalas simuladas de 100 a 200 %. p95 máximos Rápida 10,0115 ms, Automática 10,4489 ms y Exacta 17,2554 ms (informativo). `v23\lupa-v23.csv`. |
 | Lanzador caliente | 12/12 primeros fotogramas completos; máximo 59 ms para nombres y para iconos. `v23\lanzador-v23.csv`. |
+| Reposo | 12 ventanas válidas y 0 descartes; SMTC sin sesiones. BASE v21→v23: 9,88→9,78 MiB / 0,002137→0,002139 %. COMPLETO: 13,08→13,30 MiB / 0,042746→0,037408 %. [Desglose](RUST-MEMORIA.md#ronda-v23-reposo-intercalado). |
 | Paquete | EXE y ZIP verificados, escaneados y sin cadenas de arnés. [Distribución](RUST-RELEASE.md#v23-candidato-de-escritorio-retenido). |
 | Escritorio | Las aperturas de Lanzador, Spotlight y Ajustes se comprobaron; su recorrido completo sigue pendiente. [Barrido](RUST-BARRIDO-V22.md#continuación-v23). |
 

@@ -23,6 +23,11 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   iconos de terceros.
 - El control Bloquear del Lanzador ejecuta la acción sin preguntar.
   Su clic real queda excluido por la prohibición de bloquear la sesión.
+- La primera llamada al soak omitió `-Inicio`: el conductor usaba
+  `$Args`, variable automática de PowerShell, para construir el
+  comando hijo. No arrancó MacDock. Se conservó el error en
+  `v23\soak-inicial-error-conductor.txt` y se corrigió el conductor.
+  El reposo de la misma campaña sí produjo doce ventanas válidas.
 
 ## Ronda v22
 
