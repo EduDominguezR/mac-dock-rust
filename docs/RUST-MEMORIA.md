@@ -1,5 +1,21 @@
 # RUST-MEMORIA — Presupuesto y desglose de memoria (MacDock Rust)
 
+## Ronda v27: repetición intercalada de v23 y v26
+
+Medianas de tres ventanas válidas por combinación. El incremento
+de memoria privada de BASE a COMPLETO fue 3,31 MiB en v23 y 3,20 MiB
+en v26. No se atribuye el incremento a una función concreta.
+
+| Versión y perfil | Private (MiB) | Working Set (MiB) | Handles | GDI | USER | Hilos |
+|---|---:|---:|---:|---:|---:|---:|
+| v23 BASE | 8,00 | 34,77 | 394 | 51 | 16 | 7 |
+| v23 COMPLETO | 11,31 | 51,34 | 432 | 61 | 24 | 9 |
+| v26 BASE | 8,04 | 34,82 | 394 | 51 | 16 | 7 |
+| v26 COMPLETO | 11,24 | 51,28 | 434 | 61 | 24 | 9 |
+
+No hubo muestra de GPU dedicada o compartida. Véase el
+[protocolo y resultados de CPU](RUST-PRUEBAS-FINAL.md#confirmación-intercalada-de-reposo).
+
 ## Ronda v23: reposo intercalado
 
 Doce ventanas válidas de 182,655–182,816 s, tres por celda,

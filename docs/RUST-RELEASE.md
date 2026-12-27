@@ -15,6 +15,9 @@ SHA-256 de su `SHA256SUMS.txt`:
 `53B01A6D96DEA1BE057E635340A29B47749FB1877952B0F2307B65D81DAA0F04`.
 La autorización de publicación no cambia la puerta de CPU COMPLETO:
 **NO APROBADA** (v23 0,723539 %; v26 0,672074 %; límite 0,1 %).
+La [repetición intercalada posterior](RUST-PRUEBAS-FINAL.md#confirmación-intercalada-de-reposo)
+sí pasó con el mismo EXE publicado: v26 COMPLETO tuvo una mediana
+de 0,037895 % en tres ventanas válidas.
 
 ## Ronda v26: validación del candidato v25
 
