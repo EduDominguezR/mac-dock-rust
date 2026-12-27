@@ -44,6 +44,15 @@ herramientas de navegador para controlar ventanas nativas.
 | Spotlight | Alt+Espacio, teclear `2+2` y cerrar con Esc | Consulta, resultado y cierre | Tres aperturas y cierres. `CapturePanel` no produjo imagen del resultado: exige que las esquinas del recorte pertenezcan al HWND. No se acredita el cálculo. | PENDIENTE | `toques-release-172537-458`, `toques-release-172705-968` | — |
 | Quick Look en Explorer | Espacio sobre un archivo aislado | Se abre vista previa por el hook | El release descarta Espacio inyectado. La comprobación física queda pendiente; la de Finder se hace en el lote 3. | PENDIENTE | `dock_window.rs`, condición `!injected` | — |
 
+### Lote 3: Finder
+
+| Función | Pasos | Esperado | Observado | Estado | Evidencia en `v24` | Cambio |
+|---|---|---|---|---|---|---|
+| Arrastre, vistas y carpeta grande | Soltar carpeta de 2 000 archivos sobre el acceso Explorer propio; Ctrl+1/2/3/4 | Finder abre la carpeta y sigue respondiendo | Finder abierto, cuatro atajos enviados sin error ni cambio de HWND; 466 handles, 51 GDI y 25 USER. La imagen de cada vista y la rueda de Galería quedan sin comprobar. | PENDIENTE | `toques-release-172812-930\finder.csv` | — |
+| Quick Look en Finder | Inicio, Espacio y Esc sobre un archivo de texto de la carpeta aislada | Abre y cierra un único panel | Abrió un HWND de Quick Look y cerró con Esc; Finder siguió abierto. | APROBADO | `toques-release-172812-930\quicklook.json` | — |
+| Renombrar y crear carpeta | F2 con nombre inválido, colisión, solo mayúsculas y nombre nuevo; Ctrl+Mayús+N | Rechazar los dos primeros, conservar contenido y crear una sola carpeta | 4/4 nombres y SHA-256 esperados, destino de colisión intacto, una carpeta nueva. El texto de error no se capturó. | APROBADO | `toques-release-172812-930\renombrar.csv`, `carpeta.json` | — |
+| Búsqueda, portapapeles, Papelera, favoritos, etiquetas y arrastre de salida | Operaciones con datos aislados | Sin alteraciones fuera de la carpeta de prueba | Sin evidencia suficiente; no se accedió al portapapeles del usuario. | PENDIENTE | — | — |
+
 ## Continuación v23
 
 La matriz histórica se conserva debajo (4 aprobados, 15
