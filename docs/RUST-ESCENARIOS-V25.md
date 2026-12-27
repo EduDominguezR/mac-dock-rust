@@ -165,6 +165,22 @@ por el límite del conductor no se suma. Evidencia:
 `%TEMP%\opencode\v27\win-matriz.json` y `toques-lote-1.csv` a
 `toques-lote-6.csv`.
 
+### B9: barrido del Dock y paneles
+
+El conductor reordenó los accesos de prueba A/B a B/A y añadió C
+entre ambos por arrastre. Abrió el Lanzador desde el Dock, introdujo
+una consulta y cerró con Escape. Ajustes abrió desde el menú
+contextual y cerró con Escape. Los cinco casos salieron sin eventos
+de aplicación ni cambios en el área de trabajo.
+
+La ventana maximizada del conductor es `WindowsForms10`, clase
+que `dock_covered` excluye de la detección de cobertura. Ese caso
+no verifica la autoocultación. La ventana sin bordes sí obtuvo el
+foco y cubrió el monitor; el Dock siguió visible y respondió. Esto
+no reproduce pantalla completa exclusiva, condición para ocultar
+el Dock en modo juego. Evidencia:
+`%TEMP%\opencode\v27\b9-100215420.csv` y las rutas que enumera.
+
 ## Historial v25
 
 Base: `e8b53c0`. La entrega publicada sigue siendo v23. Las pruebas

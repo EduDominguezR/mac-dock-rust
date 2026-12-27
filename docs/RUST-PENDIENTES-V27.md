@@ -39,7 +39,8 @@ Una prueba parcial no cierra su fila.
 | B6 | Dependencias ausentes, errores de proveedores y mensajes simulados de Windows | PENDIENTE |
 | B7 | Espacio en una ventana de Explorer propia | CERRADO con [entrada sintética marcada en el arnés](RUST-ESCENARIOS-V25.md#b7-espacio-en-explorer). |
 | B8 | Matriz Win y latencia en el arnés | CERRADO: [300 toques marcados y sus latencias](RUST-ESCENARIOS-V25.md#b8-tecla-windows). |
-| B9 | Instancia única, autoocultación y esquinas, favoritos, pilas, vistas previas, animaciones, indicador de actividad y modo juego de prueba | PENDIENTE |
+| B9 | Favoritos del Dock, búsqueda del Lanzador y acceso a Ajustes | CERRADO para [arrastre, búsqueda y cierre](RUST-ESCENARIOS-V25.md#b9-barrido-del-dock-y-paneles). |
+| B9 | Autoocultación, esquinas, pilas, vistas previas, animaciones, indicador de actividad y modo juego | PENDIENTE: instancia única en B4; WindowsForms no acredita cobertura ni pantalla completa exclusiva. |
 | B9 | Lanzador por categorías y apertura de una app permitida; búsqueda, etiquetas, favoritos, portapapeles, Papelera y arrastre de Finder | PENDIENTE |
 | B9 | Menús de barra, Centro con sesión propia y volumen reversible, periféricos, Ajustes y persistencia de widgets tras recarga | PENDIENTE |
 | 5 | Lanzador: catálogo, invalidación, cachés, iconos, primer fotograma y tiempos frío/caliente | PENDIENTE |
