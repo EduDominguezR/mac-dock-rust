@@ -37,6 +37,22 @@ crecimiento a archivos nuevos en `registry\cache` o `registry\index`
 en esta ronda (`v23\cargo-inventario-v23.json`,
 `v23\limpieza-cargo-v23.csv`).
 
+| Momento | Bytes libres en C: |
+|---|---:|
+| Entrada | 39 053 635 584 |
+| Mínimo observado | 37 310 345 216 |
+| Antes de la limpieza final | 37 603 082 240 |
+| Tras limpiar y esperar 120 s | 39 347 245 056 |
+| Saldo | **+293 609 472** |
+
+La última limpieza retiró 1 761 964 037 B de temporales de v23
+(target, exportaciones, copias extraídas y archivos de prueba).
+Se conservan el candidato, el archivo histórico y la evidencia.
+Los 39 archivos C# y los diez publicados de v21 coinciden con
+sus hashes previos. Defender: 10 IDs observados de 14 admitidos,
+0 nuevos. No quedaron procesos MacDock de prueba.
+Inventario y cierre: `v23\retirados-v23.csv` y `v23\salida-v23.json`.
+
 ## Ronda v22
 
 Medición con `(Get-PSDrive C).Free`. Se usó un solo target y se lo

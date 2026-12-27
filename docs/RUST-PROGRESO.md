@@ -13,6 +13,10 @@ exterior corto del contexto del Dock se reprodujo y se corrigió;
 10/10 verificaciones en el release. La bandeja completó 10 ciclos
 por cada origen, con el Dock responsivo. Pasan 413 unitarias en
 cada configuración, fmt y Clippy.
+El portable completó 1 828,11 s en un solo PID. El reposo
+intercalado tuvo doce ventanas válidas; COMPLETO midió 13,30 MiB
+y 0,037408 % de CPU. El saldo de disco tras 120 s fue de
++293 609 472 B respecto de la entrada.
 v21 permanece publicada. El barrido y las puertas de v23 se
 registran en [RUST-PRUEBAS-FINAL](RUST-PRUEBAS-FINAL.md#ronda-v23).
 
