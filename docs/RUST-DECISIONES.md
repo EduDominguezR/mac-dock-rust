@@ -19,6 +19,11 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   usa Vivo y Estático para medir una diferencia real de configuración.
   La confirmación intercalada usa los mismos INI originales y omite
   `Diagnostico=1`; no se usa Estático para aprobar COMPLETO.
+- La conciliación de `^` debe elegir el desbordamiento cuyo monitor
+  coincide con el ancla, incluso al vencer el plazo. Si Windows no
+  ofrece bandeja en ese monitor, no se opera sobre la de otro.
+  Se mantiene el trabajador MTA y el acceso manual a la bandeja
+  de Windows como alternativa.
 
 ## Ronda v26
 

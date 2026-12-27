@@ -162,7 +162,7 @@ pub fn overflow_class(class: &str) -> bool {
     )
 }
 
-pub fn visible_overflows() -> Vec<isize> {
+fn visible_overflows() -> Vec<isize> {
     let mut windows = Vec::new();
     win32::enum_windows(|hwnd| {
         if overflow_class(&win32::class_name(hwnd))
@@ -176,6 +176,42 @@ pub fn visible_overflows() -> Vec<isize> {
         true
     });
     windows
+}
+
+pub fn monitor_at(anchor: (i32, i32)) -> isize {
+    win32::monitor_from_point(
+        crate::Point {
+            x: anchor.0,
+            y: anchor.1,
+        },
+        2,
+    )
+}
+
+fn overflow_on_monitor(
+    target: isize,
+    windows: impl IntoIterator<Item = isize>,
+    monitor_of: impl Fn(isize) -> isize,
+) -> Option<isize> {
+    if target == 0 {
+        return None;
+    }
+    windows.into_iter().find(|&hwnd| monitor_of(hwnd) == target)
+}
+
+fn visible_overflow_on_monitor(target: isize) -> Option<isize> {
+    overflow_on_monitor(target, visible_overflows(), |hwnd| {
+        win32::monitor_from_window(hwnd, 0)
+    })
+}
+
+pub fn visible_overflow_at(anchor: (i32, i32)) -> Option<isize> {
+    visible_overflow_on_monitor(monitor_at(anchor))
+}
+
+#[cfg(feature = "test-harness")]
+pub fn has_visible_overflow() -> bool {
+    !visible_overflows().is_empty()
 }
 
 fn contains(rect: Rect, point: (i32, i32)) -> bool {
@@ -212,20 +248,15 @@ fn execute(
 ) -> Reply {
     let monitors = crate::monitors();
     let monitor = monitors.iter().find(|m| contains(m.bounds, request.anchor));
-    let target_monitor = win32::monitor_from_point(
-        crate::Point {
-            x: request.anchor.0,
-            y: request.anchor.1,
-        },
-        2,
-    );
+    let target_monitor = monitor_at(request.anchor);
     let mut tray = None;
     win32::enum_windows(|hwnd| {
         if matches!(
             win32::class_name(hwnd).as_str(),
             "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
         ) && explorer_window(hwnd)
-            && win32::monitor_from_window(hwnd, 2) == target_monitor
+            && win32::monitor_from_window(hwnd, 0) == target_monitor
+            && target_monitor != 0
         {
             tray = Some(hwnd);
         }
@@ -240,12 +271,7 @@ fn execute(
         placement: None,
         diagnostics: Vec::new(),
     };
-    let find = || {
-        let windows = visible_overflows();
-        windows
-            .into_iter()
-            .find(|&h| win32::monitor_from_window(h, 2) == target_monitor)
-    };
+    let find = || visible_overflow_on_monitor(target_monitor);
     reply.window = find();
     let Some(desired) = request.desired else {
         return reply;
@@ -331,6 +357,23 @@ fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reconciliation_ignores_visible_overflows_on_other_monitors() {
+        let monitor_of = |hwnd| match hwnd {
+            10 => 1,
+            20 => 2,
+            _ => 0,
+        };
+        for round in 0..300 {
+            let windows = if round % 2 == 0 { [10, 20] } else { [20, 10] };
+            assert_eq!(overflow_on_monitor(1, windows, monitor_of), Some(10));
+            assert_eq!(overflow_on_monitor(2, windows, monitor_of), Some(20));
+            assert_eq!(overflow_on_monitor(1, [20, 30], monitor_of), None);
+            assert_eq!(overflow_on_monitor(0, [30], monitor_of), None);
+        }
+    }
+
     #[test]
     fn placement_clamps_and_flips_at_all_scales() {
         let work = Rect {

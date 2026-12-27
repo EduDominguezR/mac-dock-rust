@@ -1,5 +1,24 @@
 # RUST-ARQUITECTURA — Estado y grafo
 
+## Bandeja en la ronda v27
+
+Dock y barra superior comparten el trabajador MTA. La apertura y
+la conciliación seleccionan ventanas de Explorer visibles, del
+monitor del ancla, sin ocultación de DWM y con un rectángulo válido.
+Al cambiar de pantalla se invalida la generación anterior. Al pulsar
+en otro monitor durante una operación, una respuesta anterior deja
+paso a la intención nueva y no reemplaza la ventana del monitor actual.
+No se elige una ventana de otro monitor si el monitor solicitado
+carece de desbordamiento.
+
+El controlador vence la solicitud a los cinco segundos. El trabajador
+limita a cuatro segundos la confirmación visual posterior a `Invoke`,
+siempre que la llamada COM haya retornado. Un proveedor que no
+retorne puede dejar ocupado al trabajador de forma indefinida: no
+se fuerza la salida del hilo ni se duplica la solicitud. La UI vuelve
+a conciliar cuando llega la respuesta tardía. La bandeja de Windows,
+si está disponible, sigue siendo la alternativa manual.
+
 ## Integraciones de v20
 
 - `TaskbarRuntime` posee un controlador de bandeja para ambos puntos de

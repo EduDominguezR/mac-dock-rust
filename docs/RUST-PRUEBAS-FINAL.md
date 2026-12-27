@@ -93,6 +93,26 @@ mediana de CPU total del sistema en las ventanas COMPLETO fue
 Evidencia: `%TEMP%\opencode\v27\intercalado\REPOSO-v27.md`,
 `comparacion-v27.json` y `presupuestos-v27.json`.
 
+### Bandeja en Windows 11
+
+La selección por monitor y las respuestas de generaciones anteriores
+pasaron pruebas de 300 rondas con dobles. El controlador pasó también
+300 rondas de caducidad, proveedor ausente y recuperación. Suites
+de los crates afectados: 48 unitarias nativas y 235 de aplicación.
+
+Con el mismo arnés de depuración se completaron 10 rondas desde el
+Dock y 10 desde la barra superior, con clic sobre la superficie
+propia para abrir o cerrar y clic exterior en otra ventana propia.
+Se observaron 40/40 transiciones en cada origen; el Dock respondió
+en todas. Máximos desde el clic al sondeo: 316 ms (Dock) y 334 ms
+(barra). No se registraron eventos 1000/1001/1002, restos del
+desbordamiento al finalizar ni cambios en el área de trabajo.
+
+Registros en `%TEMP%\opencode\v27`: `resumen-bandeja.json`,
+`toques-arnes-final-233519-133`, `toques-arnes-final-233620-615`.
+NO VERIFICADOS: monitor secundario físico, reinicio real de Explorer,
+proveedor UIA colgado, tooltip y menú contextual de un icono.
+
 ## Ronda v26: puertas del candidato v25
 
 - `cargo fmt --all -- --check` y Clippy de workspace con `-D warnings`,

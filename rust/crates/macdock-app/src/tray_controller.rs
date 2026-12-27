@@ -1,4 +1,4 @@
-use macdock_native::tray_worker::{Reply, Request, Worker};
+use macdock_native::tray_worker::{monitor_at, visible_overflow_at, Reply, Request, Worker};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -8,6 +8,7 @@ pub enum Phase {
     Open,
     Closing,
     Unavailable,
+    Timeout,
 }
 
 pub struct Controller {
@@ -22,6 +23,7 @@ pub struct Controller {
     id: u64,
     intent: bool,
     anchor: (i32, i32),
+    submitted_monitor: isize,
     deadline: Option<Instant>,
     in_flight: bool,
     expired: Option<u64>,
@@ -45,6 +47,7 @@ impl Default for Controller {
             id: 0,
             intent: false,
             anchor: (0, 0),
+            submitted_monitor: 0,
             deadline: None,
             in_flight: false,
             expired: None,
@@ -71,6 +74,10 @@ impl Controller {
             self.error
                 .get_or_insert_with(|| "Trabajador de bandeja ocupado".into());
             return;
+        }
+        if self.anchor != anchor && monitor_at(self.anchor) != monitor_at(anchor) {
+            self.window = visible_overflow_at(anchor);
+            self.intent = self.window.is_some();
         }
         self.intent = !self.intent;
         self.anchor = anchor;
@@ -103,6 +110,7 @@ impl Controller {
         };
         if self.worker.as_ref().is_some_and(|w| w.request(request)) {
             self.in_flight = true;
+            self.submitted_monitor = monitor_at(self.anchor);
             self.observing = desired.is_none();
             self.clicked_during_observation = false;
             self.deadline = Some(Instant::now() + Duration::from_secs(5));
@@ -155,17 +163,22 @@ impl Controller {
             if self.expired == Some(reply.id) {
                 self.expired = None;
                 if !self.in_flight {
-                    let window = crate::dock_utilities::find_visible_overflow();
-                    self.reconcile_expired(window);
+                    let error = if monitor_at(self.anchor) == self.submitted_monitor {
+                        reply.error
+                    } else {
+                        None
+                    };
+                    self.recover_after_timeout(visible_overflow_at(self.anchor), error);
                 }
                 continue;
             }
-            if self.accept(reply) {
+            let anchor = self.anchor;
+            if self.accept_on_monitor(reply, monitor_at(anchor), || visible_overflow_at(anchor)) {
                 self.submit(Some(self.intent), notify);
             }
         }
         if self.deadline.is_some_and(|d| Instant::now() >= d) {
-            let window = crate::dock_utilities::find_visible_overflow();
+            let window = visible_overflow_at(self.anchor);
             self.expire(window);
         }
         if self.observe_pending
@@ -177,14 +190,43 @@ impl Controller {
         }
     }
 
-    fn reconcile_expired(&mut self, window: Option<isize>) {
+    fn accept_on_monitor(
+        &mut self,
+        mut reply: Reply,
+        monitor: isize,
+        visible: impl FnOnce() -> Option<isize>,
+    ) -> bool {
+        if reply.id != self.id {
+            return false;
+        }
+        if monitor != self.submitted_monitor {
+            reply.window = visible();
+            reply.monitor = None;
+            reply.invoked = false;
+            reply.error = None;
+            reply.placement = None;
+        }
+        self.accept(reply)
+    }
+
+    fn reconcile_visible(&mut self, window: Option<isize>, without_window: Phase) {
         self.window = window;
         self.intent = window.is_some();
         self.phase = if self.intent {
             Phase::Open
         } else {
-            Phase::Unavailable
+            without_window
         };
+    }
+
+    fn recover_after_timeout(&mut self, window: Option<isize>, error: Option<String>) {
+        self.error = if window.is_some() { None } else { error };
+        let without_window = if self.error.is_some() {
+            Phase::Unavailable
+        } else {
+            Phase::Closed
+        };
+        self.reconcile_visible(window, without_window);
     }
 
     fn expire(&mut self, window: Option<isize>) {
@@ -197,7 +239,7 @@ impl Controller {
         self.in_flight = false;
         self.observing = false;
         self.error = Some("UI Automation no respondió dentro del plazo".into());
-        self.reconcile_expired(window);
+        self.reconcile_visible(window, Phase::Timeout);
     }
 
     pub fn event(&mut self, event: u32, hwnd: isize, notify: isize) {
@@ -223,6 +265,7 @@ impl Controller {
         }
         self.phase = Phase::Closed;
         self.window = None;
+        self.error = None;
         self.intent = false;
         self.in_flight = false;
         self.expired = None;
@@ -264,8 +307,28 @@ mod tests {
             assert_eq!(state.window, visible);
             assert_eq!(state.active(), visible.is_some());
             assert!(state.error.is_some());
+            assert_eq!(
+                state.phase,
+                if visible.is_some() {
+                    Phase::Open
+                } else {
+                    Phase::Timeout
+                }
+            );
             assert!(!state.accept(reply(old_id, None, None)));
             assert_eq!(state.window, visible);
+            state.recover_after_timeout(None, Some("proveedor no disponible".into()));
+            assert_eq!(state.phase, Phase::Unavailable);
+            state.recover_after_timeout(visible, None);
+            assert!(state.error.is_none());
+            assert_eq!(
+                state.phase,
+                if visible.is_some() {
+                    Phase::Open
+                } else {
+                    Phase::Closed
+                }
+            );
             state.invalidate();
             assert_eq!(state.phase, Phase::Closed);
             assert_eq!(state.expired, None);
@@ -288,6 +351,11 @@ mod tests {
             state.phase = Phase::Closing;
             assert!(!state.accept(reply(state.id, None, None)));
             assert_eq!(state.phase, Phase::Closed);
+            state.phase = Phase::Closing;
+            state.in_flight = true;
+            state.click((10, 10), 0);
+            assert!(state.accept(reply(state.id, None, None)));
+            assert!(state.intent);
             let old = state.id;
             state.invalidate();
             assert!(!state.accept(reply(old, Some(8), None)));
@@ -305,5 +373,29 @@ mod tests {
         assert!(state.active());
         assert!(!state.accept(reply(1, None, Some("ausente"))));
         assert_eq!(state.phase, Phase::Unavailable);
+    }
+
+    #[test]
+    fn reply_from_previous_monitor_cannot_override_new_intent() {
+        for id in 1..=300 {
+            let mut state = Controller {
+                id,
+                submitted_monitor: 1,
+                phase: Phase::Opening,
+                in_flight: true,
+                intent: true,
+                ..Default::default()
+            };
+            assert!(state.accept_on_monitor(reply(id, Some(7), Some("fallo anterior")), 2, || None));
+            assert_eq!(state.window, None);
+            assert!(state.intent);
+            assert!(!state.in_flight);
+            assert!(state.error.is_none());
+            assert!(
+                !state.accept_on_monitor(reply(id - 1, Some(7), None), 2, || {
+                    panic!("una respuesta obsoleta no debe consultar ventanas")
+                })
+            );
+        }
     }
 }

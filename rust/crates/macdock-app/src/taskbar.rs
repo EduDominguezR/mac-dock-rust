@@ -809,13 +809,11 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
 
     /// Cambio de pantalla/DPI (`OnDisplayChanged`).
     pub fn on_display_change(&mut self, hide_taskbar: bool, diag: bool, full_app: bool) {
-        if !self.active || self.restored {
+        if self.restored {
             return;
         }
-        self.cache_ready = false;
-        self.tray_main = 0;
-        self.tray_all.clear();
-        if hide_taskbar {
+        self.discard_tray_state();
+        if self.active && hide_taskbar {
             self.apply_policy(hide_taskbar, diag, full_app);
         }
     }

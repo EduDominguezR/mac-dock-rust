@@ -6743,13 +6743,19 @@ fn burst_loop_inner(
                 }
                 st.taskbar
                     .tray_timers(std::time::Instant::now(), hide, diag, full);
-                if st.taskbar.overflow_error() {
-                    if let Some(item) = st
-                        .items
-                        .iter_mut()
-                        .find(|i| i.kind == ItemKind::HiddenIcons)
-                    {
-                        item.name = "No se pudo abrir los iconos ocultos".into();
+                let overflow_name = if st.taskbar.overflow_error() {
+                    "No se pudo abrir. Usa la bandeja de Windows"
+                } else {
+                    "Mostrar iconos ocultos"
+                };
+                if let Some(item) = st
+                    .items
+                    .iter_mut()
+                    .find(|i| i.kind == ItemKind::HiddenIcons)
+                {
+                    if item.name != overflow_name {
+                        item.name.clear();
+                        item.name.push_str(overflow_name);
                     }
                 }
             }
@@ -8436,9 +8442,10 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
         return 1;
     };
     if std::env::var_os("MACDOCK_TEST_TRAY_DESKTOP").is_some() {
-        use crate::dock_utilities::{find_visible_overflow, work_area_for_anchor};
+        use crate::dock_utilities::work_area_for_anchor;
+        use macdock_native::tray_worker::{has_visible_overflow, visible_overflow_at};
         use std::time::Instant;
-        if win32::session_locked() || find_visible_overflow().is_some() {
+        if win32::session_locked() || has_visible_overflow() {
             return 2;
         }
         let Some(_fixture) = macdock_native::tray_worker::FixtureIcon::add(setup.window.hwnd())
@@ -8497,16 +8504,16 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
             let opened = toggle() == Ok(true);
             let elapsed = started.elapsed().as_millis();
             let placement = setup.state.borrow().taskbar.overflow_placement();
-            let rect = find_visible_overflow().and_then(|hwnd| {
+            let rect = visible_overflow_at(anchor).and_then(|hwnd| {
                 Some((
                     win32::get_window_rect(hwnd)?,
                     work_area_for_anchor(Some(anchor), hwnd),
                 ))
             });
             let closing = Instant::now();
-            let closed = find_visible_overflow().is_some()
+            let closed = visible_overflow_at(anchor).is_some()
                 && toggle() == Ok(false)
-                && find_visible_overflow().is_none();
+                && visible_overflow_at(anchor).is_none();
             let close_ms = closing.elapsed().as_millis();
             use std::fmt::Write;
             let _ = writeln!(

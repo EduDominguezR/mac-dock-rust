@@ -11,7 +11,9 @@ Una prueba parcial no cierra su fila.
 | 1 | Puerta de CPU COMPLETO | CERRADO: [12 ventanas válidas](RUST-PRUEBAS-FINAL.md#confirmación-intercalada-de-reposo); v26 0,037895 % de CPU y 11,24 MiB. |
 | 1.1 | Comparar los INI históricos con los de la ronda v26 | CERRADO: [mismos SHA-256 por perfil](RUST-PRUEBAS-FINAL.md#comparación-histórica-ampliada-del-reposo). |
 | 1.2–1.4 | Atribuir el pico de CPU y medir por función | BLOQUEADO para el pico histórico: no se reprodujo, no hay contadores por función de esas ventanas. [Diagnóstico actual de cristal](RUST-PRUEBAS-FINAL.md#primera-comparación-diagnóstica-en-v27); el desglose restante no está verificado. |
-| 2 | Bandeja: monitor, conciliación, apertura/cierre, proveedor y recuperación | PENDIENTE |
+| 2.1 | Selección y conciliación de bandeja por monitor | CERRADO con dobles: 300 rondas de selección y 300 de respuesta de otro monitor. Monitor secundario real no verificado. |
+| 2.2 | Plazo, proveedor ausente/no responsivo, recuperación y acceso nativo | CERRADO con dobles: 300 rondas de caducidad y recuperación. Bloqueo real del proveedor no provocado; un proveedor que no retorna puede retener el trabajador. |
+| 2.3 | Apertura y cierre por ambos controles y por clic exterior | CERRADO: [10 rondas por origen en Windows 11](RUST-PRUEBAS-FINAL.md#bandeja-en-windows-11). Tooltip y menú de icono propios no comprobados. |
 | 3 | Finder: columnas, galería, búsqueda, operaciones, archivos externos y escala | PENDIENTE |
 | B0 | Entradas numéricas externas, incluidos todos los campos de configuración | PENDIENTE |
 | B1 | Pánicos, reentrada y mensajes de procedimientos de ventana propios | PENDIENTE |
