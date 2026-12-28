@@ -100,6 +100,11 @@ Las esquinas pasaron en el arnés v30. Brillo y porcentaje de batería
 coincidieron con WMI, en lectura. Los controles reales requieren la
 comprobación manual. El escenario Vivo del banco de cristal de
 paneles salió con error, sin capturas en Lanzador, Centro y mezclador.
+`dock_window.rs` conserva los datos de periféricos en el estado
+del Dock y entrega la misma lista al widget y a la Isla cuando
+corresponde. La comparación de firmas evita repintar el Dock
+cuando no cambia esa lista. Esto no mide todas las lecturas de
+batería del sistema que realizan las otras superficies.
 
 ## 13. Widgets
 
@@ -129,6 +134,7 @@ reproducción, letras y volumen con una sesión real.
 Al finalizar la reproducción, el reproductor suelta el receptor de
 PCM; el visualizador usa la mezcla del sistema. La petición de
 letras consulta el permiso de red y se limita al título y artista.
+`MusicaLetrasEnLinea` viene desactivada por defecto.
 No se ensayó la consulta a un servicio en línea.
 `macdock-native/src/sys.rs` concentra lectura y transporte GSMTC
 en un trabajador MTA con cola de ocho. Libera el gestor y COM tras
