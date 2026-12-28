@@ -4636,8 +4636,80 @@ pub fn run_finder_operations_test(data_dir: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(feature = "test-harness")]
+fn verify_finder_file_fixtures(data_dir: &str) -> std::io::Result<()> {
+    let dir = Path::new(data_dir);
+    let tree = dir.join("arbol");
+    let (entries, issue) = load_entries(&tree.to_string_lossy(), false);
+    if let Some(issue) = issue {
+        return Err(std::io::Error::other(issue));
+    }
+    let entry = |name: &str| {
+        entries
+            .iter()
+            .find(|entry| entry.name == name)
+            .ok_or_else(|| std::io::Error::other(format!("Falta {name}")))
+    };
+    let link = entry("roto.lnk")?;
+    let (target, _, _) = macdock_native::shell_com::read_lnk(Path::new(&link.path))
+        .ok_or_else(|| std::io::Error::other("No se pudo leer el acceso directo"))?;
+    let expected_target = tree.join("no-existe.txt");
+    if link.is_dir
+        || !target.eq_ignore_ascii_case(&expected_target.to_string_lossy())
+        || expected_target.exists()
+    {
+        return Err(std::io::Error::other("Destino incoherente del acceso roto"));
+    }
+    let junction = entry("union")?;
+    if !junction.is_dir || preview_blocked(&junction.path).is_none() {
+        return Err(std::io::Error::other("Tipo o vista previa de la unión"));
+    }
+    let (children, issue) = load_entries(&junction.path, false);
+    if issue.is_some() || children.len() != 1 || children[0].name != "marcador.txt" {
+        return Err(std::io::Error::other("No se pudo navegar la unión propia"));
+    }
+    let large = entry("grande.mp4")?;
+    if large.size != 67_108_864 || large.is_dir || !media_thumbnail_eligible(&large.path) {
+        return Err(std::io::Error::other("Metadatos del archivo grande"));
+    }
+    let pdf = entry("truncado.pdf")?;
+    if pdf.is_dir || !media_thumbnail_eligible(&pdf.path) {
+        return Err(std::io::Error::other("El PDF no llegó al proveedor"));
+    }
+    let thumbnail = finder_thumbnail(&pdf.path, 96).map(|(width, height, _)| (width, height));
+    let favorites = sidebar_favorites(data_dir, |_| None);
+    if favorites.len() != FAVORITE_LIMIT + 1
+        || favorites[1..].iter().enumerate().any(|(index, favorite)| {
+            !favorite.favorite
+                || !favorite.missing
+                || !favorite
+                    .path
+                    .ends_with(&format!("\\favorito-{:03}", index + 1))
+        })
+    {
+        return Err(std::io::Error::other("Orden, límite o estado de favoritos"));
+    }
+    std::fs::write(
+        dir.join("archivos-estado.txt"),
+        format!(
+            "Acceso roto: destino propio ausente\nUnión: listado y vista previa bloqueada\n\
+             MP4: {} bytes\nPDF: miniatura {thumbnail:?}\nFavoritos: {} de 220, en orden\n",
+            large.size, FAVORITE_LIMIT,
+        ),
+    )
+}
+
+#[cfg(feature = "test-harness")]
 pub fn run_finder_test(data_dir: &str) -> i32 {
     macdock_native::set_process_dpi_awareness_per_monitor_v2();
+    if std::env::var_os("MACDOCK_TEST_FINDER_FILES").is_some() {
+        return match verify_finder_file_fixtures(data_dir) {
+            Ok(()) => 0,
+            Err(err) => {
+                crate::out(&format!("FINDER_ARCHIVOS_FAIL: {err}"));
+                1
+            }
+        };
+    }
     let dir = Path::new(data_dir);
     let _ = std::fs::create_dir_all(dir);
     // Árbol de demostración dentro de la carpeta de datos aislada.
