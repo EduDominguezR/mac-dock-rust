@@ -2,6 +2,21 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v31
+
+- v28 se conserva hasta superar todas las puertas. El presupuesto de
+  Vivo no permite sacrificar el suelo de cadencia ni aplazar una
+  solicitud urgente por el intervalo de cambios sostenidos. Si se
+  consumieron las cuatro capturas de la última ventana de un segundo,
+  la solicitud también debe respetar ese límite global.
+- Las marcas de reloj alrededor de una llamada GDI miden su duración
+  observada. No se atribuirá a transferencia pura el tiempo que la
+  API no separa de espera o sincronización.
+- Desktop Duplication queda fuera del producto. El arnés ya tiene una
+  sonda DXGI/D3D11; adoptarlo exigiría comprobar la exclusión de nuestras
+  ventanas, el coste de memoria del dispositivo y del staging, y la
+  recuperación al cambiar de monitor o perder acceso al escritorio.
+
 ## Ronda v30
 
 - Entrada en `master` (`cdeadf3`): árbol limpio salvo `referencias\`

@@ -1,5 +1,10 @@
 # RUST-MEMORIA — Presupuesto y desglose de memoria (MacDock Rust)
 
+El [comparativo v31](RUST-PRUEBAS-FINAL.md#ronda-v31) distingue
+memoria privada de Working Set, CPU de proceso de CPU del sistema y
+el régimen fijo del cambiante. Las muestras del intermedio de
+cadencia no representan al candidato final.
+
 Evaluación v30 con fondo cambiante: 11,63 MiB de memoria privada y
 52,62 MiB de Working Set (v28: 11,51 y 52,96 MiB). Se mide cada
 régimen por separado; ver [muestras](RUST-PRUEBAS-FINAL.md#ronda-v30).

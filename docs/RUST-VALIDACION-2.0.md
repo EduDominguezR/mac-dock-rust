@@ -1,5 +1,9 @@
 # Validación visual y de memoria de MacDock 2.0 (Rust)
 
+Para v31, consulta el [registro de puertas](RUST-PENDIENTES-V31.md) y
+[las pruebas](RUST-PRUEBAS-FINAL.md#ronda-v31). Las pruebas de v28 y
+v30 siguen identificadas por su propio ejecutable.
+
 El [comparativo v30](RUST-PRUEBAS-FINAL.md#vivo-con-fondo-cambiante)
 midió CPU y memoria con fondo propio. Esta comparación no acredita
 igualdad de fotogramas, intervalo mínimo ni primera reacción de Vivo.
