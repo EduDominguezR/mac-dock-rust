@@ -23,6 +23,15 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   `VALIDACION-2.0.md`, `WIDGETS.md`) se corresponden con los
   existentes `RUST-PARITY.md`, `RUST-VALIDACION-2.0.md` y
   `RUST-WIDGETS.md`. No se duplican.
+- Corrección del propietario al protocolo de reposo: una ventana
+  es válida si el primer plano permanece **inalterado** durante
+  los 180 s, no si pertenece al Dock o al fondo propio. El fondo
+  solo debe ser visible y cambiar. Se registran propietario, HWND
+  y clase del primer plano al inicio y al final, y se descarta la
+  ventana si cambia. Se retiran los añadidos de entrada del
+  conductor para forzar primer plano; no se cierran ni se combaten
+  los paneles ajenos de Windows. Tope de tres reintentos por celda
+  y 30 min totales para esta búsqueda.
 
 ## Ronda v29
 
