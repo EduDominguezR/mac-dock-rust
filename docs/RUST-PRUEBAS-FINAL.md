@@ -1,5 +1,45 @@
 # Pruebas finales de MacDock Rust · v9
 
+## Ronda v29
+
+### Coste de Vivo con fondo cambiante
+
+El arnés de diagnóstico derivado de `816cb12` midió 185,52 s con
+el mismo INI CRISTAL de v28 y una ventana propia que cambió de
+color 9,11 veces/s. Tras el calentamiento registró 417 capturas
+(2,44/s), 474 intentos de composición y 248 desenfoques.
+
+| Operación | Tiempo medio de pared | Datos por operación |
+|---|---:|---:|
+| Captura GDI y lectura de píxeles | 17,72 ms | 407 387 B de píxeles |
+| Recorte, reducción y composición, incluida la reutilización | 2,74 ms | 324 593 B recortados y 8808 B reducidos |
+| Desenfoque, incluido en composición | 1,33 ms | Solo en 248 intentos |
+
+El ancho y el alto máximos observados por separado fueron 1920 y
+780 px. El motor toma las regiones solicitadas y puede agruparlas.
+La captura reserva un bitmap compatible y un vector de salida.
+El recorte crea otro vector y el desenfoque usa dos buffers a
+resolución reducida. La tabla cuenta los píxeles observados; GDI+
+puede reservar memoria adicional. La imagen se reduce antes de
+desenfocarla y se reutiliza la composición si los píxeles reducidos
+coinciden.
+
+En los tramos comparables sin arnés, el tiempo por captura fue
+17,25 ms en v26 y 17,27 ms en v28. La cadencia bajó de 3,02 a
+2,58 capturas/s; la CPU del proceso pasó de 0,482231 % a 0,447464 %.
+El cociente de CPU total por captura/s fue 0,160 y 0,173 puntos
+de CPU, respectivamente; este cociente incluye el resto del proceso.
+Un fondo animado que cambia píxeles en las regiones capturadas
+puede provocar este régimen. La cadencia ya está limitada y la
+CPU de Vivo queda **NO APROBADA** frente al 0,1 %.
+
+La traza no aisló un ahorro de captura atribuible a sus
+asignaciones ni acreditó una mejora del 25 % que conservara
+los píxeles de salida. Se conservó el candidato exacto y no se
+hizo un A/B de una variante. El arnés midió 0,501116 % de CPU;
+esa cifra no corresponde al release. Evidencia:
+`%TEMP%\opencode\v29\coste.json` y `ventana-arnes-CRISTAL-20261227-191831-708`.
+
 ## Ronda v28
 
 ### Fondo fijo y cambiante con v26

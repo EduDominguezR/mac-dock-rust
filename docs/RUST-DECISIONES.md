@@ -16,6 +16,10 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   de título no validó el foco; se omitió Alt cuando el primer plano
   era ajeno. La solicitud de mantener activa la sesión se liberó
   al salir del conductor.
+- Vivo: el arnés en TEMP separó captura y composición. El coste
+  superior fue captura más lectura GDI (17,72 ms), ya sobre
+  regiones acotadas. Como no se midió un ahorro del 25 % con los
+  píxeles de salida intactos, se conserva el EXE de `816cb12`.
 
 ## Ronda v28
 
