@@ -1,5 +1,10 @@
 # RUST-PARITY — Mapa de paridad C# → Rust
 
+La [matriz v30](INFORME-CIERRE-V30.md#matriz-de-validación) separa
+implementación, arnés y escritorio real. La cadencia experimental de
+Vivo no acredita paridad temporal; los resultados de v28 se mantienen
+identificados por versión.
+
 **Estado de v20.** Finder conserva las cuatro vistas y carga las
 columnas por lotes, fuera del hilo de interfaz. Galería usa el mismo
 desplazamiento y hit-test que Lista; la búsqueda distingue fallos del

@@ -1,5 +1,9 @@
 # RUST-ARQUITECTURA — Estado y grafo
 
+En la evaluación v30 se mantuvo un solo trabajador para cristal y se
+estudió un intervalo global en él. El agrupador puede esperar antes de
+inspeccionar solicitudes urgentes. Véase [el análisis v30](INFORME-CIERRE-V30.md#7-liquid-glass).
+
 ## Bandeja en la ronda v27
 
 Dock y barra superior comparten el trabajador MTA. La apertura y

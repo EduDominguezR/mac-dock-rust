@@ -1,5 +1,46 @@
 # Verificación manual de MacDock Rust
 
+## Ronda v30: validación reservada
+
+1. Usa `Releases-rust\MacDock-Portable.zip` de **v28**. En PowerShell,
+   coteja `Get-FileHash -Algorithm SHA256 .\MacDock-Portable.zip` con
+   `SHA256SUMS.txt`, extrae en una carpeta nueva y coteja también el
+   EXE. Si MacDock está abierto, ciérralo desde su menú cuando te
+   convenga. Desde la extracción, inicia con datos aislados:
+
+   ```powershell
+   $datos = Join-Path $env:TEMP ('MacDock-manual-' + [guid]::NewGuid())
+   New-Item -ItemType Directory -Path $datos | Out-Null
+   .\MacDock.exe --datos $datos
+   ```
+
+2. Prueba lupa, favoritos, indicadores, autoocultación y modo juego
+   del Dock. Recorre la barra superior, Isla y Centro con ventanas de
+   uso real. Abre `^` y verifica que pertenece a la bandeja nativa del
+   monitor del Dock. Prueba `Win+D` y Peek con widgets visibles; revisa
+   posición, restauración y el estado al volver a mostrarlos.
+3. Sigue la [lista de Win y Espacio físicos](#ronda-v29-teclas-físicas-en-v28).
+   Con tus monitores y niveles de DPI, comprueba texto, bordes y foco
+   cambiando de pantalla con tus ventanas. Prueba Finder y Quick Look
+   primero con copias prescindibles; usa OneDrive y unidades externas
+   solo si eliges acceder a ellas y tienes respaldo.
+4. Comprueba el mismo porcentaje de batería y estado de carga en el
+   Dock, Centro y widget con tus periféricos. Para medios, comprueba
+   título, artista, progreso, visualizador y pausa; verifica que el
+   volumen sobre un icono modifica solo su sesión y restaura el nivel.
+5. Compara Vivo con fondo inmóvil y luego con el fondo móvil habitual,
+   sin cambiar el modo de cristal entre ambos. Anota qué fondo y
+   ventanas aparecen detrás, la CPU del proceso y memoria privada en
+   ventanas separadas de 180 s, y la respuesta al mover una ventana.
+   Si hay un fallo, guarda el SHA-256, hora y fragmento pertinente de
+   `error.log` sin rutas personales.
+6. Para mantenimiento, previsualiza primero con
+   `& '.\Instalar MacDock.exe' --dry-run` o
+   `& '.\Desinstalar MacDock.exe' --dry-run` desde el ZIP extraído.
+   Instalación, actualización, desinstalación y reversión reales
+   quedan reservadas a una sesión de mantenimiento con respaldo
+   de tus datos y el paquete anterior verificado.
+
 ## Ronda v29: teclas físicas en v28
 
 1. Comprueba el SHA-256 del ZIP portable y del EXE con el manifiesto

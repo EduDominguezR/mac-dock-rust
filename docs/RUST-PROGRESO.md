@@ -2,6 +2,13 @@
 
 ## Estado actual
 
+### Ronda v30: evaluación
+
+v28 sigue publicada. El comparativo de v30 redujo la CPU de Vivo con
+fondo cambiante a 0,244949 %, todavía por encima del 0,1 %. El
+[informe v30](INFORME-CIERRE-V30.md) reúne las pruebas y los obstáculos
+de cadencia, widgets y validación.
+
 ### Ronda v29
 
 Se publicó v28 desde el candidato de `816cb12`, con el EXE

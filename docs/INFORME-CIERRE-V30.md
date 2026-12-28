@@ -1,0 +1,192 @@
+# Informe técnico v30
+
+## 1. Estado inicial
+
+v28 publicada en `dist-rust` y `Releases-rust`. SHA-256 de `MacDock.exe`:
+`95DF35F17AB7548C4A4D3A9B32151D9BD5ECF4548BA7039070A75A2008ECB3B5`.
+Se cotejaron 12 archivos publicados, 39 C# y el respaldo `RUST-prev-v26`.
+
+## 2. HEAD inicial y fuente evaluada
+
+Inicio en `master`, `cdeadf3`. El EXE evaluado se compiló del archivo
+de Git de `10951c9`. Los commits posteriores de documentación no
+cambian ese código.
+
+## 3. Cambios
+
+Cadencia experimental de Vivo y omisión de trabajo en widgets ocultos.
+El muestreo temporal usa HWND estable, registra propietario y clase y
+mantiene el PID aislado. No requiere que el Dock posea el foco.
+
+## 4. Archivos modificados
+
+Código: `rust/crates/macdock-app/src/glass_engine.rs` y `widgets.rs`
+del mismo directorio. Documentación: guías bilingües, inventario,
+notas de evaluación, registro y pruebas, vinculados desde este informe.
+
+## 5. Commits
+
+| Commit | Contenido |
+|---|---|
+| `1dd4b10` | Inventario y guardias iniciales |
+| `6831f01` | Protocolo de primer plano corregido |
+| `a2ac7a3` | Temporizado experimental de Vivo |
+| `10951c9` | Suspensión de actualizaciones de widgets ocultos |
+| `18e1a2b` | Comparativo de CPU y límites de cadencia |
+| `fa26895` | Guías bilingües con resultados separados por versión |
+
+## 6. Arquitectura
+
+15 crates en el workspace. Sin cambios en dependencias ni en el perfil
+release (`panic=abort`, LTO, x64 GNU en esta compilación). Las pruebas
+con desenrollado no acreditan recuperación de pánico en release.
+
+## 7. Liquid Glass
+
+En fondo cambiante, v28 0,454852 % y evaluación v30 0,244949 % de CPU
+del proceso: **NO APROBADA** frente al 0,1 %. El mecanismo experimental
+espera después de capturar y puede recoger tarde peticiones urgentes.
+No acredita el suelo de cadencia ni la equivalencia visual. El
+[desglose por etapa](RUST-PRUEBAS-FINAL.md#vivo-con-fondo-cambiante)
+identifica 16,390 ms de BitBlt/sincronización y 0,072 ms de lectura.
+
+## 8. Finder
+
+Revisión sin cambio de código. Se distinguen vacíos, carga y error;
+la enumeración por lotes conserva el primer error y los datos válidos.
+OLE y proveedores externos tienen los límites del
+[registro](RUST-PENDIENTES-V30.md).
+
+## 9. Dock
+
+No se cambió su renderizador ni su integración. Las mediciones de
+Lupa, autoocultación y modo de juego se limitan a sus escenarios
+previos; queda pendiente su comprobación física.
+
+## 10. Barra superior
+
+Se conserva el acceso a paneles y la resolución de bandeja por
+monitor. No se verificó con un segundo monitor físico.
+
+## 11. Dynamic Island
+
+Se conserva la cápsula, el origen de datos y las transiciones. Los
+300 ciclos históricos no simulan el uso diario.
+
+## 12. Centro
+
+Las 48 esquinas verificadas corresponden a v28. Mezclador, brillo y
+dispositivos físicos requieren el entorno manual.
+
+## 13. Widgets
+
+El contador de prueba confirma las omisiones de las llamadas en
+oculto; no verifica el origen de las lecturas ni la instantánea de
+batería al mostrar. La copia puede quedarse desactualizada hasta
+que llegue el siguiente resultado del hub.
+
+## 14. Música
+
+La revisión encontró el bucle de captura en la ventana del
+reproductor y el mezclador nativo. No acredita un recorrido de
+reproducción, letras y volumen con una sesión real.
+
+## 15. Spotlight
+
+Filtrado, cancelación e historial conservados. El comportamiento
+con datos personales y resultados reales queda pendiente.
+
+## 16. Quick Look
+
+Sin cambios de ruta. La equivalencia de código de v28 acreditó en
+v29 veinte aperturas y cierres de Explorer con entrada marcada.
+Espacio físico sigue pendiente.
+
+## 17. Estabilidad nativa
+
+Se documentaron el contrato de selección de bitmap durante
+`GetDIBits` y el alcance de la revisión. CoreMessaging `0xE0464645`
+sigue abierto: evento `28246`, WER `28247–28248`, sin pila atribuible.
+
+## 18. CPU
+
+Ventanas de al menos 180 s, entrada y puntero verificados y HWND
+registrado. Los porcentajes de aplicación son relativos a la
+capacidad total de CPU. Se registró la máquina por separado.
+
+## 19. Memoria
+
+Con fondo cambiante: mediana 11,51 → 11,63 MiB privados y
+52,96 → 52,62 MiB de Working Set. Son métricas distintas.
+En la primera pareja válida de COMPLETO fijo se observaron
+11,46 → 11,32 MiB privados y 0,033688 → 0,047270 % de CPU de
+proceso. Los handles medianos pasaron de 435 a 468 (GDI/USER:
+61/24 en ambos). Una pareja no sustituye al comparativo completo.
+
+## 20. Pruebas
+
+| Categoría | Evidencia |
+|---|---|
+| Unitaria | 246 de aplicación con `test-harness`, una ignorada (Finder 20 000 entradas); 9,87 s de suite de aplicación |
+| Integración | Compilación de los destinos con Clippy; no equivale a ejecutarlos |
+| Arnés | Costes por etapa en versión instrumentada; no corresponde al EXE de evaluación |
+| Windows real aislado | Comparativo del fondo propio sin operar la instalación real |
+| Manual pendiente | [Lista reservada](RUST-VERIFICACION-MANUAL.md) |
+
+## 21. Compatibilidad
+
+| Sistema o condición | Estado |
+|---|---|
+| Windows 11 x64 y PerMonitorV2 | Binario y pruebas aisladas en la sesión de prueba; sin generalizar a otros equipos |
+| 100/125/150/200 % | Banco de Lupa de v28; DPI físicos fuera del entorno medido, NO VERIFICADOS |
+| Windows 10, varios monitores y DPI mixto | NO VERIFICADOS |
+| Cambio real de pantalla, resolución y alta frecuencia | NO VERIFICADOS |
+
+## 22. Pendientes
+
+[Registro v30](RUST-PENDIENTES-V30.md). Prioridad: suelo y latencia de
+Vivo, frescura de batería al mostrar y matriz de puertas del candidato.
+
+## 23. Limitaciones
+
+Las pruebas de ventanas propias no acreditan el escritorio del
+usuario. El arnés mide tiempos de pared; el tiempo de transferencia
+no es CPU exclusiva. No se extrapola el coste al fondo animado de
+un usuario ni se atribuyen los datos a una aplicación de fondos.
+
+## 24. Estado del candidato
+
+**REQUIERE CORRECCIONES ADICIONALES.** No se publica v30. Se
+conserva la compilación de evaluación en
+`%TEMP%\opencode\v30\candidato-v30`, con el EXE de `10951c9`,
+2 112 000 B, Rust GNU `1.100.0 (0ef1bc386 2026-11-09)` y SHA-256
+`93493A2C917703DE5721FCFD931D606497303C4EEFECE9BD00E78119308BBADD`.
+El manifiesto `SHA256SUMS.txt` enumera los dos ZIP, los archivos
+fuente y el EXE. Se cotejaron las tres extracciones de EXE con
+el binario, y el LEEME con `tools/README-usuario.txt`. Defender no
+detectó amenazas en esas cuatro rutas; PE x64 GUI, icono,
+VERSIONINFO 3.7.0.0, manifiesto `asInvoker`/`PerMonitorV2` y
+ausencia de marcas del arnés verificados.
+
+## Matriz de validación
+
+| Área | Implementado | Test automatizado | Prueba real | Estado |
+|---|---|---|---|---|
+| Liquid Glass | Estático, Esmerilado, Vivo | Costes por etapa y comparativo | Fondo propio | Cadencia y meta absoluta pendientes |
+| Finder | Vistas, listados, búsqueda y operaciones | Lotes y cancelación | Rutas propias v28/v29 | Shell y externos pendientes |
+| Dock | Lupa, eventos y arrastre | Banco de v28 | Uso diario pendiente | Parcial |
+| Barra superior | Reloj y paneles | Ciclos históricos | Segundo monitor pendiente | Parcial |
+| Dynamic Island | Estados y transiciones | 300 ciclos de v28 | Uso diario pendiente | Parcial |
+| Centro | Cápsulas, Clásico y controles | 48 esquinas de v28 | Hardware pendiente | Parcial |
+| Widgets | Reloj, calendario y batería | Omisiones en oculto | Actualización al mostrar pendiente | Bloqueado |
+| Música | GSMTC, visualizador, LRC, volumen por app | Pruebas parciales por componente | Sesión real pendiente | No verificado para v30 |
+| Spotlight | Búsqueda y navegación | Ciclos e historial de v28 | Datos propios pendientes | Parcial |
+| Quick Look | Vista previa y cancelación | Espacio marcado de v29 | Espacio físico pendiente | Parcial |
+| Bandeja | Desbordamiento nativo y monitor | Dobles de reconciliación | Tray secundaria pendiente | Parcial |
+| Rendimiento | Reposo y trazas | Muestreo por ventanas | Fondo propio controlado | Ver valores y límites |
+
+## VALIDACIÓN MANUAL RESERVADA AL USUARIO
+
+Usar [el procedimiento manual](RUST-VERIFICACION-MANUAL.md#ronda-v30-validación-reservada)
+con la versión publicada v28. La compilación de evaluación no
+sustituye a la entrega estable.

@@ -1,5 +1,10 @@
 # RUST-WIDGETS - Auditoría y validación de los widgets de escritorio
 
+La prueba unitaria v30 comprueba que cuatro llamadas se omiten con
+widgets ocultos. Sigue pendiente probar que Baterías muestra el
+último dato del hub al reaparecer: la copia local se omite durante
+la ocultación. [Registro v30](RUST-PENDIENTES-V30.md).
+
 Fecha: 18/12/2026. Base: `e5f2af5` + cambios de esta tanda. Ámbito:
 reloj, calendario y batería de periféricos del host de widgets.
 

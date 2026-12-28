@@ -1,5 +1,9 @@
 # Validación visual y de memoria de MacDock 2.0 (Rust)
 
+El [comparativo v30](RUST-PRUEBAS-FINAL.md#vivo-con-fondo-cambiante)
+midió CPU y memoria con fondo propio. Esta comparación no acredita
+igualdad de fotogramas, intervalo mínimo ni primera reacción de Vivo.
+
 `tools\validar-rust.ps1` ejecuta toda la puerta o un caso de escritorio
 por separado. El script **no instala, no publica y no recrea
 los ejecutables marcados por Defender**.

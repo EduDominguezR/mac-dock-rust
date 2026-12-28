@@ -1,5 +1,13 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
+## Ronda v30: compilación retenida
+
+**v28 sigue publicada**. El EXE de evaluación de `10951c9` quedó en
+`%TEMP%\opencode\v30\candidato-v30`; [notas](NOTAS-v30.md) e
+[informe](INFORME-CIERRE-V30.md). Aunque bajó la CPU de Vivo con
+fondo cambiante, no se acreditaron el suelo de una captura por
+segundo, la reacción inmediata ni todas las puertas del candidato.
+
 ## Ronda v29: publicación de v28
 
 Se publicó **v28** en `dist-rust` y `Releases-rust`. El EXE
