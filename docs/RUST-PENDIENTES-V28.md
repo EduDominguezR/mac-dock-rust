@@ -14,7 +14,7 @@ se conserva. El historial de evidencias está en el
 | B1 | Finder: volver al padre conservando la rama | CERRADO en arnés: [estado de tres columnas y dos renders](RUST-ESCENARIOS-V25.md#v28-rama-de-columnas). |
 | B1 | Cancelación de shell, portapapeles, Abrir con, Propiedades y arrastre de salida | BLOQUEADO en escritorio: faltan un portapapeles aislado, atribución de los diálogos sin HWND padre y un destino OLE propio. La clasificación de cancelación en código no acredita el recorrido de Windows. |
 | B2 | Alias, trazas numéricas y conversiones FFI | PARCIAL: 82 pruebas de `core` y `native` pasaron con desenrollado; precedencia de alias, relectura del INI, escala de audio finita y límites de posición SMTC. Evidencia: `%TEMP%\opencode\v28\cristal-tests-native-170210445`. Quedan sin verificar la traza por clave en las ventanas y los valores anómalos de DPI, batería y brillo de proveedores reales. |
-| B3 | Mensajes, destrucción, reentrada y perfil con desenrollado | PENDIENTE. |
+| B3 | Mensajes, destrucción, reentrada y perfil con desenrollado | PARCIAL: 52 pruebas nativas, destrucción dentro del manejador sin entregar la notificación diferida, y 300 reentradas por cada una de 15 clases, sin fallos. Evidencia: `%TEMP%\opencode\v28\cristal-tests-native-170334746` y `arnes-Ciclos-170425-870`. Queda sin verificar la matriz exhaustiva de mensajes de DPI, energía y sesión. |
 | B4 | Accesos rotos, favoritos, unión de directorios, medios grandes y PDF | PENDIENTE. |
 | B5 | Corrupción de datos, bloqueos y rutas largas o Unicode | PENDIENTE. |
 | B6 | Ciclos por ventana, ráfagas y pérdida de foco | PENDIENTE. |

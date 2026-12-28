@@ -830,6 +830,49 @@ mod tests {
     }
 
     #[test]
+    fn synchronous_destroy_discards_deferred_notifications() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        const DESTROY_SELF: u32 = 0x8001;
+        let queued = Rc::new(Cell::new(0));
+        let notification_count = queued.clone();
+        let kept_alive = Rc::new(Cell::new(false));
+        let handler_lifetime = kept_alive.clone();
+        let window = LayeredWindow::create(
+            "MacDockReentryDestroy",
+            "Prueba de destrucción reentrante",
+            0,
+            0,
+            16,
+            16,
+            Box::new(move |hwnd, msg, _, _| match msg {
+                DESTROY_SELF => {
+                    crate::win32::send_message(hwnd, 0x0215, 0, 0);
+                    let destroyed = unsafe { DestroyWindow(hwnd) } != 0;
+                    handler_lifetime.set(destroyed);
+                    Some(42)
+                }
+                0x0215 => {
+                    notification_count.set(notification_count.get() + 1);
+                    Some(0)
+                }
+                _ => None,
+            }),
+        )
+        .expect("ventana de prueba");
+
+        assert_eq!(
+            crate::win32::send_message(window.hwnd(), DESTROY_SELF, 0, 0),
+            42
+        );
+        assert!(kept_alive.get());
+        assert_eq!(Rc::strong_count(&kept_alive), 1);
+        pump_for(0, &mut || {});
+        assert_eq!(queued.get(), 0);
+    }
+
+    #[test]
     fn create_destroy_layered_window() {
         let mut window = LayeredWindow::create(
             "MacDockTestWindow",
