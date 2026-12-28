@@ -1,5 +1,12 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
+## Ronda v31: evaluación
+
+v28 sigue publicada. La identidad y las puertas del candidato v31 se
+siguen en el [registro v31](RUST-PENDIENTES-V31.md). El EXE intermedio
+de cadencia `323208AD3D9C12F258A081722F07BAA843D99FADDB296255974834DDA50B2172`
+solo se usó para diagnóstico y no se contempla como sustituto.
+
 ## Ronda v30: compilación retenida
 
 **v28 sigue publicada**. El EXE de evaluación de `10951c9` quedó en

@@ -23,6 +23,47 @@ temporalmente la cola de entrada del HWND en primer plano. Se conserva
 el par como diagnóstico; no cuenta para la puerta sin forzar foco ni
 representa al candidato final.
 
+### Captura GDI en el arnés
+
+Fondo propio opaco y con franjas, región de 480 × 224. Las cifras
+son tiempo de pared medio. `Instant` en Windows usa QPC; el banco
+puede medir el retorno de `BitBlt` y un `GdiFlush` posterior, pero
+no separa la transferencia de la espera interna de `BitBlt`.
+
+| Ensayo | Capturas | BitBlt (ms) | GdiFlush (ms) | Lectura y conversión (ms) | Total (ms) | GDI inicio / pico / final |
+|---|---:|---:|---:|---:|---:|---:|
+| Instrumentación inicial | 20 | 15,069 | 0,006 | 1,289 | 16,473 | 3 / 3 / 3 |
+| DC y bitmap nuevos | 300 | 14,906 | 0,007 | 1,400 | 16,434 | 3 / 3 / 3 |
+| DC y bitmap reutilizados | 300 | 15,080 | 0,007 | 1,339 | 16,448 | 3 / 6 / 3 |
+
+El bitmap se deseleccionó antes de `GetDIBits` en las dos variantes.
+La reutilización devolvió los objetos GDI al nivel inicial y no
+redujo el tiempo total en este banco. No se integró en el producto.
+
+En nueve composiciones finales de Centro, `StretchBlt` cambió
+274 304 de 967 680 píxeles con `HALFTONE` y 269 915 con
+`COLORONCOLOR`. Se conserva la reducción bicúbica actual.
+`CAPTUREBLT` dio cero diferencias en este fondo opaco; parpadeo y
+equivalencia con ventanas en capa **NO VERIFICADA**. `SRCCOPY`
+sigue en el producto. Evidencia: `%TEMP%\opencode\v31\captura-085947177`.
+
+### Mezclador y widgets
+
+Con cupo para una toma urgente, el arnés obtuvo 10 fotogramas
+iniciales en 10 aperturas (51–54 ms) y confirmó los 10 cierres
+por la ruta normal del mezclador en `d0489f5`.
+En la primera serie sin separación, las aperturas 5 y 9 agotaron
+el límite de cuatro inicios por segundo. La segunda serie deja
+300 ms entre aperturas. La prueba usa un fondo propio, sin tocar
+el audio del usuario; con una sesión de audio propia **NO VERIFICADA**.
+Evidencia: `%TEMP%\opencode\v31\mezclador-090340695`.
+
+La suite intermedia cubrió 440 pruebas en 15 ejecutables, con una
+ignorada. Teclado, ratón y WinEvent comprobaron 300 reentradas cada
+uno (p95 400 ns en el banco); son llamadas directas de prueba al
+procedimiento. Baterías comprobó una transición con datos simulados.
+Evidencia: `%TEMP%\opencode\v31\unitarias-arnes-011123061`.
+
 ## Ronda v30
 
 ### Puertas sobre la fuente del candidato
