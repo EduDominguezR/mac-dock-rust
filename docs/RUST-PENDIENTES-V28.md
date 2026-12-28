@@ -13,7 +13,7 @@ se conserva. El historial de evidencias está en el
 | A4 | Comparativo de release en reposo fijo y diagnóstico cambiante | CERRADO con [medidas de ambos regímenes](RUST-PRUEBAS-FINAL.md#reposo-del-release-con-fondo-propio): fijo aprueba; cambiante **NO APROBADO**, 0,447464 %. |
 | B1 | Finder: volver al padre conservando la rama | CERRADO en arnés: [estado de tres columnas y dos renders](RUST-ESCENARIOS-V25.md#v28-rama-de-columnas). |
 | B1 | Cancelación de shell, portapapeles, Abrir con, Propiedades y arrastre de salida | BLOQUEADO en escritorio: faltan un portapapeles aislado, atribución de los diálogos sin HWND padre y un destino OLE propio. La clasificación de cancelación en código no acredita el recorrido de Windows. |
-| B2 | Alias, trazas numéricas y conversiones FFI | PENDIENTE. |
+| B2 | Alias, trazas numéricas y conversiones FFI | PARCIAL: 82 pruebas de `core` y `native` pasaron con desenrollado; precedencia de alias, relectura del INI, escala de audio finita y límites de posición SMTC. Evidencia: `%TEMP%\opencode\v28\cristal-tests-native-170210445`. Quedan sin verificar la traza por clave en las ventanas y los valores anómalos de DPI, batería y brillo de proveedores reales. |
 | B3 | Mensajes, destrucción, reentrada y perfil con desenrollado | PENDIENTE. |
 | B4 | Accesos rotos, favoritos, unión de directorios, medios grandes y PDF | PENDIENTE. |
 | B5 | Corrupción de datos, bloqueos y rutas largas o Unicode | PENDIENTE. |

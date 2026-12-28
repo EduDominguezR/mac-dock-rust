@@ -1559,24 +1559,28 @@ fn endpoint_volume() -> Option<windows::Win32::Media::Audio::Endpoints::IAudioEn
     .ok()
 }
 
+pub(crate) fn audio_scalar(level: f32) -> Option<f32> {
+    level.is_finite().then(|| level.clamp(0.0, 1.0))
+}
+
 /// (nivel 0..1, silenciado) del endpoint de reproducción por defecto.
 pub fn master_volume() -> Option<(f32, bool)> {
     let ep = endpoint_volume()?;
-    let level: f32 = unsafe { ep.GetMasterVolumeLevelScalar() }.ok()?;
+    let level = audio_scalar(unsafe { ep.GetMasterVolumeLevelScalar() }.ok()?)?;
     let mute = unsafe { ep.GetMute() }.ok()?;
-    Some((level.clamp(0.0, 1.0), mute.as_bool()))
+    Some((level, mute.as_bool()))
 }
 
 /// Fija nivel (y mute si se da) del endpoint por defecto.
 pub fn set_master_volume(level: f32, mute: Option<bool>) -> bool {
+    let Some(level) = audio_scalar(level) else {
+        return false;
+    };
     let Some(ep) = endpoint_volume() else {
         return false;
     };
     let ctx = windows::core::GUID::zeroed();
-    let mut ok = unsafe {
-        ep.SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), &ctx)
-            .is_ok()
-    };
+    let mut ok = unsafe { ep.SetMasterVolumeLevelScalar(level, &ctx).is_ok() };
     if let Some(m) = mute {
         ok = unsafe { ep.SetMute(m, &ctx) }.is_ok() && ok;
     }
@@ -1729,13 +1733,12 @@ fn volume_slot() -> &'static WorkerShared<(f32, Option<bool>)> {
 /// `AudioSessions.SetMasterVolume`: encola en el trabajador (el
 /// slider responde al instante; el COM va en segundo plano).
 pub fn queue_master_volume(level: f32, mute: Option<bool>) {
-    offer_worker50(
-        volume_slot(),
-        (level.clamp(0.0, 1.0), mute),
-        |v: (f32, Option<bool>)| {
-            set_master_volume(v.0, v.1);
-        },
-    );
+    let Some(level) = audio_scalar(level) else {
+        return;
+    };
+    offer_worker50(volume_slot(), (level, mute), |v: (f32, Option<bool>)| {
+        set_master_volume(v.0, v.1);
+    });
 }
 
 fn brightness_slot() -> &'static WorkerShared<(f32, bool)> {
@@ -1768,6 +1771,9 @@ fn apply_brightness_now(value: f32) {
 /// (clamp del juez 0,10..=1). `panel_only` (cápsulas): panel WMI y,
 /// si no responde, DDC/gamma.
 pub fn queue_brightness(value: f32, panel_only: bool) {
+    if !value.is_finite() {
+        return;
+    }
     offer_worker50(
         brightness_slot(),
         (value.clamp(0.10, 1.0), panel_only),
@@ -3515,8 +3521,8 @@ pub fn audio_sessions() -> Vec<AudioSessionInfo> {
             }
             let (mut volume, mut muted) = (1.0f32, false);
             if let Ok(sv) = s2.cast::<ISimpleAudioVolume>() {
-                if let Ok(v) = unsafe { sv.GetMasterVolume() } {
-                    volume = v.clamp(0.0, 1.0);
+                if let Some(v) = unsafe { sv.GetMasterVolume() }.ok().and_then(audio_scalar) {
+                    volume = v;
                 }
                 if let Ok(m) = unsafe { sv.GetMute() } {
                     muted = m.as_bool();
@@ -3556,6 +3562,9 @@ pub fn set_matching_audio_volume(
     level: f32,
     muted: bool,
 ) -> bool {
+    let Some(level) = audio_scalar(level) else {
+        return false;
+    };
     radio_thread(move || {
         use windows::core::Interface;
         use windows::Win32::Media::Audio::{IAudioSessionControl2, ISimpleAudioVolume};
@@ -3591,7 +3600,7 @@ pub fn set_matching_audio_volume(
                 }
             }
             if let Ok(sv) = s2.cast::<ISimpleAudioVolume>() {
-                let _ = unsafe { sv.SetMasterVolume(level.clamp(0.0, 1.0), std::ptr::null()) };
+                let _ = unsafe { sv.SetMasterVolume(level, std::ptr::null()) };
                 let _ = unsafe { sv.SetMute(muted, std::ptr::null()) };
                 any = true;
             }
@@ -3687,6 +3696,18 @@ pub fn radio_set(wifi: bool, on: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_scalars_reject_nonfinite_values_before_writing() {
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(audio_scalar(value), None);
+            assert!(!set_master_volume(value, Some(true)));
+            assert!(!set_audio_session_volume(0, value, true));
+        }
+        assert_eq!(audio_scalar(-0.25), Some(0.0));
+        assert_eq!(audio_scalar(0.25), Some(0.25));
+        assert_eq!(audio_scalar(1.25), Some(1.0));
+    }
 
     #[test]
     fn shared_timeline_advances_only_known_playing_positions() {

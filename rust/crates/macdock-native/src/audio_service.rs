@@ -481,8 +481,11 @@ mod runtime {
                 let _ = unsafe { control2.RegisterAudioSessionNotification(&events) };
                 let (mut volume, mut muted) = (1.0f32, false);
                 if let Ok(sv) = control2.cast::<ISimpleAudioVolume>() {
-                    if let Ok(v) = unsafe { sv.GetMasterVolume() } {
-                        volume = v.clamp(0.0, 1.0);
+                    if let Some(v) = unsafe { sv.GetMasterVolume() }
+                        .ok()
+                        .and_then(crate::sys::audio_scalar)
+                    {
+                        volume = v;
                     }
                     if let Ok(m) = unsafe { sv.GetMute() } {
                         muted = m.as_bool();
@@ -522,8 +525,8 @@ mod runtime {
                     }
                     let pid = unsafe { control.GetProcessId() }.ok()?;
                     let meter = control.cast::<IAudioMeterInformation>().ok()?;
-                    let value = unsafe { meter.GetPeakValue() }.ok()?;
-                    Some((pid, (value.clamp(0.0, 1.0) * 100.0).round() as u8))
+                    let value = crate::sys::audio_scalar(unsafe { meter.GetPeakValue() }.ok()?)?;
+                    Some((pid, (value * 100.0).round() as u8))
                 })
                 .collect()
         }

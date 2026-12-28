@@ -1464,8 +1464,23 @@ mod tests {
 
     #[test]
     fn master_animation_wins_over_legacy() {
-        let cfg = Config::parse("AnimApertura=1\nAnimVentanas=0\n");
-        assert!(!cfg.anim_ventanas);
+        for text in [
+            "AnimApertura=1\nAnimVentanas=0\n",
+            "AnimVentanas=0\nAnimApertura=1\n",
+        ] {
+            assert!(!Config::parse(text).anim_ventanas, "{text}");
+        }
+        for (text, expected) in [
+            ("AnimCerrarScale=1\nAnimCerraScale=0\n", false),
+            ("AnimCerraScale=0\nAnimCerrarScale=1\n", true),
+        ] {
+            let cfg = Config::parse(text);
+            assert_eq!(cfg.anim_cerrar_scale, expected, "{text}");
+            assert_eq!(
+                Config::parse(&cfg.to_ini_text()).anim_cerrar_scale,
+                expected
+            );
+        }
     }
 
     #[test]

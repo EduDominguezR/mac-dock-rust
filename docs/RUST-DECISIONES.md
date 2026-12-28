@@ -17,6 +17,11 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   texto de COMPLETO es idéntico y el valor por defecto de `MenuBar`
   coincide con el escrito. El servicio de fondo ya estaba arrancado
   durante ambas campañas. Su presencia no distingue los dos casos.
+- En B2, un valor de audio no finito se descarta antes de llamar
+  a COM o de sustituir una orden pendiente. Una lectura inválida
+  se trata como ausente y los valores finitos fuera del rango
+  conservan el recorte original. El brillo no finito se descarta
+  antes de encolarlo. La prueba no cambia audio ni brillo reales.
 
 ## Ronda v27
 
