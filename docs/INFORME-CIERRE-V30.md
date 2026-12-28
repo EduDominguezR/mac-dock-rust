@@ -92,7 +92,8 @@ que llegue el siguiente resultado del hub.
 ## 14. Música
 
 La revisión encontró el bucle de captura en la ventana del
-reproductor y el mezclador nativo. No acredita un recorrido de
+reproductor y el mezclador nativo. Pasó la detección de un tono
+WASAPI y una sesión SMTC propios. Esto no acredita un recorrido de
 reproducción, letras y volumen con una sesión real.
 
 ## 15. Spotlight

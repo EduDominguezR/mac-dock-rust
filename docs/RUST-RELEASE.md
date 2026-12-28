@@ -5,8 +5,20 @@
 **v28 sigue publicada**. El EXE de evaluación de `10951c9` quedó en
 `%TEMP%\opencode\v30\candidato-v30`; [notas](NOTAS-v30.md) e
 [informe](INFORME-CIERRE-V30.md). Aunque bajó la CPU de Vivo con
-fondo cambiante, no se acreditaron el suelo de una captura por
-segundo, la reacción inmediata ni todas las puertas del candidato.
+fondo cambiante, el tercer tramo dio 0,966 capturas/s, por debajo
+del suelo de 1/s. Tampoco se acreditó la reacción inmediata.
+No se sustituyeron los paquetes de v28 ni su manifiesto; no se
+necesitó crear `RUST-prev-v28`.
+
+| Archivo de evaluación | SHA-256 |
+|---|---|
+| `MacDock.exe` | `93493A2C917703DE5721FCFD931D606497303C4EEFECE9BD00E78119308BBADD` |
+| `MacDock-Portable.zip` | `7DC536082E1851BAAFCAFE1D6B11DEBE464484FE68B81C5916C905A730D3BD5F` |
+| `MacDock-Instalador.zip` | `2FA5478C8EE5237A052875FF35B55BC9183D9AAED908FEE742C8DDB9C5FE1E40` |
+
+Los EXE extraídos y el LEEME coinciden con sus orígenes.
+Comprobación estática por ruta, no ejecución del instalador ni
+del desinstalador.
 
 ## Ronda v29: publicación de v28
 
