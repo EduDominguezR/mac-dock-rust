@@ -1,5 +1,24 @@
 # Almacenamiento de las rondas Rust
 
+## Ronda v29
+
+| Punto | Bytes libres en C: |
+|---|---:|
+| Entrada | 34 389 643 264 |
+| Arnés de costes compilado | 34 029 281 280 |
+| Antes de limpiar, mínimo observado | 33 974 816 768 |
+| Tras limpiar | 34 363 727 872 |
+| 120 s después | 34 363 056 128 |
+
+El saldo final es de **26 587 136 B menos** que a la entrada
+(25,36 MiB). Se retiraron el `macdock-v29-target`, la fuente
+temporal del arnés, la copia ejecutable de la muestra y las
+copias de preparación de la publicación. Se conservaron el
+respaldo v26, el candidato exacto v28, los respaldos anteriores,
+las evidencias y las cachés reutilizables. Registros:
+`%TEMP%\opencode\v29\entrada.json`, `disco-peak.json`,
+`disco-previo-limpieza.json`, `limpieza.json` y `cierre.json`.
+
 ## Ronda v27
 
 Se preservan los respaldos `RUST-prev-v21` y `RUST-prev-v23` bajo

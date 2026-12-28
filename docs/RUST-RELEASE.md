@@ -29,6 +29,14 @@ Respaldo previo de los 10 archivos sustituidos:
 Las notas v26 se conservaron en sus rutas; `Releases-rust\anteriores`
 queda intacto. [Notas de la entrega](NOTAS-v28.md).
 
+El cotejo final confirmó los 39 C#, las 12 copias publicadas y
+el respaldo de 10 archivos. Defender activo (`1.467.201.0`):
+10 IDs observados de 14 admitidos, cero nuevos. No quedaron
+procesos MacDock de prueba. El área de trabajo antes y después
+de Espacio fue idéntica; ese conductor no creó icono de bandeja.
+No se cambiaron volumen, brillo ni silencio. Véanse
+[las cifras de disco](RUST-ALMACENAMIENTO.md#ronda-v29).
+
 ## Ronda v28: retención inicial del candidato
 
 El candidato se compiló desde `git archive 816cb12`, sin
