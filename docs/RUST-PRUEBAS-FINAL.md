@@ -1,5 +1,61 @@
 # Pruebas finales de MacDock Rust · v9
 
+## Ronda v30
+
+### Vivo con fondo cambiante
+
+Tres ventanas intercaladas por EXE, de al menos 180 s, con fondo
+propio de aproximadamente 9 cambios/s y el mismo INI CRISTAL
+(`CC59075D…87568`). Los seis registros tienen el mismo HWND al
+inicio y al fin de cada ventana. La versión «v30» de esta tabla
+corresponde al binario de evaluación de `10951c9`.
+
+| EXE | CPU del proceso | CPU del sistema | Memoria privada | Working Set |
+|---|---:|---:|---:|---:|
+| v28 publicada | 0,454852 % | 3,210256 % | 11,51 MiB | 52,96 MiB |
+| v30 en evaluación | 0,244949 % | 2,730067 % | 11,63 MiB | 52,62 MiB |
+
+La CPU del proceso bajó un 46,15 % (umbral de mejora: 15 %).
+El resultado absoluto sigue **NO APROBADO** frente al 0,1 %.
+Los porcentajes del proceso están normalizados por el número de
+procesadores lógicos; los del sistema proceden de `GetSystemTimes`.
+Datos por ventana: `%TEMP%\opencode\v30\ab-Cambiante-CRISTAL.csv`.
+
+El arnés instrumentado sobre la fuente de v28, antes del cambio
+de cadencia, midió 185,53 s de proceso y 168,33 s de traza útil.
+En la traza hubo 415 capturas (2,465/s), 515 intentos de composición
+y 287 desenfoques. La instrumentación contabilizó por separado 389
+operaciones nativas de al menos 10 000 píxeles, un filtro por tamaño
+que excluye las sondas pequeñas y no equivale exactamente al contador
+del motor.
+
+| Operación | Media de pared |
+|---|---:|
+| Captura completa según el motor | 17,906 ms |
+| Transferencia BitBlt y sincronización, muestra nativa | 16,390 ms |
+| `GetDIBits`, muestra nativa | 0,072 ms |
+| Recorrido de palabras ARGB, muestra nativa | 0,632 ms |
+| Recorte, reducción y composición | 2,657 ms por intento |
+| Desenfoque, incluido en composición | 1,295 ms por aplicación |
+
+La captura produjo en media 438 309 B por lectura; la reducción,
+8293 B por intento de composición. Son tamaños de los datos, no
+contadores de asignación o memoria comprometida. El arnés registró
+0,491627 % de CPU del proceso, 3,302949 % del sistema, 12,04 MiB
+privados y 63,04 MiB de Working Set. No se extrapola el coste
+individual de una operación a CPU del release.
+Evidencia: `%TEMP%\opencode\v30\coste.json` y
+`ventana-arnes-CRISTAL-20261227-201620-250`.
+
+La reducción en origen con `StretchBlt` cambiaría el filtro bicúbico
+y las coordenadas de recorte de capturas agrupadas. No se supone una
+mejora a partir del volumen de bytes: domina la transferencia y
+sincronización, no `GetDIBits`. Como siguiente ensayo, separar el coste
+de sincronización del de la transferencia y medir la reutilización de
+DC y bitmap compatibles conservando la ruta de píxeles. La igualdad
+de fotogramas y las tasas de capturas y repintados del release v30
+no quedaron acreditadas por esta comparación de CPU.
+
 ## Ronda v29
 
 ### Coste de Vivo con fondo cambiante

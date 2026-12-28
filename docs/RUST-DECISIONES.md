@@ -32,6 +32,18 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   conductor para forzar primer plano; no se cierran ni se combaten
   los paneles ajenos de Windows. Tope de tres reintentos por celda
   y 30 min totales para esta búsqueda.
+- El muestreador de COMPLETO todavía pasaba `-PrimerPlano` a
+  `tools/medir.ps1`; esa opción exige que el PID medido posea
+  el primer plano. Se quitó solo de la invocación temporal v30.
+  Se mantiene `-PidAislado` y la comprobación del HWND al inicio,
+  en cada muestra y al final. Se ejecuta una ventana por llamada
+  para respetar el límite de 300 s.
+- El límite global experimental redujo la mediana del proceso de
+  0,454852 % a 0,244949 % en fondo cambiante. No se presume
+  equivalencia visual: la espera se calcula después de capturar
+  y el agrupador puede esperar al plazo antes de inspeccionar una
+  solicitud urgente. El binario medido no acredita el suelo de
+  1 captura/s ni una primera respuesta inmediata bajo carga.
 
 ## Ronda v29
 
