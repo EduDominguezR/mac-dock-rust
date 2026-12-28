@@ -10,7 +10,8 @@ Se cotejaron 12 archivos publicados, 39 C# y el respaldo `RUST-prev-v26`.
 
 Inicio en `master`, `cdeadf3`. El EXE evaluado se compiló del archivo
 de Git de `10951c9`. Los commits posteriores de documentación no
-cambian ese código.
+cambian ese código. Los controles de cierre están en
+[el registro de almacenamiento](RUST-ALMACENAMIENTO.md#ronda-v30).
 
 ## 3. Cambios
 

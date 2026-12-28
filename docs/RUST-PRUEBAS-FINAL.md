@@ -119,6 +119,11 @@ DC y bitmap compatibles conservando la ruta de píxeles. La igualdad
 de fotogramas y la tasa de repintados del release v30 no quedaron
 acreditadas.
 
+La evaluación conserva `SRCCOPY`, sondeos dispersos de 32×24
+y unión de regiones próximas. No se midió una variante con
+`CAPTUREBLT`, cambio de interpolador ni DXGI. La referencia
+histórica de K0 sobre DXGI no sustituye una comparación en v30.
+
 ## Ronda v29
 
 ### Coste de Vivo con fondo cambiante
