@@ -6,6 +6,27 @@ régimen por separado; ver [muestras](RUST-PRUEBAS-FINAL.md#ronda-v30).
 Medianas de recursos, v28 → v30: handles 434 → 433, GDI 61 → 61,
 USER 24 → 24 e hilos 9 → 9. No hubo una muestra GPU utilizable.
 
+### Fondo fijo v30
+
+Tres ventanas intercaladas por versión y perfil, al menos 180 s
+cada una. La CPU de aplicación se normaliza por CPUs lógicas; la
+CPU del sistema se mide aparte. `0,000000 %` es la mediana a la
+resolución de la medición y no una garantía de actividad nula.
+
+| Perfil y EXE | Private MiB | Working Set MiB | CPU app / sistema | Handles | GDI/USER | Hilos |
+|---|---:|---:|---:|---:|---:|---:|
+| BASE v28 | 7,63 | 33,38 | 0,000000 % / 2,131871 % | 381 | 49/15 | 7 |
+| BASE v30 | 7,68 | 33,44 | 0,000000 % / 2,176773 % | 381 | 49/15 | 7 |
+| COMPLETO v28 | 11,77 | 51,74 | 0,045230 % / 5,668672 % | 435 | 61/24 | 9 |
+| COMPLETO v30 | 11,26 | 51,36 | 0,034727 % / 4,537196 % | 432 | 61/24 | 9 |
+
+COMPLETO fijo cumple 13,5 MiB y 0,1 %. Los cambios de memoria
+privada quedan dentro del margen de ±1,5 MiB. Se observó un
+único incremento de tiempo de CPU (15,625 ms) en una ventana
+BASE de cada versión. Sin muestra de GPU aprovechable.
+Evidencia: `%TEMP%\opencode\v30\ab-Fijo-*.csv` y los resúmenes
+`resumen-BASE.json`, `resumen-COMPLETO.json`.
+
 ## Ronda v27: repetición intercalada de v23 y v26
 
 Medianas de tres ventanas válidas por combinación. El incremento

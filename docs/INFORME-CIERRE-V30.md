@@ -144,10 +144,10 @@ capacidad total de CPU. Se registró la máquina por separado.
 
 Con fondo cambiante: mediana 11,51 → 11,63 MiB privados y
 52,96 → 52,62 MiB de Working Set. Son métricas distintas.
-En la primera pareja válida de COMPLETO fijo se observaron
-11,46 → 11,32 MiB privados y 0,033688 → 0,047270 % de CPU de
-proceso. Los handles medianos pasaron de 435 a 468 (GDI/USER:
-61/24 en ambos). Una pareja no sustituye al comparativo completo.
+En tres ventanas por EXE, la mediana de COMPLETO fijo fue
+11,77 → 11,26 MiB privados y 0,045230 → 0,034727 % de CPU.
+BASE quedó en 7,63 → 7,68 MiB, con mediana de CPU de 0,000000 %
+en ambos. [Recursos por régimen](RUST-MEMORIA.md#fondo-fijo-v30).
 
 ## 20. Pruebas
 
