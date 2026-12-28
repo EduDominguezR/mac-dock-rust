@@ -79,6 +79,29 @@ cadencia bajo cambios persistentes. Evidencia:
 `%TEMP%\opencode\v28\cristal-tests-app-161708153` y
 `ventana-arnes-CRISTAL-20261227-{161810-077,162202-355}`.
 
+### Reposo del release con fondo propio
+
+Tres ventanas intercaladas por EXE, de al menos 185,5 s y con el
+mismo INI COMPLETO, sin diagnóstico. Fondo fijo: v26 registró
+**11,25 MiB / 0,037902 %** y v28 **11,31 MiB / 0,035792 %**.
+Ambos aprueban 13,5 MiB y 0,1 %; la diferencia queda dentro
+del ruido. Medianas por ventana de v28: WS 51,30–51,41 MiB,
+432–434 handles, 61 GDI, 24 USER y 9 hilos. GPU sin muestra.
+
+Con fondo cambiante y diagnóstico, v28 registró **11,37 MiB /
+0,447464 %**, frente a **12,18 MiB / 0,482231 %** de v26 en la
+prueba inicial. El ritmo de captura bajó de 3,02 a 2,58 por
+segundo en los tramos de un minuto usados para el contraste.
+El tramo cambiante queda **NO APROBADO** frente al 0,1 %;
+el hilo del Dock consumió 3375 ms y el segundo 3234 ms de CPU
+en 185,5 s (este último sin nombre). Las recapturas siguen siendo
+necesarias para reflejar el fondo y la cadencia limita su frecuencia.
+
+El EXE sin arnés de `e8a9e81` tiene SHA-256
+`887E54E05A8AF751F01ED6FCE15C8008A48A9B353ADE1EC78DC2242AC4075E54`.
+Evidencia: `%TEMP%\opencode\v28\comparativo-a4\presupuesto-fijo.json`
+y `ventana-v28-CRISTAL-20261227-165213-514`.
+
 ## Ronda v27
 
 ### Puerta del candidato retenido

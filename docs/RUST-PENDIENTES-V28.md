@@ -10,7 +10,7 @@ se conserva. El historial de evidencias está en el
 | A1 | Contradicción de v26 y reproducción con fondo fijo/cambiante | CERRADO: [control con el mismo EXE e INI](RUST-PRUEBAS-FINAL.md#fondo-fijo-y-cambiante-con-v26). El contenido histórico no se registró. |
 | A2 | Atribución por contadores | CERRADO con [traza del fondo fijo y cambiante](RUST-PRUEBAS-FINAL.md#motivo-de-las-recapturas-de-vivo): sondeos con píxeles distintos, cero avisos de foco/pantalla/fondo. |
 | A3/A5 | Límite de recapturas y regresión | CERRADO: [cadencia, traza y suite](RUST-PRUEBAS-FINAL.md#cadencia-de-cristal-vivo-ante-cambios-sostenidos). |
-| A4 | Comparativo de release en reposo fijo y diagnóstico cambiante | PENDIENTE. |
+| A4 | Comparativo de release en reposo fijo y diagnóstico cambiante | CERRADO con [medidas de ambos regímenes](RUST-PRUEBAS-FINAL.md#reposo-del-release-con-fondo-propio): fijo aprueba; cambiante **NO APROBADO**, 0,447464 %. |
 | B1 | Finder: Columnas, operaciones de shell, portapapeles, Abrir con, Propiedades y arrastre | PENDIENTE. |
 | B2 | Alias, trazas numéricas y conversiones FFI | PENDIENTE. |
 | B3 | Mensajes, destrucción, reentrada y perfil con desenrollado | PENDIENTE. |
