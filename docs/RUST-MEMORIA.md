@@ -1,5 +1,10 @@
 # RUST-MEMORIA — Presupuesto y desglose de memoria (MacDock Rust)
 
+Las cifras por hilo de v32 y el tiempo de pared de GDI están
+separados en [la atribución de CPU](INFORME-CIERRE-V32.md#d-dónde-se-gasta-la-cpu-de-vivo).
+Un descenso de capturas completas no se contabiliza como ahorro
+de CPU sin un comparativo del proceso.
+
 El [comparativo v31](RUST-PRUEBAS-FINAL.md#ronda-v31) distingue
 memoria privada de Working Set, CPU de proceso de CPU del sistema y
 el régimen fijo del cambiante. En el candidato exacto, BASE fijo:

@@ -1,5 +1,19 @@
 # RUST-ARQUITECTURA — Estado y grafo
 
+### Diagnóstico de CPU v32
+
+La compilación de medición se obtiene con `build-rust.ps1
+-SoloCompilar -DiagnosticoCpu`. Distingue sonda, captura, recorte,
+composición, desenfoque, pintura, presentación, widgets y
+despacho de mensajes. El reloj de pared no se usa como CPU.
+El Dock y los widgets comparten el hilo de interfaz; el
+trabajador de cristal y el de bandeja/UIA se etiquetan aparte.
+El segundo hilo por CPU en la ventana instrumentada fue
+`macdock-glass`, confirmado por nombre y TID. Sonda, captura y
+composición se ejecutan en ese trabajador; la pintura de los
+widgets se ejecuta en `macdock-dock-ui`.
+Véase [el informe de atribución](INFORME-CIERRE-V32.md#d-dónde-se-gasta-la-cpu-de-vivo).
+
 En la evaluación v30 se mantuvo un solo trabajador para cristal y se
 estudió un intervalo global en él. El agrupador puede esperar antes de
 inspeccionar solicitudes urgentes. Véase [el análisis v30](INFORME-CIERRE-V30.md#7-liquid-glass).

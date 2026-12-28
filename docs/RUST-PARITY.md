@@ -1,5 +1,9 @@
 # RUST-PARITY — Mapa de paridad C# → Rust
 
+La [ronda v32](RUST-PENDIENTES-V32.md) usa el ejecutable publicado
+de v28 como referencia de cadencia, consumo y píxeles. Los
+diagnósticos instrumentados no sustituyen las puertas del candidato.
+
 La [evaluación v31](RUST-PENDIENTES-V31.md) registra por separado la
 primera captura del mezclador, la equivalencia de píxeles y la
 cadencia medida. Una mejora de latencia o CPU no basta para acreditar
