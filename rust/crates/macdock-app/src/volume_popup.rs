@@ -646,6 +646,8 @@ impl VolumePopup {
         popup.window.show_no_activate();
         if classic {
             popup.window.activate();
+        } else {
+            popup.tick();
         }
         Some(popup)
     }
@@ -664,6 +666,9 @@ impl VolumePopup {
             self.motion.target(true);
             self.closing = false;
             self.foreground = macdock_native::win32::foreground_window();
+            if let Some(glass) = &mut self.glass {
+                glass.restart_live_capture();
+            }
         }
     }
 
@@ -817,11 +822,12 @@ impl VolumePopup {
                 },
             );
             (self.x, self.y) = (x, y);
-            if let Some(glass) = self
-                .glass
-                .as_mut()
-                .filter(|_| !close && self.motion.wake().is_none())
-            {
+            if let Some(glass) = self.glass.as_mut().filter(|_| {
+                !close
+                    && (self.profile.mode == crate::glass_engine::GlassMode::Live
+                        || self.motion.wake().is_none())
+                    && win32::is_window_visible(self.window.hwnd())
+            }) {
                 let rect = Rect {
                     left: x,
                     top: y,
@@ -986,6 +992,58 @@ pub(crate) fn run_glass_hover(cfg: &Config, light: bool, done: &std::sync::atomi
     while !done.load(std::sync::atomic::Ordering::Relaxed) && popup.tick() {
         macdock_native::window::pump_for(16, &mut || {});
     }
+}
+
+#[cfg(feature = "test-harness")]
+pub(crate) fn live_warmups(cfg: &Config, light: bool, data_dir: &str) -> bool {
+    let (x, y, w, h, _) = crate::primary_work();
+    let icon = Rect {
+        left: x + w / 2,
+        right: x + w / 2 + 48,
+        top: y + h - 48,
+        bottom: y + h,
+    };
+    let mut rows = String::new();
+    for cycle in 1..=10 {
+        let Some(mut popup) = VolumePopup::open(
+            0,
+            light,
+            cfg,
+            Some((AppVolumeTarget::Pid(u32::MAX), "Prueba".into(), icon)),
+        ) else {
+            return false;
+        };
+        popup.hold_for_measurement = true;
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(800) && popup.tick() {
+            if popup.glass.as_ref().is_some_and(|glass| glass.has_frame()) {
+                break;
+            }
+            macdock_native::window::pump_for(popup.wake().clamp(1, 50) as u32, &mut || {});
+        }
+        let captured = popup.glass.as_ref().is_some_and(|glass| glass.has_frame());
+        let warmup_ms = start.elapsed().as_millis();
+        let hwnd = popup.window.hwnd();
+        popup.close();
+        let closing = Instant::now();
+        while closing.elapsed() < Duration::from_millis(400) && popup.tick() {
+            macdock_native::window::pump_for(16, &mut || {});
+        }
+        let completed_close = closing.elapsed() < Duration::from_millis(400);
+        drop(popup);
+        let closed = completed_close && !macdock_native::win32::is_window(hwnd);
+        use std::fmt::Write as _;
+        let _ = writeln!(rows, "{cycle},{captured},{closed},{warmup_ms}");
+        // Cada apertura mide una solicitud urgente con cupo disponible.
+        macdock_native::window::pump_for(300, &mut || {});
+    }
+    let report = format!("Ciclo,Captura,Cierre,Ms\n{rows}");
+    std::fs::write(
+        std::path::Path::new(data_dir).join("mezclador-vivo.csv"),
+        report,
+    )
+    .is_ok()
+        && rows.lines().all(|line| line.contains(",true,true,"))
 }
 
 #[cfg(feature = "test-harness")]
