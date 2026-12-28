@@ -107,6 +107,9 @@ pub(crate) fn run(data_dir: &str) -> i32 {
     let (_, _, _, _, scale) = crate::primary_work();
     let screen = crate::primary_bounds();
     let light = macdock_native::registry::system_uses_light_theme();
+    if std::env::var_os("MACDOCK_TEST_MIXER_WARMUPS").is_some() {
+        return i32::from(!crate::volume_popup::live_warmups(&cfg, light, data_dir));
+    }
     let Some(anchor) = macdock_native::window::LayeredWindow::create_opaque(
         "MacDockPanelProbe",
         "",

@@ -1071,6 +1071,14 @@ impl Layer {
         self.tick_profile_inner(rect, profile, false)
     }
 
+    pub(crate) fn restart_live_capture(&mut self) {
+        if self.optics.mode == Some(GlassMode::Live) {
+            self.rx = None;
+            self.stream = CaptureStream::default();
+            self.due = Instant::now();
+        }
+    }
+
     fn tick_profile_inner(
         &mut self,
         rect: Option<Rect>,
