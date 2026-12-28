@@ -33,6 +33,11 @@ Las unidades de `tray_controller` recorrieron 300 rondas por
 caso: `Timeout`/`Unavailable` y retorno a estado coherente,
 peticiones duplicadas y respuestas del monitor anterior. No se
 operó una bandeja de otro monitor ni un icono de terceros.
+En las unidades de cristal pasaron la distinción de los tres
+perfiles en la vista previa de ambos temas, el recorte compartido,
+la reutilización de un fondo reducido idéntico, el descarte de una
+solicitud abandonada y la banda redondeada. Eso no sustituye una
+comparación de DIB de cada perfil con ventanas reales superpuestas.
 
 ### Vivo con fondo cambiante
 

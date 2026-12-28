@@ -36,6 +36,16 @@ notas de evaluación, registro y pruebas, vinculados desde este informe.
 | `fa26895` | Guías bilingües con resultados separados por versión |
 | `4f90889` | Estados de Finder y cancelación cotejados con la suite |
 | `9e0f01b` | Matriz de validación y documentación del candidato retenido |
+| `fcc5711` | Medición de la caída bajo el mínimo de capturas |
+| `72f562a` | Distribución de evaluación y prueba de medios |
+| `ea438cb` | Widgets, propietario GSMTC y recursos |
+| `d6a6600` | Comparativo fijo BASE y COMPLETO |
+| `d3333fc` | Suites, búsqueda masiva y reentrada |
+| `0794b5d` | Puertas de escritorio y fallos |
+| `11644a9` | Diferencia visual de Lupa y alcance del intento Win deshabilitado |
+
+El detalle de rutas por commit está disponible con
+`git log --format='%h %s' --name-only cdeadf3..HEAD`.
 
 ## 6. Arquitectura
 
@@ -198,7 +208,9 @@ conserva la compilación de evaluación en
 2 112 000 B, Rust GNU `1.100.0 (0ef1bc386 2026-11-09)` y SHA-256
 `93493A2C917703DE5721FCFD931D606497303C4EEFECE9BD00E78119308BBADD`.
 El manifiesto `SHA256SUMS.txt` enumera los dos ZIP, los archivos
-fuente y el EXE. Se cotejaron las tres extracciones de EXE con
+fuente y el EXE; SHA-256 del manifiesto
+`AE618A4F383113A5B46143117E756D5320194A92E04123FDC56F792391D9F3B4`.
+Se cotejaron las tres extracciones de EXE con
 el binario, y el LEEME con `tools/README-usuario.txt`. Defender no
 detectó amenazas en esas cuatro rutas; PE x64 GUI, icono,
 VERSIONINFO 3.7.0.0, manifiesto `asInvoker`/`PerMonitorV2` y
