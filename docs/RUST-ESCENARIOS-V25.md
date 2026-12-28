@@ -1,5 +1,20 @@
 # Escenarios de la ronda v25
 
+Los resultados de esta ronda son históricos. Para el cierre v30,
+consultar [las pruebas por versión y el estado de cada escenario](RUST-PENDIENTES-V30.md).
+
+### Finder en la evaluación v30
+
+La suite de aplicación de `10951c9` confirmó cuatro casos del
+listado: `finder_async_enumeration_batches_and_cancel`,
+`finder_column_worker_lists_large_folder_and_honors_cancellation`,
+`finder_listing_sees_real_folders_and_reports_errors` y
+`search_distinguishes_missing_empty_and_cancelled`. El caso explícito
+de 20 000 entradas queda fuera de la ejecución por defecto. Registro:
+`%TEMP%\opencode\v30\cristal-tests-app-202844991`. Se conserva el
+comportamiento existente; estos casos no reproducen diálogos reales
+de shell, proveedores bloqueados ni desconexiones de disco.
+
 ## v28: rama de Columnas
 
 El arnés abrió tres columnas sobre archivos propios bajo `--datos`.
