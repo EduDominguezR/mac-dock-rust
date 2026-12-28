@@ -4404,6 +4404,81 @@ pub fn run_quicklook(path: &str, light: bool) -> i32 {
 }
 
 #[cfg(feature = "test-harness")]
+fn capture_column_branch(state: &mut FinderState, dir: &Path, demo: &Path) -> std::io::Result<()> {
+    use macdock_native::capture::{bitmap_to_argb, encode_bmp_argb};
+    use std::time::{Duration, Instant};
+
+    let parent = demo.join("Subcarpeta de prueba");
+    let child = parent.join("Rama de prueba");
+    std::fs::create_dir_all(&child)?;
+    for folder in [demo, parent.as_path()] {
+        for i in 0..12 {
+            std::fs::create_dir(folder.join(format!("Anterior {i:02}")))?;
+        }
+    }
+    for i in 0..24 {
+        std::fs::write(child.join(format!("Entrada {i:02}.txt")), b"prueba")?;
+    }
+    state.view = FinderView::Columns;
+    state.start_columns();
+    for (index, selected) in [parent, child.clone(), child.join("Entrada 12.txt")]
+        .iter()
+        .enumerate()
+    {
+        let limit = Instant::now() + Duration::from_secs(5);
+        while state.columns[index].pending.is_some() && Instant::now() < limit {
+            state.poll_columns();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let path = selected.to_string_lossy();
+        let row = state.columns[index]
+            .entries
+            .iter()
+            .position(|entry| entry.path == path)
+            .ok_or_else(|| std::io::Error::other(format!("No se encontró {path}")))?;
+        state.columns[index].scroll = row.saturating_sub(index + 1);
+        state.column_select(index, row);
+    }
+    let snapshot = |state: &FinderState| {
+        state
+            .columns
+            .iter()
+            .map(|column| (column.path.clone(), column.scroll, column.selected))
+            .collect::<Vec<_>>()
+    };
+    let before = snapshot(state);
+    let (width, height) = (980, 480);
+    let surface = macdock_native::LayeredSurface::create(0, width, height)
+        .ok_or_else(|| std::io::Error::other("Superficie de Columnas"))?;
+    let capture = |state: &mut FinderState, name: &str| {
+        let canvas = Canvas::from_hdc(surface.dc())
+            .ok_or_else(|| std::io::Error::other("Lienzo de Columnas"))?;
+        draw_finder(&canvas, state, width, height, 1.0, &mut HashMap::new());
+        drop(canvas);
+        let (_, _, pixels) = bitmap_to_argb(surface.dib_handle())
+            .ok_or_else(|| std::io::Error::other("Píxeles de Columnas"))?;
+        std::fs::write(dir.join(name), encode_bmp_argb(width, height, &pixels))
+    };
+    state.side_width = SIDE_W;
+    capture(state, "columnas-rama.bmp")?;
+    let row = before[0]
+        .2
+        .ok_or_else(|| std::io::Error::other("Fila padre"))?;
+    state.column_select(0, row);
+    capture(state, "columnas-padre.bmp")?;
+    let after = snapshot(state);
+    if state.active_col != 0 || before != after {
+        return Err(std::io::Error::other(
+            "Se perdió la rama o su desplazamiento",
+        ));
+    }
+    std::fs::write(
+        dir.join("columnas-estado.txt"),
+        format!("{before:#?}\n{after:#?}\n"),
+    )
+}
+
+#[cfg(feature = "test-harness")]
 fn capture_finder_matrix(state: &mut FinderState, dir: &Path, demo: &Path) -> std::io::Result<()> {
     use macdock_native::capture::{bitmap_to_argb, encode_bmp_argb};
     use std::os::windows::fs::MetadataExt;
@@ -4660,6 +4735,15 @@ pub fn run_finder_test(data_dir: &str) -> i32 {
         closed: false,
         dirty: true,
     }));
+    if std::env::var_os("MACDOCK_TEST_FINDER_COLUMNS").is_some() {
+        return match capture_column_branch(&mut state.borrow_mut(), dir, &demo) {
+            Ok(()) => 0,
+            Err(err) => {
+                crate::out(&format!("FINDER_COLUMNAS_FAIL: {err}"));
+                1
+            }
+        };
+    }
     if std::env::var_os("MACDOCK_TEST_FINDER_MATRIZ").is_some() {
         return match capture_finder_matrix(&mut state.borrow_mut(), dir, &demo) {
             Ok(()) => 0,

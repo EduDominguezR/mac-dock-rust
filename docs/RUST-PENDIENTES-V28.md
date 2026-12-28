@@ -11,7 +11,8 @@ se conserva. El historial de evidencias está en el
 | A2 | Atribución por contadores | CERRADO con [traza del fondo fijo y cambiante](RUST-PRUEBAS-FINAL.md#motivo-de-las-recapturas-de-vivo): sondeos con píxeles distintos, cero avisos de foco/pantalla/fondo. |
 | A3/A5 | Límite de recapturas y regresión | CERRADO: [cadencia, traza y suite](RUST-PRUEBAS-FINAL.md#cadencia-de-cristal-vivo-ante-cambios-sostenidos). |
 | A4 | Comparativo de release en reposo fijo y diagnóstico cambiante | CERRADO con [medidas de ambos regímenes](RUST-PRUEBAS-FINAL.md#reposo-del-release-con-fondo-propio): fijo aprueba; cambiante **NO APROBADO**, 0,447464 %. |
-| B1 | Finder: Columnas, operaciones de shell, portapapeles, Abrir con, Propiedades y arrastre | PENDIENTE. |
+| B1 | Finder: volver al padre conservando la rama | CERRADO en arnés: [estado de tres columnas y dos renders](RUST-ESCENARIOS-V25.md#v28-rama-de-columnas). |
+| B1 | Cancelación de shell, portapapeles, Abrir con, Propiedades y arrastre de salida | BLOQUEADO en escritorio: faltan un portapapeles aislado, atribución de los diálogos sin HWND padre y un destino OLE propio. La clasificación de cancelación en código no acredita el recorrido de Windows. |
 | B2 | Alias, trazas numéricas y conversiones FFI | PENDIENTE. |
 | B3 | Mensajes, destrucción, reentrada y perfil con desenrollado | PENDIENTE. |
 | B4 | Accesos rotos, favoritos, unión de directorios, medios grandes y PDF | PENDIENTE. |

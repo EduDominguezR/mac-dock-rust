@@ -1,5 +1,17 @@
 # Escenarios de la ronda v25
 
+## v28: rama de Columnas
+
+El arnés abrió tres columnas sobre archivos propios bajo `--datos`.
+Al volver a seleccionar el padre, se mantuvieron tres rutas,
+las tres filas seleccionadas y los desplazamientos 11, 10 y 9.
+Los renders muestran la misma rama y la selección de
+`Entrada 12.txt` antes y después; el título pasó de «Rama de
+prueba» a «Subcarpeta de prueba». No hubo eventos de aplicación
+ni `error.log`. Evidencia: `%TEMP%\opencode\v28\finder-columnas-165839831`
+(`columnas-rama.bmp`, `columnas-padre.bmp` y `columnas-estado.txt`).
+Es una prueba de estado y pintado en el arnés, sin clic físico.
+
 ## Continuación v27
 
 La entrega v26 ya está publicada. El
