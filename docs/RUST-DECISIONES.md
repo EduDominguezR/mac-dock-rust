@@ -27,6 +27,10 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   intento acreditó ambos, pero no el foco. Se detuvo la prueba
   antes de enviar Espacio; la comprobación física sigue fuera
   del alcance de la automatización.
+- En D, la primera ejecución del arnés de ciclos se descartó
+  al bloquearse la sesión. El informe del ejecutable no sustituye
+  la guardia de escritorio. Se conserva el intento y solo se
+  repite tras comprobar que la sesión vuelve a estar disponible.
 
 ## Ronda v27
 
