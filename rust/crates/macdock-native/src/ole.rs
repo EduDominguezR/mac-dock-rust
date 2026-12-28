@@ -478,7 +478,7 @@ pub fn clipboard_set_files(files: &[String], cut: bool) -> bool {
                 // DropEffect: DWORD 1 (copiar) o 2 (mover/cortar).
                 let effect: u32 = if cut { 2 } else { 1 };
                 let hg2 = GlobalAlloc(2, 4);
-                if hg2 != 0 {
+                if hg2 != 0 && GlobalSize(hg2) >= std::mem::size_of::<u32>() {
                     let dst = GlobalLock(hg2) as *mut u32;
                     if !dst.is_null() {
                         *dst = effect;
@@ -550,9 +550,14 @@ fn parse_dropfiles(data: &[u8]) -> Vec<String> {
         return Vec::new();
     }
     let wide = i32::from_le_bytes([data[16], data[17], data[18], data[19]]) != 0;
+    let offset = u32::from_le_bytes(data[..4].try_into().unwrap()) as usize;
+    if !(20..data.len()).contains(&offset) {
+        return Vec::new();
+    }
+    let payload = &data[offset..];
     let mut out = Vec::new();
     if wide {
-        let words: Vec<u16> = data[20..]
+        let words: Vec<u16> = payload
             .as_chunks::<2>()
             .0
             .iter()
@@ -571,7 +576,7 @@ fn parse_dropfiles(data: &[u8]) -> Vec<String> {
             }
         }
     } else {
-        for part in data[20..].split(|b| *b == 0) {
+        for part in payload.split(|b| *b == 0) {
             if part.is_empty() {
                 break;
             }
@@ -706,6 +711,10 @@ unsafe fn data_object_files(data: *mut c_void) -> Vec<String> {
     };
     let mut medium: StgMedium = std::mem::zeroed();
     if ((*vtbl).get_data)(data, &fmt, &mut medium) != S_OK {
+        return Vec::new();
+    }
+    if medium.tymed != TYMED_HGLOBAL {
+        ReleaseStgMedium(&mut medium);
         return Vec::new();
     }
     let size = GlobalSize(medium.h_global);
@@ -1118,7 +1127,10 @@ mod tests {
     #[test]
     fn dropfiles_parse_roundtrip() {
         let files = vec![r"C:\a.txt".to_string(), r"D:\b c.pdf".to_string()];
-        let bytes = dropfiles_bytes(&files);
+        let mut bytes = dropfiles_bytes(&files);
+        assert_eq!(parse_dropfiles(&bytes), files);
+        bytes.splice(20..20, [0; 8]);
+        bytes[..4].copy_from_slice(&28u32.to_le_bytes());
         assert_eq!(parse_dropfiles(&bytes), files);
     }
 
