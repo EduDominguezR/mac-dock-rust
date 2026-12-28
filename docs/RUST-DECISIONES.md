@@ -49,6 +49,15 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   por byte en los ZIP publicados, en el origen y en los ZIP de
   evaluación. NOTAS-v30 separa el estado de esa compilación.
   Respaldo de las guías: `%TEMP%\opencode\README-prev\20261227-203003-933`.
+- Las dos llamadas iniciales de la matriz Win heredaron `-Ignorar`
+  por error. Registraron un toque por llamada con la opción de
+  Lanzador desactivada, por lo que no cuentan para los 300 toques
+  con el Lanzador habilitado. Espacio se comprobó por separado.
+- La variante experimental ya estaba en dos commits cuando se
+  midió la caída bajo 1 captura/s. Se identifica como evaluación
+  en `master` y se conserva para reproducir el resultado: la
+  instrucción limita la reversión a trabajo propio sin commit.
+  No se reescribe historial ni se publica la variante.
 
 ## Ronda v29
 

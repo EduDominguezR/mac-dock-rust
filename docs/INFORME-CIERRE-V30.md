@@ -65,8 +65,9 @@ OLE y proveedores externos tienen los límites del
 
 No se cambió su renderizador ni su integración. Las mediciones de
 Lupa pasaron al 100 %. A 125 %, Estático/Rápida registró p95
-7,3694 ms y salió con error por el límite interno de 6,9 ms,
-aunque queda por debajo de 16,7 ms. La matriz completa queda
+7,3694 ms, por debajo de 16,7 ms, y `pixeles_reposo_distintos=307`,
+frente a cero exigidos. El dato de 6,9 ms que imprime el informe
+es informativo, no la causa de salida. La matriz completa queda
 pendiente. Autoocultación y modo de juego físicos no verificados.
 
 El Lanzador presentó los primeros resultados en 41–45 ms con caché
@@ -180,7 +181,7 @@ en ambos. [Recursos por régimen](RUST-MEMORIA.md#fondo-fijo-v30).
 
 [Registro v30](RUST-PENDIENTES-V30.md). Prioridad: suelo y latencia de
 Vivo, banco de paneles sin capturas, frescura de batería al mostrar
-y matriz de Lupa con el límite interno de 6,9 ms.
+y diferencias visuales de Lupa en reposo.
 
 ## 23. Limitaciones
 
