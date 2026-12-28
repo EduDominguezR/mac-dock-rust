@@ -220,6 +220,155 @@ pub fn capture_rect(rect: Rect) -> Option<(i32, i32, Vec<u32>)> {
     )
 }
 
+#[cfg(feature = "test-harness")]
+pub struct CaptureLabResult {
+    pub pixels: Vec<u32>,
+    pub ns: [u128; 4],
+    pub gdi: [u32; 3],
+}
+
+#[cfg(feature = "test-harness")]
+pub fn capture_lab_sample(
+    fixture: Hwnd,
+    rect: Rect,
+    size: (i32, i32),
+    mode: Option<i32>,
+    layered: bool,
+    reuse: bool,
+    count: usize,
+) -> Option<CaptureLabResult> {
+    use std::time::Instant;
+
+    struct Target {
+        screen: isize,
+        dc: isize,
+        bitmap: isize,
+    }
+    impl Drop for Target {
+        fn drop(&mut self) {
+            unsafe {
+                if self.bitmap != 0 {
+                    DeleteObject(self.bitmap);
+                }
+                if self.dc != 0 {
+                    DeleteDC(self.dc);
+                }
+                ReleaseDC(0, self.screen);
+            }
+        }
+    }
+    let make_target = || unsafe {
+        let screen = GetDC(0);
+        if screen == 0 {
+            return None;
+        }
+        let mut target = Target {
+            screen,
+            dc: 0,
+            bitmap: 0,
+        };
+        target.dc = CreateCompatibleDC(screen);
+        target.bitmap = CreateCompatibleBitmap(screen, size.0, size.1);
+        (target.dc != 0 && target.bitmap != 0).then_some(target)
+    };
+    let mut totals = [0; 4];
+    let mut target = None;
+    let mut pixels = Vec::new();
+    let gdi_before = crate::win32::process_gdi_count();
+    let mut gdi_peak = gdi_before;
+    for _ in 0..count {
+        let mut covered = false;
+        crate::win32::enum_windows(|hwnd| {
+            if !crate::win32::is_window_visible(hwnd) || crate::win32::is_iconic(hwnd) {
+                return true;
+            }
+            if let Some(bounds) = crate::win32::get_window_rect(hwnd) {
+                if bounds.left < rect.right
+                    && bounds.right > rect.left
+                    && bounds.top < rect.bottom
+                    && bounds.bottom > rect.top
+                {
+                    covered = hwnd == fixture
+                        && bounds.left <= rect.left
+                        && bounds.top <= rect.top
+                        && bounds.right >= rect.right
+                        && bounds.bottom >= rect.bottom;
+                    return false;
+                }
+            }
+            true
+        });
+        if !covered || crate::win32::session_locked() {
+            return None;
+        }
+        let started = Instant::now();
+        if target.is_none() {
+            target = Some(make_target()?);
+        }
+        let output = target.as_ref()?;
+        unsafe {
+            let old = SelectObject(output.dc, output.bitmap);
+            if old == 0 || old == -1 {
+                return None;
+            }
+            if let Some(mode) = mode {
+                SetStretchBltMode(output.dc, mode);
+            }
+            let rop = SRCCOPY | if layered { 0x4000_0000 } else { 0 };
+            let transfer = Instant::now();
+            let ok = if mode.is_some() {
+                StretchBlt(
+                    output.dc,
+                    0,
+                    0,
+                    size.0,
+                    size.1,
+                    output.screen,
+                    rect.left,
+                    rect.top,
+                    rect.right - rect.left,
+                    rect.bottom - rect.top,
+                    rop,
+                )
+            } else {
+                BitBlt(
+                    output.dc,
+                    0,
+                    0,
+                    size.0,
+                    size.1,
+                    output.screen,
+                    rect.left,
+                    rect.top,
+                    rop,
+                )
+            };
+            totals[0] += transfer.elapsed().as_nanos();
+            let flush = Instant::now();
+            let flushed = GdiFlush() != 0;
+            totals[1] += flush.elapsed().as_nanos();
+            SelectObject(output.dc, old);
+            if ok == 0 || !flushed {
+                return None;
+            }
+        }
+        let read = Instant::now();
+        pixels = bitmap_to_argb(output.bitmap)?.2;
+        totals[2] += read.elapsed().as_nanos();
+        if !reuse {
+            target = None;
+        }
+        totals[3] += started.elapsed().as_nanos();
+        gdi_peak = gdi_peak.max(crate::win32::process_gdi_count());
+    }
+    drop(target);
+    Some(CaptureLabResult {
+        pixels,
+        ns: totals,
+        gdi: [gdi_before, gdi_peak, crate::win32::process_gdi_count()],
+    })
+}
+
 /// Ventana con PrintWindow (PW_RENDERFULLCONTENT, como el banco visual).
 pub fn capture_window(hwnd: Hwnd) -> Option<(i32, i32, Vec<u32>)> {
     let rect = crate::win32::get_window_rect(hwnd)?;

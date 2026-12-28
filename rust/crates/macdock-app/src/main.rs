@@ -755,7 +755,11 @@ fn main() {
             exit(test_glass_light(&data_dir));
         }
         let center_corners = std::env::var_os("MACDOCK_TEST_CENTER_CORNERS").is_some();
-        if center_corners || std::env::var_os("MACDOCK_TEST_GLASS_PANELS").is_some() {
+        let capture_lab = std::env::var("MACDOCK_TEST_CAPTURE_LAB").ok();
+        if center_corners
+            || capture_lab.is_some()
+            || std::env::var_os("MACDOCK_TEST_GLASS_PANELS").is_some()
+        {
             if raw_args.first().map(String::as_str) != Some("--datos")
                 || isolated_diagnostic_dir(&data_dir).is_none()
             {
@@ -763,6 +767,20 @@ fn main() {
             }
             exit(if center_corners {
                 centro_window::run_corner_probe(std::path::Path::new(&data_dir))
+            } else if let Some(fixture) = capture_lab {
+                macdock_native::set_process_dpi_awareness_per_monitor_v2();
+                i32::from(
+                    fixture
+                        .split_once(',')
+                        .and_then(|(pid, hwnd)| {
+                            glass_engine::capture_lab(
+                                pid.parse().ok()?,
+                                hwnd.parse().ok()?,
+                                &data_dir,
+                            )
+                        })
+                        .is_none(),
+                )
             } else {
                 glass_panel_probe::run(&data_dir)
             });
