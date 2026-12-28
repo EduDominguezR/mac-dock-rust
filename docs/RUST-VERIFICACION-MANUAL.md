@@ -11,7 +11,8 @@
    ```powershell
    $datos = Join-Path $env:TEMP ('MacDock-manual-' + [guid]::NewGuid())
    New-Item -ItemType Directory -Path $datos | Out-Null
-   .\MacDock.exe --datos $datos
+   $macDockPrueba = Start-Process -FilePath .\MacDock.exe `
+       -ArgumentList ('--datos "{0}"' -f $datos) -PassThru
    ```
 
 2. Prueba lupa, favoritos, indicadores, autoocultación y modo juego
@@ -32,6 +33,10 @@
    sin cambiar el modo de cristal entre ambos. Anota qué fondo y
    ventanas aparecen detrás, la CPU del proceso y memoria privada en
    ventanas separadas de 180 s, y la respuesta al mover una ventana.
+   Con el portable aislado, desde la raíz del proyecto puedes usar
+   `.\tools\medir.ps1 -PidAislado $macDockPrueba.Id -Muestras 6 -IntervaloSeg 30`
+   en la misma sesión de PowerShell. Comprueba que ese PID corresponde
+   al portable de prueba.
    Si hay un fallo, guarda el SHA-256, hora y fragmento pertinente de
    `error.log` sin rutas personales.
 6. Para mantenimiento, previsualiza primero con
