@@ -1,5 +1,28 @@
 # Pruebas finales de MacDock Rust · v9
 
+## Ronda v31
+
+### Primer comparativo de cadencia
+
+Los EXE exactos en este ensayo fueron v28 publicada y el intermedio
+de `07934c0` (`323208AD3D9C12F258A081722F07BAA843D99FADDB296255974834DDA50B2172`).
+El INI coincide, ambos HWND fueron estables y el fondo propio cambió
+8,99 veces/s. La duración de las trazas de captura incluye el
+calentamiento y el cierre; la CPU corresponde solo a la ventana de
+reposo. Evidencia en `%TEMP%\opencode\v31\cadencia-medida.csv`.
+
+| EXE | Reposo (s) | Private MiB | CPU app | CPU sistema | Capturas/s | Peor tramo de un minuto |
+|---|---:|---:|---:|---:|---:|---:|
+| v28 | 186,001 | 11,64 | 0,354922 % | 15,498887 % | 2,507 | 2,361 |
+| v31, cadencia | 185,784 | 12,23 | 0,365849 % | 6,196458 % | 1,444 | 1,350 |
+
+El menor número de capturas no redujo la CPU de MacDock en este par.
+La CPU del sistema tuvo cargas distintas. El controlador heredado usó
+`--primer-plano`: el EXE activa el Dock al iniciar y adjunta
+temporalmente la cola de entrada del HWND en primer plano. Se conserva
+el par como diagnóstico; no cuenta para la puerta sin forzar foco ni
+representa al candidato final.
+
 ## Ronda v30
 
 ### Puertas sobre la fuente del candidato

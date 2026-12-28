@@ -1,5 +1,21 @@
 # Verificación manual de MacDock Rust
 
+## Ronda v31: comprobaciones reservadas
+
+- Parte de una extracción limpia y verifica los SHA-256 del ZIP y del
+  EXE con el manifiesto de esa compilación. Sigue el arranque con
+  `--datos` de la ronda v30. Usa la entrega v28 para el uso habitual.
+- En Vivo, alterna entre un fondo fijo y uno cambiante. Abre Lanzador,
+  Centro y el mezclador por aplicación; comprueba que aparece el
+  fondo y que se actualiza al cambiar foco o posición. Repite en
+  Estático y Esmerilado para comprobar bordes y parpadeo.
+- Oculta los widgets con una ventana a pantalla completa, cambia el
+  nivel o estado de carga de un periférico y vuelve al escritorio.
+  Comprueba la primera lectura visible, la hora y el estado de carga.
+- Windows 10, monitores y DPI mixtos, Win y Espacio físicos, batería
+  y radios reales, audio, carpetas externas y mantenimiento real
+  requieren las comprobaciones manuales de la lista siguiente.
+
 ## Ronda v30: validación reservada
 
 1. Usa `Releases-rust\MacDock-Portable.zip` de **v28**. En PowerShell,

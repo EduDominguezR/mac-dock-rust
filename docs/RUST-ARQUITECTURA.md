@@ -4,6 +4,13 @@ En la evaluación v30 se mantuvo un solo trabajador para cristal y se
 estudió un intervalo global en él. El agrupador puede esperar antes de
 inspeccionar solicitudes urgentes. Véase [el análisis v30](INFORME-CIERRE-V30.md#7-liquid-glass).
 
+En v31, al esperar el plazo de una captura normal el trabajador puede
+recibir solicitudes nuevas. Una primera muestra o un cambio de región,
+óptica o fondo avisado se antepone al trabajo normal. Se contabilizan
+los inicios de las últimas cuatro capturas en una ventana de un
+segundo. La espera de la toma normal se cuenta desde su inicio; el
+sondeo en fondo fijo conserva el retroceso adaptativo.
+
 ## Bandeja en la ronda v27
 
 Dock y barra superior comparten el trabajador MTA. La apertura y

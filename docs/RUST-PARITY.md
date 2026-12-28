@@ -1,5 +1,10 @@
 # RUST-PARITY — Mapa de paridad C# → Rust
 
+La [evaluación v31](RUST-PENDIENTES-V31.md) registra por separado la
+primera captura del mezclador, la equivalencia de píxeles y la
+cadencia medida. Una mejora de latencia o CPU no basta para acreditar
+la paridad visual.
+
 La [matriz v30](INFORME-CIERRE-V30.md#matriz-de-validación) separa
 implementación, arnés y escritorio real. La cadencia experimental de
 Vivo no acredita paridad temporal; los resultados de v28 se mantienen

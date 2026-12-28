@@ -7,12 +7,12 @@ acrediten todas las condiciones de publicación.
 | Fase | Estado |
 |---|---|
 | 0. Guardias | `master` en `21bfbc2`; coinciden 39 C# con el juez y los 12 archivos publicados con el inventario v30. Defender activo, 10 IDs observados de 14 admitidos, 0 nuevos. Disco inicial: 34 887 467 008 B libres al cotejo. |
-| 1. Cadencia Vivo | 249 pruebas de aplicación superadas, 1 ignorada. El reloj simulado cubre 180 s, prioridad urgente y límite global; la cadencia y CPU reales de v31 siguen NO VERIFICADAS. |
+| 1. Cadencia Vivo | 249 pruebas de aplicación superadas, 1 ignorada. Primer par de 186 s con `07934c0`: 2,507 → 1,444 capturas/s, mínimo por tramo de un minuto en v31 de 1,350/s. CPU de MacDock: 0,354922 → 0,365849 %. Solo diagnóstico: el arranque heredado usaba `--primer-plano`. |
 | 2. Coste por captura | NO VERIFICADA la mejora en v31. |
-| 3. Mezclador Vivo | NO VERIFICADA la captura inicial en v31. |
-| 4. Baterías | NO VERIFICADA la frescura al reaparecer en v31. |
-| 5. Halo, hooks y CoreMessaging | NO VERIFICADA la cobertura de v31. CoreMessaging sigue abierto. |
-| 6. Regresión | NO VERIFICADA en v31. |
+| 3. Mezclador Vivo | 10/10 aperturas con fotograma inicial en 51–57 ms y cierre confirmado, con fondo propio y cupo de captura disponible. Audio de sesión real y la matriz de paneles del candidato: NO VERIFICADA. |
+| 4. Baterías | Pasó una transición con periférico simulado en ventana propia. Comparación visible/oculto en reposo y hardware real: NO VERIFICADA. |
+| 5. Halo, hooks y CoreMessaging | Halo y hash de Estático pasaron sus referencias unitarias; comparación directa con v28 pendiente. Tres procedimientos de hook, 300 reentradas cada uno, aprobados. Eventos históricos `28246–28248`, sin recurrencia en el cotejo inicial de v31; no hay pila atribuible. |
+| 6. Regresión | 440 pruebas del arnés en 15 ejecutables sobre un árbol intermedio; 1 ignorada. Regresión completa del candidato exacto pendiente. |
 | 7. Candidato | Pendiente. |
 | 8. Publicación | v28 intacta; no procede respaldar ni sustituir el paquete todavía. |
 | 9. Documentación | En curso. |
