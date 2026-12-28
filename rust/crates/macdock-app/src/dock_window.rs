@@ -6195,7 +6195,12 @@ fn burst_loop_inner(
                         st.full_app_gate
                             .store(full_now, std::sync::atomic::Ordering::Relaxed);
                     }
-                    crate::widgets::hide(full_now);
+                    let widget_batteries = if full_now {
+                        Vec::new()
+                    } else {
+                        state.borrow().peripherals.clone()
+                    };
+                    crate::widgets::hide(full_now, &widget_batteries);
                     crate::player_window::apply((&state.borrow().cfg).into(), data_dir, full_now);
                     if let Some(mb) = state.borrow_mut().menubar.as_mut() {
                         mb.set_full(full_now);

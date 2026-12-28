@@ -311,13 +311,21 @@ impl WidgetWindow {
         let hwnd = self.window.hwnd();
         if show {
             self.light = theme_light(self.options);
+            self.draw_frame();
             self.window.place_desktop(self.above, true);
-            self.draw();
             self.refresh_glass();
         } else {
             win32::show_window(hwnd, 0);
             self.stop_updates();
         }
+    }
+
+    fn sync_batteries(&mut self, entries: &[PeripheralEntry]) {
+        self.batteries.clear();
+        self.batteries.extend_from_slice(entries);
+        self.battery_offset = self
+            .battery_offset
+            .min(entries.len().saturating_sub(battery::ROWS));
     }
 
     fn is_shown(&self) -> bool {
@@ -371,9 +379,12 @@ impl WidgetWindow {
     }
 
     fn draw(&self) {
-        if !self.is_shown() {
-            return;
+        if self.is_shown() {
+            self.draw_frame();
         }
+    }
+
+    fn draw_frame(&self) {
         let Some(canvas) = self.window.dc().and_then(Canvas::from_hdc) else {
             return;
         };
@@ -487,17 +498,18 @@ thread_local! {
 }
 
 #[cfg(feature = "test-harness")]
-static HIDDEN_SKIPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+thread_local! {
+    static HIDDEN_SKIPS: Cell<u64> = const { Cell::new(0) };
+}
 
-#[cfg(feature = "test-harness")]
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(all(test, feature = "test-harness"))]
 pub fn hidden_skip_count() -> u64 {
-    HIDDEN_SKIPS.load(std::sync::atomic::Ordering::Relaxed)
+    HIDDEN_SKIPS.with(Cell::get)
 }
 
 fn hidden_skip() {
     #[cfg(feature = "test-harness")]
-    HIDDEN_SKIPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    HIDDEN_SKIPS.with(|count| count.set(count.get().saturating_add(1)));
 }
 
 impl Host {
@@ -544,10 +556,7 @@ pub fn apply(cfg: &Config, data_dir: &str, entries: &[PeripheralEntry]) {
                     }
                 }
                 if kind == Widget::Battery && widget.batteries != entries {
-                    widget.batteries = entries.to_vec();
-                    widget.battery_offset = widget
-                        .battery_offset
-                        .min(entries.len().saturating_sub(battery::ROWS));
+                    widget.sync_batteries(entries);
                     changed = true;
                 }
                 widget.show(!host.hidden);
@@ -653,10 +662,7 @@ pub fn update_batteries(entries: &[PeripheralEntry]) {
             return;
         }
         if let Some(widget) = &mut host.windows[Widget::Battery.index()] {
-            widget.batteries = entries.to_vec();
-            widget.battery_offset = widget
-                .battery_offset
-                .min(entries.len().saturating_sub(battery::ROWS));
+            widget.sync_batteries(entries);
             widget.draw();
         }
     });
@@ -671,15 +677,18 @@ fn box_at(s: f32, x: f32, y: f32, w: f32, h: f32) -> RectF {
     }
 }
 
-pub fn hide(hidden: bool) {
+pub fn hide(hidden: bool, batteries: &[PeripheralEntry]) {
     HOST.with_borrow_mut(|host| {
+        let reappearing = host.hidden && !hidden;
         host.hidden = hidden;
         for kind in Widget::ALL {
             let neighbors = host.neighbors(kind);
             if let Some(window) = &mut host.windows[kind.index()] {
-                if !hidden {
+                if reappearing {
+                    if kind == Widget::Battery {
+                        window.sync_batteries(batteries);
+                    }
                     window.position(None, &neighbors);
-                    window.draw();
                 }
                 window.show(!hidden);
             }
@@ -869,14 +878,52 @@ mod tests {
 
     #[test]
     fn hidden_widgets_suspend_their_updates() {
+        #[cfg(feature = "test-harness")]
+        let before = hidden_skip_count();
         HOST.with_borrow_mut(|host| host.hidden = true);
         assert_eq!(tick_glass(), None);
         refresh_visible_glass();
         update_game_mode();
         update_batteries(&[]);
         #[cfg(feature = "test-harness")]
-        assert_eq!(hidden_skip_count(), 4);
+        assert_eq!(hidden_skip_count() - before, 4);
         HOST.with_borrow_mut(|host| host.hidden = false);
+    }
+
+    #[test]
+    fn reappearing_battery_uses_the_hub_snapshot_instead_of_the_hidden_copy() {
+        let dir = std::env::temp_dir();
+        let mut widget = WidgetWindow::new(Widget::Battery, WidgetOptions::default(), &dir, &[])
+            .expect("ventana propia de Baterías");
+        let mut sample = PeripheralEntry::new("v31-bateria-prueba");
+        sample.name = "Batería de prueba".into();
+        sample.connected = true;
+        let now = crate::anim_engine::now_ms();
+        sample.last_seen_ms = now - macdock_battery::FRESH_MS - 1;
+        sample.percent = Some(19);
+        sample.charging = Some(false);
+        widget.sync_batteries(std::slice::from_ref(&sample));
+        HOST.with_borrow_mut(|host| {
+            host.hidden = true;
+            host.windows[Widget::Battery.index()] = Some(widget);
+        });
+        sample.percent = Some(68);
+        sample.charging = Some(true);
+        sample.last_seen_ms = now;
+        update_batteries(std::slice::from_ref(&sample));
+        let read = || {
+            HOST.with_borrow(|host| {
+                let sample = &host.windows[Widget::Battery.index()]
+                    .as_ref()
+                    .unwrap()
+                    .batteries[0];
+                (sample.percent, sample.charging, sample.bucket(now))
+            })
+        };
+        assert_eq!(read(), (Some(19), Some(false), 1));
+        hide(false, &[sample]);
+        assert_eq!(read(), (Some(68), Some(true), 0));
+        close();
     }
 
     #[test]
