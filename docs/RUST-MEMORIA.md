@@ -2,8 +2,9 @@
 
 El [comparativo v31](RUST-PRUEBAS-FINAL.md#ronda-v31) distingue
 memoria privada de Working Set, CPU de proceso de CPU del sistema y
-el régimen fijo del cambiante. Las muestras del intermedio de
-cadencia no representan al candidato final.
+el régimen fijo del cambiante. En el candidato exacto, BASE fijo:
+7,45 MiB y 0,000000 %; COMPLETO fijo: 11,28 MiB y 0,032646 %;
+Vivo cambiante: 11,98 MiB y 0,351685 % de CPU de MacDock.
 
 Evaluación v30 con fondo cambiante: 11,63 MiB de memoria privada y
 52,62 MiB de Working Set (v28: 11,51 y 52,96 MiB). Se mide cada
