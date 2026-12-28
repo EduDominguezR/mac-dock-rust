@@ -82,6 +82,8 @@ impl Worker {
         std::thread::Builder::new()
             .name("MacDock bandeja".into())
             .spawn(move || {
+                #[cfg(feature = "cpu-diagnostics")]
+                crate::win32::describe_current_worker("macdock-tray-uia");
                 // COM and every UIA interface stay on this worker; no interface crosses the channel.
                 let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
                 let mut identified = None;

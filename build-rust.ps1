@@ -10,9 +10,11 @@
 # si no, copia ambos junto al exe y avisa. No genera instalador: la
 # instalación/desinstalación Rust está pendiente (solo en seco).
 
-param([switch]$SoloCompilar)
+param([switch]$SoloCompilar, [switch]$DiagnosticoCpu)
 
 $ErrorActionPreference = "Stop"
+if ($DiagnosticoCpu -and !$SoloCompilar) { throw 'El diagnóstico de CPU solo se compila para pruebas.' }
+$features = if ($DiagnosticoCpu) { @('--features', 'macdock-app/cpu-diagnostics') } else { @() }
 $ProgressPreference = "SilentlyContinue"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $rust = Join-Path $root "rust"
@@ -80,9 +82,9 @@ Push-Location $rust
 try {
     if ($resObj) {
         # link-arg solo para el binario final (cargo rustc), no para el resto.
-        & cargo @toolchainArgs rustc --locked --release -p macdock-app -- "-C" "link-arg=$resObj"
+        & cargo @toolchainArgs rustc --locked --release -p macdock-app @features -- "-C" "link-arg=$resObj"
     } else {
-        & cargo @toolchainArgs build --locked --release -p macdock-app
+        & cargo @toolchainArgs build --locked --release -p macdock-app @features
     }
     if ($LASTEXITCODE -ne 0) { throw "cargo build/rustc --release fallo." }
 } finally { Pop-Location }

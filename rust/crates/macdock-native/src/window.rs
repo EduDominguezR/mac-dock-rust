@@ -761,6 +761,8 @@ pub fn pump_for<F: FnMut()>(timeout_ms: u32, idle: &mut F) {
             if msg.message == WM_QUIT {
                 return;
             }
+            #[cfg(feature = "cpu-diagnostics")]
+            let _cpu = crate::cpu_diagnostics::Span::enter(crate::cpu_diagnostics::Zone::Messages);
             unsafe {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);

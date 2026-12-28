@@ -385,6 +385,10 @@ impl WidgetWindow {
     }
 
     fn draw_frame(&self) {
+        #[cfg(feature = "cpu-diagnostics")]
+        let _cpu = macdock_native::cpu_diagnostics::Span::enter(
+            macdock_native::cpu_diagnostics::Zone::WidgetPaint,
+        );
         let Some(canvas) = self.window.dc().and_then(Canvas::from_hdc) else {
             return;
         };
@@ -596,6 +600,10 @@ pub(crate) fn refresh_visible_glass() {
 }
 
 pub(crate) fn tick_glass() -> Option<u64> {
+    #[cfg(feature = "cpu-diagnostics")]
+    let _cpu = macdock_native::cpu_diagnostics::Span::enter(
+        macdock_native::cpu_diagnostics::Zone::Widgets,
+    );
     let now = std::time::Instant::now();
     HOST.with_borrow_mut(|host| {
         if host.hidden {
@@ -875,6 +883,63 @@ fn tick(host: &mut Host, hwnd: Hwnd) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "cpu-diagnostics")]
+    #[test]
+    fn reused_canvas_matches_nine_widget_frames() {
+        use macdock_native::{capture, LayeredSurface};
+        use std::time::Instant;
+
+        let time = clock::fixed();
+        let mut reference_ns = 0;
+        let mut reused_ns = 0;
+        for (index, kind) in Widget::ALL.into_iter().enumerate() {
+            let (w, h) = base_size(kind);
+            let old = LayeredSurface::create(0, w, h).unwrap();
+            let new = LayeredSurface::create(0, w, h).unwrap();
+            let reused = Canvas::from_hdc(new.dc()).unwrap();
+            for frame in 0..3 {
+                let glass = appearance::Glass::test_background(0xff12_3772 + frame * 0x24_1803);
+                let light = frame != 1;
+                let fg = if light { 0xff18_1818 } else { 0xfffa_fafa };
+                let mut entry = PeripheralEntry::new("fixture");
+                entry.name = "Batería de prueba".into();
+                entry.connected = true;
+                entry.percent = Some(17 + frame as i32 * 20);
+                let draw = |canvas: &Canvas| {
+                    canvas.clear(0, w, h);
+                    glass.background(canvas, w, h, 1.0, WidgetOptions::default(), light);
+                    match kind {
+                        Widget::Clock => {
+                            clock::draw(canvas, 1.0, ClockOptions::default(), time, fg, fg)
+                        }
+                        Widget::Calendar => {
+                            calendar::Calendar::default().draw(canvas, 1.0, time, fg, fg)
+                        }
+                        Widget::Battery => {
+                            battery::draw(canvas, 1.0, std::slice::from_ref(&entry), 0, 0, fg, None)
+                        }
+                    }
+                };
+                let start = Instant::now();
+                let fresh = Canvas::from_hdc(old.dc()).unwrap();
+                draw(&fresh);
+                drop(fresh);
+                reference_ns += start.elapsed().as_nanos();
+                let start = Instant::now();
+                draw(&reused);
+                reused.graphics().flush();
+                reused_ns += start.elapsed().as_nanos();
+                let old_pixels = capture::bitmap_to_argb(old.dib_handle()).unwrap().2;
+                let new_pixels = capture::bitmap_to_argb(new.dib_handle()).unwrap().2;
+                assert!(
+                    old_pixels == new_pixels,
+                    "widget {index}, fotograma {frame}"
+                );
+            }
+        }
+        println!("Canvas: 9 fotogramas, pared nueva={reference_ns} ns, reutilizada={reused_ns} ns");
+    }
 
     #[test]
     fn hidden_widgets_suspend_their_updates() {
