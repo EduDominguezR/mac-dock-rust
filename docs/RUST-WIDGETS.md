@@ -6,6 +6,14 @@ Dock antes de preparar el fotograma con el que reaparece. El
 [registro v31](RUST-PENDIENTES-V31.md) separa esa comprobación del
 reposo medido y de las pruebas con periféricos reales.
 
+En el arnés aislado de v31, la lectura pasó de 19 %, no cargando y
+antigua, a 68 %, cargando y fresca al reaparecer. Tres ventanas
+ocultas y tres visibles de al menos 180 s: mediana de CPU del
+proceso 0,001053 % frente a 0,060204 % y memoria privada 3,90 frente
+a 3,93 MiB. En oculto no quedaron temporizadores de los widgets;
+al volver se recuperaron. Estas cifras son del arnés de widgets,
+no del Dock completo ni de periféricos físicos.
+
 Fecha: 18/12/2026. Base: `e5f2af5` + cambios de esta tanda. Ámbito:
 reloj, calendario y batería de periféricos del host de widgets.
 

@@ -80,6 +80,10 @@ En nueve composiciones finales de Centro, `StretchBlt` cambió
 `CAPTUREBLT` dio cero diferencias en este fondo opaco; parpadeo y
 equivalencia con ventanas en capa **NO VERIFICADA**. `SRCCOPY`
 sigue en el producto. Evidencia: `%TEMP%\opencode\v31\captura-085947177`.
+Las medianas de pared de las nueve tomas intercaladas fueron
+11,115 ms (`SRCCOPY`), 13,496 ms (`HALFTONE`), 16,427 ms
+(`COLORONCOLOR`) y 18,068 ms (`CAPTUREBLT`). El orden fijo del
+banco no permite atribuir toda la diferencia a la operación GDI.
 
 ### Mezclador y widgets
 
@@ -88,15 +92,52 @@ iniciales en 10 aperturas (51–54 ms) y confirmó los 10 cierres
 por la ruta normal del mezclador en `d0489f5`.
 En la primera serie sin separación, las aperturas 5 y 9 agotaron
 el límite de cuatro inicios por segundo. La segunda serie deja
-300 ms entre aperturas. La prueba usa un fondo propio, sin tocar
-el audio del usuario; con una sesión de audio propia **NO VERIFICADA**.
-Evidencia: `%TEMP%\opencode\v31\mezclador-090340695`.
+300 ms entre aperturas. Evidencia:
+`%TEMP%\opencode\v31\mezclador-090340695`.
+
+Con fondo de franjas y un tono propio de 440 Hz, el arnés detectó
+la sesión activa del PID de la prueba y le pasó esa única lectura
+al mezclador. Las diez aperturas obtuvieron fotograma y cierre
+normal en la misma serie; primera captura en 54–87 ms (mediana
+56 ms). No se cambiaron niveles ni silencios. Evidencia:
+`%TEMP%\opencode\v31\mezclador-114804303` y `tono-114701056`.
 
 La suite intermedia cubrió 440 pruebas en 15 ejecutables, con una
 ignorada. Teclado, ratón y WinEvent comprobaron 300 reentradas cada
 uno (p95 400 ns en el banco); son llamadas directas de prueba al
 procedimiento. Baterías comprobó una transición con datos simulados.
 Evidencia: `%TEMP%\opencode\v31\unitarias-arnes-011123061`.
+
+### Regresión del candidato exacto
+
+Formato y Clippy con `-D warnings` aprobados; 437 pruebas normales y
+440 con arnés, en 15 ejecutables por variante, más Finder con 20 000
+archivos en 13,55 s. Las reentradas directas de los tres hooks
+pasaron 300 iteraciones cada una en esta compilación. Los tres
+perfiles de CristalPaneles aprobaron, incluido Vivo en el mezclador.
+
+El portable extraído abrió 198 paneles durante 899,021 s, sin eventos
+de aplicación. La mediana móvil por bloques de 150 s se estabilizó
+tras el primer bloque: 11,50; 12,36; 12,39; 12,39; 12,47 y 12,44
+MiB privados. Handles por bloque: 560, 558, 564, 556, 556 y 556.
+Ni estas medianas ni la comparación de inicio y fin acreditan una
+fuga lineal. Evidencia: `candidato-v31\soak-900-110212311`.
+
+Win marcado: 300 toques, 600 callbacks (p95 0,3007 ms, máximo
+0,8359 ms). Espacio: 20 de 20 en Explorer propio. No equivalen
+a las teclas físicas. En ModoJuego, el reloj de prueba quedó sin
+temporizadores durante la ocultación y recuperó su temporizador
+al volver; no sustituye tres ventanas de reposo oculto.
+
+Un arnés de widgets derivado de `d0489f5`, con Estático y un
+periférico simulado, completó las seis ventanas alternas de
+184,909–185,520 s. `Shell_TrayWnd` mantuvo el HWND durante las
+seis. Medianas oculto → visible: 3,90 → 3,93 MiB privados y
+0,001053 → 0,060204 % de CPU. No quedaron temporizadores de los
+widgets durante ninguno de los tres tramos ocultos; el estado
+mostrado al volver fue 68 %, cargando y fresco. Evidencia:
+`%TEMP%\opencode\v31\bateria-112331395`. No se extrapola el
+resultado al proceso completo ni al hardware real.
 
 ## Ronda v30
 
