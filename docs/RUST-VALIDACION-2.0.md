@@ -1,5 +1,9 @@
 # Validación visual y de memoria de MacDock 2.0 (Rust)
 
+Para v32, el [registro de puertas](RUST-PENDIENTES-V32.md)
+distingue los binarios de diagnóstico y el candidato
+destinado a evaluación. La referencia de entrega es v28.
+
 Para v31, consulta el [registro de puertas](RUST-PENDIENTES-V31.md) y
 [las pruebas](RUST-PRUEBAS-FINAL.md#ronda-v31). Las pruebas de v28 y
 v30 siguen identificadas por su propio ejecutable.

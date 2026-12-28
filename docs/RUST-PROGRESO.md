@@ -2,6 +2,12 @@
 
 ## Estado actual
 
+### Ronda v32
+
+v28 permanece publicada. La [evaluación v32](INFORME-CIERRE-V32.md)
+atribuye por separado la CPU de interfaz y del trabajador de
+cristal antes de cambiar la cadencia.
+
 ### Ronda v31: evaluación
 
 v28 sigue publicada. v31 supera 1 captura/s en las tres ventanas

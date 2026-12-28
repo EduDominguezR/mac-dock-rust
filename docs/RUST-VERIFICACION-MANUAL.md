@@ -1,5 +1,20 @@
 # Verificación manual de MacDock Rust
 
+## Ronda v32: comprobaciones reservadas
+
+1. Coteja el ZIP y el EXE con los SHA-256 de la misma entrega
+   y extrae el paquete completo en una carpeta nueva.
+2. Prueba Win izquierdo y derecho y Espacio en Explorer con
+   teclas físicas. Comprueba que hay una sola acción por toque.
+3. Repite apertura, cierre y cambio de foco en el monitor
+   secundario y con DPI físico distinto por monitor. Verifica
+   también Windows 10.
+4. Con el fondo móvil habitual compara Vivo y Esmerilado. Mira
+   la primera pintura al abrir el mezclador y el estado al
+   reaparecer Baterías.
+5. Instalación, inicio con Windows, actualización y
+   desinstalación reales quedan reservados a la prueba manual.
+
 ## Ronda v31: comprobaciones reservadas
 
 - Parte de una extracción limpia y verifica los SHA-256 del ZIP y del

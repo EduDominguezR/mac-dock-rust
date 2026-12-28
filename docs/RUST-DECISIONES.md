@@ -2,6 +2,17 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v32
+
+- El candidato conserva v28 como referencia para cadencia, píxeles
+  y CPU. La diferencia de CPU entre las rondas v30 y v31 para el
+  mismo EXE de v28 exige un comparativo intercalado antes de atribuir
+  un ahorro a un cambio de código.
+- Los tiempos de pared de QPC incluyen esperas. Los tiempos de hilo
+  de Windows y los ciclos se registran por separado. Una dirección
+  inicial de un hilo identifica el módulo de entrada; por sí sola
+  no identifica todos los trabajos que ejecuta.
+
 ## Ronda v31
 
 - v28 se conserva hasta superar todas las puertas. El presupuesto de

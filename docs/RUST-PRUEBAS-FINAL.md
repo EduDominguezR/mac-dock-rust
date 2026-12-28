@@ -1,5 +1,12 @@
 # Pruebas finales de MacDock Rust · v9
 
+## Ronda v32
+
+El [informe v32](INFORME-CIERRE-V32.md) recoge dos ventanas
+diagnósticas de Vivo. Los nombres internos permiten identificar
+el segundo hilo como `macdock-glass`. Los bancos aislados y las
+ventanas de diagnóstico no se cuentan en el A/B del release.
+
 ## Ronda v31
 
 ### Reposo del candidato exacto

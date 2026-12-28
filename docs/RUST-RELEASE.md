@@ -1,5 +1,12 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
+## Ronda v32
+
+v28 sigue publicada. [Informe de v32](INFORME-CIERRE-V32.md).
+La CPU absoluta de Vivo con fondo cambiante se informa aunque
+la entrega no empeore frente a v28. Se exige conservar la cadencia
+y aprobar todas las demás puertas antes de sustituir los paquetes.
+
 ## Ronda v31: compilación retenida
 
 v28 sigue publicada. La identidad y las puertas del candidato v31 se
