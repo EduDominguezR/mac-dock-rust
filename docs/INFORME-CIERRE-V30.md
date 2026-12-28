@@ -153,6 +153,14 @@ Se documentaron el contrato de selección de bitmap durante
 `GetDIBits` y el alcance de la revisión. CoreMessaging `0xE0464645`
 sigue abierto: evento `28246`, WER `28247–28248`, sin pila atribuible.
 
+El procedimiento de ventana conserva una referencia a su manejador
+durante la entrega, pone `GWLP_USERDATA` a cero en `WM_NCDESTROY`
+y aplaza solo mensajes sin punteros temporales si el manejador
+ya está prestado. El código de bucle PCM valida el ancho de muestra
+contra el paso de trama y copia una onda acotada antes de liberar
+el búfer del proveedor. Quedan sin acreditar los fallos de
+proveedores reales y la revisión exhaustiva de todos los callbacks.
+
 ## 18. CPU
 
 Ventanas de al menos 180 s, entrada y puntero verificados y HWND
