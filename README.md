@@ -61,6 +61,11 @@ los píxeles capturados puede provocar ese segundo régimen.
 El portable completó 203 aperturas en una prueba de uso mixto de
 15 minutos, sin eventos de aplicación. Consulta [las mediciones](docs/RUST-PRUEBAS-FINAL.md#puertas-del-candidato-exacto-v28).
 
+En v30 se evaluó una cadencia global experimental, con un
+suelo exigido de una captura por segundo durante cambios sostenidos.
+El binario de prueba midió **0,244949 % de CPU** con fondo cambiante:
+**NO APROBADA**. Consulta [el comparativo y sus límites](docs/RUST-PRUEBAS-FINAL.md#vivo-con-fondo-cambiante).
+
 ## Límites, Defender y preguntas frecuentes
 
 - **NO VERIFICADO:** Win y Espacio físicos, Windows 10, segundo monitor y escalas mixtas,
@@ -84,6 +89,9 @@ El portable completó 203 aperturas en una prueba de uso mixto de
   firmados. No restaures archivos, no añadas exclusiones ni eludas el
   aviso. Anota SHA-256, hora y DetectionID si aparece y consulta
   [cómo solicitar revisión](docs/RUST-DEFENDER.md).
+- **¿Vas a informar de un fallo?** Si existe `error.log` en la
+  carpeta de datos de prueba, adjunta el fragmento pertinente sin
+  rutas personales. Indica la versión, el SHA-256 y cómo reproducirlo.
 
 ## Compilar desde el código
 
@@ -169,6 +177,11 @@ the captured pixels can cause the second result. The portable build
 completed 203 panel openings in a 15-minute mixed-use test with no
 application events. See the [measurements](docs/RUST-PRUEBAS-FINAL.md#puertas-del-candidato-exacto-v28).
 
+v30 evaluated an experimental app-wide capture rate, with a required
+floor of one capture per second during sustained changes. The test
+binary used **0.244949% CPU** with a changing backdrop: **NOT APPROVED**.
+See [the comparison and its limits](docs/RUST-PRUEBAS-FINAL.md#vivo-con-fondo-cambiante).
+
 ### Limitations, Defender and FAQ
 
 - **UNVERIFIED:** physical Win and Space keys, Windows 10, secondary monitors and mixed scaling,
@@ -191,6 +204,9 @@ application events. See the [measurements](docs/RUST-PRUEBAS-FINAL.md#puertas-de
   Do not restore files, add exclusions or bypass the warning. Record
   the SHA-256, time and DetectionID if shown and see
   [how to request a review](docs/RUST-DEFENDER.md).
+- **Reporting a bug?** If the isolated data folder contains
+  `error.log`, attach the relevant excerpt with personal paths
+  removed. Include the version, SHA-256 and steps to reproduce it.
 
 ### Build from source
 
