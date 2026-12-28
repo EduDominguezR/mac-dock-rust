@@ -1,5 +1,35 @@
 # Almacenamiento de las rondas Rust
 
+## Ronda v30
+
+| Punto | Bytes libres en C: |
+|---|---:|
+| Entrada | 34 724 065 280 |
+| Arneses de desarrollo y release compilados | 33 049 944 064 |
+| Antes de limpiar, mínimo observado | 33 000 083 456 |
+| Cierre, después de 120 s | 34 889 326 592 |
+
+Saldo: **+165 261 312 B**. Son lecturas de espacio libre del
+volumen; incluyen actividad ajena al proyecto. Se retiraron el
+destino `macdock-v30-target`, copias de ejecutables de prueba y
+extracciones regenerables. Se preservaron los ZIP de evaluación,
+`fuente.zip`, los manifiestos, los resultados, las diferencias
+de instrumentación, el respaldo v26 y las guías previas.
+Registros: `%TEMP%\opencode\v30\entrada.json`, `disco-arneses.json`,
+`disco-antes-de-limpiar.json` y `cierre.json`.
+
+El cotejo final confirmó los 39 C#, 12 archivos publicados y 10
+archivos del respaldo v26. Defender estaba activo, con firmas
+`1.469.1.0`: 10 IDs observados de 14 admitidos, cero nuevos.
+No quedaron procesos MacDock de prueba.
+
+La prueba de Espacio y los seis lotes Win registraron el mismo
+rectángulo de área de trabajo antes y después. No se operó un
+icono de bandeja ajeno ni se cambió el volumen maestro, brillo o
+silencio. La prueba `TaskbarCreated` solo entregó el mensaje al
+HWND propio con integración desactivada; el reinicio real de
+Explorer y la restauración física de su bandeja quedan sin verificar.
+
 ## Ronda v29
 
 | Punto | Bytes libres en C: |
