@@ -18,7 +18,11 @@ necesitó crear `RUST-prev-v28`.
 
 Los EXE extraídos y el LEEME coinciden con sus orígenes.
 Comprobación estática por ruta, no ejecución del instalador ni
-del desinstalador.
+del desinstalador. En la fuente archivada, `main.rs` selecciona
+mantenimiento por el nombre del ejecutable y `--dry-run` sale
+antes de crear el contexto de mantenimiento. Pasaron las unidades
+de `setup_plan`; el comportamiento de los ejecutables de
+mantenimiento de esta compilación queda sin probar.
 
 ## Ronda v29: publicación de v28
 
