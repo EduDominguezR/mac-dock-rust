@@ -3,6 +3,8 @@
 Evaluación v30 con fondo cambiante: 11,63 MiB de memoria privada y
 52,62 MiB de Working Set (v28: 11,51 y 52,96 MiB). Se mide cada
 régimen por separado; ver [muestras](RUST-PRUEBAS-FINAL.md#ronda-v30).
+Medianas de recursos, v28 → v30: handles 434 → 433, GDI 61 → 61,
+USER 24 → 24 e hilos 9 → 9. No hubo una muestra GPU utilizable.
 
 ## Ronda v27: repetición intercalada de v23 y v26
 

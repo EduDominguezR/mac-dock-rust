@@ -89,12 +89,33 @@ oculto; no verifica el origen de las lecturas ni la instantánea de
 batería al mostrar. La copia puede quedarse desactualizada hasta
 que llegue el siguiente resultado del hub.
 
+| Pieza | Alcance comprobado |
+|---|---|
+| Calendario | Pruebas de celdas y puntero. No se puso a prueba el cambio de región. |
+| Baterías | Unidad: distingue lectura, carga, desconexión y dato no disponible; la batería del sistema se separa de periféricos. Frescura al reaparecer pendiente. |
+| Reproductor | Ventana de `player_window.rs`; prueba de reescalado del lienzo y detección del tono propio. Controles de una sesión real pendientes. |
+| Disposición de escritorio | Colocación con coordenadas negativas y separación comprobada con geometría sintética. Win+D, Peek y monitores reales pendientes. |
+
+La correspondencia de nombres de referencia del propietario es
+`bateria.png` → Calendario, `calendario.png` → Baterías,
+`escritorio-layout.png` → Reproductor y `reproductor.png` →
+Disposición. No se infiere fidelidad visual de ese listado.
+
 ## 14. Música
 
 La revisión encontró el bucle de captura en la ventana del
 reproductor y el mezclador nativo. Pasó la detección de un tono
 WASAPI y una sesión SMTC propios. Esto no acredita un recorrido de
 reproducción, letras y volumen con una sesión real.
+Al finalizar la reproducción, el reproductor suelta el receptor de
+PCM; el visualizador usa la mezcla del sistema. La petición de
+letras consulta el permiso de red y se limita al título y artista.
+No se ensayó la consulta a un servicio en línea.
+`macdock-native/src/sys.rs` concentra lectura y transporte GSMTC
+en un trabajador MTA con cola de ocho. Libera el gestor y COM tras
+10 s sin peticiones; cada solicitud de lectura puede consultar el
+gestor, por lo que un solo propietario no demuestra una sola lectura
+por intervalo. No se midió ese solapamiento.
 
 ## 15. Spotlight
 
