@@ -2,6 +2,15 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v29
+
+- Entrada en `master` (`22d3e01`): coinciden por SHA-256 los 39 C#,
+  los 12 archivos publicados de v26 y los tres binarios empaquetados
+  de v28. Defender activo, 10 IDs observados de 14 admitidos, cero
+  nuevos. No había procesos MacDock. Disco C: 34 389 643 264 B libres.
+- `TaskCreate` no está disponible. Lista y evidencia de entrada:
+  `%TEMP%\opencode\v29\tareas.md` y `entrada.json`.
+
 ## Ronda v28
 
 - Por decisión del propietario, cada prueba de uso mixto dura exactamente
