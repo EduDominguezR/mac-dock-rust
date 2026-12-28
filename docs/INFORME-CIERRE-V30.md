@@ -186,6 +186,12 @@ en ambos. [Recursos por régimen](RUST-MEMORIA.md#fondo-fijo-v30).
 | Windows real aislado | Comparativo del fondo propio sin operar la instalación real |
 | Manual pendiente | [Lista reservada](RUST-VERIFICACION-MANUAL.md) |
 
+El portable extraído completó 899,016 s, con 198 aperturas de
+Ajustes, Lanzador y Spotlight, 0 eventos de aplicación y 0 bytes
+de `error.log` durante 200 muestras. El primer minuto concentró
+la subida de handles; el intervalo posterior fue 550–555. El
+detalle de cada escenario está en [las puertas de v30](RUST-PRUEBAS-FINAL.md#puertas-sobre-la-fuente-del-candidato).
+
 ## 21. Compatibilidad
 
 | Sistema o condición | Estado |

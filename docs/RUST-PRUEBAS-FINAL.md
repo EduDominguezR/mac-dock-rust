@@ -20,6 +20,7 @@ Rust GNU `1.100.0`, fuente archivada `10951c9`, destino compartido
 | `validar-rust.ps1 -CasoArnes LanzadorTiempos -ParejasLanzador 1` | Arnés optimizado: primeros resultados en 804–2374 ms en frío y 41–45 ms en caliente, seis parejas (100/125/150 %, claro/oscuro). | `..\validar-rust-20261227-235217-890` |
 | `validar-rust.ps1 -CasoArnes CristalPaneles` | Estático y Esmerilado salieron con 0; Vivo salió con 1. Lanzador y Centro solicitaron captura, pero el contador de capturas de los tres paneles quedó en cero. El mezclador marcó `aprobado=false`. No se atribuye el fallo a una causa sin un fondo controlado. | `..\validar-rust-20261227-234326-919\MACDOCK_TEST_GLASS_PANELS-3\hover-paneles.txt` |
 | `teclado-v30.ps1 -Caso Espacio` | Arnés de la misma fuente: 20 aperturas (36–72 ms), 20 cierres (35–49 ms), ningún evento de aplicación, área de trabajo igual antes y después. Carpeta propia, selección y foco comprobados. | `toques-arnes-final-235501-996` |
+| `soak-900-v30.ps1` | EXE extraído del ZIP portable: 899,016 s, 198 aperturas de Ajustes, Lanzador y Spotlight; 0 eventos de aplicación y 0 bytes de error en 200 muestras. Cierre normal. | `candidato-v30\soak-900\resultado.json` y `muestras.csv` |
 | `lupa-final-v30.ps1 -Escala 125` | Falló en Estático, Rápida: `pixeles_reposo_distintos=307` (el arnés exige cero). El p95 fue 7,3694 ms, por debajo de 16,7 ms. La referencia de 6,9 ms se imprime, pero no determina el código de salida. El lote 100 % pasó; el inicial de 125 % quedó incompleto. | `candidato-v30\lupa-125*.txt` y el informe `hover-cristal.txt` que identifica el lote |
 
 El recuento de reentradas corresponde a las clases de ventana
@@ -38,6 +39,14 @@ perfiles en la vista previa de ambos temas, el recorte compartido,
 la reutilización de un fondo reducido idéntico, el descarte de una
 solicitud abandonada y la banda redondeada. Eso no sustituye una
 comparación de DIB de cada perfil con ventanas reales superpuestas.
+
+En el uso mixto, memoria privada 8,93 → 12,14 MiB y handles
+382 → 550 entre inicio y fin; GDI 49 → 49, USER 15 → 18.
+Después del primer minuto, los handles estuvieron entre 550 y
+555 y la memoria privada entre 11,15 y 12,26 MiB. El salto de
+arranque no demuestra crecimiento sostenido ni identifica el
+tipo de handle. No hubo recurrencia observada de CoreMessaging
+en ese portable durante la prueba.
 
 ### Vivo con fondo cambiante
 
