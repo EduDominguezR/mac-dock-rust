@@ -2,6 +2,24 @@
 
 ## Ronda v30
 
+### Puertas sobre la fuente del candidato
+
+Rust GNU `1.100.0`, fuente archivada `10951c9`, destino compartido
+`%TEMP%\opencode\macdock-v30-target`, sin incremental. Formato
+`cargo fmt --all -- --check` y Clippy de todos los destinos con
+`-D warnings` pasaron en las dos variantes.
+
+| Prueba | Variante y resultado | Evidencia en `%TEMP%\opencode\v30` |
+|---|---|---|
+| `cargo test --locked --offline --workspace --lib --bins --no-run --message-format=json` seguido de los ejecutables escaneados uno por uno | Normal: compilación 29,15 s, 434 aprobadas en 15 ejecutables (aplicación: 11,47 s) | `candidato-v30\unitarias-normal-232549477` |
+| Mismo comando con `--features macdock-app/test-harness` | Arnés: compilación 25,79 s, 434 aprobadas en 15 ejecutables (aplicación: 10,14 s) | `candidato-v30\unitarias-arnes-232737384` |
+| `--ignored --exact finder_window::tests::search_streams_twenty_thousand_entries` | Arnés: 1 aprobada, 12,54 s. Se separa de la suite por la creación de 20 000 archivos de prueba. | `finder-20000\resultado.txt` |
+| `validar-rust.ps1 -CasoArnes Ciclos -CiclosPorVentana 60 -Reentrada` | Arnés: 60 ciclos por escenario y 300 reentradas de cada una de 15 clases, 0 fallos. El primer lanzamiento con compilación incluida agotó el plazo del conductor; el segundo reutilizó la compilación. | `candidato-v30\CiclosReentrada-*.txt` |
+
+El recuento de reentradas corresponde a las clases de ventana
+enumeradas por el arnés. No acredita por sí solo 300 llamadas a
+cada procedimiento de hook ni un proveedor UIA real bloqueado.
+
 ### Vivo con fondo cambiante
 
 Tres ventanas intercaladas por EXE, de al menos 180 s, con fondo

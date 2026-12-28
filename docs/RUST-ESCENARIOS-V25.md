@@ -10,7 +10,9 @@ listado: `finder_async_enumeration_batches_and_cancel`,
 `finder_column_worker_lists_large_folder_and_honors_cancellation`,
 `finder_listing_sees_real_folders_and_reports_errors` y
 `search_distinguishes_missing_empty_and_cancelled`. El caso explícito
-de 20 000 entradas queda fuera de la ejecución por defecto. Registro:
+de 20 000 entradas queda fuera de la ejecución por defecto; se
+ejecutó aparte y pasó en 12,54 s. Registro:
+`%TEMP%\opencode\v30\finder-20000\resultado.txt` y
 `%TEMP%\opencode\v30\cristal-tests-app-202844991`. Se conserva el
 comportamiento existente; estos casos no reproducen diálogos reales
 de shell, proveedores bloqueados ni desconexiones de disco.

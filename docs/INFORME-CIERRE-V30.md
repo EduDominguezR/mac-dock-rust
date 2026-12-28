@@ -153,8 +153,8 @@ en ambos. [Recursos por régimen](RUST-MEMORIA.md#fondo-fijo-v30).
 
 | Categoría | Evidencia |
 |---|---|
-| Unitaria | 246 de aplicación con `test-harness`, una ignorada (Finder 20 000 entradas); 9,87 s de suite de aplicación |
-| Integración | Compilación de los destinos con Clippy; no equivale a ejecutarlos |
+| Unitaria | 434 por variante, 15 ejecutables por suite; el caso de 20 000 entradas pasó aparte en 12,54 s |
+| Integración | 60 ciclos y 300 reentradas por cada una de 15 clases en el EXE `macdock_desktop` de arnés |
 | Arnés | Costes por etapa en versión instrumentada; no corresponde al EXE de evaluación |
 | Windows real aislado | Comparativo del fondo propio sin operar la instalación real |
 | Manual pendiente | [Lista reservada](RUST-VERIFICACION-MANUAL.md) |
