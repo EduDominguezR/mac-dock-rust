@@ -2430,12 +2430,26 @@ pub fn keyboard_layout_abbrev(hkl: isize) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn hook_callbacks_skip_synchronous_reentry() {
-        use std::rc::Rc;
-        use std::time::Instant;
+    #[cfg(feature = "test-harness")]
+    fn check_hook_reentry(name: &str, calls: &Cell<usize>, mut invoke: impl FnMut()) {
+        let mut timing = [0; 300];
+        for (round, sample) in timing.iter_mut().enumerate() {
+            let start = std::time::Instant::now();
+            invoke();
+            *sample = start.elapsed().as_nanos();
+            assert_eq!(calls.get(), round + 1);
+        }
+        timing.sort_unstable();
+        println!(
+            "{name}: 300 reentradas; p95={} ns; máximo={} ns",
+            timing[284], timing[299]
+        );
+    }
 
-        let keys = Rc::new(Cell::new(0));
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn keyboard_hook_proc_skips_300_synchronous_reentries() {
+        let keys = std::rc::Rc::new(Cell::new(0));
         let count = keys.clone();
         KEY_HANDLER.with(|slot| {
             *slot.borrow_mut() = Some(Box::new(move |_, _, _, _| {
@@ -2452,7 +2466,20 @@ mod tests {
                 true
             }));
         });
-        let mouse = Rc::new(Cell::new(0));
+        let key = [0x5Bu32, 0, 0, 0, 0, 0];
+        check_hook_reentry("keyboard_hook_proc", &keys, || {
+            assert_eq!(
+                unsafe { keyboard_hook_proc(0, 0x0101, key.as_ptr() as isize) },
+                1
+            );
+        });
+        KEY_HANDLER.with(|slot| *slot.borrow_mut() = None);
+    }
+
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn mouse_hook_proc_skips_300_synchronous_reentries() {
+        let mouse = std::rc::Rc::new(Cell::new(0));
         let count = mouse.clone();
         MOUSE_HANDLER.with(|slot| {
             *slot.borrow_mut() = Some(Box::new(move |_, _, _, _| {
@@ -2462,7 +2489,20 @@ mod tests {
                 true
             }));
         });
-        let events = Rc::new(Cell::new(0));
+        let point = [0i32; 2];
+        check_hook_reentry("mouse_hook_proc", &mouse, || {
+            assert_eq!(
+                unsafe { mouse_hook_proc(0, 0x0201, point.as_ptr() as isize) },
+                1
+            );
+        });
+        MOUSE_HANDLER.with(|slot| *slot.borrow_mut() = None);
+    }
+
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn win_event_proc_skips_300_synchronous_reentries() {
+        let events = std::rc::Rc::new(Cell::new(0));
         let count = events.clone();
         EVENT_HANDLER.with(|slot| {
             *slot.borrow_mut() = Some(Box::new(move |event, hwnd| {
@@ -2471,37 +2511,9 @@ mod tests {
             }));
         });
 
-        let key = [0x5Bu32, 0, 0, 0, 0, 0];
-        let point = [0i32; 2];
-        let mut timing = [[0u128; 300]; 3];
-        for round in 0..300 {
-            let start = Instant::now();
-            let key_result = unsafe { keyboard_hook_proc(0, 0x0101, key.as_ptr() as isize) };
-            timing[0][round] = start.elapsed().as_nanos();
-            let start = Instant::now();
-            let mouse_result = unsafe { mouse_hook_proc(0, 0x0201, point.as_ptr() as isize) };
-            timing[1][round] = start.elapsed().as_nanos();
-            let start = Instant::now();
+        check_hook_reentry("win_event_proc", &events, || {
             unsafe { win_event_proc(0, 3, 1, 0, 0, 0, 0) };
-            timing[2][round] = start.elapsed().as_nanos();
-            assert_eq!((key_result, mouse_result), (1, 1));
-            assert_eq!(
-                (keys.get(), mouse.get(), events.get()),
-                (round + 1, round + 1, round + 1)
-            );
-        }
-        for (name, samples) in ["teclado", "ratón", "WinEvent"]
-            .into_iter()
-            .zip(&mut timing)
-        {
-            samples.sort_unstable();
-            println!(
-                "{name}: p95={} ns; máximo={} ns",
-                samples[284], samples[299]
-            );
-        }
-        KEY_HANDLER.with(|slot| *slot.borrow_mut() = None);
-        MOUSE_HANDLER.with(|slot| *slot.borrow_mut() = None);
+        });
         EVENT_HANDLER.with(|slot| *slot.borrow_mut() = None);
     }
 
