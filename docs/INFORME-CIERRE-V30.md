@@ -198,6 +198,10 @@ Ajustes, Lanzador y Spotlight, 0 eventos de aplicación y 0 bytes
 de `error.log` durante 200 muestras. El primer minuto concentró
 la subida de handles; el intervalo posterior fue 550–555. El
 detalle de cada escenario está en [las puertas de v30](RUST-PRUEBAS-FINAL.md#puertas-sobre-la-fuente-del-candidato).
+No se repitió el cotejo histórico del hash de Estático y halo
+contra v28. Tampoco se ensayaron 300 reentradas por separado
+en los tres procedimientos de hook. Las 600 llamadas de Win
+son callbacks medidos, no una prueba de reentrada de los otros hooks.
 
 ## 21. Compatibilidad
 
