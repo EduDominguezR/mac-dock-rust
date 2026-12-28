@@ -15,10 +15,24 @@ Rust GNU `1.100.0`, fuente archivada `10951c9`, destino compartido
 | Mismo comando con `--features macdock-app/test-harness` | Arnés: compilación 25,79 s, 434 aprobadas en 15 ejecutables (aplicación: 10,14 s) | `candidato-v30\unitarias-arnes-232737384` |
 | `--ignored --exact finder_window::tests::search_streams_twenty_thousand_entries` | Arnés: 1 aprobada, 12,54 s. Se separa de la suite por la creación de 20 000 archivos de prueba. | `finder-20000\resultado.txt` |
 | `validar-rust.ps1 -CasoArnes Ciclos -CiclosPorVentana 60 -Reentrada` | Arnés: 60 ciclos por escenario y 300 reentradas de cada una de 15 clases, 0 fallos. El primer lanzamiento con compilación incluida agotó el plazo del conductor; el segundo reutilizó la compilación. | `candidato-v30\CiclosReentrada-*.txt` |
+| `validar-rust.ps1 -CasoArnes IslaCiclos`, `CentroEsquinas`, `TaskbarCreated` | Arnés: pasaron 300 ciclos de Isla, las esquinas del Centro y la entrega de `TaskbarCreated` al HWND propio con integración desactivada. | `candidato-v30\{IslaCiclos,CentroEsquinas,TaskbarCreated}-*.txt` |
+| `validar-rust.ps1 -CasoArnes AuditarLecturas` | Comparación en Windows: plan activo, brillo y porcentaje de batería coincidieron. Volumen, salidas y radios sin contraste independiente. | `..\validar-rust-20261227-234256-980\comparacion-lecturas.txt` |
+| `validar-rust.ps1 -CasoArnes LanzadorTiempos -ParejasLanzador 1` | Arnés optimizado: primeros resultados en 804–2374 ms en frío y 41–45 ms en caliente, seis parejas (100/125/150 %, claro/oscuro). | `..\validar-rust-20261227-235217-890` |
+| `validar-rust.ps1 -CasoArnes CristalPaneles` | Estático y Esmerilado salieron con 0; Vivo salió con 1. Lanzador y Centro solicitaron captura, pero el contador de capturas de los tres paneles quedó en cero. El mezclador marcó `aprobado=false`. No se atribuye el fallo a una causa sin un fondo controlado. | `..\validar-rust-20261227-234326-919\MACDOCK_TEST_GLASS_PANELS-3\hover-paneles.txt` |
+| `teclado-v30.ps1 -Caso Espacio` | Arnés de la misma fuente: 20 aperturas (36–72 ms), 20 cierres (35–49 ms), ningún evento de aplicación, área de trabajo igual antes y después. Carpeta propia, selección y foco comprobados. | `toques-arnes-final-235501-996` |
+| `lupa-final-v30.ps1 -Escala 125` | Falló en Estático, Rápida: p95 7,3694 ms frente al límite interno de 6,9 ms de esa celda. Está por debajo del umbral global de 16,7 ms, pero el escenario salió con 1 y no completó las 36 celdas. El lote 100 % pasó. | `candidato-v30\lupa-125*.txt` y el informe `hover-cristal.txt` que identifica el lote |
 
 El recuento de reentradas corresponde a las clases de ventana
 enumeradas por el arnés. No acredita por sí solo 300 llamadas a
 cada procedimiento de hook ni un proveedor UIA real bloqueado.
+En entradas numéricas pasaron las pruebas de alias y límites del
+INI, JSON finito, volumen no finito antes de escritura y posición
+SMTC fuera de rango. Es cobertura unitaria; no abarca valores
+anómalos producidos por hardware real.
+Las unidades de `tray_controller` recorrieron 300 rondas por
+caso: `Timeout`/`Unavailable` y retorno a estado coherente,
+peticiones duplicadas y respuestas del monitor anterior. No se
+operó una bandeja de otro monitor ni un icono de terceros.
 
 ### Vivo con fondo cambiante
 

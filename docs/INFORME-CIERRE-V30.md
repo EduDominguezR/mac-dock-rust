@@ -64,8 +64,14 @@ OLE y proveedores externos tienen los límites del
 ## 9. Dock
 
 No se cambió su renderizador ni su integración. Las mediciones de
-Lupa, autoocultación y modo de juego se limitan a sus escenarios
-previos; queda pendiente su comprobación física.
+Lupa pasaron al 100 %. A 125 %, Estático/Rápida registró p95
+7,3694 ms y salió con error por el límite interno de 6,9 ms,
+aunque queda por debajo de 16,7 ms. La matriz completa queda
+pendiente. Autoocultación y modo de juego físicos no verificados.
+
+El Lanzador presentó los primeros resultados en 41–45 ms con caché
+y 804–2374 ms en frío en seis parejas de arnés. La prueba de caché
+truncada pasó; no se atribuyó la demora en frío a una sola etapa.
 
 ## 10. Barra superior
 
@@ -74,13 +80,15 @@ monitor. No se verificó con un segundo monitor físico.
 
 ## 11. Dynamic Island
 
-Se conserva la cápsula, el origen de datos y las transiciones. Los
-300 ciclos históricos no simulan el uso diario.
+Se conserva la cápsula, el origen de datos y las transiciones.
+Pasaron 300 ciclos en el arnés de v30; no prueban el uso diario.
 
 ## 12. Centro
 
-Las 48 esquinas verificadas corresponden a v28. Mezclador, brillo y
-dispositivos físicos requieren el entorno manual.
+Las esquinas pasaron en el arnés v30. Brillo y porcentaje de batería
+coincidieron con WMI, en lectura. Los controles reales requieren la
+comprobación manual. El escenario Vivo del banco de cristal de
+paneles salió con error, sin capturas en Lanzador, Centro y mezclador.
 
 ## 13. Widgets
 
@@ -124,9 +132,9 @@ con datos personales y resultados reales queda pendiente.
 
 ## 16. Quick Look
 
-Sin cambios de ruta. La equivalencia de código de v28 acreditó en
-v29 veinte aperturas y cierres de Explorer con entrada marcada.
-Espacio físico sigue pendiente.
+Sin cambios de ruta. El arnés de la misma fuente de v30 completó
+20 aperturas (36–72 ms) y 20 cierres (35–49 ms) desde un Explorer
+propio, sin eventos de aplicación. Espacio físico sigue pendiente.
 
 ## 17. Estabilidad nativa
 
@@ -171,7 +179,8 @@ en ambos. [Recursos por régimen](RUST-MEMORIA.md#fondo-fijo-v30).
 ## 22. Pendientes
 
 [Registro v30](RUST-PENDIENTES-V30.md). Prioridad: suelo y latencia de
-Vivo, frescura de batería al mostrar y matriz de puertas del candidato.
+Vivo, banco de paneles sin capturas, frescura de batería al mostrar
+y matriz de Lupa con el límite interno de 6,9 ms.
 
 ## 23. Limitaciones
 
@@ -200,15 +209,15 @@ ausencia de marcas del arnés verificados.
 |---|---|---|---|---|
 | Liquid Glass | Estático, Esmerilado, Vivo | Costes por etapa y comparativo | Fondo propio | Cadencia y meta absoluta pendientes |
 | Finder | Vistas, listados, búsqueda y operaciones | Lotes y cancelación | Rutas propias v28/v29 | Shell y externos pendientes |
-| Dock | Lupa, eventos y arrastre | Banco de v28 | Uso diario pendiente | Parcial |
+| Dock | Lupa, eventos y arrastre | Banco v30: aprobado al 100 %, lote 125 % no aprobado | Uso diario pendiente | Parcial |
 | Barra superior | Reloj y paneles | Ciclos históricos | Segundo monitor pendiente | Parcial |
-| Dynamic Island | Estados y transiciones | 300 ciclos de v28 | Uso diario pendiente | Parcial |
-| Centro | Cápsulas, Clásico y controles | 48 esquinas de v28 | Hardware pendiente | Parcial |
+| Dynamic Island | Estados y transiciones | 300 ciclos de arnés v30 | Uso diario pendiente | Parcial |
+| Centro | Cápsulas, Clásico y controles | Esquinas de arnés v30 | Lectura de brillo y batería contrastada | Parcial |
 | Widgets | Reloj, calendario y batería | Omisiones en oculto | Actualización al mostrar pendiente | Bloqueado |
 | Música | GSMTC, visualizador, LRC, volumen por app | Pruebas parciales por componente | Sesión real pendiente | No verificado para v30 |
 | Spotlight | Búsqueda y navegación | Ciclos e historial de v28 | Datos propios pendientes | Parcial |
-| Quick Look | Vista previa y cancelación | Espacio marcado de v29 | Espacio físico pendiente | Parcial |
-| Bandeja | Desbordamiento nativo y monitor | Dobles de reconciliación | Tray secundaria pendiente | Parcial |
+| Quick Look | Vista previa y cancelación | Espacio marcado de v30 | Espacio físico pendiente | Parcial |
+| Bandeja | Desbordamiento nativo y monitor | Dobles y `TaskbarCreated` en ventana propia | Bandeja secundaria pendiente | Parcial |
 | Rendimiento | Reposo y trazas | Muestreo por ventanas | Fondo propio controlado | Ver valores y límites |
 
 ## VALIDACIÓN MANUAL RESERVADA AL USUARIO
