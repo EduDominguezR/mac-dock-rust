@@ -1,5 +1,23 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
+## v28: candidato en validación
+
+El candidato se compiló desde `git archive 816cb12`, sin
+`test-harness` ni `herramientas-elevadas`. Se conserva en
+`%TEMP%\opencode\v28\entrega-v28\candidato-v28`.
+
+| Archivo | SHA-256 |
+|---|---|
+| `MacDock.exe` | `95DF35F17AB7548C4A4D3A9B32151D9BD5ECF4548BA7039070A75A2008ECB3B5` |
+| `MacDock-Portable.zip` | `6D2A06C39DF186720D7CB1900169D783E743C44E864F1A2CD7FCA80ACE89E74A` |
+| `MacDock-Instalador.zip` | `2D5A13B2C713E4F4E77CC5E97DDF0FC37FD0E4FAEE35C6DB90856EFA582EB0ED` |
+
+Pasaron el cotejo de PE x64, VERSIONINFO, recursos, cadenas del arnés,
+LEEME y SHA-256. Defender no detectó amenazas en las rutas escaneadas.
+Pasaron el formato, Clippy con `-D warnings` y 433 pruebas por variante
+(normal y con arnés, una ignorada en cada una).
+`dist-rust` y `Releases-rust` siguen en v26.
+
 ## v27: candidato retenido
 
 El release de `ab6711a`, sin `test-harness` ni
