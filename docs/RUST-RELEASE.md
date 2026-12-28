@@ -1,6 +1,35 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
-## v28: candidato retenido
+## Ronda v29: publicación de v28
+
+Se publicó **v28** en `dist-rust` y `Releases-rust`. El EXE
+de `816cb12` se conservó byte por byte. El conductor de prueba
+cerró la puerta de Espacio con [20 aperturas y 20 cierres](RUST-PRUEBAS-FINAL.md#puertas-conservadas-y-cierre-de-espacio).
+El reposo fijo COMPLETO pasó (11,84 MiB / 0,040004 %). Vivo con
+fondo cambiante registró **0,447464 %, NO APROBADA** frente al
+0,1 %; v26 registró 0,482231 % en la misma prueba.
+
+| Archivo publicado | SHA-256 |
+|---|---|
+| `MacDock.exe` | `95DF35F17AB7548C4A4D3A9B32151D9BD5ECF4548BA7039070A75A2008ECB3B5` |
+| `MacDock-Portable.zip` | `3000C0811C3118A5A6A9B89E927F8971C179C5EA1996EDB1AA6DA07C42D76999` |
+| `MacDock-Instalador.zip` | `A4F91B48322C8AF328D086C8B7D12664CE0606278AA56312A55DCF01AE5643D1` |
+| `LEEME.txt` | `419F6DD9848968AB08F73609A824649D8D67803E73A3DC0EE6F0E7ED7A168B61` |
+
+Los ZIP publicados cambian de hash por el LEEME bilingüe.
+Se comprobó que el resto de las entradas coincide byte por byte
+con los ZIP del candidato conservado. Pasaron 12 cotejos de copia
+y se verificaron los LEEME sueltos y embebidos. El instalador se
+documenta como plan con `--dry-run`; el mantenimiento real sigue
+sin verificar.
+
+Respaldo previo de los 10 archivos sustituidos:
+`%TEMP%\opencode\RUST-prev-v26\SHA256SUMS.txt`, SHA-256
+`9959C675CF654846A71D5ED77310561C246976D7D8DDF7D2F20050CCE5B15B62`.
+Las notas v26 se conservaron en sus rutas; `Releases-rust\anteriores`
+queda intacto. [Notas de la entrega](NOTAS-v28.md).
+
+## Ronda v28: retención inicial del candidato
 
 El candidato se compiló desde `git archive 816cb12`, sin
 `test-harness` ni `herramientas-elevadas`. Se conserva en

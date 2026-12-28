@@ -40,6 +40,36 @@ hizo un A/B de una variante. El arnés midió 0,501116 % de CPU;
 esa cifra no corresponde al release. Evidencia:
 `%TEMP%\opencode\v29\coste.json` y `ventana-arnes-CRISTAL-20261227-191831-708`.
 
+### Puertas conservadas y cierre de Espacio
+
+El EXE de `816cb12` conserva el SHA-256 del candidato v28. Las
+puertas de esa fuente se cotejaron con la evidencia del portable
+extraído y el arnés; no se repitieron las campañas de regresión
+ni se reconstruyó el EXE. Entorno: OpenCode, Windows 11 x64,
+PowerShell 5.1, Rust GNU `stable-x86_64-pc-windows-gnu`.
+
+- `cargo fmt --all -- --check`, `cargo clippy --locked --workspace
+  --all-targets -- -D warnings` y suites normal y con `test-harness`:
+  433 pruebas aprobadas por variante, una ignorada en cada una.
+- Arnés de escritorio: 60 ciclos por tipo, 300 reentradas por cada
+  una de 15 clases, Isla 300, Centro 48 esquinas, halo y hash de
+  Estático. Lupa: 36 celdas a 100–200 %, p95 máximo 10,9798 ms
+  en Rápida y 10,5650 en Automática. Lanzador caliente: 42–45 ms.
+- Win marcado: 300 toques, sin fallos; de 600 callbacks, p95
+  0,3099 ms y máximo 0,7084 ms. Portable extraído: 203 aperturas
+  en la ventana de 900 s, ningún evento de aplicación y cierre
+  normal. COMPLETO fijo intercalado: v26 11,79 MiB / 0,048403 %;
+  v28 11,84 MiB / 0,040004 %. Se conserva la medición existente
+  de COMPLETO; no se añadió una campaña de BASE al EXE idéntico.
+- Espacio: el conductor temporal obtuvo foco al minimizar y
+  restaurar un Explorer propio. Confirmó clase `CabinetWClass`,
+  HWND nuevo, carpeta, selección exacta, ventana activa y foco
+  del hilo (`GetGUIThreadInfo`) antes de enviar teclas marcadas.
+  Se observaron 20 aperturas (33–81 ms) y 20 cierres (39–55 ms),
+  sin eventos de aplicación y con MacDock vivo. El candidato
+  carece del bypass del arnés. Evidencia:
+  `%TEMP%\opencode\v29\toques-arnes-final-191237-430`.
+
 ## Ronda v28
 
 ### Fondo fijo y cambiante con v26

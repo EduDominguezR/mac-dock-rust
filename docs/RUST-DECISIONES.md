@@ -20,6 +20,11 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   superior fue captura más lectura GDI (17,72 ms), ya sobre
   regiones acotadas. Como no se midió un ahorro del 25 % con los
   píxeles de salida intactos, se conserva el EXE de `816cb12`.
+- Publicación: se aplicó la excepción autorizada para Vivo con
+  fondo cambiante. Se conservaron los ZIP del candidato y se
+  sustituyó solo el LEEME en copias de publicación. El respaldo
+  de diez archivos incluye los cinco sustituidos de cada
+  carpeta. Las dos notas v26 siguen en sus rutas.
 
 ## Ronda v28
 

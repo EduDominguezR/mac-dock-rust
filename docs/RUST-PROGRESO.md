@@ -2,6 +2,14 @@
 
 ## Estado actual
 
+### Ronda v29
+
+Se publicó v28 desde el candidato de `816cb12`, con el EXE
+intacto. Espacio pasó 20 rondas desde un Explorer de prueba.
+COMPLETO fijo: 11,84 MiB / 0,040004 %. Vivo con fondo cambiante:
+0,447464 % de CPU, **NO APROBADA**. Véanse [la publicación](RUST-RELEASE.md#ronda-v29-publicación-de-v28)
+y [el registro cerrado](RUST-PENDIENTES-V28.md).
+
 ### Ronda v27
 
 Se publicó v26 con el EXE candidato v25, que corrige

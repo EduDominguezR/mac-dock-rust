@@ -1,5 +1,29 @@
 # Verificación manual de MacDock Rust
 
+## Ronda v29: teclas físicas en v28
+
+1. Comprueba el SHA-256 del ZIP portable y del EXE con el manifiesto
+   de la entrega. Cierra MacDock desde su menú si está abierto y
+   arranca el portable con `--datos` y una carpeta nueva. No uses
+   archivos personales como muestra.
+2. Cierra el portable, activa `LanzadorTeclaWin=1` y
+   `QuickLookExplorer=1` en el `config.ini` de prueba y arráncalo
+   con la misma carpeta aislada. Toca
+   Win izquierda y Win derecha con el Lanzador cerrado y luego
+   abierto. Cada toque debe cambiar el estado una sola vez, sin
+   mostrar Inicio a la vez.
+3. En una ventana de Explorer dedicada,
+   selecciona un único `.txt` creado para la prueba. Con Explorer en
+   primer plano, pulsa Espacio para abrir Quick Look y Escape o
+   Espacio para cerrarlo. Comprueba que Explorer sigue operativo.
+4. Cierra el portable y vuelve a abrirlo con `LanzadorTeclaWin=0`
+   y `QuickLookExplorer=0` en esa carpeta. Win debería
+   quedar a cargo de Windows y Espacio no debe abrir Quick Look
+   desde Explorer. Quick Look dentro de Finder sigue disponible.
+5. Anota la tecla, la opción activa y el resultado; cierra la ventana
+   de prueba y el portable. Hardware, Win y Espacio físicos no
+   quedaron verificados por el conductor.
+
 ## Ronda v26: teclas físicas Win y Espacio
 
 - Identificar el EXE por SHA-256 y arrancarlo con `--datos` en una
