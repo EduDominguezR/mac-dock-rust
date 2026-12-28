@@ -1671,6 +1671,8 @@ fn draw_dock(
     state: &mut DockState,
     stats: &mut macdock_render::FrameStats,
 ) {
+    #[cfg(feature = "test-harness")]
+    crate::glass_engine::trace::count(crate::glass_engine::trace::Event::DockPaint);
     state.icon_bitmaps.cap = if state.scale >= 2.0 && state.mag > 0.0 {
         ICON_CACHE_HOVER_CAP_BYTES
     } else {
@@ -6726,6 +6728,8 @@ fn burst_loop_inner(
                 }
             }
             if foreground_changed && !effects.static_glass {
+                #[cfg(feature = "test-harness")]
+                crate::glass_engine::trace::count(crate::glass_engine::trace::Event::Foreground);
                 crate::glass_engine::invalidate_probes();
                 crate::widgets::refresh_visible_glass();
             }
@@ -7841,12 +7845,18 @@ fn setup_dock(
                     let diag = st.cfg.diagnostico;
                     let full = st.full_app;
                     st.taskbar.on_display_change(hide, diag, full);
+                    #[cfg(feature = "test-harness")]
+                    crate::glass_engine::trace::count(crate::glass_engine::trace::Event::Display);
                     crate::glass_engine::invalidate_probes();
                     Some(0)
                 }
                 0x001A => {
                     st.motion_allowed = crate::anim_engine::motion_allowed(&st.cfg);
                     if w == 20 {
+                        #[cfg(feature = "test-harness")]
+                        crate::glass_engine::trace::count(
+                            crate::glass_engine::trace::Event::WallpaperSetting,
+                        );
                         crate::glass_engine::invalidate_probes();
                     }
                     None

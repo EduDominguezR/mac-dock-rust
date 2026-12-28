@@ -81,6 +81,18 @@ struct ProcessedGlass {
     frame: Arc<GlassFrame>,
     probe: Option<(Rect, Vec<u32>)>,
     unchanged: u8,
+    changes: u8,
+}
+
+const LIVE_BURST_CHANGES: u8 = 4;
+const LIVE_CHANGING_MS: u64 = 1_000;
+
+fn live_interval(unchanged: u8, changes: u8) -> u64 {
+    match unchanged {
+        0..=3 if changes < LIVE_BURST_CHANGES => 250,
+        0..=7 => LIVE_CHANGING_MS,
+        _ => 5_000,
+    }
 }
 
 pub struct PendingCapture {
@@ -125,7 +137,66 @@ pub(crate) fn bench_counters() -> [u64; 7] {
     .map(|counter| counter.load(Ordering::Relaxed))
 }
 
+#[cfg(feature = "test-harness")]
+pub(crate) mod trace {
+    use super::*;
+    use std::{fmt::Write, path::Path};
+
+    #[derive(Clone, Copy)]
+    pub(crate) enum Event {
+        Foreground,
+        Display,
+        WallpaperSetting,
+        ProbeChanged,
+        ProbeMissing,
+        ProbeEqual,
+        DockPaint,
+    }
+
+    static COUNTS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+
+    pub(crate) fn count(event: Event) {
+        COUNTS[event as usize].fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(super) fn sample(data_dir: &str, final_sample: bool) {
+        static ENABLED: OnceLock<bool> = OnceLock::new();
+        if !*ENABLED.get_or_init(|| std::env::var_os("MACDOCK_TEST_GLASS_TRACE").is_some()) {
+            return;
+        }
+        static REPORT: OnceLock<Mutex<(Instant, u64, String)>> = OnceLock::new();
+        let Ok(mut report) = REPORT
+            .get_or_init(|| Mutex::new((Instant::now(), u64::MAX, String::new())))
+            .lock()
+        else {
+            return;
+        };
+        let elapsed = report.0.elapsed();
+        if final_sample || elapsed.as_secs() != report.1 {
+            report.1 = elapsed.as_secs();
+            let [requests, checks, captures, processed, capture_us, _, _] = bench_counters();
+            let [foreground, display, wallpaper, changed, missing, equal, dock_paints] = COUNTS
+                .each_ref()
+                .map(|counter| counter.load(Ordering::Relaxed));
+            let ms = elapsed.as_millis();
+            let _ = writeln!(
+                report.2,
+                "{ms},{requests},{checks},{captures},{processed},{capture_us},{foreground},{display},{wallpaper},{changed},{missing},{equal},{dock_paints}"
+            );
+        }
+        if final_sample {
+            let header = "ms,solicitudes,sondas,capturas,procesados,captura_us,foco,pantalla,ajuste_fondo,sonda_cambió,sonda_ausente,sonda_igual,pinturas_dock";
+            let _ = std::fs::write(
+                Path::new(data_dir).join("cristal-traza.csv"),
+                format!("{header}\n{}", report.2),
+            );
+        }
+    }
+}
+
 pub fn log_stats(data_dir: &str, final_sample: bool) {
+    #[cfg(feature = "test-harness")]
+    trace::sample(data_dir, final_sample);
     static LAST: std::sync::Mutex<Option<(Instant, u64)>> = std::sync::Mutex::new(None);
     let captures = CAPTURES.load(Ordering::Relaxed);
     let requests = REQUESTS.load(Ordering::Relaxed);
@@ -285,29 +356,51 @@ fn capture_worker(
                     .as_ref()
                     .and_then(|_| probes.next().flatten());
                 if request.previous.is_some() && probe.is_none() {
+                    #[cfg(feature = "test-harness")]
+                    trace::count(trace::Event::ProbeMissing);
                     request.interval_ms.store(1000, Ordering::Relaxed);
                 }
                 if let (Some(previous), Some(probe)) = (&request.previous, &probe) {
                     let mut previous = previous.lock().unwrap();
                     if let Some(cached) = previous.as_mut().filter(|cached| {
                         cached.profile == request.profile
-                            && cached.probe.as_ref().is_some_and(|(rect, pixels)| {
-                                *rect == request.rect && pixels == probe
-                            })
+                            && cached
+                                .probe
+                                .as_ref()
+                                .is_some_and(|(rect, _)| *rect == request.rect)
                     }) {
-                        cached.unchanged = if request.reset_cadence {
-                            0
-                        } else {
-                            cached.unchanged.saturating_add(1)
-                        };
-                        let interval = match cached.unchanged {
-                            0..=3 => 250,
-                            4..=7 => 1000,
-                            _ => 5000,
-                        };
-                        request.interval_ms.store(interval, Ordering::Relaxed);
-                        let _ = request.reply.send(Some(Arc::clone(&cached.frame)));
-                        return None;
+                        if request.reset_cadence {
+                            cached.unchanged = 0;
+                            cached.changes = 0;
+                        }
+                        if cached
+                            .probe
+                            .as_ref()
+                            .is_some_and(|(_, pixels)| pixels == probe)
+                        {
+                            #[cfg(feature = "test-harness")]
+                            trace::count(trace::Event::ProbeEqual);
+                            if !request.reset_cadence {
+                                cached.unchanged = cached.unchanged.saturating_add(1);
+                            }
+                            if cached.unchanged >= 4 {
+                                cached.changes = 0;
+                            }
+                            request.interval_ms.store(
+                                live_interval(cached.unchanged, cached.changes),
+                                Ordering::Relaxed,
+                            );
+                            let _ = request.reply.send(Some(Arc::clone(&cached.frame)));
+                            return None;
+                        }
+                        #[cfg(feature = "test-harness")]
+                        trace::count(trace::Event::ProbeChanged);
+                        cached.changes = (cached.changes + 1).min(LIVE_BURST_CHANGES);
+                        request
+                            .interval_ms
+                            .store(live_interval(0, cached.changes), Ordering::Relaxed);
+                    } else if let Some(cached) = previous.as_mut() {
+                        cached.changes = 0;
                     }
                 }
                 Some((request, probe))
@@ -437,6 +530,7 @@ fn process_glass(
     PROCESSED.fetch_add(1, Ordering::Relaxed);
     let frame = Arc::new(finish_glass(small_px, sw, sh, width, height, profile)?);
     if let (Some(previous), Some(reduced)) = (previous.as_deref_mut(), reduced) {
+        let changes = previous.as_ref().map_or(0, |cached| cached.changes);
         *previous = Some(ProcessedGlass {
             size: (width, height),
             profile: *profile,
@@ -444,6 +538,7 @@ fn process_glass(
             frame: Arc::clone(&frame),
             probe: None,
             unchanged: 0,
+            changes,
         });
     }
     Some(frame)
@@ -1393,6 +1488,14 @@ mod tests {
         ));
         assert!(pending[9].try_recv().unwrap().is_some());
         assert_eq!(pending[9].interval(), Duration::from_secs(1));
+    }
+
+    #[test]
+    fn live_interval_slows_sustained_changes_without_delaying_a_first_change() {
+        assert_eq!(live_interval(0, 1), 250);
+        assert_eq!(live_interval(0, LIVE_BURST_CHANGES), 1000);
+        assert_eq!(live_interval(3, LIVE_BURST_CHANGES), 1000);
+        assert_eq!(live_interval(8, 0), 5000);
     }
 
     #[test]

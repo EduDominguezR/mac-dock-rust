@@ -55,6 +55,30 @@ identifica la fuente histórica de los píxeles cambiantes.
 Evidencia: `%TEMP%\opencode\v28\ventana-arnes-CRISTAL-20261227-{160601-021,160945-488}`,
 `datos\cristal-traza.csv` y `resumen-cristal.json`.
 
+### Cadencia de cristal Vivo ante cambios sostenidos
+
+Tras cuatro sondeos que detectan cambios persistentes, Vivo espera
+al menos 1 s antes de volver a sondear esa superficie. Cuatro
+sondeos iguales consecutivos devuelven la cadencia normal; un
+aviso de fondo, foco o pantalla reinicia la racha. El límite
+global de captura completa sigue en cuatro por segundo: varias
+superficies pueden intercalar sus sondeos. Vivo conserva el
+contenido real y su tratamiento de imagen; durante la racha
+actualiza con menor frecuencia.
+
+| Fondo del arnés | CPU antes → después | Capturas/s antes → después | Procesados/s antes → después |
+|---|---:|---:|---:|
+| Fijo | 0,042109 → 0,030538 % | 0 → 0 | 0 → 0 |
+| Cambiante | 0,663127 → 0,508415 % | 3,006 → 2,602 | 2,059 → 1,710 |
+
+El cambio redujo un 23 % de CPU en este contraste de arneses.
+El fondo cambiante sigue por encima de 0,1 %; el resultado de
+release se mide por separado. Pasaron 242 pruebas de aplicación
+(una ignorada), incluidas reutilización con sonda idéntica y
+cadencia bajo cambios persistentes. Evidencia:
+`%TEMP%\opencode\v28\cristal-tests-app-161708153` y
+`ventana-arnes-CRISTAL-20261227-{161810-077,162202-355}`.
+
 ## Ronda v27
 
 ### Puerta del candidato retenido
