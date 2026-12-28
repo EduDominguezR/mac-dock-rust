@@ -1941,6 +1941,8 @@ thread_local! {
     static EVENT_HANDLER: RefCell<Option<EventHandler>> = const { RefCell::new(None) };
     static MOUSE_HANDLER: RefCell<Option<MouseHandler>> = const { RefCell::new(None) };
     static MASKING_WIN_TAP: Cell<bool> = const { Cell::new(false) };
+    #[cfg(feature = "test-harness")]
+    static WIN_HOOK_TIMES: RefCell<Option<Vec<u128>>> = const { RefCell::new(None) };
 }
 
 fn with_win_tap_mask(send: impl FnOnce() -> bool) -> bool {
@@ -1962,11 +1964,14 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, w: usize, l: isize) -> i
     let vk = unsafe { *(l as *const u32) } as i32;
     let injected = unsafe { *((l as *const u32).add(2)) } & 0x10 != 0;
     #[cfg(feature = "test-harness")]
-    let injected = injected
-        && !(matches!(vk, 0x5B | 0x5C | 0x20)
-            && unsafe { ((l as *const u8).add(16) as *const usize).read_unaligned() }
-                == 0x4D44_2301
-            && std::env::var_os("MACDOCK_TEST_ACCEPT_INJECTED_WIN").is_some());
+    let marked = injected
+        && matches!(vk, 0x5B | 0x5C | 0x20)
+        && unsafe { ((l as *const u8).add(16) as *const usize).read_unaligned() } == 0x4D44_2301;
+    #[cfg(feature = "test-harness")]
+    let started = (marked && matches!(vk, 0x5B | 0x5C)).then(std::time::Instant::now);
+    #[cfg(feature = "test-harness")]
+    let injected =
+        injected && !(marked && std::env::var_os("MACDOCK_TEST_ACCEPT_INJECTED_WIN").is_some());
     let time = unsafe { *((l as *const u8).add(12) as *const u32) };
     if injected && vk == 0xE8 {
         let extra = unsafe { ((l as *const u8).add(16) as *const usize).read_unaligned() };
@@ -1981,6 +1986,18 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, w: usize, l: isize) -> i
                 .is_some_and(|f| f(vk, w as u32, time, injected))
         })
     });
+    #[cfg(feature = "test-harness")]
+    if let Some(started) = started {
+        let duration = started.elapsed().as_nanos();
+        WIN_HOOK_TIMES.with_borrow_mut(|times| {
+            if let Some(times) = times
+                .as_mut()
+                .filter(|times| times.len() < times.capacity())
+            {
+                times.push(duration);
+            }
+        });
+    }
     if handled {
         1
     } else {
@@ -2094,6 +2111,12 @@ impl KeyboardHook {
     {
         let (ready_tx, ready_rx) = mpsc::channel::<bool>();
         let thread = MessageThread::spawn(move || {
+            #[cfg(feature = "test-harness")]
+            let timing_path = std::env::var_os("MACDOCK_TEST_WIN_HOOK_CSV");
+            #[cfg(feature = "test-harness")]
+            if timing_path.is_some() {
+                WIN_HOOK_TIMES.with_borrow_mut(|times| *times = Some(Vec::with_capacity(128)));
+            }
             KEY_HANDLER.with(|h| *h.borrow_mut() = Some(Box::new(handler)));
             let module = unsafe { GetModuleHandleW(std::ptr::null()) };
             let hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, keyboard_hook_proc, module, 0) };
@@ -2103,6 +2126,18 @@ impl KeyboardHook {
                 unsafe { UnhookWindowsHookEx(hook) };
             }
             KEY_HANDLER.with(|h| *h.borrow_mut() = None);
+            #[cfg(feature = "test-harness")]
+            if let Some(path) = timing_path {
+                use std::fmt::Write as _;
+                let times = WIN_HOOK_TIMES
+                    .with_borrow_mut(Option::take)
+                    .unwrap_or_default();
+                let mut csv = String::from("ns\n");
+                for time in times {
+                    let _ = writeln!(csv, "{time}");
+                }
+                let _ = std::fs::write(path, csv);
+            }
         });
         if ready_rx.recv().unwrap_or(false) {
             Some(KeyboardHook { _thread: thread })
