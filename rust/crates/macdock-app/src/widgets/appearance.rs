@@ -22,6 +22,14 @@ pub(super) struct Glass {
 }
 
 impl Glass {
+    #[cfg(all(test, feature = "cpu-diagnostics"))]
+    pub(super) fn test_background(rgb: u32) -> Self {
+        Self {
+            frame: BitmapImage::from_argb_pixels(8, 8, &[rgb; 64]),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn update(
         &mut self,
         hwnd: Hwnd,
@@ -69,7 +77,14 @@ impl Glass {
             return (false, None);
         }
         self.attempted = true;
-        if !win32::set_window_display_affinity(hwnd, 0x11) {
+        let affinity_set = {
+            #[cfg(feature = "cpu-diagnostics")]
+            let _cpu = macdock_native::cpu_diagnostics::Span::enter(
+                macdock_native::cpu_diagnostics::Zone::WidgetAffinity,
+            );
+            win32::set_window_display_affinity(hwnd, 0x11)
+        };
+        if !affinity_set {
             return (false, None);
         }
         let rx = self.stream.request(

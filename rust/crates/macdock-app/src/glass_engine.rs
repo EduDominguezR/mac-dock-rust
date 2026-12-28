@@ -15,6 +15,8 @@ use macdock_core::{
     glass::{Optics, Surface},
     Config,
 };
+#[cfg(feature = "cpu-diagnostics")]
+use macdock_native::cpu_diagnostics::{Span as CpuSpan, Zone as CpuZone};
 use macdock_native::Rect;
 use macdock_native::{
     gdiplus::{BitmapImage, RectF},
@@ -86,9 +88,8 @@ struct ProcessedGlass {
 }
 
 const LIVE_BURST_CHANGES: u8 = 4;
-const LIVE_CHANGING_MS: u64 = 800;
+const LIVE_CHANGING_MS: u64 = 1_000;
 const CAPTURE_INTERVAL: Duration = Duration::from_millis(250);
-const SUSTAINED_INTERVAL: Duration = Duration::from_millis(LIVE_CHANGING_MS);
 
 fn live_interval(unchanged: u8, changes: u8) -> u64 {
     match unchanged {
@@ -121,16 +122,13 @@ impl CaptureCadence {
         }
     }
 
-    fn started(&mut self, at: Instant, sustained: bool) {
-        // Contabilizar desde el inicio deja margen para BitBlt y el repintado.
+    fn started(&mut self, at: Instant) {
         self.recent[self.oldest] = at + Duration::from_secs(1);
         self.oldest = (self.oldest + 1) % self.recent.len();
-        self.regular = at
-            + if sustained {
-                SUSTAINED_INTERVAL
-            } else {
-                CAPTURE_INTERVAL
-            };
+    }
+
+    fn completed(&mut self, at: Instant) {
+        self.regular = at + CAPTURE_INTERVAL;
     }
 }
 
@@ -253,6 +251,8 @@ pub fn log_stats(data_dir: &str, final_sample: bool) {
         return;
     }
     *last = Some((Instant::now(), requests));
+    #[cfg(feature = "cpu-diagnostics")]
+    let _ = macdock_native::cpu_diagnostics::write_snapshot(data_dir, final_sample);
     crate::log_error(
         data_dir,
         &format!(
@@ -426,7 +426,11 @@ fn capture_worker(
                 .map(|request| request.rect)
                 .collect::<Vec<_>>();
             CHECKS.fetch_add(rects.len() as u64, Ordering::Relaxed);
-            let mut probes = sample(&rects).into_iter();
+            let mut probes = {
+                #[cfg(feature = "cpu-diagnostics")]
+                let _span = CpuSpan::enter(CpuZone::Probe);
+                sample(&rects).into_iter()
+            };
             ready.extend(requests.into_iter().filter_map(|request| {
                 let probe = request
                     .previous
@@ -513,10 +517,6 @@ fn capture_worker(
                 i += 1;
             }
         }
-        let sustained = group.iter().any(|(request, _)| {
-            !request.reset_cadence
-                && request.interval_ms.load(Ordering::Relaxed) == LIVE_CHANGING_MS
-        });
         let locked = group.iter().any(|(request, _)| request.hwnd != 0) && win32::session_locked();
         group.retain(|(request, _)| {
             if request.active.strong_count() == 0 {
@@ -532,9 +532,15 @@ fn capture_worker(
             continue;
         }
         let started = Instant::now();
-        cadence.started(started, sustained);
-        let captured = capture(rect);
-        CAPTURE_US.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
+        cadence.started(started);
+        let captured = {
+            #[cfg(feature = "cpu-diagnostics")]
+            let _span = CpuSpan::enter(CpuZone::Capture);
+            capture(rect)
+        };
+        let completed = Instant::now();
+        cadence.completed(completed);
+        CAPTURE_US.fetch_add((completed - started).as_micros() as u64, Ordering::Relaxed);
         CAPTURES.fetch_add(1, Ordering::Relaxed);
         if captured.is_none() {
             FAILED.fetch_add(1, Ordering::Relaxed);
@@ -567,6 +573,8 @@ fn capture_worker(
 }
 
 fn crop(capture: Rect, stride: usize, pixels: &[u32], rect: Rect) -> Option<Vec<u32>> {
+    #[cfg(feature = "cpu-diagnostics")]
+    let _span = CpuSpan::enter(CpuZone::Crop);
     let x = usize::try_from(rect.left.checked_sub(capture.left)?).ok()?;
     let y = usize::try_from(rect.top.checked_sub(capture.top)?).ok()?;
     let width = usize::try_from(rect.right.checked_sub(rect.left)?).ok()?;
@@ -618,6 +626,8 @@ fn process_glass(
     profile: &GlassProfile,
     previous: Option<&Mutex<Option<ProcessedGlass>>>,
 ) -> Option<Arc<GlassFrame>> {
+    #[cfg(feature = "cpu-diagnostics")]
+    let _span = CpuSpan::enter(CpuZone::Compose);
     for p in px.iter_mut() {
         *p |= 0xFF00_0000;
     }
@@ -679,6 +689,8 @@ fn finish_glass(
         (profile.blur_radius, profile.blur_passes, profile.saturation)
     };
     if passes > 0 && radius > 0 {
+        #[cfg(feature = "cpu-diagnostics")]
+        let _span = CpuSpan::enter(CpuZone::Blur);
         #[cfg(feature = "test-harness")]
         let started = Instant::now();
         small_px = crate::glass_blur(&small_px, sw, sh, radius, passes as usize);
@@ -723,7 +735,7 @@ pub(crate) fn capture_lab(fixture_pid: u32, hwnd: Hwnd, dir: &str) -> Option<()>
     let _gdiplus = macdock_native::gdiplus::Token::start()?;
     if fixture_pid == 0
         || win32::window_process_id(hwnd) != fixture_pid
-        || win32::window_text(hwnd) != "MacDock v31 - fondo propio Captura"
+        || win32::window_text(hwnd) != "MacDock v32 - fondo propio Captura"
     {
         eprintln!("CAPTURA: no se encontró el HWND del fondo propio");
         return None;
@@ -774,6 +786,7 @@ pub(crate) fn capture_lab(fixture_pid: u32, hwnd: Hwnd, dir: &str) -> Option<()>
         Some(result.pixels)
     };
     sample("QPC", 0, 20, (w, h), None, false, false, rect)?;
+    sample("Sonda32x24", 0, 60, (32, 24), Some(3), false, false, rect)?;
     sample("Nuevo", 0, 300, (w, h), None, false, false, rect)?;
     sample("Reutilizado", 0, 300, (w, h), None, false, true, rect)?;
     let mut diff = String::from("Muestra,Modo,Pixeles,Distintos\n");
@@ -1700,7 +1713,7 @@ mod tests {
             .iter()
             .map(|r| r.interval().as_millis())
             .collect();
-        assert_eq!(idle, [250, 250, 250, 800, 800, 800, 800, 5000]);
+        assert_eq!(idle, [250, 250, 250, 1000, 1000, 1000, 1000, 5000]);
         for reply in &pending[..8] {
             assert!(Arc::ptr_eq(&original, &reply.try_recv().unwrap().unwrap()));
         }
@@ -1710,7 +1723,7 @@ mod tests {
             &pending[8].try_recv().unwrap().unwrap()
         ));
         assert!(pending[9].try_recv().unwrap().is_some());
-        assert_eq!(pending[9].interval(), SUSTAINED_INTERVAL);
+        assert_eq!(pending[9].interval(), Duration::from_millis(1000));
     }
 
     #[test]
@@ -1722,33 +1735,30 @@ mod tests {
     }
 
     #[test]
-    fn urgent_capture_bypasses_sustained_wait_but_keeps_the_global_cap() {
+    fn changing_surfaces_keep_the_published_global_capture_period() {
         let now = Instant::now();
         let mut cadence = CaptureCadence::new(now);
-        cadence.started(now, true);
-        assert_eq!(cadence.ready(false), now + SUSTAINED_INTERVAL);
-        assert_eq!(cadence.ready(true), now);
-        for _ in 0..3 {
-            cadence.started(now, false);
-        }
-        assert_eq!(cadence.ready(true), now + Duration::from_secs(1));
+        let completed = now + Duration::from_millis(20);
+        cadence.started(now);
+        cadence.completed(completed);
+        assert_eq!(cadence.ready(false), completed + Duration::from_millis(250));
+        assert_eq!(live_interval(0, LIVE_BURST_CHANGES), 1000);
     }
 
     #[test]
-    fn sustained_capture_leaves_margin_for_work_over_three_minutes() {
-        let start = Instant::now();
-        let end = start + Duration::from_secs(180);
-        let mut cadence = CaptureCadence::new(start);
-        let mut now = start;
-        let mut captures = 0;
-        while now < end {
-            cadence.started(now, true);
-            captures += 1;
-            // Include capture, processing and polling of the completed frame.
-            now = cadence.ready(false) + Duration::from_millis(120);
+    fn urgent_capture_bypasses_regular_wait_but_keeps_the_global_cap() {
+        let now = Instant::now();
+        let mut cadence = CaptureCadence::new(now);
+        cadence.started(now);
+        cadence.completed(now);
+        assert_eq!(cadence.ready(false), now + CAPTURE_INTERVAL);
+        assert_eq!(cadence.ready(true), now);
+        for _ in 0..3 {
+            cadence.started(now);
         }
-        assert!(captures >= 180);
-        assert!(captures <= 270);
+        let cap = now + Duration::from_secs(1);
+        assert_eq!(cadence.ready(true), cap);
+        assert_eq!(cadence.ready(false), cap);
     }
 
     #[test]

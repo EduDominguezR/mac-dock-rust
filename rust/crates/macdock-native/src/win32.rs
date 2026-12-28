@@ -907,11 +907,15 @@ pub fn describe_current_worker(name: &str) {
             Describe,
         >(entry))
     });
-    if let Some(describe) = describe {
+    let result = describe.map(|describe| {
         let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
         // -2 es el pseudohandle del hilo que llama; no se cierra.
-        unsafe { describe(-2, name.as_ptr()) };
-    }
+        unsafe { describe(-2, name.as_ptr()) }
+    });
+    #[cfg(feature = "cpu-diagnostics")]
+    crate::cpu_diagnostics::name_thread(name, result);
+    #[cfg(not(feature = "cpu-diagnostics"))]
+    let _ = result;
 }
 
 /// Sesión bloqueada: C# usa `WTS_SESSION_LOCK`; aquí una sesión sin
@@ -1381,21 +1385,31 @@ pub fn process_path(pid: u32) -> Option<String> {
     }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct FileTime(u32, u32);
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetProcessTimes(
+        process: isize,
+        created: *mut FileTime,
+        exited: *mut FileTime,
+        kernel: *mut FileTime,
+        user: *mut FileTime,
+    ) -> i32;
+}
+
+#[cfg(feature = "cpu-diagnostics")]
+pub(crate) fn current_process_cpu() -> Option<(u64, u64)> {
+    let [mut created, mut exited, mut kernel, mut user] = [FileTime::default(); 4];
+    let ok = unsafe { GetProcessTimes(-1, &mut created, &mut exited, &mut kernel, &mut user) };
+    let ticks = |time: FileTime| u64::from(time.0) | (u64::from(time.1) << 32);
+    (ok != 0).then(|| (ticks(kernel), ticks(user)))
+}
+
 /// Marca de inicio de un proceso vivo, sin abrirlo con derechos de escritura.
 pub fn live_process_start(pid: u32) -> Option<u64> {
-    #[repr(C)]
-    #[derive(Clone, Copy, Default, PartialEq, Eq)]
-    struct FileTime(u32, u32);
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetProcessTimes(
-            process: isize,
-            created: *mut FileTime,
-            exited: *mut FileTime,
-            kernel: *mut FileTime,
-            user: *mut FileTime,
-        ) -> i32;
-    }
     let handle = unsafe { OpenProcess(0x1000, 0, pid) };
     if handle == 0 {
         return None;

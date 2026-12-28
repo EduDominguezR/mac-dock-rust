@@ -7,6 +7,8 @@
 
 pub mod audio_service;
 pub mod capture;
+#[cfg(feature = "cpu-diagnostics")]
+pub mod cpu_diagnostics;
 pub mod deskdup;
 pub mod dwm;
 pub mod fileops;
@@ -760,6 +762,8 @@ impl LayeredSurface {
             return false;
         }
         self.write_pixels_argb(pixels);
+        #[cfg(feature = "cpu-diagnostics")]
+        let _cpu = cpu_diagnostics::Span::enter(cpu_diagnostics::Zone::Present);
         unsafe {
             let size = Size {
                 cx: self.width,
@@ -793,6 +797,8 @@ impl LayeredSurface {
     }
 
     pub fn present_height(&self, x: i32, y: i32, height: i32, alpha: u8) -> bool {
+        #[cfg(feature = "cpu-diagnostics")]
+        let _cpu = cpu_diagnostics::Span::enter(cpu_diagnostics::Zone::Present);
         unsafe {
             let size = Size {
                 cx: self.width,

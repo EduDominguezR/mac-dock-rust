@@ -1671,6 +1671,10 @@ fn draw_dock(
     state: &mut DockState,
     stats: &mut macdock_render::FrameStats,
 ) {
+    #[cfg(feature = "cpu-diagnostics")]
+    let _cpu = macdock_native::cpu_diagnostics::Span::enter(
+        macdock_native::cpu_diagnostics::Zone::DockPaint,
+    );
     #[cfg(feature = "test-harness")]
     crate::glass_engine::trace::count(crate::glass_engine::trace::Event::DockPaint);
     state.icon_bitmaps.cap = if state.scale >= 2.0 && state.mag > 0.0 {
@@ -8169,6 +8173,33 @@ fn run_glass_bench(setup: DockSetup, data_dir: &str) -> i32 {
     if (profile != GlassMode::Static && before[2] == 0) || win32::foreground_window() != hwnd {
         return 4;
     }
+    if std::env::var_os("MACDOCK_TEST_REPAINT_IDLE").is_some() {
+        let mut draw = FrameStats::new();
+        let mut present = FrameStats::new();
+        for _ in 0..120 {
+            if win32::session_locked() || win32::foreground_window() != hwnd {
+                return 4;
+            }
+            let start = Instant::now();
+            draw_dock(&canvas, &window, &mut state.borrow_mut(), &mut painted);
+            draw.push(start.elapsed().as_secs_f64() * 1000.0);
+            let start = Instant::now();
+            if !window.present(x, y, 255) {
+                return 4;
+            }
+            present.push(start.elapsed().as_secs_f64() * 1000.0);
+            pump_for(0, &mut || {});
+        }
+        let dpi = (96.0 * scale).round() as u32;
+        let report = format!(
+            "repintar: {}\npresentar: {}\n",
+            draw.summary_line(f64::from(scale), dpi),
+            present.summary_line(f64::from(scale), dpi)
+        );
+        return i32::from(
+            std::fs::write(Path::new(data_dir).join("repintado-v32.txt"), report).is_err(),
+        );
+    }
     let warm_gdi = win32::process_gdi_count();
     painted = FrameStats::new();
     GLASS_BENCH_PAINT.with_borrow_mut(|stats| *stats = Some(Default::default()));
@@ -9676,6 +9707,8 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
 /// Runtime real (Ola 0): bucle bloqueante del Dock con cursor real hasta
 /// WM_CLOSE (`--exit`). Sin fases guionizadas ni capturas.
 pub fn run_dock_window(data_dir: &str, system_integration: bool, foreground: bool) -> i32 {
+    #[cfg(feature = "cpu-diagnostics")]
+    win32::describe_current_worker("macdock-dock-ui");
     let Some(setup) = setup_dock(data_dir, false, system_integration, "MacDockDock") else {
         return 1;
     };

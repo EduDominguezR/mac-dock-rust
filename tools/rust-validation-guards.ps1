@@ -120,7 +120,8 @@ public static class MacDockValidationInput {
         if (thread == IntPtr.Zero) return "";
         IntPtr text = IntPtr.Zero;
         try {
-            return GetThreadDescription(thread, out text) == 0 ? Marshal.PtrToStringUni(text) : "";
+            return GetThreadDescription(thread, out text) >= 0 && text != IntPtr.Zero
+                ? Marshal.PtrToStringUni(text) : "";
         } catch (EntryPointNotFoundException) {
             return "";
         } finally {
@@ -209,6 +210,11 @@ function Assert-ValidationSession([string]$ReportDir) {
             Add-Content -LiteralPath (Join-Path $ReportDir 'sesion.txt') -Value $message -Encoding UTF8
         }
         throw $message
+    }
+    $foreground = [MacDockValidationInput]::GetForegroundWindow()
+    $owner = Get-Process -Id ([MacDockValidationInput]::Owner($foreground)) -ErrorAction SilentlyContinue
+    if ($owner.ProcessName -in 'consent','CredentialUIBroker','smartscreen','SecHealthUI','SecurityHealthSystray') {
+        throw "Aviso de seguridad en primer plano: $($owner.ProcessName)"
     }
 }
 

@@ -9,6 +9,7 @@ description.workspace = true
 default = ["native-audio-runtime"]
 native-audio-runtime = []
 test-harness = []
+cpu-diagnostics = []
 herramientas-elevadas = []
 
 [dependencies]
