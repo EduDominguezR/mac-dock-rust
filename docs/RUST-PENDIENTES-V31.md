@@ -13,7 +13,7 @@ acrediten todas las condiciones de publicación.
 | 4. Baterías | Pasó una transición con periférico simulado en ventana propia. Comparación visible/oculto en reposo y hardware real: NO VERIFICADA. |
 | 5. Halo, hooks y CoreMessaging | Halo y hash de Estático pasaron sus referencias unitarias; comparación directa con v28 pendiente. Tres procedimientos de hook, 300 reentradas cada uno, aprobados. Eventos históricos `28246–28248`, sin recurrencia en el cotejo inicial de v31; no hay pila atribuible. |
 | 6. Regresión | 440 pruebas del arnés en 15 ejecutables sobre un árbol intermedio; 1 ignorada. Regresión completa del candidato exacto pendiente. |
-| 7. Candidato | Pendiente. |
+| 7. Candidato | Compilado desde `d0489f5` con GNU. EXE `6824493CB77DB0D18A87E6FC165D596801AAA4978E84EABCA270D480E58C0D0A`; PE x64, versión y recursos comprobados. Sin marcas de arnés en ASCII ni UTF-16LE. Ambos ZIP extraídos y cotejados; falta aprobar sus puertas de ejecución. |
 | 8. Publicación | v28 intacta; no procede respaldar ni sustituir el paquete todavía. |
 | 9. Documentación | En curso. |
 | 10. Cierre | Pendiente. |
