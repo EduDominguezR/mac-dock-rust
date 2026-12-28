@@ -34,6 +34,8 @@ notas de evaluación, registro y pruebas, vinculados desde este informe.
 | `10951c9` | Suspensión de actualizaciones de widgets ocultos |
 | `18e1a2b` | Comparativo de CPU y límites de cadencia |
 | `fa26895` | Guías bilingües con resultados separados por versión |
+| `4f90889` | Estados de Finder y cancelación cotejados con la suite |
+| `9e0f01b` | Matriz de validación y documentación del candidato retenido |
 
 ## 6. Arquitectura
 
@@ -44,11 +46,13 @@ con desenrollado no acreditan recuperación de pánico en release.
 ## 7. Liquid Glass
 
 En fondo cambiante, v28 0,454852 % y evaluación v30 0,244949 % de CPU
-del proceso: **NO APROBADA** frente al 0,1 %. El mecanismo experimental
-espera después de capturar y puede recoger tarde peticiones urgentes.
-No acredita el suelo de cadencia ni la equivalencia visual. El
+del proceso: **NO APROBADA** frente al 0,1 %. Hubo 1,015 capturas/s
+de mediana, pero el tercer tramo bajó a **0,966/s**, por debajo
+del suelo. El mecanismo experimental espera después de capturar y
+puede recoger tarde peticiones urgentes. La equivalencia de fotogramas
+no quedó acreditada. El
 [desglose por etapa](RUST-PRUEBAS-FINAL.md#vivo-con-fondo-cambiante)
-identifica 16,390 ms de BitBlt/sincronización y 0,072 ms de lectura.
+identifica 16,390 ms en la llamada a BitBlt y 0,072 ms de lectura.
 
 ## 8. Finder
 

@@ -21,6 +21,18 @@ Los porcentajes del proceso están normalizados por el número de
 procesadores lógicos; los del sistema proceden de `GetSystemTimes`.
 Datos por ventana: `%TEMP%\opencode\v30\ab-Cambiante-CRISTAL.csv`.
 
+Los contadores del release (`Diagnostico=1`) permiten comparar los
+tramos posteriores al arranque, de 137–146 s. Las medianas fueron
+2,536 → 1,015 capturas/s, 6,185 → 2,925 sondeos/s y
+1,712 → 0,905 resultados procesados/s. El tiempo por captura
+varió poco: 17,207 → 17,157 ms. No se registraron fallos de
+captura. «Procesados» indica resultados del motor, no repintados.
+En la tercera ventana v30 hubo **141 capturas en 146 s (0,966/s)**,
+por debajo del suelo de 1/s incluso contando todas las superficies.
+Esta puerta visual queda **NO APROBADA**, pese a la mejora de CPU.
+Evidencia: `%TEMP%\opencode\v30\ab-Cambiante-etapas.csv` y los
+`datos\error.log` aislados de cada ventana.
+
 El arnés instrumentado sobre la fuente de v28, antes del cambio
 de cadencia, midió 185,53 s de proceso y 168,33 s de traza útil.
 En la traza hubo 415 capturas (2,465/s), 515 intentos de composición
@@ -32,7 +44,7 @@ del motor.
 | Operación | Media de pared |
 |---|---:|
 | Captura completa según el motor | 17,906 ms |
-| Transferencia BitBlt y sincronización, muestra nativa | 16,390 ms |
+| Llamada BitBlt, muestra nativa | 16,390 ms |
 | `GetDIBits`, muestra nativa | 0,072 ms |
 | Recorrido de palabras ARGB, muestra nativa | 0,632 ms |
 | Recorte, reducción y composición | 2,657 ms por intento |
@@ -49,12 +61,12 @@ Evidencia: `%TEMP%\opencode\v30\coste.json` y
 
 La reducción en origen con `StretchBlt` cambiaría el filtro bicúbico
 y las coordenadas de recorte de capturas agrupadas. No se supone una
-mejora a partir del volumen de bytes: domina la transferencia y
-sincronización, no `GetDIBits`. Como siguiente ensayo, separar el coste
-de sincronización del de la transferencia y medir la reutilización de
+mejora a partir del volumen de bytes: domina el tiempo de pared de
+`BitBlt`, no `GetDIBits`. Como siguiente ensayo, separar el coste
+de espera del de la transferencia y medir la reutilización de
 DC y bitmap compatibles conservando la ruta de píxeles. La igualdad
-de fotogramas y las tasas de capturas y repintados del release v30
-no quedaron acreditadas por esta comparación de CPU.
+de fotogramas y la tasa de repintados del release v30 no quedaron
+acreditadas.
 
 ## Ronda v29
 

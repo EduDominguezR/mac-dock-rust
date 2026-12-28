@@ -44,6 +44,11 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   y el agrupador puede esperar al plazo antes de inspeccionar una
   solicitud urgente. El binario medido no acredita el suelo de
   1 captura/s ni una primera respuesta inmediata bajo carga.
+- Los dos README del repositorio son idénticos y distinguen entrega
+  v28 y evaluación v30. Se conserva el LEEME bilingüe de v28 byte
+  por byte en los ZIP publicados, en el origen y en los ZIP de
+  evaluación. NOTAS-v30 separa el estado de esa compilación.
+  Respaldo de las guías: `%TEMP%\opencode\README-prev\20261227-203003-933`.
 
 ## Ronda v29
 
