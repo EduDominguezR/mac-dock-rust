@@ -35,6 +35,26 @@ la campaña histórica.
 Evidencia: `%TEMP%\opencode\v28\historico.json` y
 `ventana-v26-CRISTAL-20261227-{155454-275,155842-955}`.
 
+### Motivo de las recapturas de Vivo
+
+El arnés instrumentó el sondeo periódico y los avisos que
+reinician su cadencia, sin añadir un temporizador. En el tramo
+posterior a los primeros 30 s:
+
+| Fondo | Sondas iguales / cambiadas / ausentes | Capturas / procesados | Pinturas del Dock | Avisos de foco, pantalla o fondo |
+|---|---:|---:|---:|---:|
+| Fijo (163,24 s) | 224 / 0 / 0 | 0 / 0 | 0 | 0 |
+| Cambiante (162,68 s) | 858 / 684 / 0 | 489 / 335 | 51 | 0 |
+
+El sondeo periódico encuentra píxeles distintos dentro de la
+misma región, lo que solicita una captura completa. Varias
+solicitudes pueden compartir una captura y el fotograma
+reducido todavía puede ser igual. No hizo falta un aviso de
+Windows ni mover el fondo de prueba. La reproducción no
+identifica la fuente histórica de los píxeles cambiantes.
+Evidencia: `%TEMP%\opencode\v28\ventana-arnes-CRISTAL-20261227-{160601-021,160945-488}`,
+`datos\cristal-traza.csv` y `resumen-cristal.json`.
+
 ## Ronda v27
 
 ### Puerta del candidato retenido
