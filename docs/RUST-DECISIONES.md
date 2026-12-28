@@ -10,6 +10,12 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   nuevos. No había procesos MacDock. Disco C: 34 389 643 264 B libres.
 - `TaskCreate` no está disponible. Lista y evidencia de entrada:
   `%TEMP%\opencode\v29\tareas.md` y `entrada.json`.
+- Espacio: el conductor obtuvo foco al minimizar y restaurar el
+  Explorer propio y seleccionar de nuevo el archivo. Se comprobó
+  `GetGUIThreadInfo` antes de enviar entrada. El clic en una zona
+  de título no validó el foco; se omitió Alt cuando el primer plano
+  era ajeno. La solicitud de mantener activa la sesión se liberó
+  al salir del conductor.
 
 ## Ronda v28
 
