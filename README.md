@@ -57,6 +57,11 @@ mediciones de reposo con el perfil de prueba COMPLETO, v26 registró
 medianas de **11,24 MiB de memoria privada y 0,037895 % de CPU**.
 Consulta el [protocolo y las muestras](docs/RUST-PRUEBAS-FINAL.md#confirmación-intercalada-de-reposo).
 
+En la prueba de v28 con fondo cambiante y cristal Vivo, la CPU fue
+**0,447464 %**, por encima del límite del 0,1 %: **NO APROBADA**.
+El cristal sigue actualizándose cuando cambia el fondo.
+Consulta el [comparativo con fondo fijo y cambiante](docs/RUST-PRUEBAS-FINAL.md#reposo-del-release-con-fondo-propio).
+
 ## Límites, Defender y preguntas frecuentes
 
 - **NO VERIFICADO:** Windows 10, segundo monitor y escalas mixtas,
@@ -159,6 +164,11 @@ Do not open a second instance while MacDock is active. Across three
 idle measurements with the COMPLETO test profile, v26 recorded
 medians of **11.24 MiB private memory and 0.037895% CPU**.
 See the [protocol and samples](docs/RUST-PRUEBAS-FINAL.md#confirmación-intercalada-de-reposo).
+
+In the v28 test with a changing backdrop and Live glass, CPU usage was
+**0.447464%**, above the 0.1% limit: **NOT APPROVED**.
+The glass still updates as the backdrop changes.
+See the [fixed and changing backdrop comparison](docs/RUST-PRUEBAS-FINAL.md#reposo-del-release-con-fondo-propio).
 
 ### Limitations, Defender and FAQ
 
