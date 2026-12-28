@@ -486,6 +486,20 @@ thread_local! {
     static HOST: RefCell<Host> = RefCell::new(Host::default());
 }
 
+#[cfg(feature = "test-harness")]
+static HIDDEN_SKIPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(feature = "test-harness")]
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn hidden_skip_count() -> u64 {
+    HIDDEN_SKIPS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn hidden_skip() {
+    #[cfg(feature = "test-harness")]
+    HIDDEN_SKIPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 impl Host {
     fn neighbors(&self, kind: Widget) -> Vec<Rect> {
         self.windows
@@ -560,6 +574,10 @@ pub(crate) fn reassert_desktop() {
 
 pub(crate) fn refresh_visible_glass() {
     HOST.with_borrow_mut(|host| {
+        if host.hidden {
+            hidden_skip();
+            return;
+        }
         for widget in host.windows.iter_mut().flatten() {
             if widget.options.glass == crate::glass_engine::GlassMode::Live {
                 widget.refresh_glass();
@@ -571,6 +589,10 @@ pub(crate) fn refresh_visible_glass() {
 pub(crate) fn tick_glass() -> Option<u64> {
     let now = std::time::Instant::now();
     HOST.with_borrow_mut(|host| {
+        if host.hidden {
+            hidden_skip();
+            return None;
+        }
         host.windows
             .iter_mut()
             .flatten()
@@ -589,6 +611,10 @@ pub(crate) fn tick_glass() -> Option<u64> {
 pub(crate) fn update_game_mode() {
     let paused = crate::game_mode::effects().pause_updates;
     HOST.with_borrow_mut(|host| {
+        if host.hidden {
+            hidden_skip();
+            return;
+        }
         for widget in host.windows.iter_mut().flatten() {
             if paused {
                 for id in [INPUT, TICK] {
@@ -622,6 +648,10 @@ pub fn battery_visible() -> bool {
 
 pub fn update_batteries(entries: &[PeripheralEntry]) {
     HOST.with_borrow_mut(|host| {
+        if host.hidden {
+            hidden_skip();
+            return;
+        }
         if let Some(widget) = &mut host.windows[Widget::Battery.index()] {
             widget.batteries = entries.to_vec();
             widget.battery_offset = widget
@@ -649,6 +679,7 @@ pub fn hide(hidden: bool) {
             if let Some(window) = &mut host.windows[kind.index()] {
                 if !hidden {
                     window.position(None, &neighbors);
+                    window.draw();
                 }
                 window.show(!hidden);
             }
@@ -835,6 +866,18 @@ fn tick(host: &mut Host, hwnd: Hwnd) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hidden_widgets_suspend_their_updates() {
+        HOST.with_borrow_mut(|host| host.hidden = true);
+        assert_eq!(tick_glass(), None);
+        refresh_visible_glass();
+        update_game_mode();
+        update_batteries(&[]);
+        #[cfg(feature = "test-harness")]
+        assert_eq!(hidden_skip_count(), 4);
+        HOST.with_borrow_mut(|host| host.hidden = false);
+    }
 
     #[test]
     fn placement_clamps_to_negative_monitor_and_snaps_with_spacing() {
