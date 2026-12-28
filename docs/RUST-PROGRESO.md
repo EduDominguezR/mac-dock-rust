@@ -6,8 +6,11 @@
 
 v28 sigue publicada. El comparativo de v30 redujo la CPU de Vivo con
 fondo cambiante a 0,244949 %, todavía por encima del 0,1 %. El
-[informe v30](INFORME-CIERRE-V30.md) reúne las pruebas y los obstáculos
-de cadencia, widgets y validación.
+tercer tramo bajó a 0,966 capturas/s, por debajo del mínimo de 1/s.
+COMPLETO fijo pasó con 11,26 MiB y 0,034727 % de CPU; el EXE
+extraído del ZIP portable completó 198 aperturas en 899,016 s. El
+[informe v30](INFORME-CIERRE-V30.md) reúne las pruebas y los motivos
+para retener el candidato.
 
 ### Ronda v29
 
