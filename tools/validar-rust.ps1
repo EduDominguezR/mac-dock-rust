@@ -680,7 +680,7 @@ if ($CasoArnes -eq 'AuditarLecturas') {
     $powerResult = if (!$scheme) { 'NO VERIFICADA' } elseif ($rows.energia -eq $scheme) { 'PASS' } else { 'FAIL' }
     $brightnessResult = if (!$brightness.Count) {
         'NO VERIFICADA (sin panel WMI activo)'
-    } elseif ($brightness | Where-Object { $rows.brillo_panel -eq "Some($_)" }) { 'PASS' } else { 'FAIL' }
+    } elseif (@($brightness | Where-Object { $rows.brillo_panel -eq "Some($_)" }).Count -gt 0) { 'PASS' } else { 'FAIL' }
     $batteryResult = if ($batteries.Count -ne 1) {
         'NO VERIFICADA (sin una batería única)'
     } elseif ($rows.bateria -match '^Some\(\((\d+),' -and
