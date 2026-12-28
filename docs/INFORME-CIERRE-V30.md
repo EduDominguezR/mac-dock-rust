@@ -99,7 +99,8 @@ Pasaron 300 ciclos en el arnés de v30; no prueban el uso diario.
 Las esquinas pasaron en el arnés v30. Brillo y porcentaje de batería
 coincidieron con WMI, en lectura. Los controles reales requieren la
 comprobación manual. El escenario Vivo del banco de cristal de
-paneles salió con error, sin capturas en Lanzador, Centro y mezclador.
+paneles salió con error: el mezclador no acreditó una captura de
+calentamiento. Lanzador y Centro aprobaron sus condiciones.
 `dock_window.rs` conserva los datos de periféricos en el estado
 del Dock y entrega la misma lista al widget y a la Isla cuando
 corresponde. La comparación de firmas evita repintar el Dock
@@ -202,8 +203,10 @@ detalle de cada escenario está en [las puertas de v30](RUST-PRUEBAS-FINAL.md#pu
 
 | Sistema o condición | Estado |
 |---|---|
-| Windows 11 x64 y PerMonitorV2 | Binario y pruebas aisladas en la sesión de prueba; sin generalizar a otros equipos |
-| 100/125/150/200 % | Banco de Lupa de v28; DPI físicos fuera del entorno medido, NO VERIFICADOS |
+| Windows 11 x64 y PerMonitorV2 | APROBADO para arranque aislado y manifiesto del binario medido; sin generalizar a otros equipos |
+| 100 % | APROBADO en nueve celdas de Lupa del arnés v30 |
+| 125 % | NO APROBADO en la celda Estático/Rápida de v30 por diferencias de reposo; no se cambió el DPI real |
+| 150/200 % | Banco de v28; cobertura de v30 y DPI físicos fuera del entorno medido, NO VERIFICADOS |
 | Windows 10, varios monitores y DPI mixto | NO VERIFICADOS |
 | Cambio real de pantalla, resolución y alta frecuencia | NO VERIFICADOS |
 
