@@ -7,7 +7,8 @@ se conserva. El historial de evidencias está en el
 | Bloque | Comprobación | Estado |
 |---|---|---|
 | 0 | Identidad de v26 y v27, 39 archivos C#, Defender y disco | CERRADO: `%TEMP%\opencode\v28\entrada.json`. |
-| A | Reproducción, atribución y límite de captura de cristal Vivo | PENDIENTE. |
+| A1 | Contradicción de v26 y reproducción con fondo fijo/cambiante | CERRADO: [control con el mismo EXE e INI](RUST-PRUEBAS-FINAL.md#fondo-fijo-y-cambiante-con-v26). El contenido histórico no se registró. |
+| A2–A5 | Atribución por contadores, límite y validación | PENDIENTE. |
 | B1 | Finder: Columnas, operaciones de shell, portapapeles, Abrir con, Propiedades y arrastre | PENDIENTE. |
 | B2 | Alias, trazas numéricas y conversiones FFI | PENDIENTE. |
 | B3 | Mensajes, destrucción, reentrada y perfil con desenrollado | PENDIENTE. |

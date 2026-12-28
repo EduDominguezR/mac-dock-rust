@@ -1,5 +1,40 @@
 # Pruebas finales de MacDock Rust · v9
 
+## Ronda v28
+
+### Fondo fijo y cambiante con v26
+
+El mismo EXE publicado (`14D7E7FE…B222B10`) había dado medianas
+COMPLETO de 0,037895 % el 26/12 (22:51–23:20) y de 0,899596 %
+el 27/12 (14:18–14:47). Los INI solo difieren en el BOM;
+`MenuBar=1` coincide con el valor que aplica v26 al omitir esa
+primera clave. El servicio de fondo (`wallpaperservice64`,
+PID 4312) arrancó el 17/12. Los registros históricos controlan
+foco, entrada, puntero y SMTC, pero no guardaron píxeles del
+fondo, notificaciones ni el estado de animación.
+
+En dos ventanas válidas de 185,5 s se usaron el mismo EXE y el
+mismo INI de COMPLETO con diagnóstico. La ventana propia se
+mantuvo en su sitio. En el segundo caso solo cambió el relleno,
+unas nueve veces por segundo. El puntero, el foco y la entrada
+pasaron los controles de reposo.
+
+| Fondo propio | CPU de MacDock / del sistema | Memoria privada / WS | Capturas/s / procesados/s en 60 s estables |
+|---|---:|---:|---:|
+| Fijo | 0,032635 % / 7,220597 % | 11,82 / 51,24 MiB | 0 / 0 |
+| Cambiante | 0,482231 % / 3,378073 % | 12,18 / 53,27 MiB | 3,02 / 1,95 |
+
+Ambos casos tuvieron medianas de 61 GDI, 24 USER y 9 hilos;
+432 y 433 handles, respectivamente. Sin muestras de GPU.
+El hilo del Dock pasó de 266 a 3703 ms de CPU y el segundo
+hilo de 156 a 3406 ms. Los tiempos totales de usuario/kernel
+pasaron de 344/141 a 5469/1688 ms. El segundo hilo no devolvió
+nombre. El contenido cambiante basta para provocar el régimen
+alto sin mover la ventana; queda por identificar qué cambió en
+la campaña histórica.
+Evidencia: `%TEMP%\opencode\v28\historico.json` y
+`ventana-v26-CRISTAL-20261227-{155454-275,155842-955}`.
+
 ## Ronda v27
 
 ### Puerta del candidato retenido
