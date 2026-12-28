@@ -1,6 +1,6 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
-## v28: candidato en validación
+## v28: candidato retenido
 
 El candidato se compiló desde `git archive 816cb12`, sin
 `test-harness` ni `herramientas-elevadas`. Se conserva en
@@ -16,7 +16,16 @@ Pasaron el cotejo de PE x64, VERSIONINFO, recursos, cadenas del arnés,
 LEEME y SHA-256. Defender no detectó amenazas en las rutas escaneadas.
 Pasaron el formato, Clippy con `-D warnings` y 433 pruebas por variante
 (normal y con arnés, una ignorada en cada una).
-`dist-rust` y `Releases-rust` siguen en v26.
+El [comparativo del portable](RUST-PRUEBAS-FINAL.md#puertas-del-candidato-exacto-v28)
+pasó en reposo fijo: **11,84 MiB y 0,040004 % de CPU**. La prueba
+diagnóstica anterior de Vivo con fondo cambiante fue **NO APROBADA**
+(0,447464 % frente a 0,1 %). La comprobación de Espacio en Explorer
+quedó bloqueada por falta de foco: la ventana y la selección eran
+propias, pero no se envió la tecla.
+
+**No publicado.** La excepción de CPU no cubre la puerta pendiente
+de Espacio. `dist-rust` y `Releases-rust` conservan v26 y no se
+creó `RUST-prev-v26`.
 
 ## v27: candidato retenido
 

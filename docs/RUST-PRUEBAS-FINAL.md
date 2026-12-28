@@ -102,6 +102,51 @@ El EXE sin arnés de `e8a9e81` tiene SHA-256
 Evidencia: `%TEMP%\opencode\v28\comparativo-a4\presupuesto-fijo.json`
 y `ventana-v28-CRISTAL-20261227-165213-514`.
 
+### Puertas del candidato exacto v28
+
+El portable extraído de `816cb12` se comparó con v26 en tres pares
+intercalados de reposo, con fondo propio fijo y el mismo INI COMPLETO
+(`1D3773F62E4AB78D39CC7B218CE4F906872CC075FDEF4E38DBC01782AF307704`).
+Las seis ventanas válidas duraron 185,49–185,66 s.
+
+| EXE | Private, mediana (rango) | CPU del proceso, mediana (rango) |
+|---|---:|---:|
+| v26 | 11,79 MiB (11,77–11,85) | 0,048403 % (0,042085–0,051596 %) |
+| v28 | 11,84 MiB (11,18–11,85) | 0,040004 % (0,033663–0,042093 %) |
+
+Ambos pasan 13,5 MiB y 0,1 %. La CPU del sistema fue 2,35–2,62 %
+considerando las seis ventanas. En v28, las medianas de cada
+ventana fueron 51,21–51,34 MiB de Working Set, 432–434 handles,
+61 GDI, 24 USER y nueve hilos. GPU sin muestra. El diagnóstico
+cambiante anterior permanece **NO APROBADO**: 0,447464 % en el
+EXE de A4.
+
+El uso mixto del portable tuvo un objetivo de 900 s; el cronómetro
+registró 900,020 s al despertar al final. Hubo 203 aperturas de
+Ajustes, Lanzador y Spotlight, 205 muestras y ningún evento de
+aplicación. El proceso cerró normalmente y el INI aislado conservó
+su hash. Private pasó de 8,88 a 11,96 MiB; la recta de toda la
+ventana equivale a +1,03 MiB y +24,69 handles por 900 s. Los handles
+se estabilizaron tras el calentamiento: 550–556 en el segundo
+tercio y 550–552 en el último. GDI terminó en 49 (igual al arranque)
+y USER en 18 (desde 16). No se observó crecimiento sostenido de
+handles en ese intervalo.
+
+Pasaron 60 ciclos por tipo, 300 reentradas en cada una de 15 clases,
+300 ciclos de Isla, 48 casos de esquinas del Centro y las pruebas de
+halo y hash de Estático. Lupa completó 36 celdas con DPI simulado
+de 100–200 %; el peor p95 fue 10,9798 ms en Rápida, 10,5650 ms
+en Automática y 15,3086 ms en Exacta. El Lanzador dio 42–45 ms en
+caliente en seis pares, con 18/18 iconos en el primer fotograma.
+Los 300 toques Win marcados del arnés de la misma fuente Rust
+pasaron (p95 del callback 0,3099 ms, máximo 0,7084 ms). Espacio
+se detuvo antes de enviar entrada por falta de foco de Explorer.
+
+Evidencia: `%TEMP%\opencode\v28\entrega-v28\`, en
+`reposo-ventanas.json`, `reposo-fijo.json`, `soak-900\resultado.json`,
+`puertas-escritorio.csv`, `lupa-matriz.csv`, `lanzador-resumen.csv`
+y `teclado\win-matriz.json`.
+
 ## Ronda v27
 
 ### Puerta del candidato retenido
