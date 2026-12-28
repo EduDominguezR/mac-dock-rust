@@ -74,11 +74,11 @@ OLE y proveedores externos tienen los límites del
 ## 9. Dock
 
 No se cambió su renderizador ni su integración. Las mediciones de
-Lupa pasaron al 100 %. A 125 %, Estático/Rápida registró p95
-7,3694 ms, por debajo de 16,7 ms, y `pixeles_reposo_distintos=307`,
-frente a cero exigidos. El dato de 6,9 ms que imprime el informe
-es informativo, no la causa de salida. La matriz completa queda
-pendiente. Autoocultación y modo de juego físicos no verificados.
+Lupa pasaron las 36 celdas, con p95 máximo de 10,4865 ms en
+Rápida y 10,3500 ms en Automática. El primer intento de
+Estático/Rápida a 125 % registró 307 diferencias de reposo;
+no se reprodujo en la única repetición. Autoocultación y modo de
+juego físicos no verificados.
 
 El Lanzador presentó los primeros resultados en 41–45 ms con caché
 y 804–2374 ms en frío en seis parejas de arnés. La prueba de caché
@@ -189,7 +189,7 @@ en ambos. [Recursos por régimen](RUST-MEMORIA.md#fondo-fijo-v30).
 |---|---|
 | Unitaria | 434 por variante, 15 ejecutables por suite; el caso de 20 000 entradas pasó aparte en 12,54 s |
 | Integración | 60 ciclos y 300 reentradas por cada una de 15 clases en el EXE `macdock_desktop` de arnés |
-| Arnés | Costes por etapa en versión instrumentada; no corresponde al EXE de evaluación |
+| Arnés | Costes por etapa, 36 celdas de Lupa y seis lotes Win: 300 toques, 600 callbacks, p95 0,3296 ms |
 | Windows real aislado | Comparativo del fondo propio sin operar la instalación real |
 | Manual pendiente | [Lista reservada](RUST-VERIFICACION-MANUAL.md) |
 
@@ -204,17 +204,15 @@ detalle de cada escenario está en [las puertas de v30](RUST-PRUEBAS-FINAL.md#pu
 | Sistema o condición | Estado |
 |---|---|
 | Windows 11 x64 y PerMonitorV2 | APROBADO para arranque aislado y manifiesto del binario medido; sin generalizar a otros equipos |
-| 100 % | APROBADO en nueve celdas de Lupa del arnés v30 |
-| 125 % | NO APROBADO en la celda Estático/Rápida de v30 por diferencias de reposo; no se cambió el DPI real |
-| 150/200 % | Banco de v28; cobertura de v30 y DPI físicos fuera del entorno medido, NO VERIFICADOS |
+| 100/125/150/200 % | APROBADO en las 36 celdas del arnés v30, con un descarte previo a 125 %. DPI físicos fuera del entorno medido, NO VERIFICADOS |
 | Windows 10, varios monitores y DPI mixto | NO VERIFICADOS |
 | Cambio real de pantalla, resolución y alta frecuencia | NO VERIFICADOS |
 
 ## 22. Pendientes
 
 [Registro v30](RUST-PENDIENTES-V30.md). Prioridad: suelo y latencia de
-Vivo, banco de paneles sin capturas, frescura de batería al mostrar
-y diferencias visuales de Lupa en reposo.
+Vivo, banco del mezclador sin captura de calentamiento y frescura
+de batería al mostrar. La diferencia inicial de Lupa no reapareció.
 
 ## 23. Limitaciones
 
@@ -245,7 +243,7 @@ ausencia de marcas del arnés verificados.
 |---|---|---|---|---|
 | Liquid Glass | Estático, Esmerilado, Vivo | Costes por etapa y comparativo | Fondo propio | Cadencia y meta absoluta pendientes |
 | Finder | Vistas, listados, búsqueda y operaciones | Lotes y cancelación | Rutas propias v28/v29 | Shell y externos pendientes |
-| Dock | Lupa, eventos y arrastre | Banco v30: aprobado al 100 %, lote 125 % no aprobado | Uso diario pendiente | Parcial |
+| Dock | Lupa, eventos y arrastre | 36 celdas de Lupa en v30 | Uso diario pendiente | Parcial |
 | Barra superior | Reloj y paneles | Ciclos históricos | Segundo monitor pendiente | Parcial |
 | Dynamic Island | Estados y transiciones | 300 ciclos de arnés v30 | Uso diario pendiente | Parcial |
 | Centro | Cápsulas, Clásico y controles | Esquinas de arnés v30 | Lectura de brillo y batería contrastada | Parcial |

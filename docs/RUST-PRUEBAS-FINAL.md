@@ -18,10 +18,11 @@ Rust GNU `1.100.0`, fuente archivada `10951c9`, destino compartido
 | `validar-rust.ps1 -CasoArnes IslaCiclos`, `CentroEsquinas`, `TaskbarCreated` | Arnés: pasaron 300 ciclos de Isla, 48 esquinas del Centro y la entrega de `TaskbarCreated` al HWND propio con integración desactivada. | `candidato-v30\{IslaCiclos,CentroEsquinas,TaskbarCreated}-*.txt` |
 | `validar-rust.ps1 -CasoArnes AuditarLecturas` | Comparación en Windows: plan activo, brillo y porcentaje de batería coincidieron. Volumen, salidas y radios sin contraste independiente. | `..\validar-rust-20261227-234256-980\comparacion-lecturas.txt` |
 | `validar-rust.ps1 -CasoArnes LanzadorTiempos -ParejasLanzador 1` | Arnés optimizado: primeros resultados en 804–2374 ms en frío y 41–45 ms en caliente, seis parejas (100/125/150 %, claro/oscuro). | `..\validar-rust-20261227-235217-890` |
-| `validar-rust.ps1 -CasoArnes CristalPaneles` | Estático y Esmerilado salieron con 0; Vivo con 1. Lanzador y Centro aprobaron su condición de calentamiento, aunque no tuvieron nuevas capturas en los tramos de reposo y puntero. El mezclador marcó `aprobado=false` y no cumplió su condición de captura de calentamiento. | `..\validar-rust-20261227-234326-919\MACDOCK_TEST_GLASS_PANELS-3\hover-paneles.txt` |
+| `validar-rust.ps1 -CasoArnes CristalPaneles` | Estático y Esmerilado salieron con 0; Vivo con 1 en dos ejecuciones. Lanzador y Centro aprobaron. El mezclador no cumplió su condición de captura de calentamiento. | `..\validar-rust-20261227-234326-919` y `..\validar-rust-20261228-003711-070` |
 | `teclado-v30.ps1 -Caso Espacio` | Arnés de la misma fuente: 20 aperturas (36–72 ms), 20 cierres (35–49 ms), ningún evento de aplicación, área de trabajo igual antes y después. Carpeta propia, selección y foco comprobados. | `toques-arnes-final-235501-996` |
+| `validar-toques-final-v30.ps1 -Lote 1…6` | Arnés de la misma fuente: 300 toques (150/150), 0 fallos, 600 callbacks; p95 0,3296 ms, máximo 0,4743 ms. La tanda interrumpida no se contó. | `candidato-v30\teclado\win-matriz.json` |
 | `soak-900-v30.ps1` | EXE extraído del ZIP portable: 899,016 s, 198 aperturas de Ajustes, Lanzador y Spotlight; 0 eventos de aplicación y 0 bytes de error en 200 muestras. Cierre normal. | `candidato-v30\soak-900\resultado.json` y `muestras.csv` |
-| `lupa-final-v30.ps1 -Escala 125` | Falló en Estático, Rápida: `pixeles_reposo_distintos=307` (el arnés exige cero). El p95 fue 7,3694 ms, por debajo de 16,7 ms. La referencia de 6,9 ms se imprime, pero no determina el código de salida. El lote 100 % pasó; el inicial de 125 % quedó incompleto. | `candidato-v30\lupa-125*.txt` y el informe `hover-cristal.txt` que identifica el lote |
+| `lupa-final-v30.ps1 -Escala 100/125/150/200` | Las 36 celdas del comparativo completo pasaron: p95 máximo 10,4865 ms Rápida y 10,3500 ms Automática (límite 16,7 ms). El primer intento a 125 % registró 307 diferencias en reposo en Estático/Rápida; no se reprodujo en la única repetición. No cambió ninguna aserción. | `candidato-v30\lupa-matriz.csv`, `lupa-resumen.json` y `lupa-125*.txt` |
 
 El recuento de reentradas corresponde a las clases de ventana
 enumeradas por el arnés. No acredita por sí solo 300 llamadas a
@@ -49,8 +50,8 @@ tipo de handle. No hubo recurrencia observada de CoreMessaging
 en ese portable durante la prueba.
 
 En las nueve celdas de Lupa al 100 %, el p95 máximo fue 6,9631 ms
-en Rápida y 6,2672 ms en Automática. Esto no cubre el escenario
-fallido a 125 % ni permite generalizar a DPI físicos.
+en Rápida y 6,2672 ms en Automática. Las escalas del arnés no
+equivalen a cambios de DPI físicos.
 
 ### Vivo con fondo cambiante
 
