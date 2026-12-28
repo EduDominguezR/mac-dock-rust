@@ -58,6 +58,12 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   en `master` y se conserva para reproducir el resultado: la
   instrucción limita la reversión a trabajo propio sin commit.
   No se reescribe historial ni se publica la variante.
+- Para corregir el suelo antes de otra comparación: separar el
+  instante de comienzo de captura del plazo del siguiente ciclo y
+  no dormir delante de solicitudes urgentes ya en cola. Primero
+  comprobar la reacción a una ventana que aparece, se mueve o se
+  cierra, con varias superficies. Aplicar la reducción en origen
+  solo si un cotejo separado acredita los píxeles y el ahorro.
 
 ## Ronda v29
 
