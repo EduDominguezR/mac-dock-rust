@@ -27,6 +27,21 @@ propias, pero no se envió la tecla.
 de Espacio. `dist-rust` y `Releases-rust` conservan v26 y no se
 creó `RUST-prev-v26`.
 
+### Cierre de v28
+
+Se cotejaron por SHA-256 los 12 archivos publicados de v26,
+los 39 C# y los paquetes retenidos de v27 y v28. No quedó ningún
+proceso MacDock de prueba. Defender seguía activo (firmas
+`1.467.201.0`): 10 IDs conocidos observados de 14 admitidos y
+cero IDs nuevos. No se verificó visualmente el área de notificación
+tras el cierre.
+
+Disco C: 36 425 420 800 B libres al entrar; 34 395 381 760 B
+tras las pruebas; 34 393 387 008 B en la lectura final, tras
+120 s de espera (mínimo observado). Se conservaron candidatos,
+evidencias, respaldos y caché. Registros:
+`%TEMP%\opencode\v28\cierre-v28.json` y `disco-v28.csv`.
+
 ## v27: candidato retenido
 
 El release de `ab6711a`, sin `test-harness` ni
