@@ -86,6 +86,10 @@ struct ProcessedGlass {
 
 const LIVE_BURST_CHANGES: u8 = 4;
 const LIVE_CHANGING_MS: u64 = 1_000;
+/// Suelo de frecuencia durante cambios sostenidos para toda la aplicación:
+/// una captura completa por segundo como mínimo. Un cambio real de ventana,
+/// foco, pantalla o fondo sigue respondiendo de inmediato.
+const LIVE_SUSTAINED_GLOBAL_MS: u64 = 1_000;
 
 fn live_interval(unchanged: u8, changes: u8) -> u64 {
     match unchanged {
@@ -93,6 +97,25 @@ fn live_interval(unchanged: u8, changes: u8) -> u64 {
         0..=7 => LIVE_CHANGING_MS,
         _ => 5_000,
     }
+}
+
+fn capture_pacing(
+    sustained: bool,
+    immediate: bool,
+    next: Instant,
+    now: Instant,
+) -> (Duration, Duration) {
+    let delay = if immediate {
+        Duration::ZERO
+    } else {
+        next.saturating_duration_since(now)
+    };
+    let interval = if sustained {
+        Duration::from_millis(LIVE_SUSTAINED_GLOBAL_MS)
+    } else {
+        Duration::from_millis(250)
+    };
+    (delay, interval)
 }
 
 pub struct PendingCapture {
@@ -308,7 +331,6 @@ fn capture_worker(
     capture: impl Fn(Rect) -> Option<(i32, i32, Vec<u32>)>,
     sample: impl Fn(&[Rect]) -> Vec<Option<Vec<u32>>>,
 ) {
-    const CAPTURE_INTERVAL: Duration = Duration::from_millis(250);
     let mut next_capture = Instant::now();
     while let Ok(first) = pending.recv() {
         let mut requests = vec![first];
@@ -418,7 +440,13 @@ fn capture_worker(
                     i += 1;
                 }
             }
-            let delay = next_capture.saturating_duration_since(Instant::now());
+            let sustained = group.iter().any(|(request, _)| {
+                !request.reset_cadence
+                    && request.interval_ms.load(Ordering::Relaxed) == LIVE_CHANGING_MS
+            });
+            let immediate = group.iter().any(|(request, _)| request.reset_cadence);
+            let (delay, interval) =
+                capture_pacing(sustained, immediate, next_capture, Instant::now());
             if !delay.is_zero() {
                 std::thread::sleep(delay);
             }
@@ -431,7 +459,7 @@ fn capture_worker(
             let started = Instant::now();
             let captured = capture(rect);
             CAPTURE_US.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
-            next_capture = Instant::now() + CAPTURE_INTERVAL;
+            next_capture = Instant::now() + interval;
             CAPTURES.fetch_add(1, Ordering::Relaxed);
             if captured.is_none() {
                 FAILED.fetch_add(1, Ordering::Relaxed);
@@ -1496,6 +1524,21 @@ mod tests {
         assert_eq!(live_interval(0, LIVE_BURST_CHANGES), 1000);
         assert_eq!(live_interval(3, LIVE_BURST_CHANGES), 1000);
         assert_eq!(live_interval(8, 0), 5000);
+        assert_eq!(LIVE_SUSTAINED_GLOBAL_MS, LIVE_CHANGING_MS);
+        let now = Instant::now();
+        let next = now + Duration::from_millis(800);
+        assert_eq!(
+            capture_pacing(true, false, next, now),
+            (Duration::from_millis(800), Duration::from_secs(1))
+        );
+        assert_eq!(
+            capture_pacing(true, true, next, now),
+            (Duration::ZERO, Duration::from_secs(1))
+        );
+        assert_eq!(
+            capture_pacing(false, false, next, now),
+            (Duration::from_millis(800), Duration::from_millis(250))
+        );
     }
 
     #[test]
