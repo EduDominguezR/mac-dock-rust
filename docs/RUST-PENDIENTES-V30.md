@@ -16,7 +16,7 @@ evaluación de las pruebas históricas de v28.
 | Música y volumen por aplicación | **NO VERIFICADO** para el recorrido de controles y mezcla de sesiones de usuario. Pasó `own_wasapi_tone_and_smtc_session_are_detected`, que detecta el tono WASAPI y la sesión SMTC propios; no prueba la rueda sobre un icono ni el visualizador completo. El visualizador se documenta como mezcla del sistema. |
 | Quick Look y Spotlight | **CERRADO** para Espacio marcado: 20 aperturas y cierres en el arnés de v30 con Explorer propio. Pasaron prefijo UTF-8, límites de desplazamiento e historial de Spotlight. Recorridos físicos y datos personales **NO VERIFICADOS**. |
 | Estabilidad nativa | **BLOQUEADO** para completar la validación de FFI y reentrada de v30. La revisión de captura encontró un contrato GDI pendiente: `GetDIBits` se llama con el bitmap aún seleccionado en el DC compatible. No se observó fallo reproducible del escenario que justifique alterar esa ruta durante este cierre. |
-| CoreMessaging `0xE0464645` | **ABIERTO**. Evento histórico `28246`, WER `28247–28248`, sin pila que permita atribuirlo. No se afirma un arreglo. |
+| CoreMessaging `0xE0464645` | **ABIERTO**. Evento histórico `28246`, WER `28247–28248`, sin pila que permita atribuirlo. Desde el inicio de v30 no se encontraron nuevos eventos 1000/1001/1002 de MacDock que mencionaran el módulo o código; esto no prueba un arreglo. Evidencia: `%TEMP%\opencode\v30\coremessaging-v30.json`. |
 | Compatibilidad y mantenimiento real | **NO VERIFICADO**: Win y Espacio físicos, Windows 10, segundo monitor, DPI mixto, alta frecuencia, juegos, periféricos, instalación, desinstalación, actualización y reversión reales. |
 
 Resultados unitarios de aplicación:

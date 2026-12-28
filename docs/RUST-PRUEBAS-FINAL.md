@@ -48,6 +48,10 @@ arranque no demuestra crecimiento sostenido ni identifica el
 tipo de handle. No hubo recurrencia observada de CoreMessaging
 en ese portable durante la prueba.
 
+En las nueve celdas de Lupa al 100 %, el p95 máximo fue 6,9631 ms
+en Rápida y 6,2672 ms en Automática. Esto no cubre el escenario
+fallido a 125 % ni permite generalizar a DPI físicos.
+
 ### Vivo con fondo cambiante
 
 Tres ventanas intercaladas por EXE, de al menos 180 s, con fondo
