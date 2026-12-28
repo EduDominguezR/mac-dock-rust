@@ -7,7 +7,7 @@ acrediten todas las condiciones de publicación.
 | Fase | Estado |
 |---|---|
 | 0. Guardias | `master` en `21bfbc2`; coinciden 39 C# con el juez y los 12 archivos publicados con el inventario v30. Defender activo, 10 IDs observados de 14 admitidos, 0 nuevos. Disco inicial: 34 887 467 008 B libres al cotejo. |
-| 1. Cadencia Vivo | NO VERIFICADA en v31. |
+| 1. Cadencia Vivo | 249 pruebas de aplicación superadas, 1 ignorada. El reloj simulado cubre 180 s, prioridad urgente y límite global; la cadencia y CPU reales de v31 siguen NO VERIFICADAS. |
 | 2. Coste por captura | NO VERIFICADA la mejora en v31. |
 | 3. Mezclador Vivo | NO VERIFICADA la captura inicial en v31. |
 | 4. Baterías | NO VERIFICADA la frescura al reaparecer en v31. |

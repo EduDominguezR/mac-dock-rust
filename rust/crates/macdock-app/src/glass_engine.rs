@@ -66,6 +66,7 @@ struct CaptureRequest {
 pub struct CaptureStream {
     history: Option<GlassHistory>,
     hint: u64,
+    source: Option<(Hwnd, Rect, GlassProfile)>,
 }
 
 static BACKDROP_HINT: AtomicU64 = AtomicU64::new(0);
@@ -85,11 +86,9 @@ struct ProcessedGlass {
 }
 
 const LIVE_BURST_CHANGES: u8 = 4;
-const LIVE_CHANGING_MS: u64 = 1_000;
-/// Suelo de frecuencia durante cambios sostenidos para toda la aplicación:
-/// una captura completa por segundo como mínimo. Un cambio real de ventana,
-/// foco, pantalla o fondo sigue respondiendo de inmediato.
-const LIVE_SUSTAINED_GLOBAL_MS: u64 = 1_000;
+const LIVE_CHANGING_MS: u64 = 800;
+const CAPTURE_INTERVAL: Duration = Duration::from_millis(250);
+const SUSTAINED_INTERVAL: Duration = Duration::from_millis(LIVE_CHANGING_MS);
 
 fn live_interval(unchanged: u8, changes: u8) -> u64 {
     match unchanged {
@@ -99,23 +98,40 @@ fn live_interval(unchanged: u8, changes: u8) -> u64 {
     }
 }
 
-fn capture_pacing(
-    sustained: bool,
-    immediate: bool,
-    next: Instant,
-    now: Instant,
-) -> (Duration, Duration) {
-    let delay = if immediate {
-        Duration::ZERO
-    } else {
-        next.saturating_duration_since(now)
-    };
-    let interval = if sustained {
-        Duration::from_millis(LIVE_SUSTAINED_GLOBAL_MS)
-    } else {
-        Duration::from_millis(250)
-    };
-    (delay, interval)
+struct CaptureCadence {
+    recent: [Instant; 4],
+    oldest: usize,
+    regular: Instant,
+}
+
+impl CaptureCadence {
+    fn new(now: Instant) -> Self {
+        Self {
+            recent: [now; 4],
+            oldest: 0,
+            regular: now,
+        }
+    }
+
+    fn ready(&self, urgent: bool) -> Instant {
+        if urgent {
+            self.recent[self.oldest]
+        } else {
+            self.regular.max(self.recent[self.oldest])
+        }
+    }
+
+    fn started(&mut self, at: Instant, sustained: bool) {
+        // Contabilizar desde el inicio deja margen para BitBlt y el repintado.
+        self.recent[self.oldest] = at + Duration::from_secs(1);
+        self.oldest = (self.oldest + 1) % self.recent.len();
+        self.regular = at
+            + if sustained {
+                SUSTAINED_INTERVAL
+            } else {
+                CAPTURE_INTERVAL
+            };
+    }
 }
 
 pub struct PendingCapture {
@@ -286,23 +302,30 @@ impl CaptureStream {
             Some(tx)
         }) {
             let hint = BACKDROP_HINT.load(Ordering::Relaxed);
-            let reset_cadence = std::mem::replace(&mut self.hint, hint) != hint;
+            let source = (hwnd, rect, profile);
+            let reset_cadence = self.hint != hint || self.source != Some(source);
             let previous = (profile.mode == GlassMode::Live).then(|| {
                 Arc::clone(
                     self.history
                         .get_or_insert_with(|| Arc::new(Mutex::new(None))),
                 )
             });
-            let _ = sender.try_send(CaptureRequest {
-                hwnd,
-                rect,
-                profile,
-                reply,
-                active: Arc::downgrade(&pending._active),
-                previous,
-                interval_ms: Arc::clone(&pending.interval_ms),
-                reset_cadence,
-            });
+            if sender
+                .try_send(CaptureRequest {
+                    hwnd,
+                    rect,
+                    profile,
+                    reply,
+                    active: Arc::downgrade(&pending._active),
+                    previous,
+                    interval_ms: Arc::clone(&pending.interval_ms),
+                    reset_cadence,
+                })
+                .is_ok()
+            {
+                self.hint = hint;
+                self.source = Some(source);
+            }
         }
         pending
     }
@@ -326,53 +349,85 @@ fn batch_union(a: Rect, b: Rect) -> Option<Rect> {
         .then_some(merged)
 }
 
+fn capture_visible(request: &CaptureRequest) -> bool {
+    request.hwnd == 0
+        || (win32::is_window_visible(request.hwnd)
+            && !win32::is_iconic(request.hwnd)
+            && !win32::foreground_covers(request.hwnd, request.rect))
+}
+
 fn capture_worker(
     pending: mpsc::Receiver<CaptureRequest>,
     capture: impl Fn(Rect) -> Option<(i32, i32, Vec<u32>)>,
     sample: impl Fn(&[Rect]) -> Vec<Option<Vec<u32>>>,
 ) {
-    let mut next_capture = Instant::now();
-    while let Ok(first) = pending.recv() {
-        let mut requests = vec![first];
-        let until = (Instant::now() + Duration::from_millis(8)).max(next_capture);
-        while requests.len() < 16 {
-            let Ok(next) = pending.recv_timeout(until.saturating_duration_since(Instant::now()))
-            else {
-                break;
-            };
-            requests.push(next);
+    let mut cadence = CaptureCadence::new(Instant::now());
+    let mut ready = Vec::<(CaptureRequest, Option<Vec<u32>>)>::new();
+    let mut connected = true;
+    loop {
+        ready.retain(|(request, _)| request.active.strong_count() != 0);
+        let urgent = ready.iter().any(|(request, _)| request.reset_cadence);
+        let delay = cadence
+            .ready(urgent)
+            .saturating_duration_since(Instant::now());
+        if ready.is_empty() && !connected {
+            break;
         }
-        REQUESTS.fetch_add(requests.len() as u64, Ordering::Relaxed);
-        if requests.iter().any(|request| request.hwnd != 0) && win32::session_locked() {
-            for request in requests {
-                let _ = request.reply.send(None);
+        let first = if ready.is_empty() {
+            pending.recv().ok()
+        } else if connected && ready.len() < 16 {
+            match pending.recv_timeout(delay) {
+                Ok(request) => Some(request),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    connected = false;
+                    None
+                }
             }
-            continue;
-        }
-        requests.retain(|request| {
-            if request.active.strong_count() == 0 {
-                return false;
+        } else {
+            None
+        };
+        if let Some(first) = first {
+            let mut requests = vec![first];
+            let until = Instant::now() + Duration::from_millis(8);
+            while ready.len() + requests.len() < 16 {
+                let next = if ready.is_empty() && !requests.iter().any(|r| r.reset_cadence) {
+                    pending
+                        .recv_timeout(until.saturating_duration_since(Instant::now()))
+                        .ok()
+                } else {
+                    pending.try_recv().ok()
+                };
+                let Some(next) = next else {
+                    break;
+                };
+                requests.push(next);
             }
-            if request.hwnd != 0
-                && (!win32::is_window_visible(request.hwnd)
-                    || win32::is_iconic(request.hwnd)
-                    || win32::foreground_covers(request.hwnd, request.rect))
-            {
-                let _ = request.reply.send(None);
-                return false;
+            REQUESTS.fetch_add(requests.len() as u64, Ordering::Relaxed);
+            if requests.iter().any(|request| request.hwnd != 0) && win32::session_locked() {
+                for request in requests {
+                    let _ = request.reply.send(None);
+                }
+                continue;
             }
-            true
-        });
-        let rects = requests
-            .iter()
-            .filter(|request| request.previous.is_some())
-            .map(|request| request.rect)
-            .collect::<Vec<_>>();
-        CHECKS.fetch_add(rects.len() as u64, Ordering::Relaxed);
-        let mut probes = sample(&rects).into_iter();
-        let mut requests: Vec<_> = requests
-            .into_iter()
-            .filter_map(|request| {
+            requests.retain(|request| {
+                if request.active.strong_count() == 0 {
+                    return false;
+                }
+                if !capture_visible(request) {
+                    let _ = request.reply.send(None);
+                    return false;
+                }
+                true
+            });
+            let rects = requests
+                .iter()
+                .filter(|request| request.previous.is_some())
+                .map(|request| request.rect)
+                .collect::<Vec<_>>();
+            CHECKS.fetch_add(rects.len() as u64, Ordering::Relaxed);
+            let mut probes = sample(&rects).into_iter();
+            ready.extend(requests.into_iter().filter_map(|request| {
                 let probe = request
                     .previous
                     .as_ref()
@@ -380,10 +435,12 @@ fn capture_worker(
                 if request.previous.is_some() && probe.is_none() {
                     #[cfg(feature = "test-harness")]
                     trace::count(trace::Event::ProbeMissing);
-                    request.interval_ms.store(1000, Ordering::Relaxed);
+                    request
+                        .interval_ms
+                        .store(LIVE_CHANGING_MS, Ordering::Relaxed);
                 }
                 if let (Some(previous), Some(probe)) = (&request.previous, &probe) {
-                    let mut previous = previous.lock().unwrap();
+                    let mut previous = previous.lock().ok()?;
                     if let Some(cached) = previous.as_mut().filter(|cached| {
                         cached.profile == request.profile
                             && cached
@@ -395,16 +452,15 @@ fn capture_worker(
                             cached.unchanged = 0;
                             cached.changes = 0;
                         }
-                        if cached
-                            .probe
-                            .as_ref()
-                            .is_some_and(|(_, pixels)| pixels == probe)
+                        if !request.reset_cadence
+                            && cached
+                                .probe
+                                .as_ref()
+                                .is_some_and(|(_, pixels)| pixels == probe)
                         {
                             #[cfg(feature = "test-harness")]
                             trace::count(trace::Event::ProbeEqual);
-                            if !request.reset_cadence {
-                                cached.unchanged = cached.unchanged.saturating_add(1);
-                            }
+                            cached.unchanged = cached.unchanged.saturating_add(1);
                             if cached.unchanged >= 4 {
                                 cached.changes = 0;
                             }
@@ -426,77 +482,110 @@ fn capture_worker(
                     }
                 }
                 Some((request, probe))
-            })
-            .collect();
-        while let Some((first, probe)) = requests.pop() {
-            let mut rect = first.rect;
-            let mut group = vec![(first, probe)];
-            let mut i = 0;
-            while i < requests.len() {
-                if let Some(merged) = batch_union(rect, requests[i].0.rect) {
-                    rect = merged;
-                    group.push(requests.swap_remove(i));
-                } else {
-                    i += 1;
-                }
+            }));
+        } else if ready.is_empty() {
+            break;
+        }
+
+        let Some(index) = ready
+            .iter()
+            .position(|(request, _)| request.reset_cadence)
+            .or_else(|| (!ready.is_empty()).then_some(0))
+        else {
+            continue;
+        };
+        let deadline = cadence.ready(ready[index].0.reset_cadence);
+        if Instant::now() < deadline {
+            if !connected || ready.len() >= 16 {
+                std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
             }
-            let sustained = group.iter().any(|(request, _)| {
-                !request.reset_cadence
-                    && request.interval_ms.load(Ordering::Relaxed) == LIVE_CHANGING_MS
-            });
-            let immediate = group.iter().any(|(request, _)| request.reset_cadence);
-            let (delay, interval) =
-                capture_pacing(sustained, immediate, next_capture, Instant::now());
-            if !delay.is_zero() {
-                std::thread::sleep(delay);
+            continue;
+        }
+        let (first, probe) = ready.remove(index);
+        let mut rect = first.rect;
+        let mut group = vec![(first, probe)];
+        let mut i = 0;
+        while i < ready.len() {
+            if let Some(merged) = batch_union(rect, ready[i].0.rect) {
+                rect = merged;
+                group.push(ready.remove(i));
+            } else {
+                i += 1;
             }
-            if group
-                .iter()
-                .all(|(request, _)| request.active.strong_count() == 0)
-            {
+        }
+        let sustained = group.iter().any(|(request, _)| {
+            !request.reset_cadence
+                && request.interval_ms.load(Ordering::Relaxed) == LIVE_CHANGING_MS
+        });
+        let locked = group.iter().any(|(request, _)| request.hwnd != 0) && win32::session_locked();
+        group.retain(|(request, _)| {
+            if request.active.strong_count() == 0 {
+                return false;
+            }
+            let allowed = !locked && capture_visible(request);
+            if !allowed {
+                let _ = request.reply.send(None);
+            }
+            allowed
+        });
+        if group.is_empty() {
+            continue;
+        }
+        let started = Instant::now();
+        cadence.started(started, sustained);
+        let captured = capture(rect);
+        CAPTURE_US.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
+        CAPTURES.fetch_add(1, Ordering::Relaxed);
+        if captured.is_none() {
+            FAILED.fetch_add(1, Ordering::Relaxed);
+        }
+        for (request, probe) in group {
+            if request.active.strong_count() == 0 {
                 continue;
             }
-            let started = Instant::now();
-            let captured = capture(rect);
-            CAPTURE_US.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
-            next_capture = Instant::now() + interval;
-            CAPTURES.fetch_add(1, Ordering::Relaxed);
-            if captured.is_none() {
-                FAILED.fetch_add(1, Ordering::Relaxed);
-            }
-            for (request, probe) in group {
-                if request.active.strong_count() == 0 {
-                    continue;
-                }
-                let frame = captured.as_ref().and_then(|(stride, _, texels)| {
-                    let px = crop(rect, *stride as usize, texels, request.rect)?;
-                    process_glass(
-                        px,
-                        request.rect.right - request.rect.left,
-                        request.rect.bottom - request.rect.top,
-                        &request.profile,
-                        request.previous.as_deref(),
-                    )
-                });
-                if let (Some(previous), Some(_)) = (&request.previous, &frame) {
-                    if let Some(cached) = previous.lock().unwrap().as_mut() {
+            let frame = captured.as_ref().and_then(|(stride, _, texels)| {
+                let px = crop(rect, *stride as usize, texels, request.rect)?;
+                process_glass(
+                    px,
+                    request.rect.right - request.rect.left,
+                    request.rect.bottom - request.rect.top,
+                    &request.profile,
+                    request.previous.as_deref(),
+                )
+            });
+            if let (Some(previous), Some(_)) = (&request.previous, &frame) {
+                if let Ok(mut history) = previous.lock() {
+                    if let Some(cached) = history.as_mut() {
                         cached.probe = probe.map(|pixels| (request.rect, pixels));
                         cached.unchanged = 0;
                     }
                 }
-                let _ = request.reply.send(frame);
             }
+            let _ = request.reply.send(frame);
         }
     }
 }
 
 fn crop(capture: Rect, stride: usize, pixels: &[u32], rect: Rect) -> Option<Vec<u32>> {
-    let x = usize::try_from(rect.left - capture.left).ok()?;
-    let y = usize::try_from(rect.top - capture.top).ok()?;
-    let width = usize::try_from(rect.right - rect.left).ok()?;
-    let height = usize::try_from(rect.bottom - rect.top).ok()?;
+    let x = usize::try_from(rect.left.checked_sub(capture.left)?).ok()?;
+    let y = usize::try_from(rect.top.checked_sub(capture.top)?).ok()?;
+    let width = usize::try_from(rect.right.checked_sub(rect.left)?).ok()?;
+    let height = usize::try_from(rect.bottom.checked_sub(rect.top)?).ok()?;
+    let right = x.checked_add(width)?;
+    let bottom = y.checked_add(height)?;
+    if width == 0
+        || height == 0
+        || right > stride
+        || bottom
+            .checked_sub(1)?
+            .checked_mul(stride)?
+            .checked_add(right)?
+            > pixels.len()
+    {
+        return None;
+    }
     let mut out = Vec::with_capacity(width.checked_mul(height)?);
-    for row in y..y + height {
+    for row in y..bottom {
         let start = row.checked_mul(stride)?.checked_add(x)?;
         out.extend_from_slice(pixels.get(start..start + width)?);
     }
@@ -544,7 +633,7 @@ fn process_glass(
     g1.draw_image_full(&sharp, (0, 0, sw, sh));
     drop(g1);
     let small_px = small.read_argb_pixels()?;
-    let mut previous = previous.map(|previous| previous.lock().unwrap());
+    let mut previous = previous.and_then(|previous| previous.lock().ok());
     if let Some(cached) = previous.as_deref().and_then(Option::as_ref) {
         if cached.size == (width, height)
             && cached.profile == *profile
@@ -1504,8 +1593,11 @@ mod tests {
         );
         assert_eq!(checks.get(), 10);
         assert_eq!(captures.get(), 1);
-        let idle: Duration = pending[..8].iter().map(PendingCapture::interval).sum();
-        assert_eq!(idle, Duration::from_millis(9_750));
+        let idle: Vec<_> = pending[..8]
+            .iter()
+            .map(|r| r.interval().as_millis())
+            .collect();
+        assert_eq!(idle, [250, 250, 250, 800, 800, 800, 800, 5000]);
         for reply in &pending[..8] {
             assert!(Arc::ptr_eq(&original, &reply.try_recv().unwrap().unwrap()));
         }
@@ -1515,30 +1607,87 @@ mod tests {
             &pending[8].try_recv().unwrap().unwrap()
         ));
         assert!(pending[9].try_recv().unwrap().is_some());
-        assert_eq!(pending[9].interval(), Duration::from_secs(1));
+        assert_eq!(pending[9].interval(), SUSTAINED_INTERVAL);
     }
 
     #[test]
     fn live_interval_slows_sustained_changes_without_delaying_a_first_change() {
         assert_eq!(live_interval(0, 1), 250);
-        assert_eq!(live_interval(0, LIVE_BURST_CHANGES), 1000);
-        assert_eq!(live_interval(3, LIVE_BURST_CHANGES), 1000);
+        assert_eq!(live_interval(0, LIVE_BURST_CHANGES), LIVE_CHANGING_MS);
+        assert_eq!(live_interval(3, LIVE_BURST_CHANGES), LIVE_CHANGING_MS);
         assert_eq!(live_interval(8, 0), 5000);
-        assert_eq!(LIVE_SUSTAINED_GLOBAL_MS, LIVE_CHANGING_MS);
+    }
+
+    #[test]
+    fn urgent_capture_bypasses_sustained_wait_but_keeps_the_global_cap() {
         let now = Instant::now();
-        let next = now + Duration::from_millis(800);
-        assert_eq!(
-            capture_pacing(true, false, next, now),
-            (Duration::from_millis(800), Duration::from_secs(1))
-        );
-        assert_eq!(
-            capture_pacing(true, true, next, now),
-            (Duration::ZERO, Duration::from_secs(1))
-        );
-        assert_eq!(
-            capture_pacing(false, false, next, now),
-            (Duration::from_millis(800), Duration::from_millis(250))
-        );
+        let mut cadence = CaptureCadence::new(now);
+        cadence.started(now, true);
+        assert_eq!(cadence.ready(false), now + SUSTAINED_INTERVAL);
+        assert_eq!(cadence.ready(true), now);
+        for _ in 0..3 {
+            cadence.started(now, false);
+        }
+        assert_eq!(cadence.ready(true), now + Duration::from_secs(1));
+    }
+
+    #[test]
+    fn sustained_capture_leaves_margin_for_work_over_three_minutes() {
+        let start = Instant::now();
+        let end = start + Duration::from_secs(180);
+        let mut cadence = CaptureCadence::new(start);
+        let mut now = start;
+        let mut captures = 0;
+        while now < end {
+            cadence.started(now, true);
+            captures += 1;
+            // Include capture, processing and polling of the completed frame.
+            now = cadence.ready(false) + Duration::from_millis(120);
+        }
+        assert!(captures >= 180);
+        assert!(captures <= 270);
+    }
+
+    #[test]
+    fn crop_rejects_out_of_bounds_and_overflowing_rectangles() {
+        let capture = Rect {
+            left: 0,
+            top: 0,
+            right: 2,
+            bottom: 2,
+        };
+        let pixels = [1, 2, 3, 4];
+        assert_eq!(crop(capture, 2, &pixels, capture), Some(pixels.to_vec()));
+        assert!(crop(
+            capture,
+            2,
+            &pixels,
+            Rect {
+                right: 3,
+                ..capture
+            }
+        )
+        .is_none());
+        assert!(crop(
+            capture,
+            2,
+            &pixels,
+            Rect {
+                bottom: 3,
+                ..capture
+            }
+        )
+        .is_none());
+        assert!(crop(
+            capture,
+            2,
+            &pixels,
+            Rect {
+                left: i32::MIN,
+                ..capture
+            }
+        )
+        .is_none());
     }
 
     #[test]
