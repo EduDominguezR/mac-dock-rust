@@ -3295,6 +3295,34 @@ mod tests {
     }
 
     #[test]
+    fn damaged_catalog_is_rejected_without_rewriting_it() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir =
+            std::env::temp_dir().join(format!("macdock-cache-damaged-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let data = dir.to_str().unwrap();
+        let path = dir.join(CATALOG_CACHE);
+        let language = macdock_native::shell_com::user_ui_language();
+        let header = format!("{CATALOG_CACHE_VERSION}\t{language}\tprueba\t0\n");
+        let valid = format!("{header}E\tPrueba\t{}\t\n", dir.join("app.lnk").display());
+        std::fs::write(&path, &valid).unwrap();
+        assert!(read_catalog_cache_fast(data, false).is_some());
+        let lock = std::fs::OpenOptions::new()
+            .write(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        assert!(read_catalog_cache_fast(data, false).is_none());
+        drop(lock);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), valid);
+        let truncated = format!("{valid}E\tEntrada sin ruta");
+        std::fs::write(&path, &truncated).unwrap();
+        assert!(read_catalog_cache_fast(data, false).is_none());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), truncated);
+    }
+
+    #[test]
     fn load_catalog_completes_off_ui_thread() {
         // El trabajo del trabajador termina (no cuelga) y devuelve
         // el catálogo del sistema de esta máquina.

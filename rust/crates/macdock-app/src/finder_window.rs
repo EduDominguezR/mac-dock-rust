@@ -6597,6 +6597,36 @@ fn save_named(window: &LayeredWindow, dir: &Path, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn damaged_finder_metadata_preserves_unreadable_files() {
+        let dir =
+            std::env::temp_dir().join(format!("macdock-finder-damaged-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let data = dir.to_str().unwrap();
+        let favorites = dir.join("favoritos.txt");
+        let tags = dir.join("tags.txt");
+        std::fs::write(&favorites, b"C:\\\xff").unwrap();
+        std::fs::write(&tags, b"1\tC:\\\xff").unwrap();
+        assert_eq!(super::sidebar_favorites(data, |_| None).len(), 1);
+        assert!(super::read_tags(data).is_empty());
+        assert_eq!(std::fs::read(&favorites).unwrap(), b"C:\\\xff");
+        assert_eq!(std::fs::read(&tags).unwrap(), b"1\tC:\\\xff");
+        let file = dir.join("archivo á.txt");
+        std::fs::write(&file, b"prueba").unwrap();
+        let mixed = format!(
+            "bad\t{}\n1\t{}\n2\t{}\n",
+            file.display(),
+            file.display(),
+            file.display()
+        );
+        std::fs::write(&tags, &mixed).unwrap();
+        assert_eq!(
+            super::read_tags(data).get(&file.to_str().unwrap().to_lowercase()),
+            Some(&3)
+        );
+        assert_eq!(std::fs::read_to_string(&tags).unwrap(), mixed);
+    }
+
+    #[test]
     fn sidebar_uses_redirected_and_missing_known_folders_without_rewriting_favorites() {
         use macdock_native::KnownFolder::*;
         let root =

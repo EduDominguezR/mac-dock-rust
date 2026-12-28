@@ -3992,6 +3992,30 @@ mod tests {
     }
 
     #[test]
+    fn damaged_spotlight_history_keeps_valid_local_rows() {
+        let dir = std::env::temp_dir().join(format!("macdock-history-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("config.ini"), "SpotlightHistory=1\n").unwrap();
+        let item = dir.join("prueba á 雪.txt");
+        std::fs::write(&item, "archivo propio").unwrap();
+        let history = dir.join("recientes.txt");
+        let mixed = format!(
+            "sin separador\n3\t{}\n1\t{}\n1\t{}\n",
+            item.display(),
+            item.display(),
+            item.display()
+        );
+        std::fs::write(&history, &mixed).unwrap();
+        let rows = spot_read_history(dir.to_str().unwrap());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].path, item.to_str().unwrap());
+        assert_eq!(std::fs::read_to_string(&history).unwrap(), mixed);
+        std::fs::write(&history, b"1\t\xff").unwrap();
+        assert!(spot_read_history(dir.to_str().unwrap()).is_empty());
+        assert_eq!(std::fs::read(&history).unwrap(), b"1\t\xff");
+    }
+
+    #[test]
     fn log_dedup_queue_capacity_and_duplicate_window() {
         let mut d = LogDedup::new();
         assert!(d.offer("a", 0));
