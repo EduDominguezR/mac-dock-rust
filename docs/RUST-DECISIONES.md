@@ -22,6 +22,11 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   se trata como ausente y los valores finitos fuera del rango
   conservan el recorte original. El brillo no finito se descarta
   antes de encolarlo. La prueba no cambia audio ni brillo reales.
+- En B8 se conserva la exigencia de primer plano aunque la
+  ventana y el archivo seleccionado sean propios. El segundo
+  intento acreditó ambos, pero no el foco. Se detuvo la prueba
+  antes de enviar Espacio; la comprobación física sigue fuera
+  del alcance de la automatización.
 
 ## Ronda v27
 
