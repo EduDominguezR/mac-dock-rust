@@ -2,6 +2,28 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v30
+
+- Entrada en `master` (`cdeadf3`): árbol limpio salvo `referencias\`
+  sin rastrear. Publicada v28 con EXE `95DF35F1…ECB3B5`. Coinciden
+  por SHA-256 los 39 C#, las 12 copias publicadas, el respaldo
+  v26 y los paquetes conservados. Defender activo, 10 IDs de 14
+  admitidos, cero nuevos. `TaskCreate` no está disponible; se
+  crearon 14 tareas de seguimiento en la automatización local y
+  la lista en `%TEMP%\opencode\v30\tareas.md`.
+- Se mantiene la regla del propietario: ninguna prueba, uso mixto
+  ni vigilancia supera 900 s; las ventanas de reposo son de 180 s.
+- `panic=abort` en release: `catch_unwind` solo sirve en pruebas
+  con desenrollado. No se cambió el perfil de compilación.
+- Un único test `#[ignore]` en
+  `rust/crates/macdock-app/src/finder_window.rs` ejecuta explícitamente
+  la prueba de 20 000 entradas; existe una prueba equivalente no
+  ignorada que cubre la entrega progresiva y la cancelación.
+- Los documentos solicitados con nombres sin prefijo (`PARITY.md`,
+  `VALIDACION-2.0.md`, `WIDGETS.md`) se corresponden con los
+  existentes `RUST-PARITY.md`, `RUST-VALIDACION-2.0.md` y
+  `RUST-WIDGETS.md`. No se duplican.
+
 ## Ronda v29
 
 - Entrada en `master` (`22d3e01`): coinciden por SHA-256 los 39 C#,
