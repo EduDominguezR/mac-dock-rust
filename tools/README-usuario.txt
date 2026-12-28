@@ -5,6 +5,13 @@ ESPAÑOL
 
 Comprobado en Windows 11. Windows 10: no verificado.
 
+v28, fondo fijo y perfil COMPLETO: 11,84 MiB de memoria privada y
+0,040004 % de CPU. Vivo con fondo cambiante: 0,447464 % de CPU,
+NO APROBADA frente al 0,1 %. Vivo limita la frecuencia de recaptura;
+un fondo animado que cambie los píxeles capturados puede provocar
+ese régimen. El portable completó 203 aperturas en 15 minutos de
+uso mixto, sin eventos de aplicación.
+
 Portable: verifica MacDock-Portable.zip con SHA256SUMS.txt de la
 misma entrega. Extrae el ZIP completo, comprueba MacDock.exe y
 ábrelo. Cierra MacDock desde su menú antes de cambiar de versión.
@@ -29,6 +36,10 @@ Revisión de Microsoft: consulta docs/RUST-DEFENDER.md en el proyecto.
 Si Inicio y el Lanzador se abren juntos, cierra MacDock y pon
 LanzadorTeclaWin=0 en config.ini. Quick Look en el Explorador se
 desactiva por separado con QuickLookExplorer=0.
+El EXE entregado no usa los toques Win inyectados para abrir el
+Lanzador. Win y Espacio físicos, segundo monitor, DPI físico,
+hardware/radios, OneDrive a demanda, UNC/USB y juegos reales no
+se han verificado. Consulta docs/RUST-PENDIENTES-V28.md.
 En v23 se verificaron diez secuencias de apertura y cierre del
 desbordamiento de la bandeja desde el Dock y diez desde la barra
 superior. Consulta docs/RUST-BARRIDO-V22.md en el proyecto.
@@ -36,6 +47,13 @@ superior. Consulta docs/RUST-BARRIDO-V22.md en el proyecto.
 ENGLISH
 
 Tested on Windows 11. Windows 10 is unverified.
+
+v28, fixed backdrop with the COMPLETO profile: 11.84 MiB of private
+memory and 0.040004% CPU. Live glass with a changing backdrop:
+0.447464% CPU, NOT APPROVED against the 0.1% limit. Live glass caps
+the capture rate; animated wallpaper that changes captured pixels
+can cause that result. The portable build completed 203 panel
+openings in 15 minutes of mixed use, with no application events.
 
 Portable: verify MacDock-Portable.zip against SHA256SUMS.txt from the
 same release. Extract the whole ZIP, verify MacDock.exe and open it.
@@ -61,6 +79,10 @@ review, see docs/RUST-DEFENDER.md in the project.
 If Start and Launcher open together, exit MacDock and set
 LanzadorTeclaWin=0 in config.ini. Disable Quick Look in Explorer
 separately with QuickLookExplorer=0.
+The released EXE does not use injected Win taps to open Launcher.
+Physical Win and Space keys, a secondary monitor, physical DPI,
+hardware/radios, OneDrive on-demand, UNC/USB and real games remain
+unverified. See docs/RUST-PENDIENTES-V28.md.
 In v23, ten tray overflow open-and-close sequences were verified
 from the Dock and ten from MenuBar. See docs/RUST-BARRIDO-V22.md
 in the project.

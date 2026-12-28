@@ -12,7 +12,7 @@ original se conserva como referencia.
 
 - Windows 11 x64: probado en el entorno descrito en [las pruebas](docs/RUST-PRUEBAS-FINAL.md).
   Windows 10: **NO VERIFICADO**.
-- La entrega publicada es **v26**. Consulta sus [notas de publicación](docs/RUST-RELEASE.md#ronda-v27-v26-publicada).
+- La entrega es **v28**. Consulta sus [notas de publicación](docs/NOTAS-v28.md).
 - Descarga `MacDock-Portable.zip` y `SHA256SUMS.txt` de la misma entrega
   en [Releases-rust](Releases-rust/). En la carpeta de descarga, ejecuta
   `Get-FileHash -Algorithm SHA256 .\MacDock-Portable.zip` en PowerShell
@@ -52,22 +52,22 @@ New-Item -ItemType Directory -Force -Path $datos | Out-Null
 .\MacDock.exe --datos $datos
 ```
 
-No abras una segunda instancia si MacDock ya está activo. En tres
-mediciones de reposo con el perfil de prueba COMPLETO, v26 registró
-medianas de **11,24 MiB de memoria privada y 0,037895 % de CPU**.
-Consulta el [protocolo y las muestras](docs/RUST-PRUEBAS-FINAL.md#confirmación-intercalada-de-reposo).
-
-En la prueba de v28 con fondo cambiante y cristal Vivo, la CPU fue
-**0,447464 %**, por encima del límite del 0,1 %: **NO APROBADA**.
-El cristal sigue actualizándose cuando cambia el fondo.
-Consulta el [comparativo con fondo fijo y cambiante](docs/RUST-PRUEBAS-FINAL.md#reposo-del-release-con-fondo-propio).
+No abras una segunda instancia si MacDock ya está activo. En reposo
+con fondo fijo y el perfil COMPLETO, v28 registró **11,84 MiB de
+memoria privada y 0,040004 % de CPU**. Con fondo cambiante y cristal
+Vivo: **0,447464 % de CPU, NO APROBADA** frente al 0,1 %.
+Vivo limita la frecuencia de recaptura; un fondo animado que cambie
+los píxeles capturados puede provocar ese segundo régimen.
+El portable completó 203 aperturas en una prueba de uso mixto de
+15 minutos, sin eventos de aplicación. Consulta [las mediciones](docs/RUST-PRUEBAS-FINAL.md#puertas-del-candidato-exacto-v28).
 
 ## Límites, Defender y preguntas frecuentes
 
-- **NO VERIFICADO:** Windows 10, segundo monitor y escalas mixtas,
+- **NO VERIFICADO:** Win y Espacio físicos, Windows 10, segundo monitor y escalas mixtas,
   radios y periféricos reales, juegos con anti-trampas, OneDrive a
   demanda, UNC/USB y mantenimiento real. Consulta
-  [las comprobaciones manuales](docs/RUST-VERIFICACION-MANUAL.md).
+  [las comprobaciones manuales](docs/RUST-VERIFICACION-MANUAL.md#ronda-v29-teclas-físicas-en-v28)
+  y [el registro de límites](docs/RUST-PENDIENTES-V28.md).
 - **¿Aparece Inicio junto al Lanzador o MacDock se cierra?** Cierra
   MacDock y pon `LanzadorTeclaWin=0` en `config.ini`. Consulta el
   [informe del cierre registrado en v21](docs/RUST-FORENSE-V22.md).
@@ -119,7 +119,7 @@ original C# code remains in the repository as a reference.
 
 - Windows 11 x64 was tested in the environment described in the
   [test report](docs/RUST-PRUEBAS-FINAL.md). Windows 10 is **UNVERIFIED**.
-- The published release is **v26**. See its [release notes](docs/RUST-RELEASE.md#ronda-v27-v26-publicada).
+- This release is **v28**. See its [release notes](docs/NOTAS-v28.md).
 - Download `MacDock-Portable.zip` and `SHA256SUMS.txt` from the same
   release in [Releases-rust](Releases-rust/). From the download folder
   in PowerShell, run `Get-FileHash -Algorithm SHA256 .\MacDock-Portable.zip`
@@ -160,22 +160,22 @@ New-Item -ItemType Directory -Force -Path $data | Out-Null
 .\MacDock.exe --datos $data
 ```
 
-Do not open a second instance while MacDock is active. Across three
-idle measurements with the COMPLETO test profile, v26 recorded
-medians of **11.24 MiB private memory and 0.037895% CPU**.
-See the [protocol and samples](docs/RUST-PRUEBAS-FINAL.md#confirmación-intercalada-de-reposo).
-
-In the v28 test with a changing backdrop and Live glass, CPU usage was
-**0.447464%**, above the 0.1% limit: **NOT APPROVED**.
-The glass still updates as the backdrop changes.
-See the [fixed and changing backdrop comparison](docs/RUST-PRUEBAS-FINAL.md#reposo-del-release-con-fondo-propio).
+Do not open a second instance while MacDock is active. With a fixed
+backdrop and the COMPLETO test profile, v28 used **11.84 MiB of
+private memory and 0.040004% CPU** at idle. With a changing backdrop
+and Live glass: **0.447464% CPU, NOT APPROVED** against the 0.1% limit.
+Live glass caps the capture rate; an animated wallpaper that changes
+the captured pixels can cause the second result. The portable build
+completed 203 panel openings in a 15-minute mixed-use test with no
+application events. See the [measurements](docs/RUST-PRUEBAS-FINAL.md#puertas-del-candidato-exacto-v28).
 
 ### Limitations, Defender and FAQ
 
-- **UNVERIFIED:** Windows 10, secondary monitors and mixed scaling,
+- **UNVERIFIED:** physical Win and Space keys, Windows 10, secondary monitors and mixed scaling,
   physical radios and peripherals, games with anti-cheat,
   OneDrive on-demand, UNC/USB and real setup or removal. See the
-  [manual checks](docs/RUST-VERIFICACION-MANUAL.md).
+  [manual checks](docs/RUST-VERIFICACION-MANUAL.md#ronda-v29-teclas-físicas-en-v28)
+  and the [known limitations](docs/RUST-PENDIENTES-V28.md).
 - **Start opens with the Launcher, or MacDock closes?** Exit MacDock
   and set `LanzadorTeclaWin=0` in `config.ini`. See the
   [report on the crash recorded in v21](docs/RUST-FORENSE-V22.md).
