@@ -2,6 +2,40 @@
 
 ## Ronda v31
 
+### Reposo del candidato exacto
+
+EXE `6824493CB77DB0D18A87E6FC165D596801AAA4978E84EABCA270D480E58C0D0A`,
+fuente `d0489f5`. Tres ventanas por EXE y perfil, intercaladas con
+v28, de 185,410 a 185,597 s. Se usó `--datos` sin activar el Dock;
+Explorer conservó el primer plano, con HWND estable en cada
+ventana. El INI fue idéntico por perfil entre versiones, con
+animación de ventanas externas y modo juego desactivados. El
+fondo propio cambiante alternó color unas 8,96–8,97 veces/s.
+
+| Perfil | Private MiB v28 → v31 | Working Set MiB v28 → v31 | CPU de MacDock v28 → v31 | CPU del sistema v28 → v31 |
+|---|---:|---:|---:|---:|
+| BASE fijo | 7,42 → 7,45 | 31,13 → 30,36 | 0,000000 → 0,000000 % | 3,436448 → 3,332947 % |
+| COMPLETO fijo | 11,74 → 11,28 | 49,21 → 49,28 | 0,032646 → 0,032646 % | 3,232019 → 3,396254 % |
+| Vivo cambiante | 11,98 → 11,98 | 51,07 → 51,04 | 0,368432 → 0,351685 % | 3,823607 → 4,015959 % |
+
+BASE y COMPLETO fijo aprueban. En Vivo, las tres trazas del
+candidato dieron 1,429, 1,401 y 1,354 capturas/s; el menor tramo
+registrado de un minuto fue 1,300/s. La mediana de v28 fue 2,278/s.
+La cadencia sostenida supera el mínimo observado. La CPU
+cambiante queda **NO APROBADA**: bajó 4,55 %, frente al 30 %
+exigido como alternativa al techo absoluto de 0,1 %.
+Las trazas incluyen calentamiento y cierre; la CPU corresponde
+a las ventanas de reposo. Evidencia:
+`%TEMP%\opencode\v31\sin-forzar-foco`.
+
+Los contadores acumulados por ventana muestran medianas de 1 134
+→ 1 094 sondas, 451 → 280 capturas completas y 305 → 253
+composiciones. No hubo fallos de captura en las seis trazas.
+El hilo del Dock consumió 3 265,625 → 3 015,625 ms de CPU por
+ventana; el otro hilo con mayor consumo, sin nombre recuperado,
+pasó de 2 046,875 a 2 062,5 ms. Esto permite orientar el siguiente
+banco, sin atribuir la CPU restante a una llamada concreta.
+
 ### Primer comparativo de cadencia
 
 Los EXE exactos en este ensayo fueron v28 publicada y el intermedio

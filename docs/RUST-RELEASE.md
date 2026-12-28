@@ -1,11 +1,13 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
-## Ronda v31: evaluación
+## Ronda v31: compilación retenida
 
 v28 sigue publicada. La identidad y las puertas del candidato v31 se
 siguen en el [registro v31](RUST-PENDIENTES-V31.md). El candidato
 `d0489f5` y sus ZIP se conservan en `%TEMP%\opencode\v31\candidato-v31`,
 con [sus SHA-256](INFORME-CIERRE-V31.md#f-archivos-y-hashes).
+La mediana de CPU cambiante, 0,351685 %, solo supuso una reducción
+del 4,55 % frente a v28. Ese resultado impide sustituir la entrega.
 El EXE intermedio
 de cadencia `323208AD3D9C12F258A081722F07BAA843D99FADDB296255974834DDA50B2172`
 solo se usó para diagnóstico y no se contempla como sustituto.

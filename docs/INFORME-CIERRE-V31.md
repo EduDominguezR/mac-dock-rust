@@ -2,8 +2,10 @@
 
 ## A. Veredicto
 
-v28 sigue publicada. La evaluación v31 requiere que se cierren todas
-las puertas del [registro de trabajo](RUST-PENDIENTES-V31.md).
+**v31 retenida; v28 sigue publicada.** La CPU de Vivo con fondo
+cambiante pasó de 0,368432 % a 0,351685 %. La reducción del 4,55 %
+no alcanza la alternativa del 30 %, y la CPU queda por encima del
+0,1 %. Véase el [registro de trabajo](RUST-PENDIENTES-V31.md).
 
 ## B. Código
 
@@ -17,24 +19,31 @@ las puertas del [registro de trabajo](RUST-PENDIENTES-V31.md).
 
 ## C. Mediciones
 
-El primer par, v28 frente al EXE intermedio de cadencia, quedó fuera
-de la puerta de reposo por el uso de `--primer-plano`. La comparación
-de ese par y el banco GDI figuran en [las pruebas de v31](RUST-PRUEBAS-FINAL.md#ronda-v31).
-Ninguna variante GDI ofreció un ahorro medido con equivalencia de
-píxeles suficiente para sustituir la ruta actual.
+En 18 ventanas intercaladas sin forzar foco, BASE aprobó con
+7,45 MiB privados y 0,000000 % de CPU mediana. COMPLETO fijo aprobó
+con 11,28 MiB y 0,032646 %. Vivo cambiante dio 11,98 MiB y la tasa
+mediana fue 1,401 capturas/s, con mínimo de 1,354/s por ventana.
+La comparación, las mediciones diagnósticas y el banco GDI figuran
+en [las pruebas de v31](RUST-PRUEBAS-FINAL.md#ronda-v31). Ninguna
+variante GDI justificó sustituir la ruta actual.
 
 ## D. Puertas
 
 Pruebas dirigidas aprobadas: reloj simulado de Vivo, tres hooks,
 transición de Baterías con datos simulados y diez aperturas del
-mezclador con fondo propio. La cobertura exacta se registra por
-separado de las pruebas del intermedio.
+mezclador con fondo propio. En la fuente exacta pasaron formato,
+Clippy con `-D warnings`, 437 pruebas normales y 440 con arnés, en
+15 ejecutables por variante. Finder pasó por separado con 20 000
+archivos en 13,55 s. Reposo fijo y cadencia sostenida aprobados;
+CPU cambiante **NO APROBADA**. Regresión de escritorio en ejecución.
 
 ## E. Defender
 
-Entrada: protección en tiempo real activa, 10 IDs observados frente
-a 14 permitidos, 0 nuevos. Las rutas ejecutadas se escanearon
-por separado y se cotejó SHA-256 antes del arranque.
+Entrada: protección en tiempo real activa, firmas `1.469.1.0`,
+10 IDs observados frente a 14 permitidos, 0 nuevos. Las rutas
+ejecutadas se escanearon por separado y se cotejó SHA-256 antes
+del arranque. El candidato y los tres EXE extraídos de sus ZIP
+pasaron el escaneo estático de sus rutas exactas.
 
 ## F. Archivos y hashes
 
@@ -43,8 +52,10 @@ pertenece a `07934c0`. El EXE publicado de v28 conserva SHA-256
 `95DF35F17AB7548C4A4D3A9B32151D9BD5ECF4548BA7039070A75A2008ECB3B5`.
 
 El candidato de `d0489f5` está en `%TEMP%\opencode\v31\candidato-v31`.
-El manifiesto tiene diez entradas y todas coinciden. PE x64, versión
-3.7.0.0, manifiesto PerMonitorV2 y recursos presentes. No se
+Rust GNU 1.100.0 (`0ef1bc386`), EXE de 2 115 072 B. Las diez entradas
+del manifiesto coinciden (SHA-256 del manifiesto
+`DC63A7B7D74F376251EDA271F9CA527EBAD1C0D36DA7A815EC6B27D2FF918856`).
+PE x64, versión 3.7.0.0, manifiesto PerMonitorV2 y recursos presentes. No se
 encontraron los marcadores de arnés en ASCII o UTF-16LE.
 
 | Archivo de evaluación | SHA-256 |
@@ -75,6 +86,7 @@ paquete correspondiente y seguir la
 
 ## J. Prioridad siguiente
 
-Completar la comprobación de Vivo con el candidato exacto y sin forzar
-el foco; documentar la primera captura y la CPU en el mismo escenario
-en que se mide la cadencia.
+Medir el coste de las sondas y los repintados frente a la captura
+completa. Reducir el número de capturas no produjo una reducción
+comparable de CPU; la siguiente variante debe mantener el mínimo
+de Vivo y cotejar píxeles finales.

@@ -4,8 +4,10 @@
 
 ### Ronda v31: evaluación
 
-v28 sigue publicada. Las pruebas y la identidad de cada compilación se
-siguen en el [registro v31](RUST-PENDIENTES-V31.md).
+v28 sigue publicada. v31 supera 1 captura/s en las tres ventanas
+cambiantes y el presupuesto fijo de CPU/memoria. La CPU cambiante
+de 0,351685 % bajó solo un 4,55 %, por lo que se retiene el
+candidato. Véase el [registro v31](RUST-PENDIENTES-V31.md).
 
 ### Ronda v30: evaluación
 
