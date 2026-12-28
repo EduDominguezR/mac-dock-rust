@@ -715,6 +715,101 @@ fn finish_glass(
     })
 }
 
+#[cfg(feature = "test-harness")]
+pub(crate) fn capture_lab(fixture_pid: u32, hwnd: Hwnd, dir: &str) -> Option<()> {
+    use macdock_native::capture::capture_lab_sample;
+    use std::fmt::Write as _;
+
+    let _gdiplus = macdock_native::gdiplus::Token::start()?;
+    if fixture_pid == 0
+        || win32::window_process_id(hwnd) != fixture_pid
+        || win32::window_text(hwnd) != "MacDock v31 - fondo propio Captura"
+    {
+        eprintln!("CAPTURA: no se encontró el HWND del fondo propio");
+        return None;
+    }
+    let bounds = win32::get_window_rect(hwnd)?;
+    if bounds.right - bounds.left < 640 || bounds.bottom - bounds.top < 360 {
+        eprintln!("CAPTURA: el fondo propio no cubre la zona de prueba");
+        return None;
+    }
+    let (w, h) = (480, 224);
+    let rect_at = |x, y| Rect {
+        left: bounds.left + x,
+        top: bounds.top + y,
+        right: bounds.left + x + w,
+        bottom: bounds.top + y + h,
+    };
+    let rect = rect_at(32, 32);
+    let profile = GlassProfile {
+        mode: GlassMode::Live,
+        ..center_profile(&Config::default())
+    };
+    let (sw, sh) = (
+        (f64::from(w) / profile.divisor) as i32,
+        (f64::from(h) / profile.divisor) as i32,
+    );
+    let mut csv = String::from(
+        "Variante,Muestra,Repeticiones,BitBltOStretch_ns,Flush_ns,Lectura_ns,Total_ns,GDIInicio,GDIPico,GDIFin,PixelesDistintos\n",
+    );
+    let base = capture_lab_sample(hwnd, rect, (w, h), None, false, false, 1).or_else(|| {
+        eprintln!("CAPTURA: falló la primera copia GDI");
+        None
+    })?;
+    let mut sample = |name, index, count, size, mode, layered, reuse, rect| {
+        let result =
+            capture_lab_sample(hwnd, rect, size, mode, layered, reuse, count).or_else(|| {
+                eprintln!("CAPTURA: falló {name}, muestra {index}");
+                None
+            })?;
+        let [call, flush, read, total] = result.ns;
+        let [before, peak, after] = result.gdi;
+        let changed = result
+            .pixels
+            .iter()
+            .zip(&base.pixels)
+            .filter(|(a, b)| a != b)
+            .count();
+        writeln!(csv, "{name},{index},{count},{call},{flush},{read},{total},{before},{peak},{after},{changed}").ok()?;
+        Some(result.pixels)
+    };
+    sample("QPC", 0, 20, (w, h), None, false, false, rect)?;
+    sample("Nuevo", 0, 300, (w, h), None, false, false, rect)?;
+    sample("Reutilizado", 0, 300, (w, h), None, false, true, rect)?;
+    let mut diff = String::from("Muestra,Modo,Pixeles,Distintos\n");
+    for index in 0..9 {
+        let rect = rect_at(32 + 11 * index, 32 + 9 * (index % 3));
+        let pixels = sample("Completo", index, 1, (w, h), None, false, false, rect)?;
+        let reference = process_glass(pixels, w, h, &profile, None).or_else(|| {
+            eprintln!("CAPTURA: falló la composición GDI+ de referencia, muestra {index}");
+            None
+        })?;
+        for (name, size, mode, layered) in [
+            ("HALFTONE", (sw, sh), Some(4), false),
+            ("COLORONCOLOR", (sw, sh), Some(3), false),
+            ("CAPTUREBLT", (w, h), None, true),
+        ] {
+            let mut pixels = sample(name, index, 1, size, mode, layered, false, rect)?;
+            let processed = if mode.is_some() {
+                pixels.iter_mut().for_each(|pixel| *pixel |= 0xff00_0000);
+                finish_glass(pixels, sw, sh, w, h, &profile)?
+            } else {
+                Arc::try_unwrap(process_glass(pixels, w, h, &profile, None)?).ok()?
+            };
+            let changed = processed
+                .px
+                .iter()
+                .zip(&reference.px)
+                .filter(|(a, b)| a != b)
+                .count();
+            writeln!(diff, "{index},{name},{},{changed}", reference.px.len()).ok()?;
+        }
+    }
+    let dir = std::path::Path::new(dir);
+    std::fs::write(dir.join("captura-etapas.csv"), csv).ok()?;
+    std::fs::write(dir.join("captura-pixeles.csv"), diff).ok()
+}
+
 fn apply_optics(px: &mut [u32], width: usize, height: usize, optics: Optics) {
     if optics.contrast == 50 && optics.reflection == 0 {
         return;
