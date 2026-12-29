@@ -1,5 +1,9 @@
 # RUST-PARITY — Mapa de paridad C# → Rust
 
+v34 no añade resultados de paridad: minimizar, restaurar,
+cerrar y lanzar siguen **NO VERIFICADAS** en pantalla para
+`8ec634b`. [Puertas de animación](INFORME-CIERRE-V34.md#e-animaciones-y-puertas).
+
 La [tabla de animaciones v33](RUST-PENDIENTES-V33.md#ajustes-y-rutas-de-v32)
 compara minimizar, restaurar, cerrar y lanzar. El candidato
 respeta `SPI_GETCLIENTAREAANIMATION`, igual que C#. El trayecto

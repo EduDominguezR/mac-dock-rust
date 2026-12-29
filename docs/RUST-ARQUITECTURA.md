@@ -1,5 +1,11 @@
 # RUST-ARQUITECTURA — Estado y grafo
 
+### Ronda v34
+
+No se cambió el motor de animación ni la arquitectura de entrega.
+El EXE v32 señalado corresponde al árbol `66f6d96`, anterior a
+la ampliación de los rangos WinEvent de `8ec634b`.
+
 ### Animaciones de ventana v33
 
 `TaskbarRuntime` ajusta los rangos de sus dos suscripciones

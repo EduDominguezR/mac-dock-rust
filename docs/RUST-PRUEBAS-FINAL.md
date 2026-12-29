@@ -1,5 +1,12 @@
 # Pruebas finales de MacDock Rust · v9
 
+## Ronda v34
+
+[Evidencias de la investigación](INFORME-CIERRE-V34.md): PE
+comparado por SHA-256 y secciones; respaldo v28 cotejado en
+10/10 archivos; 39 C# coinciden con el juez. No hubo pruebas
+ejecutables v34. Matriz visual, presupuestos y A/B: **NO VERIFICADAS**.
+
 ## Ronda v33
 
 El [informe v33](INFORME-CIERRE-V33.md#d-fotogramas) separa
