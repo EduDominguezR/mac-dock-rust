@@ -2,6 +2,13 @@
 
 ## Estado actual
 
+### Ronda v34: cuarentena de v32
+
+Defender puso en cuarentena los EXE de `dist-rust` y
+`Releases-rust`, además de la copia extraída en v33. La
+investigación no acreditó la causa. No se publicó v34.
+[Informe de cierre](INFORME-CIERRE-V34.md).
+
 ### Ronda v33: animaciones
 
 El equipo de validación tiene las animaciones de cliente

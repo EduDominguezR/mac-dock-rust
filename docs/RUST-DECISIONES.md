@@ -2,6 +2,16 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v34
+
+- Se conservó el perfil GNU existente: la comparación PE v28/v32
+  no establece una relación entre tamaños, entropía y la detección.
+  No se probaron perfiles alternativos.
+- No se recuperaron los EXE en cuarentena ni se usó el respaldo
+  v28 para sustituir la publicación. Su cotejo acredita identidad,
+  no un veredicto de seguridad. Se preparó el borrador para
+  Microsoft sin enviarlo.
+
 ## Ronda v33
 
 - Se conserva el valor inicial de C# (`AnimVentanas=0`) y la

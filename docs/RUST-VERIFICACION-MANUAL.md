@@ -1,5 +1,14 @@
 # Verificación manual de MacDock Rust
 
+## Ronda v34: alcance de la comprobación
+
+Las detecciones v32 se pueden contrastar en el Historial de
+protección sin abrir los paquetes ni recuperar los EXE.
+Consulta los [tres identificadores](RUST-DEFENDER.md#detecciones-de-v32-y-cuarentena).
+La prueba visual de v33 se reserva para un candidato y un
+comparador admisibles, en una sesión de prueba con ventanas
+propias y movimiento de Windows permitido.
+
 ## Ronda v33: animaciones de ventana
 
 Estas comprobaciones son para el candidato en una carpeta de datos

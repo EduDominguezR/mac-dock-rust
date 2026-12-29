@@ -137,7 +137,28 @@ de cada comportamiento al veredicto de Defender.
   Estas opciones afectan al tamaño y a los símbolos; no se midió su
   efecto en el veredicto. No se cambiaron.
 
-## Detección en el portable v32
+## Detecciones de v32 y cuarentena
+
+Las tres detecciones del 29/12/2026 corresponden a
+`Trojan:Script/Wacatac.H!ml`, ThreatID `2147814524`, gravedad
+Grave, inteligencia `1.469.17.0` y motor `1.1.26110.12`.
+Horas locales (UTC−08:00); los eventos 1117 registran la
+acción `Cuarentena` con código `0x00000000`.
+
+| Hora | Recurso | DetectionID | Registros Defender |
+|---|---|---|---|
+| 08:52:29 | `%TEMP%\opencode\v33\v32-portable\MacDock.exe` | `{5D7D8B88-CBD3-4379-BA93-458CFA6689AD}` | `13969`, `13970` |
+| 09:10:00 | `dist-rust\MacDock.exe` | `{98638357-567C-4FD0-A1F1-76F4A4282581}` | `13971`, `13973` |
+| 09:10:11 | `Releases-rust\MacDock.exe` | `{98FBDB5D-4198-4BB9-A5F1-8DF3C249C85A}` | `13972`, `13974` (1116 adicional), `13975` |
+
+El intento de las 08:52 quedó bloqueado al calcular el hash
+previo al escaneo. Hubo cinco arranques anteriores de esa
+copia en la campaña. En los dos recursos de publicación,
+Defender atribuyó el acceso a `explorer.exe` (`FastPath`);
+esto no indica que MacDock se ejecutara. Los tres EXE ya no
+estaban presentes en sus rutas al consultar su estado.
+
+### Detección en el portable v32
 
 El 29/12/2026 a las 08:52:29 (UTC−08:00), Microsoft Defender
 registró `Trojan:Script/Wacatac.H!ml` (ThreatID `2147814524`,
@@ -147,19 +168,35 @@ El archivo se había extraído del ZIP portable publicado y su
 SHA-256 se había verificado antes de la detección. El acceso al
 archivo quedó bloqueado. Se detuvo la validación de v33.
 
-Los artefactos publicados de v32 deben tratarse como señalados
-hasta que se revise la detección. El registro identifica el EXE
-extraído; no acredita detecciones independientes de los ZIP ni
-establece una causa. Los hashes de abajo son los registrados al
-publicar v32, no una lectura nueva de los archivos.
+Los artefactos publicados de v32 deben tratarse como señalados.
+Los cuatro ZIP publicados estaban presentes y no aparecían por
+ruta en el historial consultado. No se abrieron para dictaminar
+su estado. El respaldo v28 conservó sus diez SHA-256, sin
+detecciones registradas en esas rutas; esto no certifica que
+sea seguro ejecutarlo.
+
+En v34 seguía activa la protección en tiempo real, con firmas
+`1.469.20.0`. `MAPSReporting=2` y `SubmitSamplesConsent=1`;
+sin evidencia de que se enviara esta muestra. El
+[informe v34](INFORME-CIERRE-V34.md#c-causa-investigada) recoge
+la comparación de secciones PE y el alcance de la revisión del
+diff. **No se identificó la causa del veredicto.**
 
 ### Texto para Microsoft: v32
 
 > Solicito revisar un posible falso positivo de Microsoft Defender
-> Antivirus para MacDock Rust v32. Se detectó
-> `Trojan:Script/Wacatac.H!ml` al acceder a `MacDock.exe` extraído
-> del ZIP portable. DetectionID `{5D7D8B88-CBD3-4379-BA93-458CFA6689AD}`;
-> inteligencia `1.469.17.0`; 29/12/2026, 08:52:29 (UTC−08:00).
+> Antivirus para MacDock Rust v32. El 29/12/2026 (UTC−08:00)
+> registró `Trojan:Script/Wacatac.H!ml`, ThreatID `2147814524`,
+> con inteligencia `1.469.17.0` y motor `1.1.26110.12`.
+> Los tres EXE se pusieron en cuarentena:
+>
+> - 08:52:29, `MacDock.exe` extraído del ZIP portable:
+>   `{5D7D8B88-CBD3-4379-BA93-458CFA6689AD}`.
+> - 09:10:00, `dist-rust\MacDock.exe`:
+>   `{98638357-567C-4FD0-A1F1-76F4A4282581}`.
+> - 09:10:11, `Releases-rust\MacDock.exe`:
+>   `{98FBDB5D-4198-4BB9-A5F1-8DF3C249C85A}`.
+>
 > SHA-256 del EXE: `C9358A7D984848779339BEBAF043B7F0D078029FB9D85469FE3B80D2D7B2CEF4`.
 > SHA-256 del ZIP portable: `9BF8DE3FA2B912B3ECF15A982D19DFEC4C8802C654A7A6B7B863E828F26ECB38`.
 > SHA-256 del ZIP del instalador, como referencia de la misma entrega:
@@ -178,9 +215,8 @@ No se ha enviado el formulario.
    lo vuelvas a copiar para obtener la muestra.
 3. Selecciona la versión de Microsoft Defender Antivirus afectada y
    **Incorrectly detected as malware/malicious** si solicitas revisar
-   un posible falso positivo. Indica `Trojan:Win32/Bearfoos.A!ml`,
-   la versión de inteligencia `1.467.147.0`, el SHA-256, los
-   DetectionID y la hora. El formulario pide los comentarios en inglés.
+   un posible falso positivo. Usa los datos del incidente correspondiente;
+   el borrador anterior corresponde a v32.
 4. Guarda el identificador del envío y consulta el historial del portal.
    No se ha enviado ningún archivo ni hash desde esta tarea.
 
@@ -190,3 +226,12 @@ esa confianza pública. La distribución estable puede acumular
 reputación, pero ni la reputación ni la firma garantizan un veredicto
 favorable; cada compilación nueva tiene otro hash y puede ser marcada
 en el primer arranque. Un análisis estático no prueba el comportamiento.
+
+Para firmar una entrega se necesita un certificado de firma de código
+con clave privada administrada por el editor, una herramienta de firma
+y un servicio de sellado de tiempo. La clave se mantiene fuera del
+repositorio; se verifica firma y sello antes de empaquetar y se generan
+los manifiestos después de firmar. Firmar cambia el hash y no oculta
+funciones. En los almacenes `My` de usuario y equipo no se encontró
+un certificado vigente con clave privada asociada; `SignTool` no
+estaba en `PATH`. No se adquirió ni se usó un certificado.
