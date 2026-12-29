@@ -66,7 +66,7 @@ suelo exigido de una captura por segundo durante cambios sostenidos.
 El binario de prueba midió **0,244949 % de CPU** con fondo cambiante:
 **NO APROBADA**. Consulta [el comparativo y sus límites](docs/RUST-PRUEBAS-FINAL.md#vivo-con-fondo-cambiante).
 Las [pruebas de v31](docs/RUST-PRUEBAS-FINAL.md#ronda-v31) corresponden
-a una compilación de evaluación. La entrega sigue siendo v28.
+a una compilación de evaluación. La entrega actual es v32.
 
 Con un fondo animado, elige Esmerilado o Estático si quieres
 reducir el uso de CPU. En el [banco de v32](docs/INFORME-CIERRE-V32.md),
@@ -190,7 +190,7 @@ floor of one capture per second during sustained changes. The test
 binary used **0.244949% CPU** with a changing backdrop: **NOT APPROVED**.
 See [the comparison and its limits](docs/RUST-PRUEBAS-FINAL.md#vivo-con-fondo-cambiante).
 The [v31 test results](docs/RUST-PRUEBAS-FINAL.md#ronda-v31) are for an
-evaluation build. The published release is still v28.
+evaluation build. The current release is v32.
 
 With animated wallpaper, choose Frosted or Static to reduce CPU
 use. In the [v32 benchmark](docs/INFORME-CIERRE-V32.md), using the

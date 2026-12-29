@@ -1,11 +1,12 @@
-# MacDock Rust v32 · evaluación
+# MacDock Rust v32 · informe de cierre
 
 ## A. Veredicto
 
-v28 sigue publicada mientras se evalúa el candidato v32.
-El criterio de esta ronda admite que Vivo con fondo cambiante
-exceda el 0,1 % si no empeora frente a v28 más allá del ruido
-y conserva su cadencia. Las demás puertas siguen siendo obligatorias.
+**v32 publicada localmente** en `dist-rust` y `Releases-rust`.
+Pasaron las puertas de publicación: BASE y COMPLETO fijo quedaron
+dentro de presupuesto, y con fondo cambiante se conservó la
+cadencia sostenida sin aumento de CPU frente a v28. Sigue superado
+el límite absoluto del 0,1 % en Vivo cambiante.
 
 ## B. Código
 
@@ -128,7 +129,16 @@ carpetas nuevas; sus tres EXE coinciden con el candidato.
   a v28. Pasaron 300 toques Win marcados y 20/20 de Espacio en
   Explorer propio. Instalación y desinstalación: modo seco, salida 0.
 - Portable: 899,020 s, 194 aperturas, cero eventos de aplicación.
-- Baterías y mezclador con sesión propia: en validación.
+- El portable final extraído en limpio pasó apertura y cierre de
+  Ajustes, Lanzador y Spotlight con `--datos`; salida 0.
+- Baterías: tres ventanas por estado; mediana de 3,92 MiB / 0 %
+  oculta y 3,83 MiB / 0,048581 % visible. Sin temporizadores propios
+  mientras estuvo oculta. Al reaparecer mostró la lectura fresca
+  de 68 % y estado de carga en los tres ensayos.
+- Mezclador: 10/10 aperturas y cierres con la sesión de tono propio
+  identificada, entre 54 y 91 ms. Ambos ensayos dirigidos usaron
+  arneses aislados del mismo árbol; el EXE de entrega conserva
+  el hash de la campaña.
 
 ## F. Defender
 
@@ -136,43 +146,66 @@ Entrada: protección activa, firmas `1.469.10.0`, diez IDs
 observados de catorce admitidos.
 Escaneo estático por ruta exacta sin detecciones en el EXE
 de evaluación ni en los tres EXE extraídos de sus ZIP.
+El cotejo de salida de la campaña confirmó protección activa,
+las mismas firmas y cero IDs nuevos.
+El EXE del ZIP final, extraído para la prueba de arranque,
+también pasó el escaneo estático por ruta exacta.
 
 ## G. Archivos y hashes
 
 Entrada: los 39 C# coinciden con el juez y los doce archivos
 publicados con el inventario anterior. El EXE de v28 tiene SHA-256
 `95DF35F17AB7548C4A4D3A9B32151D9BD5ECF4548BA7039070A75A2008ECB3B5`.
+Al terminar la campaña, los 39 C# y los 12 archivos de v28
+seguían intactos.
 
-Paquetes de evaluación en `%TEMP%\opencode\v32\candidato-v32`:
+Paquetes publicados:
 
 | Archivo | SHA-256 |
 |---|---|
 | `MacDock.exe` | `C9358A7D984848779339BEBAF043B7F0D078029FB9D85469FE3B80D2D7B2CEF4` |
-| `MacDock-Portable.zip` | `9804F4522EFF2A54A74148F23BAA4853759CE08ACA1501C56A3E00E377C6E450` |
-| `MacDock-Instalador.zip` | `E6A087243A8F11C76CFEFCF125158AA948014A43F1E0B242E692EAA85F2AB862` |
+| `MacDock-Portable.zip` | `9BF8DE3FA2B912B3ECF15A982D19DFEC4C8802C654A7A6B7B863E828F26ECB38` |
+| `MacDock-Instalador.zip` | `7D2E34DBD28BE6D3EA59E5642C2579801995D56CD408D0839EAC47D2EBE38A44` |
+| `LEEME.txt` | `B9F8195DA3A12067007590C0814E3255DF57879CEB1A47B27E1281D0DDE8DC1A` |
+
+Doce archivos de v32 verificados (seis en cada directorio,
+incluidos manifiesto SHA-256 y notas). El candidato de evaluación
+se conserva en `%TEMP%\opencode\v32\candidato-v32`: el EXE es
+idéntico; en los ZIP finales se actualizó el LEEME bilingüe.
+
+Respaldo de los diez archivos de v28 sustituidos:
+`%TEMP%\opencode\RUST-prev-v28`, manifiesto SHA-256
+`9EC7BAEB5D7A0A8D9B0E2F224EF732B8FB3D7B21646F0CAA948916694C6AD60C`.
+Las dos copias de `NOTAS-v28.md` siguen en su sitio.
 
 ## H. Disco
 
-34 276 712 448 B libres al entrar. Inventarios y muestras bajo
-`%TEMP%\opencode\v32`.
+34 276 712 448 B libres al entrar y 28 206 350 336 B al terminar
+la campaña. Tras retirar el target regenerable
+`%TEMP%\opencode\macdock-v32-target`, quedaron 30 005 264 384 B
+libres. Se conservaron el candidato, la entrega limpia, el
+respaldo y las evidencias bajo `%TEMP%\opencode`.
+La auditoría final confirmó 39 C#, 12 archivos publicados,
+cero IDs nuevos de Defender y ningún MacDock de prueba abierto.
 
 ## I. No verificado
 
-No se atribuye una causa al incidente histórico de CoreMessaging
+**NO VERIFICADA** la causa del incidente histórico de CoreMessaging
 `28246`, WER `28247–28248`.
 
 Revisión del controlador a las 16:04: etapas de reposo, modos,
 calidad y escritorio terminadas. La sonda de Baterías comenzó a
 las 16:02 y estaba escribiendo evidencia nueva. No se encontró
-una celda atascada ni se cerraron procesos.
+una celda atascada ni se cerraron procesos. El controlador terminó
+a las 16:28 con las seis fases en salida 0.
 
 ## J. Validación manual
 
-Pendientes Win y Espacio físicos, Windows 10, monitor secundario,
-DPI real, instalación real y comparación de Vivo y Esmerilado con
-el fondo animado habitual.
+**NO VERIFICADA** la comprobación manual de Win y Espacio físicos,
+Windows 10, monitor secundario, DPI real, instalación real,
+periféricos reales y Vivo frente a Esmerilado con fondos de terceros.
 
 ## K. Siguiente prioridad
 
-Cerrar la validación de Baterías y mezclador y cotejar la
-integridad de salida antes de decidir sobre la entrega.
+Si se reproduce CoreMessaging, conservar el evento y una pila
+atribuible. La prueba automática cerró sin aportar esa evidencia.
