@@ -2,10 +2,12 @@
 
 ## Ronda v32
 
-v28 sigue publicada. [Informe de v32](INFORME-CIERRE-V32.md).
-La CPU absoluta de Vivo con fondo cambiante se informa aunque
-la entrega no empeore frente a v28. Se exige conservar la cadencia
-y aprobar todas las demás puertas antes de sustituir los paquetes.
+v32 se publicó localmente en `dist-rust` y `Releases-rust`.
+El EXE corresponde a `66f6d96`; ambas copias y ambos ZIP se
+cotejaron por SHA-256. Ajustes, Lanzador y Spotlight pasaron
+desde una extracción limpia con `--datos`. Respaldo de v28:
+`%TEMP%\opencode\RUST-prev-v28`. Véase el
+[informe de cierre](INFORME-CIERRE-V32.md).
 
 ## Ronda v31: compilación retenida
 

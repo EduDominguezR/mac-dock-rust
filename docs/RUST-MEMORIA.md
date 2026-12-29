@@ -5,6 +5,11 @@ separados en [la atribución de CPU](INFORME-CIERRE-V32.md#d-dónde-se-gasta-la-
 Un descenso de capturas completas no se contabiliza como ahorro
 de CPU sin un comparativo del proceso.
 
+En v32, el A/B exacto con fondo fijo dio 7,42 MiB de privada y
+0 % de CPU en BASE; en COMPLETO, 11,78 MiB y 0,054728 %.
+Con fondo cambiante, la mediana de Vivo fue 11,29 MiB y
+0,378760 %. Son medianas de ventanas de al menos 180 s.
+
 El [comparativo v31](RUST-PRUEBAS-FINAL.md#ronda-v31) distingue
 memoria privada de Working Set, CPU de proceso de CPU del sistema y
 el régimen fijo del cambiante. En el candidato exacto, BASE fijo:

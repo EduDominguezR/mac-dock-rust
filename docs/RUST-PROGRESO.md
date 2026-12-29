@@ -4,9 +4,10 @@
 
 ### Ronda v32
 
-v28 permanece publicada. La [evaluación v32](INFORME-CIERRE-V32.md)
-atribuye por separado la CPU de interfaz y del trabajador de
-cristal antes de cambiar la cadencia.
+v32 se publicó localmente tras verificar la cadencia sostenida,
+la CPU y las puertas de regresión frente a v28. El
+[informe de cierre](INFORME-CIERRE-V32.md) recoge la atribución,
+los hashes y las comprobaciones pendientes.
 
 ### Ronda v31: evaluación
 

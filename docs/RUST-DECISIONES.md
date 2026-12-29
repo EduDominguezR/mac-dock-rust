@@ -12,6 +12,11 @@ Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
   de Windows y los ciclos se registran por separado. Una dirección
   inicial de un hilo identifica el módulo de entrada; por sí sola
   no identifica todos los trabajos que ejecuta.
+- La cadencia sostenida se comparó por la mediana de cinco ventanas
+  de cada EXE y se contrastó con el peor tramo completo. Ambas cifras
+  subieron. El quinto par bajó de 2,354 a 2,318 capturas/s y se
+  conserva en el informe. El límite absoluto del 0,1 % sigue
+  vigente para COMPLETO con fondo fijo.
 
 ## Ronda v31
 

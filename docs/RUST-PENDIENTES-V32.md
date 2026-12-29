@@ -11,9 +11,9 @@ puertas de publicación al candidato exacto.
 | 2. Optimización | `66f6d96` recupera 250 ms globales tras capturar y 1 000 ms por superficie. La regresión falló con 800 ms globales; después pasaron 18 pruebas dirigidas. Banco de lienzo: nueve fotogramas idénticos, sin ganancia demostrada en CPU de Vivo. |
 | 3. Modos con fondo cambiante | 3 ventanas intercaladas por modo. CPU Vivo 0,445391 % (**NO APROBADA** ante 0,1 %), Esmerilado 0,028418 %, Estático 0,015787 %. |
 | 4. Candidato | GNU desde `66f6d96`, SHA-256 `C9358A7D…B2CEF4`; estructura, marcadores, hashes y escaneos estáticos aprobados. |
-| 5. Regresión | A/B exacto, modos, 437/440 unitarias y las 22 puertas de escritorio terminadas. Siguen Baterías y mezclador; aún NO VERIFICADAS. |
-| 6. Integridad | Cotejo de entrada aprobado; cierre pendiente. |
-| 7. Publicación | v28 sigue publicada. |
-| 8–9. Documentación e informe | Registro abierto. |
+| 5. Regresión | Seis fases con salida 0. A/B exacto, 437/440 unitarias y 22 puertas de escritorio. Baterías: tres ventanas por estado y lectura fresca al reaparecer. Mezclador: 10/10 ciclos con sesión propia. |
+| 6. Integridad | Al cierre de la campaña: 39 C# y 12 archivos publicados cotejados, cero IDs nuevos de Defender y ningún MacDock de prueba. |
+| 7. Publicación | v32 publicada localmente en `dist-rust` y `Releases-rust`. Respaldo verificado en `RUST-prev-v28`; portable final extraído con humo aprobado. |
+| 8–9. Documentación e informe | Guías ES/EN cotejadas; [informe A–K](INFORME-CIERRE-V32.md) con mediciones, hashes y comprobaciones no verificadas. |
 
 Inventarios y TaskList: `%TEMP%\opencode\v32`.

@@ -6,6 +6,11 @@ El [informe v32](INFORME-CIERRE-V32.md) recoge dos ventanas
 diagnósticas de Vivo. Los nombres internos permiten identificar
 el segundo hilo como `macdock-glass`. Los bancos aislados y las
 ventanas de diagnóstico no se cuentan en el A/B del release.
+El A/B completo usó 22 ventanas válidas: 3 por EXE para BASE y
+COMPLETO fijos, y 5 por EXE para Vivo cambiante. El candidato
+alcanzó 2,399 capturas/s de mediana frente a 2,290 en v28.
+Las 22 puertas de escritorio, ambas suites de 15 crates y las
+pruebas dirigidas de mezclador y Baterías finalizaron con salida 0.
 
 ## Ronda v31
 
