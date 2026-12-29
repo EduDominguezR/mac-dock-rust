@@ -1,5 +1,12 @@
 # RUST-PARITY — Mapa de paridad C# → Rust
 
+La [tabla de animaciones v33](RUST-PENDIENTES-V33.md#ajustes-y-rutas-de-v32)
+compara minimizar, restaurar, cerrar y lanzar. El candidato
+respeta `SPI_GETCLIENTAREAANIMATION`, igual que C#. El trayecto
+desde el icono deja que Windows muestre la ventana normalmente.
+La visibilidad de las cuatro rutas en el EXE exacto con movimiento
+permitido sigue **NO VERIFICADA**.
+
 La [ronda v32](RUST-PENDIENTES-V32.md) usa el ejecutable publicado
 de v28 como referencia de cadencia, consumo y píxeles. Los
 diagnósticos instrumentados no sustituyen las puertas del candidato.

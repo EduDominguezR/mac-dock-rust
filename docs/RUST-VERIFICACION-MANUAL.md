@@ -1,5 +1,30 @@
 # Verificación manual de MacDock Rust
 
+## Ronda v33: animaciones de ventana
+
+Estas comprobaciones son para el candidato en una carpeta de datos
+aislada. Usa una ventana desechable, con contenido que puedas perder,
+y fíjala al Dock. En MacDock, abre **Ajustes → Animaciones** y activa
+las animaciones de ventana y los tres efectos.
+
+1. Con **Efectos de animación** de Windows activado, minimiza desde
+   la barra de título. Mira si la imagen viaja hacia su icono.
+2. Pulsa el icono de la ventana minimizada. Mira si la imagen se
+   expande hacia la ventana y esta vuelve a quedar utilizable.
+3. Cierra la ventana. Busca la reducción y el fundido breves;
+   comprueba que no queda una copia en el escritorio.
+4. Con la ventana cerrada, pulsa su icono. Comprueba el rebote
+   mientras arranca y el efecto al mostrarse la ventana.
+5. Si pruebas con los efectos de Windows desactivados, las
+   acciones deben seguir funcionando aunque MacDock omita el
+   efecto. Comprueba el texto explicativo de Ajustes.
+6. Repite con una configuración que ya use 100, 125 o 150 % de
+   escala y en el monitor secundario. Comprueba el destino del
+   movimiento, el recorte y la ausencia de capas al terminar.
+
+La comprobación visual con movimiento permitido y monitor secundario
+sigue **NO VERIFICADA** en esta ronda.
+
 ## Ronda v32: comprobaciones reservadas
 
 1. Coteja el ZIP y el EXE con los SHA-256 de la misma entrega

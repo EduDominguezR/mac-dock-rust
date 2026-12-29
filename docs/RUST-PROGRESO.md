@@ -2,6 +2,13 @@
 
 ## Estado actual
 
+### Ronda v33: animaciones
+
+El equipo de validación tiene las animaciones de cliente
+desactivadas. v33 conserva la preferencia de Windows y explica
+ese requisito en Ajustes. v32 permanece publicada.
+[Informe y puertas](INFORME-CIERRE-V33.md).
+
 ### Ronda v32
 
 v32 se publicó localmente tras verificar la cadencia sostenida,

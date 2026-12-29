@@ -137,6 +137,36 @@ de cada comportamiento al veredicto de Defender.
   Estas opciones afectan al tamaño y a los símbolos; no se midió su
   efecto en el veredicto. No se cambiaron.
 
+## Detección en el portable v32
+
+El 29/12/2026 a las 08:52:29 (UTC−08:00), Microsoft Defender
+registró `Trojan:Script/Wacatac.H!ml` (ThreatID `2147814524`,
+DetectionID `{5D7D8B88-CBD3-4379-BA93-458CFA6689AD}`, inteligencia
+`1.469.17.0`) en `%TEMP%\opencode\v33\v32-portable\MacDock.exe`.
+El archivo se había extraído del ZIP portable publicado y su
+SHA-256 se había verificado antes de la detección. El acceso al
+archivo quedó bloqueado. Se detuvo la validación de v33.
+
+Los artefactos publicados de v32 deben tratarse como señalados
+hasta que se revise la detección. El registro identifica el EXE
+extraído; no acredita detecciones independientes de los ZIP ni
+establece una causa. Los hashes de abajo son los registrados al
+publicar v32, no una lectura nueva de los archivos.
+
+### Texto para Microsoft: v32
+
+> Solicito revisar un posible falso positivo de Microsoft Defender
+> Antivirus para MacDock Rust v32. Se detectó
+> `Trojan:Script/Wacatac.H!ml` al acceder a `MacDock.exe` extraído
+> del ZIP portable. DetectionID `{5D7D8B88-CBD3-4379-BA93-458CFA6689AD}`;
+> inteligencia `1.469.17.0`; 29/12/2026, 08:52:29 (UTC−08:00).
+> SHA-256 del EXE: `C9358A7D984848779339BEBAF043B7F0D078029FB9D85469FE3B80D2D7B2CEF4`.
+> SHA-256 del ZIP portable: `9BF8DE3FA2B912B3ECF15A982D19DFEC4C8802C654A7A6B7B863E828F26ECB38`.
+> SHA-256 del ZIP del instalador, como referencia de la misma entrega:
+> `7D2E34DBD28BE6D3EA59E5642C2579801995D56CD408D0839EAC47D2EBE38A44`.
+
+No se ha enviado el formulario.
+
 ## Solicitar revisión a Microsoft
 
 1. Abre [Microsoft Security Intelligence: enviar un archivo](https://www.microsoft.com/en-us/wdsi/filesubmission)

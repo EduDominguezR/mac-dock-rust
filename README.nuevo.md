@@ -74,6 +74,13 @@ con el mismo fondo cambiante y tres ventanas por modo, las medianas
 fueron 0,445 % en Vivo, 0,028 % en Esmerilado y 0,016 % en Estático.
 Son resultados del candidato v32 con ese fondo de prueba.
 
+Las animaciones de ventana requieren el interruptor de MacDock y
+«Efectos de animación» de Windows. La visibilidad del candidato
+v33 con ambos activados sigue [sin verificar](docs/INFORME-CIERRE-V33.md).
+Defender señaló el EXE extraído del portable v32. Trata los
+[artefactos publicados de v32](docs/RUST-DEFENDER.md#detección-en-el-portable-v32)
+como señalados hasta que se revise la detección.
+
 ## Límites, Defender y preguntas frecuentes
 
 - **NO VERIFICADO:** Win y Espacio físicos, Windows 10, segundo monitor y escalas mixtas,
@@ -197,6 +204,13 @@ use. In the [v32 benchmark](docs/INFORME-CIERRE-V32.md), using the
 same changing backdrop and three measurement windows per mode,
 median CPU was 0.445% for Live, 0.028% for Frosted, and 0.016% for
 Static. These results are for the v32 candidate with that test backdrop.
+
+Window animations require both the MacDock switch and Windows
+Animation effects. The v33 candidate's visibility with both
+enabled is still [unverified](docs/INFORME-CIERRE-V33.md).
+Defender flagged the EXE extracted from the v32 portable ZIP.
+Treat the [published v32 artifacts](docs/RUST-DEFENDER.md#detección-en-el-portable-v32)
+as flagged pending review of the detection.
 
 ### Limitations, Defender and FAQ
 
