@@ -6687,22 +6687,63 @@ fn burst_loop_inner(
             let mut animation_config =
                 macdock_dock::animations::WindowAnimationConfig::from_config(&st.cfg);
             animation_config.anim_ventanas &= st.motion_allowed;
-            if !effects.active
+            let animate_windows = !effects.active
+                && !st.full_app
                 && st.external_animations
                 && (animation_config.abrir_enabled()
                     || animation_config.genie_enabled()
-                    || animation_config.cerrar_enabled())
-            {
-                let engine = st.window_animations.get_or_insert_with(|| {
+                    || animation_config.cerrar_enabled());
+            st.taskbar.sync_motion_events(animate_windows);
+            if animate_windows {
+                let first = st.window_animations.is_none();
+                let mut engine = st.window_animations.take().unwrap_or_else(|| {
                     Box::new(crate::anim_engine::AnimEngine::new(animation_config))
                 });
-                engine.configure(animation_config);
+                let changed = engine.configure(animation_config);
+                if first || changed {
+                    engine.foreground_changed(win32::foreground_window());
+                }
                 for &(event, hwnd) in &events {
+                    use macdock_dock::window_anims::{
+                        EVENT_MINIMIZE_END, EVENT_MINIMIZE_START, EVENT_SHOW,
+                    };
+                    if matches!(
+                        event,
+                        EVENT_MINIMIZE_START | EVENT_MINIMIZE_END | EVENT_SHOW
+                    ) {
+                        let item = st
+                            .items
+                            .iter()
+                            .position(|item| item.windows.contains(&hwnd))
+                            .or_else(|| {
+                                if win32::window_process_id(hwnd) == std::process::id()
+                                    || win32::get_ancestor(hwnd, 2) != hwnd
+                                {
+                                    return None;
+                                }
+                                let path = win32::process_path(win32::window_process_id(hwnd))?;
+                                let path = norm_path(&path);
+                                st.items.iter().position(|item| {
+                                    item.kind == ItemKind::App
+                                        && !item.target.is_empty()
+                                        && !entry_is_explorer(item)
+                                        && norm_path(&item.target) == path
+                                })
+                            });
+                        let center = item.and_then(|index| dock_tile_point(&st, index));
+                        let metrics = dock_metrics(st.cfg.icon_size as f32, st.scale);
+                        let slide = st.slide * (metrics.bottom_m + metrics.bar_h + 8.0 * st.scale);
+                        engine.set_target(
+                            hwnd,
+                            center.map(|(ix, iy)| (x + ix, y + slide as i32 + iy)),
+                        );
+                    }
                     engine.on_event(event, hwnd);
                 }
                 if engine.wake_ms().is_some() {
                     engine.tick();
                 }
+                st.window_animations = Some(engine);
             } else {
                 st.window_animations = None;
             }
@@ -7986,8 +8027,7 @@ fn setup_dock(
     })
 }
 
-#[cfg(feature = "test-harness")]
-fn dock_test_tile_point(st: &DockState, idx: usize) -> Option<(i32, i32)> {
+fn dock_tile_point(st: &DockState, idx: usize) -> Option<(i32, i32)> {
     let item = st.placed.get(idx)?;
     let metrics = dock_metrics(st.cfg.icon_size as f32, st.scale);
     let top = st.window_h as f32 - metrics.bottom_m - metrics.bar_h;
@@ -8635,10 +8675,9 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
             let [(first, _), (second, _), ..] = pins.as_slice() else {
                 return 2;
             };
-            let (Some(from), Some(to)) = (
-                dock_test_tile_point(&st, *first),
-                dock_test_tile_point(&st, *second),
-            ) else {
+            let (Some(from), Some(to)) =
+                (dock_tile_point(&st, *first), dock_tile_point(&st, *second))
+            else {
                 return 2;
             };
             (
@@ -8673,7 +8712,7 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
         let Some(idx) = st.items.iter().position(|item| item.kind == ItemKind::App) else {
             return 2;
         };
-        let Some((mx, my)) = dock_test_tile_point(&st, idx) else {
+        let Some((mx, my)) = dock_tile_point(&st, idx) else {
             return 2;
         };
         st.items[idx].running = false;
@@ -9048,7 +9087,7 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
         let mut detail = String::new();
         if let Some(idx) = idx {
             if real_inputs {
-                if let Some((px, py)) = dock_test_tile_point(&state.borrow(), idx) {
+                if let Some((px, py)) = dock_tile_point(&state.borrow(), idx) {
                     let rect = win32::get_window_rect(hwnd).unwrap();
                     win32::set_cursor_pos(rect.left + px, rect.top + py);
                 }
@@ -9073,7 +9112,7 @@ pub fn run_dock_test(data_dir: &str) -> i32 {
                 let st = state.borrow();
                 let cx = st.placed.get(idx).map_or(width / 2, |p| p.cx as i32);
                 if real_inputs {
-                    dock_test_tile_point(&st, idx).unwrap()
+                    dock_tile_point(&st, idx).unwrap()
                 } else {
                     (cx, height - (20.0 * scale) as i32)
                 }

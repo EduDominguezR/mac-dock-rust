@@ -303,6 +303,35 @@ pub fn is_iconic(hwnd: Hwnd) -> bool {
 pub fn is_zoomed(hwnd: Hwnd) -> bool {
     unsafe { IsZoomed(hwnd) != 0 }
 }
+pub fn window_restore_placement(hwnd: Hwnd) -> Option<(Rect, bool)> {
+    #[repr(C)]
+    struct Placement {
+        size: u32,
+        flags: u32,
+        command: u32,
+        minimum: [i32; 2],
+        maximum: [i32; 2],
+        normal: Rect,
+    }
+    extern "system" {
+        fn GetWindowPlacement(hwnd: Hwnd, placement: *mut Placement) -> i32;
+    }
+    let mut placement = Placement {
+        size: std::mem::size_of::<Placement>() as u32,
+        flags: 0,
+        command: 0,
+        minimum: [0; 2],
+        maximum: [0; 2],
+        normal: Rect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        },
+    };
+    (unsafe { GetWindowPlacement(hwnd, &mut placement) } != 0)
+        .then_some((placement.normal, placement.flags & 2 != 0))
+}
 pub fn get_window_rect(hwnd: Hwnd) -> Option<Rect> {
     let mut r = Rect {
         left: 0,
@@ -2372,7 +2401,11 @@ unsafe extern "system" fn queued_win_event_proc(
     _thread: u32,
     _time: u32,
 ) {
-    if object_id == 0 && child_id == 0 && hwnd != 0 {
+    if matches!(event, 0x0003 | 0x0016 | 0x0017 | 0x8000..=0x8003)
+        && object_id == 0
+        && child_id == 0
+        && hwnd != 0
+    {
         if let Ok(mut queue) = QUEUED_EVENTS.lock() {
             if queue.len() < 256 {
                 queue.push((event, hwnd));

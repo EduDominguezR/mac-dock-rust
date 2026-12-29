@@ -19,6 +19,7 @@ use std::sync::{mpsc, Arc};
 use std::time::{Instant, SystemTime};
 
 const WS_EX_TRANSPARENT: u32 = 0x20;
+const WS_EX_TOPMOST: u32 = 0x08;
 const GENIE_SEGMENTS: i32 = 30;
 
 pub fn now_ms() -> i64 {
@@ -46,6 +47,47 @@ fn motion_enabled(animations: bool, system_motion: bool, battery_saver: bool) ->
     animations && system_motion && !battery_saver
 }
 
+fn capture_pixels(rect: macdock_native::Rect, width: i32, height: i32) -> Option<Vec<u32>> {
+    let (_, _, mut pixels) = capture::capture_rect_scaled(rect, width, height)?;
+    // El cuarto byte de una captura BI_RGB no contiene alfa de pantalla.
+    for pixel in &mut pixels {
+        *pixel |= 0xff00_0000;
+    }
+    Some(pixels)
+}
+
+fn travel_bounds((x, y, w, h): (i32, i32, i32, i32), (tx, ty): (i32, i32)) -> (i32, i32, i32, i32) {
+    let left = x.min(tx.saturating_sub(w / 2));
+    let top = y.min(ty.saturating_sub(h / 2));
+    let right = x.saturating_add(w).max(tx.saturating_add(w / 2 + 1));
+    let bottom = y.saturating_add(h).max(ty.saturating_add(h / 2 + 1));
+    (
+        left,
+        top,
+        right.saturating_sub(left),
+        bottom.saturating_sub(top),
+    )
+}
+
+fn toward_icon(
+    (x, y, w, h): (i32, i32, i32, i32),
+    (tx, ty): (i32, i32),
+    progress: f64,
+) -> (i32, i32, i32, i32) {
+    let (w, h) = (f64::from(w), f64::from(h));
+    let (cx, cy) = (f64::from(x) + w / 2.0, f64::from(y) + h / 2.0);
+    let scale = 1.0 - 0.9 * progress;
+    let (dw, dh) = (w * scale, h * scale);
+    let x = cx + (f64::from(tx) - cx) * progress - dw / 2.0;
+    let y = cy + (f64::from(ty) - cy) * progress - dh / 2.0;
+    (
+        x.round() as i32,
+        y.round() as i32,
+        dw.round() as i32,
+        dh.round() as i32,
+    )
+}
+
 #[test]
 fn motion_respects_each_disable_reason() {
     assert!(motion_enabled(true, true, false));
@@ -54,13 +96,29 @@ fn motion_respects_each_disable_reason() {
     assert!(!motion_enabled(true, true, true));
 }
 
+#[test]
+fn icon_travel_stays_inside_overlay_at_four_dpi_scales() {
+    for scale in [100, 125, 150, 200] {
+        let bounds = (-1200, -600, 320 * scale / 100, 240 * scale / 100);
+        let target = (-300, 400);
+        let (x, y, w, h) = travel_bounds(bounds, target);
+        assert_eq!(toward_icon(bounds, target, 0.0), bounds);
+        let end = toward_icon(bounds, target, 1.0);
+        assert!((end.0 + end.2 / 2 - target.0).abs() <= 1);
+        assert!((end.1 + end.3 / 2 - target.1).abs() <= 1);
+        for step in 0..=20 {
+            let (l, t, dw, dh) = toward_icon(bounds, target, f64::from(step) / 20.0);
+            assert!(l >= x && t >= y && l + dw <= x + w && t + dh <= y + h);
+        }
+    }
+}
+
 struct Snapshot {
     meta: SnapshotMeta,
     pixels: Vec<u32>,
     width: i32,
     height: i32,
     bounds: (i32, i32, i32, i32),
-    src_surface: Option<LayeredSurface>,
 }
 
 struct Overlay {
@@ -69,6 +127,8 @@ struct Overlay {
     image: BitmapImage,
     /// Rect de la ventana overlay (para Genie fallback puede ser la unión).
     canvas_rect: (i32, i32, i32, i32),
+    genie_source: Option<(LayeredSurface, i32, i32)>,
+    opening_target: Option<(i32, i32)>,
 }
 
 struct CapturedPixels {
@@ -86,13 +146,14 @@ struct PendingCapture {
 
 pub struct AnimEngine {
     core: AnimCore,
+    clock: Instant,
     pending: Option<PendingCapture>,
     last_present: Option<Instant>,
     snapshot: Option<Snapshot>,
     overlays: HashMap<isize, Overlay>,
     previews: HashMap<isize, Overlay>,
     pub fallback_target: (i32, i32),
-    pub icon_center: Option<(i32, i32)>,
+    icon_target: Option<(Hwnd, (i32, i32))>,
     pub stats: macdock_render::FrameStats,
     pub log: bool,
 }
@@ -101,13 +162,14 @@ impl AnimEngine {
     pub fn new(cfg: WindowAnimationConfig) -> Self {
         AnimEngine {
             core: AnimCore::new(cfg),
+            clock: Instant::now(),
             pending: None,
             last_present: None,
             snapshot: None,
             overlays: HashMap::new(),
             previews: HashMap::new(),
             fallback_target: (0, 0),
-            icon_center: None,
+            icon_target: None,
             stats: macdock_render::FrameStats::default(),
             log: false,
         }
@@ -119,22 +181,41 @@ impl AnimEngine {
 
     pub fn wake_ms(&self) -> Option<u64> {
         self.core
-            .wake_ms(now_ms())
+            .wake_ms(self.elapsed_ms())
             .into_iter()
             .chain(self.pending.as_ref().map(|_| 16))
             .min()
     }
 
-    pub fn configure(&mut self, cfg: WindowAnimationConfig) {
-        if self.core.cfg != cfg {
-            self.destroy_all();
-            self.snapshot = None;
-            self.core = AnimCore::new(cfg);
+    fn elapsed_ms(&self) -> i64 {
+        self.clock.elapsed().as_millis() as i64
+    }
+
+    pub fn configure(&mut self, cfg: WindowAnimationConfig) -> bool {
+        if self.core.cfg == cfg {
+            return false;
+        }
+        self.destroy_all();
+        self.snapshot = None;
+        self.icon_target = None;
+        self.core = AnimCore::new(cfg);
+        true
+    }
+
+    pub fn set_target(&mut self, hwnd: Hwnd, center: Option<(i32, i32)>) {
+        if center.is_some() || self.icon_target.is_some_and(|(id, _)| id == hwnd) {
+            self.icon_target = center.map(|center| (hwnd, center));
         }
     }
 
+    fn icon_center(&self, hwnd: Hwnd) -> Option<(i32, i32)> {
+        self.icon_target
+            .filter(|(id, _)| *id == hwnd)
+            .map(|(_, point)| point)
+    }
+
     pub fn foreground_changed(&mut self, hwnd: Hwnd) {
-        if self.core.needs_foreground_snapshot() {
+        if self.core.needs_foreground_snapshot() || self.core.has_pending_open(hwnd) {
             self.request_capture(hwnd);
         }
     }
@@ -213,7 +294,7 @@ impl AnimEngine {
             return false;
         }
         let (sw, sh) = capture_size(bw, bh);
-        let Some((_, _, pixels)) = capture::capture_rect_scaled(rect, sw, sh) else {
+        let Some(pixels) = capture_pixels(rect, sw, sh) else {
             return false;
         };
         if looks_blank(&pixels, sw, sh) {
@@ -223,7 +304,7 @@ impl AnimEngine {
         let meta = SnapshotMeta {
             hwnd,
             pid,
-            at_ms: now_ms(),
+            at_ms: self.elapsed_ms(),
             gen,
             width: sw,
             height: sh,
@@ -236,7 +317,6 @@ impl AnimEngine {
             width: sw,
             height: sh,
             bounds: (rect.left, rect.top, bw, bh),
-            src_surface: None,
         });
         let cmds = self.core.notify_capture(&meta);
         self.process_commands(cmds);
@@ -262,7 +342,7 @@ impl AnimEngine {
         let meta = SnapshotMeta {
             hwnd,
             pid: facts.pid,
-            at_ms: now_ms(),
+            at_ms: self.elapsed_ms(),
             gen: self.core.generation(hwnd),
             width,
             height,
@@ -279,7 +359,7 @@ impl AnimEngine {
             {
                 return None;
             }
-            let (_, _, pixels) = capture::capture_rect_scaled(rect, width, height)?;
+            let pixels = capture_pixels(rect, width, height)?;
             if win32::foreground_window() != hwnd
                 || win32::get_window_rect(hwnd) != Some(rect)
                 || looks_blank(&pixels, width, height)
@@ -328,7 +408,6 @@ impl AnimEngine {
                     ),
                     meta,
                     pixels,
-                    src_surface: None,
                 });
                 self.process_commands(cmds);
             }
@@ -337,7 +416,11 @@ impl AnimEngine {
 
     fn make_overlay(&self, hwnd: Hwnd, rect: (i32, i32, i32, i32)) -> Option<Overlay> {
         let snap = self.snapshot.as_ref()?;
-        if snap.meta.hwnd != hwnd {
+        if snap.meta.hwnd != hwnd
+            || rect.2 <= 0
+            || rect.3 <= 0
+            || i64::from(rect.2) * i64::from(rect.3) > 8_500_000
+        {
             return None;
         }
         let image = BitmapImage::from_argb_pixels(snap.width, snap.height, &snap.pixels)?;
@@ -348,38 +431,31 @@ impl AnimEngine {
             rect.1,
             rect.2.max(1),
             rect.3.max(1),
-            WS_EX_TRANSPARENT,
+            WS_EX_TRANSPARENT | WS_EX_TOPMOST,
             Box::new(|_, _, _, _| None),
         )?;
         let dc = window.dc()?;
         let canvas = Canvas::from_hdc(dc)?;
-        window.show_no_activate();
         Some(Overlay {
             window,
             canvas,
             image,
             canvas_rect: rect,
+            genie_source: None,
+            opening_target: None,
         })
     }
 
-    fn launch(&mut self, anim: ActiveAnim) {
+    fn launch(&mut self, mut anim: ActiveAnim) {
         let hwnd = anim.hwnd;
-        let (rect, fallback) = match anim.kind {
-            AnimKind::Genie if anim.genie_fallback => {
-                let (x, y, w, h) = anim.bounds;
-                let (tx, ty) = anim.genie_target;
-                let ux = x.min(tx);
-                let uy = y.min(ty);
-                let ur = (x + w).max(tx + 1);
-                let ub = (y + h).max(ty + 1);
-                ((ux, uy, ur - ux, ub - uy), true)
-            }
-            _ => (anim.bounds, anim.genie_fallback),
+        let opening_target = (anim.kind == AnimKind::Open)
+            .then(|| self.icon_center(hwnd))
+            .flatten();
+        let rect = match anim.kind {
+            AnimKind::Genie => travel_bounds(anim.bounds, anim.genie_target),
+            _ => opening_target.map_or(anim.bounds, |target| travel_bounds(anim.bounds, target)),
         };
-        let _ = fallback;
-        // Reutiliza la preview si existe (cierre).
-        let mut overlay = if let Some(mut preview) = self.previews.remove(&hwnd) {
-            preview.canvas_rect = rect;
+        let mut overlay = if let Some(preview) = self.previews.remove(&hwnd) {
             preview
         } else {
             match self.make_overlay(hwnd, rect) {
@@ -387,9 +463,26 @@ impl AnimEngine {
                 None => return,
             }
         };
-        overlay.canvas_rect = rect;
+        overlay.opening_target = opening_target;
+        if anim.kind == AnimKind::Genie && !anim.genie_fallback {
+            overlay.genie_source = self.snapshot.as_ref().and_then(|snap| {
+                capture::surface_from_argb(snap.width, snap.height, &snap.pixels)
+                    .map(|surface| (surface, snap.width, snap.height))
+            });
+            anim.genie_fallback = overlay.genie_source.is_none();
+        }
+        anim.started_ms = self.elapsed_ms();
+        let started_ms = anim.started_ms;
         self.core.register_active(anim);
         self.overlays.insert(hwnd, overlay);
+        if self.draw_frame(hwnd, started_ms) {
+            if let Some(overlay) = self.overlays.get(&hwnd) {
+                overlay.window.show_no_activate();
+            }
+        } else {
+            self.core.cancel_active(hwnd);
+            self.overlays.remove(&hwnd);
+        }
     }
 
     fn draw_full(&self, overlay: &Overlay, dst: (i32, i32, i32, i32)) {
@@ -416,7 +509,7 @@ impl AnimEngine {
                             pid,
                             gen,
                             kind: AnimKind::Open,
-                            started_ms: now_ms(),
+                            started_ms: 0,
                             genie_target: (0, 0),
                             genie_fallback: false,
                             bounds: snap.bounds,
@@ -433,9 +526,9 @@ impl AnimEngine {
                             pid,
                             gen,
                             kind: AnimKind::Genie,
-                            started_ms: now_ms(),
-                            genie_target: self.icon_center.unwrap_or(self.fallback_target),
-                            genie_fallback: self.icon_center.is_none(),
+                            started_ms: 0,
+                            genie_target: self.icon_center(hwnd).unwrap_or(self.fallback_target),
+                            genie_fallback: self.icon_center(hwnd).is_none(),
                             bounds: snap.bounds,
                         });
                     }
@@ -445,8 +538,10 @@ impl AnimEngine {
                         if snap.meta.hwnd == hwnd {
                             if let Some(overlay) = self.make_overlay(hwnd, snap.bounds) {
                                 self.draw_full(&overlay, (0, 0, snap.bounds.2, snap.bounds.3));
-                                overlay.window.present(snap.bounds.0, snap.bounds.1, 255);
-                                self.previews.insert(hwnd, overlay);
+                                if overlay.window.present(snap.bounds.0, snap.bounds.1, 255) {
+                                    overlay.window.show_no_activate();
+                                    self.previews.insert(hwnd, overlay);
+                                }
                             }
                         }
                     }
@@ -465,7 +560,7 @@ impl AnimEngine {
                             pid,
                             gen,
                             kind: AnimKind::Close,
-                            started_ms: now_ms(),
+                            started_ms: 0,
                             genie_target: (0, 0),
                             genie_fallback: false,
                             bounds: snap.bounds,
@@ -491,9 +586,15 @@ impl AnimEngine {
         // CloneSnapshot del original: mismo HWND, generación, pid y tamaño.
         let live_pid = win32::window_process_id(hwnd);
         let live_size_matches = if win32::is_iconic(hwnd) {
-            // SnapshotSizeMatches con placement: restauraría maximizado solo
-            // si la captura también lo estaba.
-            snap.meta.maximized
+            win32::window_restore_placement(hwnd).is_some_and(|(rect, maximized)| {
+                if maximized {
+                    snap.meta.maximized
+                } else {
+                    !snap.meta.maximized
+                        && rect.right - rect.left == snap.bounds.2
+                        && rect.bottom - rect.top == snap.bounds.3
+                }
+            })
         } else {
             win32::get_window_rect(hwnd).is_some_and(|r| {
                 r.right - r.left == snap.bounds.2 && r.bottom - r.top == snap.bounds.3
@@ -503,7 +604,7 @@ impl AnimEngine {
             Some(&snap.meta),
             hwnd,
             0,
-            now_ms(),
+            self.elapsed_ms(),
             self.core.generation(hwnd),
             Some(live_pid),
             live_size_matches,
@@ -513,15 +614,32 @@ impl AnimEngine {
             ));
             return;
         }
-        let target = self.icon_center.unwrap_or(self.fallback_target);
+        let icon = self.icon_center(hwnd);
+        let target = icon.unwrap_or_else(|| {
+            let (x, y, w, h) = snap.bounds;
+            if self.fallback_target != (0, 0) {
+                return self.fallback_target;
+            }
+            macdock_native::monitors()
+                .into_iter()
+                .find(|m| {
+                    m.bounds.left <= x
+                        && x < m.bounds.right
+                        && m.bounds.top <= y
+                        && y < m.bounds.bottom
+                })
+                .map_or((x + w / 2, y + h), |m| {
+                    ((m.work.left + m.work.right) / 2, m.work.bottom - 1)
+                })
+        });
         self.launch(ActiveAnim {
             hwnd,
             pid: snap.meta.pid,
             gen: snap.meta.gen,
             kind: AnimKind::Genie,
-            started_ms: now_ms(),
+            started_ms: 0,
             genie_target: target,
-            genie_fallback: self.icon_center.is_none(),
+            genie_fallback: icon.is_none(),
             bounds: snap.bounds,
         });
     }
@@ -534,7 +652,7 @@ impl AnimEngine {
                     pid: snap.meta.pid,
                     gen: snap.meta.gen,
                     kind: AnimKind::Close,
-                    started_ms: now_ms(),
+                    started_ms: 0,
                     genie_target: (0, 0),
                     genie_fallback: false,
                     bounds: snap.bounds,
@@ -580,7 +698,9 @@ impl AnimEngine {
         }
         let facts = self.facts_for(hwnd);
         let has_snapshot = self.snapshot.as_ref().is_some_and(|s| s.meta.hwnd == hwnd);
-        let cmds = self.core.on_event(ev, hwnd, &facts, has_snapshot, now_ms());
+        let cmds = self
+            .core
+            .on_event(ev, hwnd, &facts, has_snapshot, self.elapsed_ms());
         self.process_commands(cmds);
         if !self.core.already_animating(hwnd) {
             self.overlays.remove(&hwnd);
@@ -594,7 +714,7 @@ impl AnimEngine {
     /// haya animaciones; sin temporizador si no hay ninguna).
     pub fn tick(&mut self) {
         self.poll_capture();
-        let now = now_ms();
+        let now = self.elapsed_ms();
         let cmds = self.core.tick(now, &|h| !win32::is_window_visible(h));
         self.process_commands(cmds);
         let finished = self.core.finish_elapsed(now, &self.core.cfg.clone());
@@ -620,11 +740,14 @@ impl AnimEngine {
         // Dibujar fotogramas de las activas.
         let keys: Vec<isize> = self.overlays.keys().copied().collect();
         for hwnd in keys {
-            self.draw_frame(hwnd, now);
+            if !self.draw_frame(hwnd, now) {
+                self.core.cancel_active(hwnd);
+                self.overlays.remove(&hwnd);
+            }
         }
     }
 
-    fn draw_frame(&mut self, hwnd: isize, now: i64) {
+    fn draw_frame(&mut self, hwnd: isize, now: i64) -> bool {
         let started = std::time::Instant::now();
         let Some(anim) = self
             .core
@@ -632,98 +755,71 @@ impl AnimEngine {
             .into_iter()
             .find(|a| a.hwnd == hwnd)
         else {
-            return;
+            return false;
         };
         let dur = macdock_dock::window_anims::duration_ms(anim.kind, &self.core.cfg) as i64;
         let t0 = ((now - anim.started_ms) as f32 / dur.max(1) as f32).clamp(0.0, 1.0);
         let bounds = anim.bounds;
         let target = anim.genie_target;
-        let fallback = anim.genie_fallback;
-        match anim.kind {
+        let Some(overlay) = self.overlays.get(&hwnd) else {
+            return false;
+        };
+        let (x, y, w, h) = overlay.canvas_rect;
+        overlay.canvas.clear(0, w, h);
+        let alpha = match anim.kind {
             AnimKind::Open | AnimKind::Close => {
                 let opening = anim.kind == AnimKind::Open;
-                let scale = scale_at(opening, t0);
-                let alpha = alpha_at(opening, t0);
-                let (sx, sy, sw, sh) = scale_rect(bounds.2, bounds.3, scale);
-                if let Some(overlay) = self.overlays.get_mut(&hwnd) {
-                    let (ox, oy) = (
-                        bounds.0 - overlay.canvas_rect.0,
-                        bounds.1 - overlay.canvas_rect.1,
-                    );
-                    overlay
-                        .canvas
-                        .clear(0, overlay.canvas_rect.2, overlay.canvas_rect.3);
-                    overlay
-                        .canvas
-                        .graphics()
-                        .draw_image_full(&overlay.image, (ox + sx, oy + sy, sw, sh));
-                    overlay.window.present(bounds.0, bounds.1, alpha);
-                }
+                let (sx, sy, sw, sh) = if let Some(target) = overlay.opening_target {
+                    toward_icon(
+                        bounds,
+                        target,
+                        1.0 - f64::from(macdock_dock::animations::ease_out(t0)),
+                    )
+                } else {
+                    let (dx, dy, sw, sh) = scale_rect(bounds.2, bounds.3, scale_at(opening, t0));
+                    (bounds.0 + dx, bounds.1 + dy, sw, sh)
+                };
+                self.draw_full(overlay, (sx - x, sy - y, sw, sh));
+                alpha_at(opening, t0)
             }
             AnimKind::Genie => {
-                if fallback {
-                    let progress = ease_in_out(t0);
-                    let alpha = (255.0 * (1.0 - progress)) as i32 as u8;
-                    let scale = 1.0f32 - 0.9 * progress;
-                    let w = (bounds.2 as f32 * scale) as i32;
-                    let h = (bounds.3 as f32 * scale) as i32;
-                    let cx = (bounds.0 as f32 + bounds.2 as f32 / 2.0) * (1.0 - progress)
-                        + target.0 as f32 * progress;
-                    let cy = (bounds.1 as f32 + bounds.3 as f32 / 2.0) * (1.0 - progress)
-                        + target.1 as f32 * progress;
-                    if let Some(overlay) = self.overlays.get_mut(&hwnd) {
-                        overlay
-                            .canvas
-                            .clear(0, overlay.canvas_rect.2, overlay.canvas_rect.3);
-                        let dx = cx as i32 - overlay.canvas_rect.0 - w / 2;
-                        let dy = cy as i32 - overlay.canvas_rect.1 - h / 2;
-                        overlay
-                            .canvas
-                            .graphics()
-                            .draw_image_full(&overlay.image, (dx, dy, w.max(1), h.max(1)));
-                        overlay
-                            .window
-                            .present(overlay.canvas_rect.0, overlay.canvas_rect.1, alpha);
-                    }
+                let progress = ease_in_out(t0);
+                if anim.genie_fallback {
+                    let (sx, sy, sw, sh) = toward_icon(bounds, target, f64::from(progress));
+                    self.draw_full(overlay, (sx - x, sy - y, sw, sh));
+                    (255.0 * (1.0 - progress)) as u8
                 } else {
-                    self.draw_genie_segments(hwnd, bounds, target, ease_in_out(t0), t0);
+                    overlay.canvas.graphics().flush();
+                    if !Self::draw_genie_segments(overlay, bounds, target, progress) {
+                        return false;
+                    }
+                    genie_alpha(t0)
                 }
             }
-        }
+        };
+        overlay.canvas.graphics().flush();
+        let presented = overlay.window.present(x, y, alpha);
         self.stats.push(started.elapsed().as_secs_f64() * 1000.0);
+        presented
     }
 
     fn draw_genie_segments(
-        &mut self,
-        hwnd: isize,
+        overlay: &Overlay,
         bounds: (i32, i32, i32, i32),
         target: (i32, i32),
         ease: f32,
-        t: f32,
-    ) {
-        // Fuente DC desde los píxeles del snapshot (StretchBlt por segmento).
-        let (src_dc, snap_w, snap_h) = {
-            let Some(snap) = self.snapshot.as_mut() else {
-                return;
-            };
-            if snap.src_surface.is_none() {
-                snap.src_surface =
-                    capture::surface_from_argb(snap.width, snap.height, &snap.pixels.to_vec());
-            }
-            let Some(src) = snap.src_surface.as_ref() else {
-                return;
-            };
-            (src.dc(), snap.width, snap.height)
+    ) -> bool {
+        let Some((source, snap_w, snap_h)) = overlay.genie_source.as_ref() else {
+            return false;
         };
-        let Some(overlay_dc) = self
-            .overlays
-            .get(&hwnd)
-            .and_then(|overlay| overlay.window.dc())
-        else {
-            return;
+        let Some(overlay_dc) = overlay.window.dc() else {
+            return false;
         };
         let rel_target = (target.0 - bounds.0, target.1 - bounds.1);
-        let seg_h = snap_h as f32 / GENIE_SEGMENTS as f32;
+        let offset = (
+            bounds.0 - overlay.canvas_rect.0,
+            bounds.1 - overlay.canvas_rect.1,
+        );
         for i in 0..GENIE_SEGMENTS {
             let (x, y, w, h) = macdock_dock::animations::genie_segment(
                 bounds.2,
@@ -734,21 +830,30 @@ impl AnimEngine {
                 GENIE_SEGMENTS,
                 ease,
             );
-            capture::stretch_blt(
+            let y0 = i * snap_h / GENIE_SEGMENTS;
+            let y1 = (i + 1) * snap_h / GENIE_SEGMENTS;
+            if !capture::stretch_blt(
                 overlay_dc,
-                (x as i32, y as i32, w.max(1.0) as i32, h.max(1.0) as i32),
-                src_dc,
-                (0, (i as f32 * seg_h) as i32, snap_w, seg_h.ceil() as i32),
-            );
+                (
+                    x as i32 + offset.0,
+                    y as i32 + offset.1,
+                    w.max(1.0) as i32,
+                    h.max(1.0) as i32,
+                ),
+                source.dc(),
+                (0, y0, *snap_w, (y1 - y0).max(1)),
+            ) {
+                return false;
+            }
         }
-        let alpha = genie_alpha(t);
-        if let Some(overlay) = self.overlays.get(&hwnd) {
-            overlay.window.present(bounds.0, bounds.1, alpha);
-        }
+        true
     }
 
     pub fn overlay_hwnds(&self) -> Vec<isize> {
-        self.overlays.keys().copied().collect()
+        self.overlays
+            .values()
+            .map(|overlay| overlay.window.hwnd())
+            .collect()
     }
     pub fn destroy_all(&mut self) {
         self.pending = None;
@@ -772,7 +877,7 @@ impl AnimEngine {
                 pid: snap.meta.pid,
                 gen: snap.meta.gen,
                 kind: AnimKind::Open,
-                started_ms: now_ms(),
+                started_ms: 0,
                 genie_target: (0, 0),
                 genie_fallback: false,
                 bounds: snap.bounds,

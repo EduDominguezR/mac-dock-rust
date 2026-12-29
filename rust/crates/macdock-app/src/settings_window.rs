@@ -773,13 +773,15 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
         (
             "Animaciones".into(),
             vec![
-                Toggle("Animaciones de ventanas", "anim_ventanas"),
-                Toggle("Animación de apertura", "anim_abrir_scale"),
-                Toggle("Minimizar con Genie", "anim_min_genie"),
-                Toggle("Cerrar con escala", "anim_cerrar_scale"),
+                Toggle("Animar ventanas / Animate windows", "anim_ventanas"),
+                Info("Requiere «Efectos de animación» de Windows.".into()),
+                Info("Requires Windows Animation effects.".into()),
+                Toggle("Abrir y restaurar / Open and restore", "anim_abrir_scale"),
+                Toggle("Minimizar con Genie / Genie minimize", "anim_min_genie"),
+                Toggle("Cerrar con escala / Scale on close", "anim_cerrar_scale"),
                 Toggle("Vista previa de ventanas", "vista_previa"),
                 Choice(
-                    "Velocidad de Genie",
+                    "Velocidad de Genie / Genie speed",
                     "anim_genie_vel",
                     &["Original (290 ms)", "Normal (500 ms)", "Rápida (350 ms)", "Muy rápida (250 ms)"],
                 ),
@@ -3720,6 +3722,27 @@ pub fn run_settings_window(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_animation_controls_round_trip_to_ini() {
+        let mut cfg = Config::default();
+        assert!(!cfg_bool(&cfg, "anim_ventanas"));
+        let toggles = [
+            ("anim_ventanas", true),
+            ("anim_abrir_scale", false),
+            ("anim_min_genie", false),
+            ("anim_cerrar_scale", false),
+        ];
+        for (field, value) in toggles {
+            set_cfg_bool(&mut cfg, field, value);
+        }
+        set_cfg_int(&mut cfg, "anim_genie_vel", 3);
+        let saved = Config::parse(&cfg.to_ini_text());
+        for (field, value) in toggles {
+            assert_eq!(cfg_bool(&saved, field), value);
+        }
+        assert_eq!(cfg_int(&saved, "anim_genie_vel"), 3);
+    }
 
     #[test]
     fn both_profile_selectors_edit_the_same_setting() {

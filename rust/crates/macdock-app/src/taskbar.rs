@@ -412,6 +412,7 @@ pub struct TaskbarRuntime<B = RealTaskbarBackend> {
     restored: bool,
     event_hook: isize,
     foreground_hook: isize,
+    motion_events: bool,
     trace_dir: Option<PathBuf>,
     overflow: crate::tray_controller::Controller,
     overflow_notify: isize,
@@ -441,6 +442,7 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
             restored: false,
             event_hook: 0,
             foreground_hook: 0,
+            motion_events: false,
             trace_dir: None,
             overflow: Default::default(),
             overflow_notify: 0,
@@ -1094,6 +1096,27 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
         self.foreground_hook = self
             .backend
             .set_win_event_hook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND);
+    }
+
+    pub fn sync_motion_events(&mut self, enabled: bool) {
+        if !self.active || self.restored || self.motion_events == enabled {
+            return;
+        }
+        self.motion_events = enabled;
+        self.backend.unhook_win_event(self.event_hook);
+        self.backend.unhook_win_event(self.foreground_hook);
+        let first_object = if enabled { 0x8000 } else { EVENT_OBJECT_SHOW };
+        let last_system = if enabled {
+            0x0017
+        } else {
+            EVENT_SYSTEM_FOREGROUND
+        };
+        self.event_hook = self
+            .backend
+            .set_win_event_hook(first_object, EVENT_OBJECT_HIDE);
+        self.foreground_hook = self
+            .backend
+            .set_win_event_hook(EVENT_SYSTEM_FOREGROUND, last_system);
     }
 
     /// Cierre normal (`SafeRestore`: estilos, política y hook).
