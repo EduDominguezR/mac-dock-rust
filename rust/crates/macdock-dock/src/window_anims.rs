@@ -357,6 +357,10 @@ impl AnimCore {
         self.cfg.client_area_animation && (self.cfg.genie_enabled() || self.cfg.cerrar_enabled())
     }
 
+    pub fn has_pending_open(&self, hwnd: isize) -> bool {
+        self.pending_open.contains_key(&hwnd)
+    }
+
     pub fn generation(&mut self, hwnd: isize) -> i64 {
         if let Some(g) = self.generations.get(&hwnd) {
             return *g;
@@ -475,19 +479,32 @@ impl AnimCore {
     /// `HandleMinimize`: registra el inicio y pide Genie si hay snapshot.
     pub fn handle_minimize(&mut self, hwnd: isize, now_ms: i64) -> Vec<AnimCommand> {
         self.minimize_start.insert(hwnd, now_ms);
-        self.cancel_pending_close(hwnd);
         self.pending_open.remove(&hwnd);
-        if !self.cfg.genie_enabled() || self.already_animating(hwnd) {
-            return Vec::new();
+        let mut commands = Vec::new();
+        if self
+            .active
+            .iter()
+            .any(|a| a.hwnd == hwnd && a.kind == AnimKind::Genie)
+        {
+            return commands;
+        }
+        let preview = self.pending_close.remove(&hwnd).is_some();
+        if self.cancel_active(hwnd) || preview {
+            commands.push(AnimCommand::CancelOverlay(hwnd));
+        }
+        if !self.cfg.genie_enabled() {
+            return commands;
         }
         if !self.has_slot() {
-            return vec![AnimCommand::Omit(
+            commands.push(AnimCommand::Omit(
                 "minimización",
                 hwnd,
                 "límite-de-2".into(),
-            )];
+            ));
+        } else {
+            commands.push(AnimCommand::StartGenieRequest(hwnd));
         }
-        vec![AnimCommand::StartGenieRequest(hwnd)]
+        commands
     }
 
     /// `HandleHide`: crea el cierre pendiente si procede.
@@ -602,22 +619,7 @@ impl AnimCore {
                 }
                 cmds
             }
-            EVENT_MINIMIZE_START => {
-                if self.cfg.genie_enabled() {
-                    self.handle_minimize(hwnd, now_ms)
-                        .into_iter()
-                        .map(|c| match c {
-                            AnimCommand::StartGenieRequest(h) => AnimCommand::StartGenieRequest(h),
-                            other => other,
-                        })
-                        .collect()
-                } else {
-                    self.minimize_start.insert(hwnd, now_ms);
-                    self.cancel_pending_close(hwnd);
-                    self.pending_open.remove(&hwnd);
-                    Vec::new()
-                }
-            }
+            EVENT_MINIMIZE_START => self.handle_minimize(hwnd, now_ms),
             EVENT_HIDE => {
                 self.pending_open.remove(&hwnd);
                 if self.cfg.cerrar_enabled() {
@@ -690,6 +692,11 @@ impl AnimCore {
     pub fn register_active(&mut self, anim: ActiveAnim) {
         self.active.push(anim);
     }
+    pub fn cancel_active(&mut self, hwnd: isize) -> bool {
+        let n = self.active.len();
+        self.active.retain(|a| a.hwnd != hwnd);
+        self.active.len() != n
+    }
     pub fn finish_elapsed(&mut self, now_ms: i64, cfg: &WindowAnimationConfig) -> Vec<isize> {
         let mut finished = Vec::new();
         self.active.retain(|a| {
@@ -733,6 +740,48 @@ mod tests {
             win_x: 10,
             win_y: 10,
             monitor: Some((0, 0, 1920, 1080, false)),
+        }
+    }
+
+    #[test]
+    fn quick_minimize_replaces_open_and_repeated_restore_leaves_no_deadline() {
+        let cfg = WindowAnimationConfig {
+            anim_ventanas: true,
+            ..Default::default()
+        };
+        let mut core = AnimCore::new(cfg);
+        let facts = facts("Fixture");
+        let hwnd = 7;
+        for cycle in 0..300 {
+            let start = cycle * 1_000;
+            let gen = core.generation(hwnd);
+            let active = |kind, started_ms| ActiveAnim {
+                hwnd,
+                pid: facts.pid,
+                gen,
+                kind,
+                started_ms,
+                genie_target: (-100, 900),
+                genie_fallback: false,
+                bounds: (-550, 50, 500, 400),
+            };
+            core.register_active(active(AnimKind::Open, start));
+            assert_eq!(
+                core.on_event(EVENT_MINIMIZE_START, hwnd, &facts, true, start + 10),
+                [
+                    AnimCommand::CancelOverlay(hwnd),
+                    AnimCommand::StartGenieRequest(hwnd)
+                ]
+            );
+            core.register_active(active(AnimKind::Genie, start + 10));
+            let restore = core.on_event(EVENT_MINIMIZE_END, hwnd, &facts, true, start + 25);
+            assert_eq!(restore.first(), Some(&AnimCommand::CancelOverlay(hwnd)));
+            if cycle % 2 == 0 {
+                core.on_event(EVENT_DESTROY, hwnd, &facts, false, start + 30);
+            }
+            core.tick(start + 700, &|_| false);
+            assert_eq!(core.active_count(), 0);
+            assert_eq!(core.wake_ms(start + 700), None);
         }
     }
 
