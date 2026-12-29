@@ -1,5 +1,16 @@
 # RUST-ARQUITECTURA — Estado y grafo
 
+### Animaciones de ventana v33
+
+`TaskbarRuntime` ajusta los rangos de sus dos suscripciones
+WinEvent. `AnimCore` recibe los eventos con un reloj monotónico
+inyectable y decide inicio, cancelación y plazo. `AnimEngine`
+solicita la captura al trabajador de UI existente y presenta
+en una superficie por capas superior, sin activación ni entrada.
+Cada Genie conserva su propia fuente DIB. Tras completar o
+cancelar, el overlay se destruye y el bucle deja de despertarse
+por esa animación. [Inventario y límites](RUST-PENDIENTES-V33.md).
+
 ### Diagnóstico de CPU v32
 
 La compilación de medición se obtiene con `build-rust.ps1

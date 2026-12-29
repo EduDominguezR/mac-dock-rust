@@ -1,5 +1,13 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
+## Ronda v33
+
+v32 permanece publicada. La [detección de Defender en el EXE
+extraído del portable](RUST-DEFENDER.md#detección-en-el-portable-v32)
+obliga a tratar sus artefactos publicados como señalados. La
+campaña se detuvo antes de crear un candidato de entrega.
+Consúltese el [informe v33](INFORME-CIERRE-V33.md).
+
 ## Ronda v32
 
 v32 se publicó localmente en `dist-rust` y `Releases-rust`.

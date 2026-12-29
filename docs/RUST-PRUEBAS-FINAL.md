@@ -1,5 +1,11 @@
 # Pruebas finales de MacDock Rust · v9
 
+## Ronda v33
+
+El [informe v33](INFORME-CIERRE-V33.md#d-fotogramas) separa
+las acciones comprobadas con BitBlt en escritorio, los ensayos
+del motor y la aceptación pendiente del EXE exacto.
+
 ## Ronda v32
 
 El [informe v32](INFORME-CIERRE-V32.md) recoge dos ventanas

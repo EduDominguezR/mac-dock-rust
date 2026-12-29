@@ -1,5 +1,10 @@
 # RUST-MEMORIA — Presupuesto y desglose de memoria (MacDock Rust)
 
+v33: cada capa de animación tiene su imagen y, para Genie, una
+fuente DIB propia; se liberan al terminar o cancelarse. La
+regresión del presupuesto de memoria y CPU queda registrada en
+el [informe v33](INFORME-CIERRE-V33.md#e-puertas).
+
 Las cifras por hilo de v32 y el tiempo de pared de GDI están
 separados en [la atribución de CPU](INFORME-CIERRE-V32.md#d-dónde-se-gasta-la-cpu-de-vivo).
 Un descenso de capturas completas no se contabiliza como ahorro

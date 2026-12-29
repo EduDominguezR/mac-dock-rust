@@ -2,6 +2,16 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v33
+
+- Se conserva el valor inicial de C# (`AnimVentanas=0`) y la
+  preferencia de movimiento de Windows. Ajustes explica la
+  dependencia; el agente no cambia la preferencia.
+- La capa reproduce los píxeles capturados y se deja que Windows
+  ejecute la acción. No se cambia el estilo de ventanas ajenas ni
+  se suprime su transición nativa. La apertura puede coexistir
+  brevemente con la ventana real.
+
 ## Ronda v32
 
 - El candidato conserva v28 como referencia para cadencia, píxeles
