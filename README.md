@@ -68,6 +68,12 @@ El binario de prueba midió **0,244949 % de CPU** con fondo cambiante:
 Las [pruebas de v31](docs/RUST-PRUEBAS-FINAL.md#ronda-v31) corresponden
 a una compilación de evaluación. La entrega sigue siendo v28.
 
+Con un fondo animado, elige Esmerilado o Estático si quieres
+reducir el uso de CPU. En el [banco de v32](docs/INFORME-CIERRE-V32.md),
+con el mismo fondo cambiante y tres ventanas por modo, las medianas
+fueron 0,445 % en Vivo, 0,028 % en Esmerilado y 0,016 % en Estático.
+Son resultados del candidato v32 con ese fondo de prueba.
+
 ## Límites, Defender y preguntas frecuentes
 
 - **NO VERIFICADO:** Win y Espacio físicos, Windows 10, segundo monitor y escalas mixtas,
@@ -185,6 +191,12 @@ binary used **0.244949% CPU** with a changing backdrop: **NOT APPROVED**.
 See [the comparison and its limits](docs/RUST-PRUEBAS-FINAL.md#vivo-con-fondo-cambiante).
 The [v31 test results](docs/RUST-PRUEBAS-FINAL.md#ronda-v31) are for an
 evaluation build. The published release is still v28.
+
+With animated wallpaper, choose Frosted or Static to reduce CPU
+use. In the [v32 benchmark](docs/INFORME-CIERRE-V32.md), using the
+same changing backdrop and three measurement windows per mode,
+median CPU was 0.445% for Live, 0.028% for Frosted, and 0.016% for
+Static. These results are for the v32 candidate with that test backdrop.
 
 ### Limitations, Defender and FAQ
 
