@@ -27,9 +27,41 @@ demostrada**. La reutilización no entra en el candidato.
 
 ## C. Mediciones v28 y v32
 
-NO VERIFICADA la comparación v32. En rondas anteriores, el
-mismo EXE v28 dio 0,454852 % y 0,368432 % con fondo cambiante.
-Esa variación entre rondas no es un intervalo de confianza.
+Medianas del A/B intercalado con los dos EXE exactos:
+
+| Perfil y fondo | Ventanas por EXE | Privada v28 → v32 (MiB) | CPU v28 → v32 |
+|---|---:|---:|---:|
+| BASE, fijo | 3 | 7,43 → 7,42 | 0,000000 % → 0,000000 % |
+| COMPLETO, fijo | 3 | 11,75 → 11,78 | 0,041057 % → 0,054728 % |
+| COMPLETO, Vivo cambiante | 5 | 11,93 → 11,29 | 0,414815 % → 0,378760 % |
+
+Vivo cambiante: mediana de **2,290 → 2,399 capturas/s**, con
+**1,933 → 2,213 capturas/s** en el peor tramo completo por EXE.
+En cuatro de cinco pares subió la tasa; en el quinto fue
+2,354 → 2,318 capturas/s. No hubo fallos de captura registrados.
+La CPU mediana bajó 0,0361 puntos porcentuales (8,7 % relativo);
+los rangos se solapan y no se atribuye un ahorro al cambio.
+Las ventanas cambiantes duraron 185,51–185,65 s, con el fondo
+propio a 8,96–8,98 cambios/s y CPU del sistema de 3,77–5,49 %.
+
+Se descartaron dos intentos de COMPLETO fijo por cambio de
+`GetLastInputInfo` (v28 a las 13:53 y v32 a las 14:00). Se completó
+cada celda con un reintento válido. Los intentos descartados no
+entran en las medianas.
+
+Comparativo separado de tres ventanas por modo con el mismo
+EXE v32, fondo e INI COMPLETO salvo el modo de cristal:
+
+| Modo | CPU mediana | Privada mediana (MiB) | CPU del sistema |
+|---|---:|---:|---:|
+| Vivo | 0,445391 % | 11,25 | 3,013690 % |
+| Esmerilado | 0,028418 % | 11,13 | 2,121528 % |
+| Estático | 0,015787 % | 10,64 | 2,250750 % |
+
+Vivo cambiante queda **NO APROBADA** frente al 0,1 % absoluto.
+Para fondos animados, Esmerilado y Estático consumieron menos CPU
+en este banco. El resultado corresponde al candidato y al fondo
+de prueba; no hay una medición equivalente con fondos de terceros.
 
 ## D. Dónde se gasta la CPU de Vivo
 
@@ -79,18 +111,45 @@ no estimaciones de CPU. Evidencia:
 
 ## E. Puertas
 
-Validación del candidato pendiente.
+Compilación GNU del árbol `66f6d96`, 2 115 072 B. Comprobados el
+PE x64, la versión `3.7.0.0`, los recursos, el manifiesto
+`asInvoker` y `PerMonitorV2` y la ausencia de las marcas de arnés
+en ASCII y UTF-16LE. Los ZIP de evaluación se extrajeron en
+carpetas nuevas; sus tres EXE coinciden con el candidato.
+
+- `fmt` y Clippy aprobados en ambos perfiles de compilación.
+  Unitarias: 437 normales y 440 con arnés, 15 crates por suite.
+  Finder recorrió 20 000 entradas. Los hooks de teclado, ratón y
+  WinEvent pasaron 300 reentradas independientes cada uno.
+- Pasaron 60 ciclos y 300 reentradas por cada una de 15 clases,
+  Isla (300), Centro (48), TaskbarCreated, ModoJuego, CristalPaneles,
+  Lanzador en frío/caliente y las 36 celdas de Lupa.
+- Estático conservó los hashes claro y oscuro y el halo frente
+  a v28. Pasaron 300 toques Win marcados y 20/20 de Espacio en
+  Explorer propio. Instalación y desinstalación: modo seco, salida 0.
+- Portable: 899,020 s, 194 aperturas, cero eventos de aplicación.
+- Baterías y mezclador con sesión propia: en validación.
 
 ## F. Defender
 
 Entrada: protección activa, firmas `1.469.10.0`, diez IDs
 observados de catorce admitidos.
+Escaneo estático por ruta exacta sin detecciones en el EXE
+de evaluación ni en los tres EXE extraídos de sus ZIP.
 
 ## G. Archivos y hashes
 
 Entrada: los 39 C# coinciden con el juez y los doce archivos
 publicados con el inventario anterior. El EXE de v28 tiene SHA-256
 `95DF35F17AB7548C4A4D3A9B32151D9BD5ECF4548BA7039070A75A2008ECB3B5`.
+
+Paquetes de evaluación en `%TEMP%\opencode\v32\candidato-v32`:
+
+| Archivo | SHA-256 |
+|---|---|
+| `MacDock.exe` | `C9358A7D984848779339BEBAF043B7F0D078029FB9D85469FE3B80D2D7B2CEF4` |
+| `MacDock-Portable.zip` | `9804F4522EFF2A54A74148F23BAA4853759CE08ACA1501C56A3E00E377C6E450` |
+| `MacDock-Instalador.zip` | `E6A087243A8F11C76CFEFCF125158AA948014A43F1E0B242E692EAA85F2AB862` |
 
 ## H. Disco
 
@@ -102,6 +161,11 @@ publicados con el inventario anterior. El EXE de v28 tiene SHA-256
 No se atribuye una causa al incidente histórico de CoreMessaging
 `28246`, WER `28247–28248`.
 
+Revisión del controlador a las 16:04: etapas de reposo, modos,
+calidad y escritorio terminadas. La sonda de Baterías comenzó a
+las 16:02 y estaba escribiendo evidencia nueva. No se encontró
+una celda atascada ni se cerraron procesos.
+
 ## J. Validación manual
 
 Pendientes Win y Espacio físicos, Windows 10, monitor secundario,
@@ -110,5 +174,5 @@ el fondo animado habitual.
 
 ## K. Siguiente prioridad
 
-Comprobar que el EXE exacto recupera la cadencia de v28 en el
-comparativo intercalado y que supera todas las puertas de entrega.
+Cerrar la validación de Baterías y mezclador y cotejar la
+integridad de salida antes de decidir sobre la entrega.

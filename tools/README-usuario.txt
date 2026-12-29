@@ -12,6 +12,12 @@ un fondo animado que cambie los píxeles capturados puede provocar
 ese régimen. El portable completó 203 aperturas en 15 minutos de
 uso mixto, sin eventos de aplicación.
 
+Con un fondo animado, elige Esmerilado o Estático si quieres
+reducir el uso de CPU. En el banco del candidato v32, con el mismo
+fondo cambiante y tres ventanas por modo, la mediana fue 0,445 %
+en Vivo, 0,028 % en Esmerilado y 0,016 % en Estático. Son resultados
+de ese fondo de prueba. Véase docs/INFORME-CIERRE-V32.md.
+
 Portable: verifica MacDock-Portable.zip con SHA256SUMS.txt de la
 misma entrega. Extrae el ZIP completo, comprueba MacDock.exe y
 ábrelo. Cierra MacDock desde su menú antes de cambiar de versión.
@@ -54,6 +60,12 @@ memory and 0.040004% CPU. Live glass with a changing backdrop:
 the capture rate; animated wallpaper that changes captured pixels
 can cause that result. The portable build completed 203 panel
 openings in 15 minutes of mixed use, with no application events.
+
+With animated wallpaper, choose Frosted or Static to reduce CPU
+use. In the v32 candidate benchmark, using the same changing
+backdrop and three measurement windows per mode, median CPU was
+0.445% for Live, 0.028% for Frosted, and 0.016% for Static. These
+results are for that test backdrop. See docs/INFORME-CIERRE-V32.md.
 
 Portable: verify MacDock-Portable.zip against SHA256SUMS.txt from the
 same release. Extract the whole ZIP, verify MacDock.exe and open it.
