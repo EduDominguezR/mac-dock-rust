@@ -2,6 +2,12 @@
 
 ## Estado actual
 
+### Ronda v35: candidato aislado
+
+El árbol de evaluación incluye el motor de animaciones de `8ec634b`.
+La ronda no modifica la distribución. Véase el
+[informe v35](INFORME-CIERRE-V35.md).
+
 ### Ronda v34: cuarentena de v32
 
 Defender puso en cuarentena los EXE de `dist-rust` y

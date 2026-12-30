@@ -2,6 +2,12 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v35
+
+- Se evalúa el código que ya incluye `8ec634b` con el perfil
+  GNU de entrega. Los tres IDs de v32 quedan fuera de la lista
+  aceptada. La ronda no publica.
+
 ## Ronda v34
 
 - Se conservó el perfil GNU existente: la comparación PE v28/v32
