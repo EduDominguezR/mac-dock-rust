@@ -1,0 +1,10 @@
+/build/
+/rust/target/
+/dist/
+/Releases/
+/dist-rust/
+/Releases-rust/
+*.log
+modenginecrash.log
+/Entrega/
+*.zip

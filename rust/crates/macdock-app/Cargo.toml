@@ -1,0 +1,47 @@
+[package]
+name = "macdock-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description.workspace = true
+
+[[bin]]
+name = "MacDock"
+path = "src/main.rs"
+
+[[test]]
+name = "macdock_desktop"
+path = "src/main.rs"
+harness = false
+test = false
+required-features = ["test-harness"]
+
+[features]
+default = []
+test-harness = ["macdock-native/test-harness"]
+cpu-diagnostics = ["macdock-native/cpu-diagnostics"]
+herramientas-elevadas = ["macdock-native/herramientas-elevadas"]
+
+[dependencies]
+macdock-core = { path = "../macdock-core" }
+macdock-native = { path = "../macdock-native" }
+macdock-battery = { path = "../macdock-battery" }
+macdock-media = { path = "../macdock-media" }
+macdock-render = { path = "../macdock-render" }
+macdock-island = { path = "../macdock-island" }
+macdock-dock = { path = "../macdock-dock" }
+macdock-finder = { path = "../macdock-finder" }
+macdock-launcher = { path = "../macdock-launcher" }
+macdock-installer = { path = "../macdock-installer" }
+macdock-control-center = { path = "../macdock-control-center" }
+
+[dev-dependencies]
+windows = { version = "0.62", features = [
+    "Foundation",
+    "Media",
+    "Media_Control",
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_System_Com",
+    "Win32_System_WinRT",
+] }

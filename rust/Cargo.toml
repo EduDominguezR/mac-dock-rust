@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/macdock-core",
+    "crates/macdock-native",
+    "crates/macdock-render",
+    "crates/macdock-battery",
+    "crates/macdock-media",
+    "crates/macdock-installer",
+    "crates/macdock-dock",
+    "crates/macdock-island",
+    "crates/macdock-menubar",
+    "crates/macdock-launcher",
+    "crates/macdock-finder",
+    "crates/macdock-spotlight",
+    "crates/macdock-quicklook",
+    "crates/macdock-control-center",
+    "crates/macdock-app",
+]
+
+[workspace.package]
+version = "3.7.0"
+edition = "2021"
+license = "MIT"
+description = "MacDock en Rust — puerto de MacDock (C# WinForms/GDI+)"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
