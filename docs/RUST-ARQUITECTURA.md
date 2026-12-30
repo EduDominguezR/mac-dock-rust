@@ -1,5 +1,10 @@
 # RUST-ARQUITECTURA — Estado y grafo
 
+### Ronda v35
+
+Se conserva el motor de `8ec634b`. La evaluación no modifica
+los rangos WinEvent ni la preferencia de movimiento de Windows.
+
 ### Ronda v34
 
 No se cambió el motor de animación ni la arquitectura de entrega.

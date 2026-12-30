@@ -137,6 +137,17 @@ de cada comportamiento al veredicto de Defender.
   Estas opciones afectan al tamaño y a los símbolos; no se midió su
   efecto en el veredicto. No se cambiaron.
 
+## Evaluación estática v35
+
+El 30/12/2026, Defender escaneó por ruta exacta el EXE GNU
+de `112c625`, SHA-256
+`B87ED479D45BB3A09FACB5EB022AC5B50D606150A1D581F61B5C9B775076CF8A`.
+Con firmas `1.469.41.0`, no encontró amenazas y el cotejo
+posterior no mostró IDs nuevos. La guardia de ejecución mantuvo
+el bloqueo por las tres cuarentenas históricas de v32.
+El resultado no confirma un falso positivo en v32. Véase el
+[informe v35](INFORME-CIERRE-V35.md#f-defender).
+
 ## Detecciones de v32 y cuarentena
 
 Las tres detecciones del 29/12/2026 corresponden a

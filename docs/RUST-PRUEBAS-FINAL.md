@@ -1,5 +1,12 @@
 # Pruebas finales de MacDock Rust · v9
 
+## Ronda v35
+
+`cargo fmt --check` y Clippy con `-D warnings`, normal y con
+arnés, aprobados. Los resultados de v33 no acreditan
+visibilidad ni regresión del EXE v35. Véase el
+[informe de evaluación](INFORME-CIERRE-V35.md).
+
 ## Ronda v34
 
 [Evidencias de la investigación](INFORME-CIERRE-V34.md): PE

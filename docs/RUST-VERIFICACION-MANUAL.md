@@ -1,5 +1,12 @@
 # Verificación manual de MacDock Rust
 
+## Ronda v35
+
+El [informe v35](INFORME-CIERRE-V35.md) distingue el escaneo
+estático de la validación visual. Para esta última se requiere
+una sesión de prueba con ventanas propias y efectos de Windows
+permitidos; en la consola consultada estaban desactivados.
+
 ## Ronda v34: alcance de la comprobación
 
 Las detecciones v32 se pueden contrastar en el Historial de

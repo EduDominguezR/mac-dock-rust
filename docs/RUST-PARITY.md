@@ -1,5 +1,8 @@
 # RUST-PARITY — Mapa de paridad C# → Rust
 
+v35: la visibilidad de minimizar, restaurar, cerrar y lanzar
+sigue **NO VERIFICADA**. [Estado de las pruebas](INFORME-CIERRE-V35.md#d-animaciones).
+
 v34 no añade resultados de paridad: minimizar, restaurar,
 cerrar y lanzar siguen **NO VERIFICADAS** en pantalla para
 `8ec634b`. [Puertas de animación](INFORME-CIERRE-V34.md#e-animaciones-y-puertas).
