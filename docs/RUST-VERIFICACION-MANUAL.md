@@ -1,5 +1,14 @@
 # Verificación manual de MacDock Rust
 
+## Ronda v38b
+
+No hay candidato de fondo y bloqueo para validar en esta ronda.
+Los árboles recuperados de v36 y v37 requieren una sesión aislada
+que pase la guardia de ejecución. La prueba de fondo y bloqueo
+queda pendiente de identificar su ruta de aplicación y de disponer
+de un respaldo verificable del estado anterior si se autoriza una
+prueba real.
+
 ## Ronda v35
 
 El [informe v35](INFORME-CIERRE-V35.md) distingue el escaneo
