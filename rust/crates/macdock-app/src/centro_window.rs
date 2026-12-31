@@ -3076,7 +3076,7 @@ pub fn run_centro_window(
     let buffer_h = buffer.clone();
     let Some(mut window) = LayeredWindow::create_opaque(
         "MacDockCentro",
-        "Centro de Control",
+        "Centro de Control de EDRIONYX",
         x,
         y,
         width.max(1),
@@ -4456,7 +4456,7 @@ mod tests {
             let mut state = skeleton_state(&Config::default(), 1.25, true, capsules, 0);
             let mut sample = MediaData {
                 title: "Prueba".into(),
-                app: "MacDock".into(),
+                app: "EDRIONYX".into(),
                 playing: false,
                 thumb: None,
             };

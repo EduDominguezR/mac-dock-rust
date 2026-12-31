@@ -43,7 +43,7 @@ pub fn request(kind: PowerKind) -> bool {
             kind,
             &|| crate::anim_engine::now_ms(),
             &|k| macdock_native::win32::message_box_yes_no(confirm_text(k), confirm_title(k)),
-            &mut |msg| macdock_native::win32::message_box_warning(msg, "MacDock"),
+            &mut |msg| macdock_native::win32::message_box_warning(msg, "EDRIONYX"),
             &mut || {},
         )
     })

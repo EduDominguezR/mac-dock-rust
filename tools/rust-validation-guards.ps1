@@ -178,7 +178,8 @@ public static class MacDockValidationInput {
             var name = new System.Text.StringBuilder(128);
             if (windowClass.Length == 0) {
                 GetWindowTextW(hwnd, name, name.Capacity);
-                if (name.ToString() != "MacDockWindow") return true;
+                string title = name.ToString();
+                if (title != "EDRIONYX" && title != "MacDockWindow") return true;
             } else {
                 GetClassNameW(hwnd, name, name.Capacity);
                 var actual = name.ToString();
@@ -326,8 +327,8 @@ function Invoke-ValidationScan([string]$Path, [datetime]$Since, [string]$Expecte
 }
 
 function Assert-ValidationNoMacDock {
-    if (Get-Process -Name '*MacDock*' -ErrorAction SilentlyContinue) {
-        throw 'Hay un proceso MacDock abierto. No se iniciará otro.'
+    if (Get-Process -Name '*MacDock*', 'Edrionyx' -ErrorAction SilentlyContinue) {
+        throw 'Hay un proceso EDRIONYX o MacDock abierto. No se iniciará otro.'
     }
 }
 
@@ -397,7 +398,7 @@ function Get-ValidationUnitExecutables([string[]]$CargoJson, [string]$Target) {
         }
         $path = [IO.Path]::GetFullPath($message.executable)
         if (!$path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) -or
-            [IO.Path]::GetFileName($path) -notmatch '^(MacDock|macdock_[a-z_]+)-[a-f0-9]{16}\.exe$') {
+            [IO.Path]::GetFileName($path) -notmatch '^(Edrionyx|MacDock|macdock_[a-z_]+)-[a-f0-9]{16}\.exe$') {
             throw "Ejecutable de pruebas inesperado: $path"
         }
         $path

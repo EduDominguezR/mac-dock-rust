@@ -8,14 +8,14 @@
 /// Bandera de la instancia nueva (`AdminRestart.Argument`).
 pub const ARGUMENT: &str = "--admin";
 
-pub const ERR_INVALID_PATH: &str = "No se pudo validar la ruta de MacDock.exe.";
+pub const ERR_INVALID_PATH: &str = "No se pudo validar la ruta del ejecutable de EDRIONYX.";
 pub const ERR_CANCELLED: &str =
-    "Cancelaste el permiso de administrador. MacDock sigue abierto como estaba.";
+    "Cancelaste el permiso de administrador. EDRIONYX sigue abierto como estaba.";
 pub const ERR_CHILD_EXITED: &str =
-    "La nueva instancia se cerró al arrancar. MacDock sigue abierto como estaba.";
+    "La nueva instancia se cerró al arrancar. EDRIONYX sigue abierto como estaba.";
 pub const ERR_SHELL_NO_START: &str =
-    "El shell no inició la copia estándar. MacDock sigue abierto como estaba.";
-const LAUNCH_ERROR_PREFIX: &str = "Windows no pudo reiniciar MacDock: ";
+    "El shell no inició la copia estándar. EDRIONYX sigue abierto como estaba.";
+const LAUNCH_ERROR_PREFIX: &str = "Windows no pudo reiniciar EDRIONYX: ";
 
 /// `ValidPath`: absoluta, `.exe` (sin distinción) y existente.
 pub fn valid_path(path: &str, exists: impl Fn(&str) -> bool) -> bool {
@@ -59,9 +59,9 @@ pub fn launch_error(native_error: Option<i32>, message: &str) -> String {
 /// Texto de confirmación para reiniciar como administrador.
 pub fn confirm_text(to_admin: bool) -> &'static str {
     if to_admin {
-        "Windows pedirá permiso de administrador (UAC).\n\nMacDock se cerrará y volverá a abrir con permisos de administrador hasta que lo cierres. No se guarda en la configuración y el autoarranque sigue siendo estándar. Un fallo con permisos de administrador afectaría a todo el equipo.\n\n¿Reiniciar ahora?"
+        "Windows pedirá permiso de administrador (UAC).\n\nEDRIONYX se cerrará y volverá a abrir con permisos de administrador hasta que lo cierres. No se guarda en la configuración y el autoarranque sigue siendo estándar. Un fallo con permisos de administrador afectaría a todo el equipo.\n\n¿Reiniciar ahora?"
     } else {
-        "MacDock se cerrará y volverá a abrir con permisos estándar. No se guarda en la configuración.\n\n¿Reiniciar ahora?"
+        "EDRIONYX se cerrará y volverá a abrir con permisos estándar. No se guarda en la configuración.\n\n¿Reiniciar ahora?"
     }
 }
 
@@ -77,9 +77,9 @@ pub fn status_title(admin: bool) -> &'static str {
 /// Nota de la fila de estado.
 pub fn status_note(admin: bool) -> &'static str {
     if admin {
-        "Los permisos se pierden al cerrar MacDock; el autoarranque sigue siendo estándar."
+        "Los permisos se pierden al cerrar EDRIONYX; el autoarranque sigue siendo estándar."
     } else {
-        "MacDock abrió con los permisos normales de tu cuenta."
+        "EDRIONYX abrió con los permisos normales de tu cuenta."
     }
 }
 
@@ -97,9 +97,9 @@ pub fn restart_note(admin: bool, same_user: bool) -> &'static str {
     if !same_user {
         "La cuenta elevada no coincide con tu perfil; reiniciar cambiaría la configuración guardada. Se desactiva."
     } else if admin {
-        "Pide confirmación; no se guarda y MacDock vuelve a estándar al cerrarse."
+        "Pide confirmación; no se guarda y EDRIONYX vuelve a estándar al cerrarse."
     } else {
-        "Pide confirmación de Windows (UAC); no se guarda y MacDock vuelve a estándar al cerrarse. Un fallo tendría permisos de administrador."
+        "Pide confirmación de Windows (UAC); no se guarda y EDRIONYX vuelve a estándar al cerrarse. Un fallo tendría permisos de administrador."
     }
 }
 
@@ -153,11 +153,11 @@ mod tests {
         assert_eq!(launch_error(Some(1223), "lo que sea"), ERR_CANCELLED);
         assert_eq!(
             launch_error(Some(5), "Acceso denegado"),
-            "Windows no pudo reiniciar MacDock: Acceso denegado"
+            "Windows no pudo reiniciar EDRIONYX: Acceso denegado"
         );
         assert_eq!(
             launch_error(None, "otro"),
-            "Windows no pudo reiniciar MacDock: otro"
+            "Windows no pudo reiniciar EDRIONYX: otro"
         );
     }
 }

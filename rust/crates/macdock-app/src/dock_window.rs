@@ -4948,10 +4948,10 @@ fn build_menu_items(state: &DockState, hit: Option<usize>) -> Vec<MenuItem> {
     }
     items.push(MenuItem::new("Lanzador", MenuAction::OpenLauncher));
     items.push(MenuItem::new(
-        "Ajustes de MacDock…",
+        "Ajustes de EDRIONYX…",
         MenuAction::OpenSettings,
     ));
-    items.push(MenuItem::new("Cerrar MacDock", MenuAction::CloseMacDock));
+    items.push(MenuItem::new("Cerrar EDRIONYX", MenuAction::CloseMacDock));
     items
 }
 
@@ -7607,7 +7607,7 @@ fn setup_dock(
         );
     let Some(window) = LayeredWindow::create(
         class_name,
-        "MacDockWindow",
+        "EDRIONYX",
         x,
         y,
         width,
@@ -9802,7 +9802,7 @@ pub fn run_dock_window(data_dir: &str, system_integration: bool, foreground: boo
                             right: left + size,
                             bottom,
                         };
-                        st.open_volume = Some((target, "MacDock".into(), icon));
+                        st.open_volume = Some((target, "EDRIONYX".into(), icon));
                     }
                 }
                 _ => {}

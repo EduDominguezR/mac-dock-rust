@@ -1,7 +1,9 @@
-MacDock Rust para Windows x64
-============================
+EDRIONYX para Windows x64
+========================
 
 ESPAÑOL
+
+Una experiencia de escritorio moderna para Windows.
 
 Comprobado en Windows 11. Windows 10: no verificado.
 
@@ -18,22 +20,20 @@ fondo cambiante y tres ventanas por modo, la mediana fue 0,445 %
 en Vivo, 0,028 % en Esmerilado y 0,016 % en Estático. Son resultados
 de ese fondo de prueba. Véase docs/INFORME-CIERRE-V32.md.
 
-En el código del candidato v36, las animaciones de ventana están
-desactivadas por defecto. Se activan en Ajustes > Animaciones.
-Las animaciones de ventana requieren activarlas en Ajustes de
-MacDock y permitir «Efectos de animación» en Windows. La visibilidad
+Las animaciones de ventana vienen apagadas en v37. Actívalas en
+Ajustes de EDRIONYX y permite «Efectos de animación» en Windows. La visibilidad
 de v33 con ambos activados sigue sin verificar.
 
-Portable: verifica MacDock-Portable.zip con SHA256SUMS.txt de la
-misma entrega. Extrae el ZIP completo, comprueba MacDock.exe y
-ábrelo. Cierra MacDock desde su menú antes de cambiar de versión.
+Portable: verifica Edrionyx-Portable.zip con SHA256SUMS.txt de la
+misma entrega. Extrae el ZIP completo y comprueba Edrionyx.exe.
+Cierra EDRIONYX desde su menú antes de cambiar de versión.
 
 Datos habituales: %LOCALAPPDATA%\MacDock. El portable también usa
-esta carpeta. Para usar datos aparte, ejecuta MacDock.exe --datos
+esta carpeta. Para usar datos aparte, ejecuta Edrionyx.exe --datos
 con una carpeta absoluta nueva como primer argumento.
 
-Instalación y desinstalación: MacDock-Instalador.zip incluye
-«Instalar MacDock.exe» y «Desinstalar MacDock.exe». Desde la consola,
+Instalación y desinstalación: Edrionyx-Instalador.zip incluye
+«Instalar Edrionyx.exe» y «Desinstalar Edrionyx.exe». Desde la consola,
 añade --dry-run para leer sus planes sin aplicar cambios.
 Sin --dry-run solicitan confirmación y pueden modificar archivos,
 accesos y el registro del usuario. El inicio con Windows es opcional.
@@ -45,7 +45,7 @@ un aviso, detente. No restaures archivos, no añadas exclusiones ni
 eludas el aviso. Registra SHA-256, hora y DetectionID si aparece.
 Revisión de Microsoft: consulta docs/RUST-DEFENDER.md en el proyecto.
 
-Si Inicio y el Lanzador se abren juntos, cierra MacDock y pon
+Si Inicio y el Lanzador se abren juntos, cierra EDRIONYX y pon
 LanzadorTeclaWin=0 en config.ini. Quick Look en el Explorador se
 desactiva por separado con QuickLookExplorer=0.
 El EXE entregado no usa los toques Win inyectados para abrir el
@@ -57,6 +57,8 @@ desbordamiento de la bandeja desde el Dock y diez desde la barra
 superior. Consulta docs/RUST-BARRIDO-V22.md en el proyecto.
 
 ENGLISH
+
+A modern desktop experience for Windows.
 
 Tested on Windows 11. Windows 10 is unverified.
 
@@ -73,22 +75,20 @@ backdrop and three measurement windows per mode, median CPU was
 0.445% for Live, 0.028% for Frosted, and 0.016% for Static. These
 results are for that test backdrop. See docs/INFORME-CIERRE-V32.md.
 
-Window animations are off by default in the v36 candidate code.
-Turn them on in Settings > Animations.
-Window animations require enabling them in MacDock Settings and
-allowing Animation effects in Windows. Visibility in v33 with both
+Window animations are off by default in v37. Enable them in EDRIONYX
+Settings and allow Animation effects in Windows. Visibility in v33 with both
 enabled is still unverified.
 
-Portable: verify MacDock-Portable.zip against SHA256SUMS.txt from the
-same release. Extract the whole ZIP, verify MacDock.exe and open it.
-Exit MacDock from its menu before changing versions.
+Portable: verify Edrionyx-Portable.zip against SHA256SUMS.txt from the
+same release. Extract the whole ZIP and verify Edrionyx.exe.
+Exit EDRIONYX from its menu before changing versions.
 
 Default data: %LOCALAPPDATA%\MacDock. The portable build uses it too.
-For separate data, run MacDock.exe --datos with a new absolute folder
+For separate data, run Edrionyx.exe --datos with a new absolute folder
 as the first argument.
 
-Setup and removal: MacDock-Instalador.zip includes
-“Instalar MacDock.exe” and “Desinstalar MacDock.exe”. Add --dry-run
+Setup and removal: Edrionyx-Instalador.zip includes
+“Instalar Edrionyx.exe” and “Desinstalar Edrionyx.exe”. Add --dry-run
 from a console to read their plans without applying changes.
 Without --dry-run they ask for confirmation and can change per-user
 files, shortcuts and registry entries. Starting with Windows is
@@ -100,7 +100,7 @@ stop. Do not restore files, add exclusions or bypass the warning.
 Record the SHA-256, time and DetectionID if shown. For a Microsoft
 review, see docs/RUST-DEFENDER.md in the project.
 
-If Start and Launcher open together, exit MacDock and set
+If Start and Launcher open together, exit EDRIONYX and set
 LanzadorTeclaWin=0 in config.ini. Disable Quick Look in Explorer
 separately with QuickLookExplorer=0.
 The released EXE does not use injected Win taps to open Launcher.

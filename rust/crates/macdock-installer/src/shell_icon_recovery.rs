@@ -12,7 +12,7 @@ pub const SHELL_ICONS_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Ex
 pub const NAMES: [&str; 2] = ["3", "4"];
 pub const ERR_INVALID: &str = "El respaldo de Carpetas azules no es válido o no está admitido.";
 pub const ERR_MISMATCH: &str =
-    "Los iconos actuales no coinciden con los modificados por MacDock. No se sobrescribieron.";
+    "Los iconos actuales no coinciden con los guardados. No se sobrescribieron.";
 pub const ERR_NOT_CONFIRMED: &str =
     "No se confirmó la restauración de Carpetas azules. Se conserva el respaldo.";
 pub const ERR_PUBLIC_FOLDER: &str = "No se pudo identificar la carpeta pública de Windows.";

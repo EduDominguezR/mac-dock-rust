@@ -8,9 +8,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\MacDockRust";
 const MENU: &[(&str, &str)] = &[
-    ("MacDock.lnk", ""),
-    ("Desinstalar MacDock.lnk", "--uninstall"),
-    ("Finder de MacDock.lnk", "--finder"),
+    ("EDRIONYX.lnk", ""),
+    ("Desinstalar EDRIONYX.lnk", "--uninstall"),
+    ("Finder de EDRIONYX.lnk", "--finder"),
 ];
 
 pub struct Paths {
@@ -52,8 +52,6 @@ impl Windows {
         for (name, _, text) in &mut values {
             if name == "MacDockSha256" {
                 text.clone_from(&record.digest);
-            } else if name == "DisplayName" {
-                *text = "MacDock (Rust)".to_owned();
             }
         }
         values
@@ -336,7 +334,7 @@ fn finish(
 }
 
 pub fn install(backend: &mut impl Backend, source: &Path, startup: bool) -> io::Result<()> {
-    let exe = backend.paths().data.join("MacDock.exe");
+    let exe = backend.paths().data.join(setup_plan::EXE_NAME);
     let registration = backend.registration()?;
     let bytes = fs::read(source)?;
     let old = read(&exe)?;
@@ -348,7 +346,7 @@ pub fn install(backend: &mut impl Backend, source: &Path, startup: bool) -> io::
                 .is_some_and(|record| record.digest.eq_ignore_ascii_case(&hash(old)))
     }) {
         return Err(io::Error::other(
-            "Se conservó un MacDock.exe no reconocido en la carpeta de destino.",
+            "Se conservó un Edrionyx.exe no reconocido en la carpeta de destino.",
         ));
     }
     let mut changes = Changes::default();
@@ -388,9 +386,9 @@ pub fn install(backend: &mut impl Backend, source: &Path, startup: bool) -> io::
 }
 
 pub fn uninstall(backend: &mut impl Backend, running: &Path) -> io::Result<bool> {
-    let exe = backend.paths().data.join("MacDock.exe");
+    let exe = backend.paths().data.join(setup_plan::EXE_NAME);
     let registration = backend.registration()?.ok_or_else(|| {
-        io::Error::other("No se encontró una instalación de MacDock Rust para este usuario.")
+        io::Error::other("No se encontró una instalación de EDRIONYX para este usuario.")
     })?;
     let bytes = read(&exe)?;
     let can_delete = !setup_plan::same_path(&exe.to_string_lossy(), &running.to_string_lossy())
@@ -496,8 +494,8 @@ mod tests {
     #[test]
     fn installs_upgrades_toggles_startup_and_removes_only_owned_files() {
         let mut backend = Sandbox::new("ciclo");
-        let source = backend.root.join("Instalar MacDock.exe");
-        let exe = backend.paths.data.join("MacDock.exe");
+        let source = backend.root.join("Instalar Edrionyx.exe");
+        let exe = backend.paths.data.join(setup_plan::EXE_NAME);
         let user = backend.paths.data.join("config.ini");
         let startup = backend.paths.startup.join("MacDock.lnk");
         fs::write(&source, b"version 1").unwrap();
@@ -553,8 +551,8 @@ mod tests {
     #[test]
     fn refuses_read_only_updates_and_rolls_back_failed_registration() {
         let mut backend = Sandbox::new("errores");
-        let source = backend.root.join("Instalar MacDock.exe");
-        let exe = backend.paths.data.join("MacDock.exe");
+        let source = backend.root.join("Instalar Edrionyx.exe");
+        let exe = backend.paths.data.join(setup_plan::EXE_NAME);
         fs::write(&source, b"version 1").unwrap();
         backend.fail_registration = true;
         assert!(install(&mut backend, &source, true).is_err());

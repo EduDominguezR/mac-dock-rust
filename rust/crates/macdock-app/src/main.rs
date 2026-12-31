@@ -57,8 +57,8 @@ static INTER_MEDIUM: &[u8] = include_bytes!("../../../../src/fonts/Inter-Medium.
 static INTER_SEMIBOLD: &[u8] = include_bytes!("../../../../src/fonts/Inter-SemiBold.ttf");
 
 const USAGE: &str = "\
-MacDock 3.7.0 (Rust) — puerto en curso del MacDock de C#
-Uso: MacDock [--datos <carpeta absoluta>] [opción]
+EDRIONYX 3.7.0 (Rust)
+Uso: Edrionyx.exe [--datos <carpeta absoluta>] [opción]
 
   --datos <carpeta>   Datos aislados para pruebas (rechaza la carpeta real)
   --primer-plano     Activar el Dock de diagnóstico con --datos bajo TEMP
@@ -67,7 +67,7 @@ Uso: MacDock [--datos <carpeta absoluta>] [opción]
   --spotlight         Abrir Spotlight (mensaje a la ventana)
   --launcher          Abrir el Lanzador (mensaje a la ventana)
   --settings          Abrir Ajustes (mensaje a la ventana)
-  --exit              Cerrar MacDock (mensaje a la ventana)
+  --exit              Cerrar EDRIONYX (mensaje a la ventana)
   --trim              Recortar memoria de la instancia en curso (mensaje)
   --install           Instalar para el usuario actual
   --uninstall         Desinstalar (pendiente: solo en seco, ver docs)
@@ -132,7 +132,9 @@ fn battery_probe() -> i32 {
 }
 
 fn message_to_dock(message_name: Option<&str>, plain: Option<u32>) -> bool {
-    let Some(hwnd) = find_window(None, Some("MacDockWindow")) else {
+    let Some(hwnd) =
+        find_window(None, Some("EDRIONYX")).or_else(|| find_window(None, Some("MacDockWindow")))
+    else {
         return false;
     };
     let msg = match (message_name, plain) {
@@ -519,7 +521,7 @@ fn main() {
         return;
     }
     if args.iter().any(|a| a == "--version") {
-        out("MacDock 3.7.0 (Rust)");
+        out("EDRIONYX 3.7.0 (Rust)");
         return;
     }
     #[cfg(feature = "test-harness")]
@@ -849,24 +851,30 @@ fn main() {
         .ok()
         .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().to_lowercase()))
         .unwrap_or_default();
-    let uninstall =
-        (!args.is_empty() && args[0] == "--uninstall") || exe_name == "desinstalar macdock";
+    let uninstall = (!args.is_empty() && args[0] == "--uninstall")
+        || matches!(
+            exe_name.as_str(),
+            "desinstalar edrionyx" | "desinstalar macdock"
+        );
     let install = !uninstall
-        && ((!args.is_empty() && args[0] == "--install") || exe_name == "instalar macdock");
+        && ((!args.is_empty() && args[0] == "--install")
+            || matches!(exe_name.as_str(), "instalar edrionyx" | "instalar macdock"));
     if uninstall || install {
         let dir = real_data_dir();
         if args.iter().any(|arg| arg == "--dry-run") {
             let exe = macdock_installer::setup_plan::exe_path(&dir);
             if uninstall {
-                out(&format!("Desinstalar MacDock (modo seco): retirar los accesos propios y el registro MacDockRust. Retirar {exe} solo si coincide con el SHA-256 registrado y no es el ejecutable en uso."));
+                out(&format!("Desinstalar EDRIONYX (modo seco): retirar los accesos propios y el registro de desinstalación. Retirar {exe} solo si coincide con el SHA-256 registrado y no es el ejecutable en uso."));
             } else {
-                out(&format!("Instalar MacDock (modo seco): copiar a {exe} si el destino está libre o pertenece a MacDock Rust, registrar MacDockRust y crear los accesos propios del menú Inicio. Inicio con Windows es opcional."));
+                out(&format!("Instalar EDRIONYX (modo seco): copiar a {exe} si el destino está libre o pertenece a EDRIONYX, registrar la aplicación y crear los accesos propios del menú Inicio. Inicio con Windows es opcional."));
             }
+            out("Menú Inicio: EDRIONYX, Desinstalar EDRIONYX y Finder de EDRIONYX.");
             out("Se conservan la configuración y los respaldos.");
             exit(0);
         }
         let user_registration = data_dir.eq_ignore_ascii_case(&dir);
-        let window_exists = macdock_native::find_window(None, Some("MacDockWindow")).is_some();
+        let window_exists = macdock_native::find_window(None, Some("EDRIONYX")).is_some()
+            || macdock_native::find_window(None, Some("MacDockWindow")).is_some();
         let dir_is_link = std::fs::symlink_metadata(&dir)
             .map(|m| m.file_type().is_symlink())
             .unwrap_or(false);
@@ -881,29 +889,29 @@ fn main() {
         {
             let maintenance = (|| -> std::io::Result<()> {
                 let _guard = macdock_native::Singleton::try_create("MacDock_Singleton_v1")
-                    .ok_or_else(|| std::io::Error::other("Cierra MacDock antes de continuar."))?;
+                    .ok_or_else(|| std::io::Error::other("Cierra EDRIONYX antes de continuar."))?;
                 let executable = std::env::current_exe()?;
                 let mut windows = macdock_installer::setup::Windows::for_user(PathBuf::from(&dir))?;
                 let message = if uninstall {
-                    "¿Quitar MacDock para este usuario? Se conservarán la configuración y los respaldos."
+                    "¿Quitar EDRIONYX para este usuario? Se conservarán la configuración y los respaldos."
                 } else {
-                    "¿Instalar MacDock para este usuario? Se conservarán la configuración y los respaldos."
+                    "¿Instalar EDRIONYX para este usuario? Se conservarán la configuración y los respaldos."
                 };
-                if !macdock_native::win32::message_box_yes_no(message, "MacDock") {
+                if !macdock_native::win32::message_box_yes_no(message, "EDRIONYX") {
                     return Ok(());
                 }
                 if uninstall {
                     let remaining = macdock_installer::setup::uninstall(&mut windows, &executable)?;
                     if remaining {
                         macdock_native::win32::message_box_warning(
-                            "Se quitaron los accesos y el registro. Se conservó MacDock.exe.",
-                            "MacDock",
+                            "Se quitaron los accesos y el registro. Se conservó Edrionyx.exe.",
+                            "EDRIONYX",
                         );
                     }
                 } else {
                     let startup = macdock_native::win32::message_box_yes_no(
-                        "¿Iniciar MacDock al entrar en Windows?",
-                        "MacDock",
+                        "¿Iniciar EDRIONYX al entrar en Windows?",
+                        "EDRIONYX",
                     );
                     macdock_installer::setup::install(&mut windows, &executable, startup)?;
                 }
@@ -911,7 +919,7 @@ fn main() {
             })();
             if let Err(error) = maintenance {
                 out(&error.to_string());
-                macdock_native::win32::message_box_error(&error.to_string(), "MacDock");
+                macdock_native::win32::message_box_error(&error.to_string(), "EDRIONYX");
                 exit(1);
             }
             exit(0);
@@ -1912,7 +1920,7 @@ pub(crate) fn run_spotlight_window_with_reopen(
     let handler_state = state.clone();
     let Some(mut window) = LayeredWindow::create(
         "MacDockSpotlight",
-        "Spotlight",
+        "Spotlight de EDRIONYX",
         x,
         y,
         width,
@@ -2574,7 +2582,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
         let titles = ["Reloj", "Calendario", "Batería de periféricos"];
         let mut ok = true;
         for title in titles {
-            let found = desktop_test_window(title);
+            let found = desktop_test_window(&format!("{title} de EDRIONYX"));
             let surface = found
                 .map(verify_window_surface)
                 .unwrap_or((false, false, false));
@@ -2604,7 +2612,7 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
             let _ = crate::player_window::tick();
             macdock_native::window::pump_for(16, &mut || {});
         }
-        let found = desktop_test_window("Reproductor de MacDock");
+        let found = desktop_test_window("Reproductor de EDRIONYX");
         let (visible, nonzero, drawn) = found
             .map(verify_window_surface)
             .unwrap_or((false, false, false));

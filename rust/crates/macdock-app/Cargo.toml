@@ -6,7 +6,7 @@ license.workspace = true
 description.workspace = true
 
 [[bin]]
-name = "MacDock"
+name = "Edrionyx"
 path = "src/main.rs"
 
 [[test]]

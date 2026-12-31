@@ -2571,7 +2571,7 @@ pub fn create_runtime(
     let cap_scale = scale;
     let window = LayeredWindow::create(
         "MacDockIsland",
-        "Isla dinámica",
+        "Isla dinámica de EDRIONYX",
         motion.0,
         motion.1,
         motion.2,
