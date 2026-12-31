@@ -2,6 +2,13 @@
 
 ## Estado actual
 
+### Ronda v38b: fusión local
+
+`main` conserva los dos commits del clon GitHub y los 563 de la ruta
+anterior. Las fuentes de v36 y v37 se cotejaron en árboles de recuperación;
+su incorporación y el trabajo de fondo y bloqueo siguen pendientes de
+validar la ejecución. Véase el [informe v38b](INFORME-CIERRE-V38B.md).
+
 ### Ronda v35: candidato aislado
 
 El árbol de evaluación incluye el motor de animaciones de `8ec634b`.

@@ -1,5 +1,13 @@
 # MacDock Rust y Microsoft Defender
 
+## Ronda v38b
+
+La guardia compartida volvió a rechazar los tres DetectionID históricos
+de v32, aunque su ThreatID no estaba activo. Firmas `1.469.58.0`,
+protección en tiempo real activa. La ronda no modificó la lista aceptada.
+El fondo de escritorio y el de bloqueo no se probaron en Windows;
+la auditoría completa queda pendiente de validar la base reconciliada.
+
 ## Ronda v26: verificación del paquete de v25
 
 La línea base tiene 14 DetectionIDs exactos. Al iniciar se observaron

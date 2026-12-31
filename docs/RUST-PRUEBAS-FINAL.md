@@ -1,5 +1,17 @@
 # Pruebas finales de MacDock Rust · v9
 
+## Ronda v38b
+
+La base reconciliada y los árboles recuperados de v36 y v37 pasaron
+formato, Clippy con `-D warnings` y enlace de las unitarias de los
+15 crates mediante `--no-run`, en las variantes normal y `test-harness`.
+El cotejo del PE anterior de v37, limitado a VERSIONINFO, confirmó
+la marca EDRIONYX y la ausencia de la marca anterior en sus campos.
+
+No se ejecutaron unitarias ni pruebas de escritorio. La guardia de
+Defender devolvió código 1 al encontrar los tres DetectionID de v32
+y los arranques quedaron **NO VERIFICADOS**.
+
 ## Ronda v35
 
 `cargo fmt --check` y Clippy con `-D warnings`, normal y con

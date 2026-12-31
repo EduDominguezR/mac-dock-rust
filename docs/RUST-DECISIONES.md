@@ -2,6 +2,17 @@
 
 Registro de decisiones autónomas (sin confirmaciones) y de limpiezas de disco.
 
+## Ronda v38b
+
+- Se preservaron los dos historiales con una fusión local de dos padres
+  a partir del bundle verificado. Se guardó `pre-merge-v38b` y se
+  aplicaron después los cambios sin commit de la ruta anterior.
+- Los cambios de v36 y v37 se conservan por separado hasta pasar sus
+  pruebas ejecutables. El trabajo de fondo y bloqueo mantiene el orden
+  acordado: primero validar la base, después comprobar si existe una
+  ruta automática. El diseño pedido para esa fase es apagado por
+  defecto y restauración explícita solo si existe un respaldo anterior.
+
 ## Ronda v35
 
 - Se evalúa el código que ya incluye `8ec634b` con el perfil
