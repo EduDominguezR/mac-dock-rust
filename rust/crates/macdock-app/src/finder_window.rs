@@ -5329,7 +5329,7 @@ pub(crate) fn run_finder_window_with_reopen(
     let state_handler = state.clone();
     let Some(mut window) = LayeredWindow::create(
         "MacDockFinder",
-        "Finder",
+        "Finder de EDRIONYX",
         x,
         y,
         width,

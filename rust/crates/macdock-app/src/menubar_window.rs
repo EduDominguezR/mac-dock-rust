@@ -125,7 +125,7 @@ fn system_menu_entries(
             push(
                 &mut v,
                 SystemAction::AppSettings,
-                "Ajustes de MacDock...",
+                "Ajustes de EDRIONYX...",
                 true,
             );
             v.push((None, CtxItem::sep()));
@@ -152,7 +152,7 @@ fn system_menu_entries(
             push(
                 &mut v,
                 SystemAction::AppSettings,
-                "Ajustes de MacDock...",
+                "Ajustes de EDRIONYX...",
                 true,
             );
         }
@@ -341,7 +341,7 @@ impl MenuBarWin {
         let ui_handler = ui.clone();
         let window = LayeredWindow::create(
             "MacDockMenuBar",
-            "MacDockMenuBar",
+            "Barra superior de EDRIONYX",
             x,
             y,
             w.max(1),
@@ -1360,7 +1360,7 @@ mod tests {
                 "Configuración",
                 "Administrador de tareas",
                 "",
-                "Ajustes de MacDock...",
+                "Ajustes de EDRIONYX...",
                 "",
                 "Suspender",
                 "Reiniciar...",
@@ -1376,7 +1376,7 @@ mod tests {
         let no_susp = system_menu_entries(false, false, true);
         assert!(!no_susp[idx].1.enabled);
         let no_set = system_menu_entries(false, true, false);
-        assert!(!labels(&no_set).contains(&"Ajustes de MacDock..."));
+        assert!(!labels(&no_set).contains(&"Ajustes de EDRIONYX..."));
     }
 
     #[test]
@@ -1387,7 +1387,7 @@ mod tests {
             vec![
                 "Administrador de tareas",
                 "",
-                "Ajustes de MacDock...",
+                "Ajustes de EDRIONYX...",
                 "",
                 "Suspender",
                 "Reiniciar...",

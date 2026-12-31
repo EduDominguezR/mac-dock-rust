@@ -434,7 +434,7 @@ impl VolumePopup {
             } else {
                 "MacDockVolume"
             },
-            "Volumen por aplicación",
+            "Volumen por aplicación de EDRIONYX",
             x,
             y,
             width,

@@ -197,7 +197,7 @@ impl Player {
         let layout = Rc::clone(&placement_input);
         let window = LayeredWindow::create_desktop(
             "MacDockPlayer",
-            "Reproductor de MacDock",
+            "Reproductor de EDRIONYX",
             macdock_native::Rect {
                 left: x,
                 top: y,

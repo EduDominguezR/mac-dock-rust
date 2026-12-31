@@ -137,7 +137,8 @@ pub fn evaluate_window(f: &WindowFacts) -> WinMeta {
     if f.process_path.is_empty() {
         return reject(&mut meta, "sin-ruta");
     }
-    if f.process_path.to_lowercase().ends_with("\\macdock.exe") {
+    let process_path = f.process_path.to_lowercase();
+    if process_path.ends_with("\\macdock.exe") || process_path.ends_with("\\edrionyx.exe") {
         return reject(&mut meta, "macdock");
     }
     if f.cloaked {
@@ -799,6 +800,8 @@ mod tests {
         assert_eq!(evaluate_window(&f).reason, "propia");
         let mut f = facts("X");
         f.process_path = r"C:\MacDock\MacDock.exe".into();
+        assert_eq!(evaluate_window(&f).reason, "macdock");
+        f.process_path = r"C:\MacDock\Edrionyx.exe".into();
         assert_eq!(evaluate_window(&f).reason, "macdock");
         let mut f = facts("X");
         f.width = 80;

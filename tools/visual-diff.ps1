@@ -3,7 +3,7 @@
 # y compara píxel a píxel con tools/visual_diff.py (tolerancia ±3, umbral 1 %).
 #
 # Uso: .\tools\visual-diff.ps1 -OriginalExe <exe temporal> -OriginalSha256 <SHA-256>
-# Requiere: build de Rust en %TEMP%\opencode\macdock-rust-target\debug\MacDock.exe
+# Requiere: build de Rust en %TEMP%\opencode\macdock-rust-target\debug\Edrionyx.exe
 # (cargo build -p macdock-app --features test-harness).
 # Las capturas y el mapa de calor quedan en docs\img\rust-vs-original\.
 # OJO: mueve el cursor real y lanza el MacDock original unos segundos; si
@@ -27,7 +27,7 @@ if (!$OriginalExe -or $OriginalSha256 -notmatch '^[a-f0-9]{64}$') {
 }
 if (-not $WorkDir) { $WorkDir = Join-Path $env:TEMP "opencode\dock-gate" }
 $datos = Join-Path $WorkDir "datos"
-if (-not $RustExePath) { $RustExePath = Join-Path $env:TEMP "opencode\macdock-rust-target\debug\MacDock.exe" }
+if (-not $RustExePath) { $RustExePath = Join-Path $env:TEMP "opencode\macdock-rust-target\debug\Edrionyx.exe" }
 if (-not $OutDir) { $OutDir = Join-Path $root "docs\img\rust-vs-original" }
 New-Item -ItemType Directory -Force $datos, $outDir, $WorkDir | Out-Null
 $rust = Test-ValidationBinary $RustExePath $ScanSince

@@ -1269,6 +1269,7 @@ pub fn system_battery() -> Option<(i32, bool, bool)> {
 const NEVER_NAP: &[&str] = &[
     "explorer.exe",
     "macdock.exe",
+    "edrionyx.exe",
     "spotify.exe",
     "obs64.exe",
     "obs32.exe",
@@ -1986,9 +1987,11 @@ pub fn launch_via_explorer(exe: &str, args: &str) -> bool {
 /// ¿Hay otra instancia de MacDock.exe en curso? (sondeo de procesos).
 pub fn other_instance_running() -> bool {
     let me = unsafe { GetCurrentProcessId() };
-    crate::win32::process_list()
-        .iter()
-        .any(|(pid, name)| *pid != me && name.eq_ignore_ascii_case("MacDock.exe"))
+    crate::win32::process_list().iter().any(|(pid, name)| {
+        *pid != me
+            && (name.eq_ignore_ascii_case("Edrionyx.exe")
+                || name.eq_ignore_ascii_case("MacDock.exe"))
+    })
 }
 
 /// Texto del sistema para un código Win32 (FormatMessage).
@@ -3115,7 +3118,10 @@ fn external_media_metadata(source: &str, title: &str, artist: &str) -> bool {
         .to_ascii_lowercase();
     let app = app.split('!').next().unwrap_or_default();
     !app.is_empty()
-        && !matches!(app, "macdock" | "macdock.exe" | "macdockwindow")
+        && !matches!(
+            app,
+            "macdock" | "macdock.exe" | "macdockwindow" | "edrionyx" | "edrionyx.exe"
+        )
         && !app.starts_with("macdock_")
         && (!title.trim().is_empty() || !artist.trim().is_empty())
 }

@@ -53,7 +53,7 @@ impl FixtureIcon {
         for (slot, c) in data
             .szTip
             .iter_mut()
-            .zip("MacDock · prueba aislada".encode_utf16())
+            .zip("EDRIONYX · prueba aislada".encode_utf16())
         {
             *slot = c;
         }

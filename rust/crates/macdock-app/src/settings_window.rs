@@ -578,9 +578,9 @@ fn data_size_text(data_dir: &str) -> String {
     let mut total = 0u64;
     walk(Path::new(data_dir), &mut total);
     if total >= 1024 * 1024 {
-        format!("Datos de MacDock: {:.1} MB", total as f64 / 1048576.0)
+        format!("Datos de EDRIONYX: {:.1} MB", total as f64 / 1048576.0)
     } else {
-        format!("Datos de MacDock: {} KB", total.div_ceil(1024))
+        format!("Datos de EDRIONYX: {} KB", total.div_ceil(1024))
     }
 }
 
@@ -639,6 +639,8 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
             vec![
                 Toggle("Modo eficiencia con batería (App Nap)", "app_nap"),
                 Toggle("Pantalla a 60 Hz con batería", "auto_refresh"),
+                Info("Acerca de EDRIONYX / About EDRIONYX".into()),
+                Info("A modern desktop experience for Windows.".into()),
             ],
         ),
         (
@@ -803,7 +805,7 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
         (
             "Spotlight y Finder".into(),
             vec![
-                Toggle("Usar el Finder de MacDock", "use_finder"),
+                Toggle("Usar el Finder de EDRIONYX", "use_finder"),
                 Toggle("Mostrar archivos ocultos", "finder_hidden"),
                 Choice(
                     "Vista del Finder por defecto",
@@ -834,7 +836,7 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 Toggle("Pausar las lecturas y el visualizador al jugar", "juego_pausa"),
                 Toggle("Ocultar Dock y barra en pantalla completa exclusiva", "juego_ocultar"),
                 Toggle("Desactivar ganchos globales al jugar", "juego_ganchos"),
-                Toggle("Reducir la prioridad de MacDock al jugar", "juego_prioridad"),
+                Toggle("Reducir la prioridad de EDRIONYX al jugar", "juego_prioridad"),
                 Text("Juegos manuales".into(), "juegos_manuales".into()),
                 Text("Ignorar estos programas".into(), "juegos_ignorar".into()),
                 Info("Separa los nombres de archivo .exe con punto y coma.".into()),
@@ -1083,11 +1085,12 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
             if let Some((backend, exe)) = startup_context(data_dir) {
                 use macdock_installer::setup_plan::AutoStartState::*;
                 match macdock_installer::setup::startup_status(&backend, &exe) {
-                    Ok(Disabled) => {
-                        rows.push(Button("Iniciar MacDock con Windows", Act::SetStartup(true)))
-                    }
+                    Ok(Disabled) => rows.push(Button(
+                        "Iniciar EDRIONYX con Windows",
+                        Act::SetStartup(true),
+                    )),
                     Ok(Enabled) => rows.push(Button(
-                        "Dejar de iniciar MacDock con Windows",
+                        "Dejar de iniciar EDRIONYX con Windows",
                         Act::SetStartup(false),
                     )),
                     Ok(Stale) => {
@@ -2710,7 +2713,7 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
             height,
             s,
             st.light,
-            "MacDock",
+            "EDRIONYX",
             &format!("¿Restaurar el valor original de «{title}»?"),
         );
     }
@@ -2721,12 +2724,12 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
             height,
             s,
             st.light,
-            "MacDock",
+            "EDRIONYX",
             macdock_installer::admin_restart::confirm_text(to_admin),
         );
     }
     if let Some(notice) = &st.admin_notice {
-        draw_confirm_dialog(canvas, width, height, s, st.light, "MacDock", notice);
+        draw_confirm_dialog(canvas, width, height, s, st.light, "EDRIONYX", notice);
     }
     if st.confirm_shell_icons {
         draw_confirm_dialog(
@@ -2735,7 +2738,7 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
             height,
             s,
             st.light,
-            "MacDock",
+            "EDRIONYX",
             macdock_installer::shell_icon_recovery::MSG_CONFIRM,
         );
     }
@@ -2871,7 +2874,7 @@ pub(crate) fn draw_shortcut_hint(
     canvas.fill_rounded_rect(pal.bg, r, 6.0 * scale);
     canvas.stroke_rounded_rect(pal.border, scale.max(1.0), r, 6.0 * scale);
     canvas.draw_text_named_styled(
-        "Ajustes de MacDock",
+        "Ajustes de EDRIONYX",
         "Inter",
         11.5 * scale,
         0,
@@ -2934,7 +2937,7 @@ pub fn run_settings_window(
     let state_handler = state.clone();
     let Some(mut window) = LayeredWindow::create(
         "MacDockSettings",
-        "Ajustes",
+        "Ajustes de EDRIONYX",
         x,
         y,
         width,

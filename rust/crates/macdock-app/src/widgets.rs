@@ -254,7 +254,7 @@ impl WidgetWindow {
         let queue = Rc::clone(&input);
         let window = LayeredWindow::create_desktop(
             "MacDockWidget",
-            kind.label(),
+            &format!("{} de EDRIONYX", kind.label()),
             rect,
             Box::new(move |hwnd, msg, w, l| {
                 let event = match msg {

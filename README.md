@@ -1,14 +1,19 @@
-# MacDock Rust
+# EDRIONYX
 
 [English](#english)
 
-## Qué es MacDock
+## Qué es EDRIONYX
 
-MacDock es un Dock inspirado en macOS para Windows, escrito en Rust.
+*Una experiencia de escritorio moderna para Windows.*
+
+EDRIONYX es un Dock inspirado en macOS para Windows, escrito en Rust.
 Es un proyecto independiente, sin afiliación con Apple. El código C#
 original se conserva como referencia.
 
 ## Requisitos y estado de la descarga
+
+El candidato local v37 se llama `Edrionyx.exe`. Sus paquetes
+`Edrionyx-Portable.zip` y `Edrionyx-Instalador.zip` no están publicados.
 
 - Windows 11 x64: probado en el entorno descrito en [las pruebas](docs/RUST-PRUEBAS-FINAL.md).
   Windows 10: **NO VERIFICADO**.
@@ -23,7 +28,7 @@ original se conserva como referencia.
 
 ## Primer inicio y controles
 
-Abre **Ajustes de MacDock** desde el menú contextual del Dock.
+Abre **Ajustes de EDRIONYX** desde el menú contextual del Dock.
 Las funciones siguientes están implementadas; el alcance de las
 pruebas por componente está en [RUST-PRUEBAS-FINAL](docs/RUST-PRUEBAS-FINAL.md).
 
@@ -43,12 +48,12 @@ portable. Guarda una copia de `config.ini` antes de cambiar de versión.
 Para probar sin usar esa carpeta, abre PowerShell junto al EXE y usa:
 
 ```powershell
-$datos = Join-Path $env:TEMP 'opencode\macdock-prueba'
+$datos = Join-Path $env:TEMP 'opencode\edrionyx-prueba'
 New-Item -ItemType Directory -Force -Path $datos | Out-Null
-.\MacDock.exe --datos $datos
+.\Edrionyx.exe --datos $datos
 ```
 
-No abras una segunda instancia si MacDock ya está activo. En reposo
+No abras una segunda instancia si EDRIONYX ya está activo. En reposo
 con fondo fijo y el perfil COMPLETO, v28 registró **11,84 MiB de
 memoria privada y 0,040004 % de CPU**. Con fondo cambiante y cristal
 Vivo: **0,447464 % de CPU, NO APROBADA** frente al 0,1 %.
@@ -70,9 +75,8 @@ con el mismo fondo cambiante y tres ventanas por modo, las medianas
 fueron 0,445 % en Vivo, 0,028 % en Esmerilado y 0,016 % en Estático.
 Son resultados del candidato v32 con ese fondo de prueba.
 
-En el código del candidato v36, las animaciones de ventana están
-desactivadas por defecto. Se activan en **Ajustes → Animaciones**.
-Las animaciones de ventana requieren el interruptor de MacDock y
+Las animaciones de ventana vienen apagadas en v37. Para activarlas, usa
+**Ajustes → Animaciones**. Requieren el interruptor de EDRIONYX y
 «Efectos de animación» de Windows. La visibilidad del candidato
 v33 con ambos activados sigue [sin verificar](docs/INFORME-CIERRE-V33.md).
 Defender señaló el EXE extraído del portable v32. Trata los
@@ -86,18 +90,18 @@ como señalados hasta que se revise la detección.
   demanda, UNC/USB y mantenimiento real. Consulta
   [las comprobaciones manuales](docs/RUST-VERIFICACION-MANUAL.md#ronda-v29-teclas-físicas-en-v28)
   y [el registro de límites](docs/RUST-PENDIENTES-V28.md).
-- **¿Aparece Inicio junto al Lanzador o MacDock se cierra?** Cierra
-  MacDock y pon `LanzadorTeclaWin=0` en `config.ini`. Consulta el
+- **¿Aparece Inicio junto al Lanzador o EDRIONYX se cierra?** Cierra
+  EDRIONYX y pon `LanzadorTeclaWin=0` en `config.ini`. Consulta el
   [informe del cierre registrado en v21](docs/RUST-FORENSE-V22.md).
 - **¿Win abre Inicio, pero no el Lanzador?** Si PowerToys Keyboard
   Manager, AutoHotkey, el software del teclado o un escritorio remoto
-  reenvían Win como entrada inyectada, MacDock ignora ese toque. Windows
+  reenvían Win como entrada inyectada, EDRIONYX ignora ese toque. Windows
   puede abrir Inicio según cómo se reenvíe la tecla. El icono del
   Lanzador en el Dock sigue disponible.
 - **¿Espacio afecta al Explorador?** Desactiva **Quick Look en el
   Explorador** (`QuickLookExplorer=0`). Esto no desactiva Quick Look
   dentro de Finder. Las dos opciones apagadas deshabilitan el hook de
-  teclado de MacDock.
+  teclado de EDRIONYX.
 - **¿Defender o SmartScreen muestra un aviso?** Los EXE no están
   firmados. No restaures archivos, no añadas exclusiones ni eludas el
   aviso. Anota SHA-256, hora y DetectionID si aparece y consulta
@@ -128,15 +132,20 @@ de desarrollo que puede requerir elevación) se excluyen de la entrega.
 
 ## English
 
-[Español](#macdock-rust)
+[Español](#edrionyx)
 
-### What MacDock is
+### What EDRIONYX is
 
-MacDock is a macOS-inspired dock for Windows, written in Rust.
+*A modern desktop experience for Windows.*
+
+EDRIONYX is a macOS-inspired dock for Windows, written in Rust.
 It is an independent project with no affiliation to Apple. The
 original C# code remains in the repository as a reference.
 
 ### Requirements and download status
+
+The local v37 candidate is named `Edrionyx.exe`. Its
+`Edrionyx-Portable.zip` and `Edrionyx-Instalador.zip` packages are unpublished.
 
 - Windows 11 x64 was tested in the environment described in the
   [test report](docs/RUST-PRUEBAS-FINAL.md). Windows 10 is **UNVERIFIED**.
@@ -151,7 +160,7 @@ original C# code remains in the repository as a reference.
 
 ### First run and controls
 
-Open **MacDock Settings** from the Dock context menu. The following
+Open **EDRIONYX Settings** from the Dock context menu. The following
 features are implemented; coverage by component is in the
 [test report](docs/RUST-PRUEBAS-FINAL.md).
 
@@ -171,12 +180,12 @@ portable build. Back up `config.ini` before changing versions.
 To test with separate data, open PowerShell next to the executable:
 
 ```powershell
-$data = Join-Path $env:TEMP 'opencode\macdock-test'
+$data = Join-Path $env:TEMP 'opencode\edrionyx-test'
 New-Item -ItemType Directory -Force -Path $data | Out-Null
-.\MacDock.exe --datos $data
+.\Edrionyx.exe --datos $data
 ```
 
-Do not open a second instance while MacDock is active. With a fixed
+Do not open a second instance while EDRIONYX is active. With a fixed
 backdrop and the COMPLETO test profile, v28 used **11.84 MiB of
 private memory and 0.040004% CPU** at idle. With a changing backdrop
 and Live glass: **0.447464% CPU, NOT APPROVED** against the 0.1% limit.
@@ -198,9 +207,8 @@ same changing backdrop and three measurement windows per mode,
 median CPU was 0.445% for Live, 0.028% for Frosted, and 0.016% for
 Static. These results are for the v32 candidate with that test backdrop.
 
-Window animations are off by default in the v36 candidate code.
-Turn them on in **Settings → Animations**.
-Window animations require both the MacDock switch and Windows
+Window animations are off by default in v37. Enable them in
+**Settings → Animations**. They require both the EDRIONYX switch and Windows
 Animation effects. The v33 candidate's visibility with both
 enabled is still [unverified](docs/INFORME-CIERRE-V33.md).
 Defender flagged the EXE extracted from the v32 portable ZIP.
@@ -214,17 +222,17 @@ as flagged pending review of the detection.
   OneDrive on-demand, UNC/USB and real setup or removal. See the
   [manual checks](docs/RUST-VERIFICACION-MANUAL.md#ronda-v29-teclas-físicas-en-v28)
   and the [known limitations](docs/RUST-PENDIENTES-V28.md).
-- **Start opens with the Launcher, or MacDock closes?** Exit MacDock
+- **Start opens with the Launcher, or EDRIONYX closes?** Exit EDRIONYX
   and set `LanzadorTeclaWin=0` in `config.ini`. See the
   [report on the crash recorded in v21](docs/RUST-FORENSE-V22.md).
 - **Win opens Start, but not the Launcher?** If PowerToys Keyboard
   Manager, AutoHotkey, keyboard software or a remote desktop forwards Win
-  as injected input, MacDock ignores the tap. Windows may open Start,
+  as injected input, EDRIONYX ignores the tap. Windows may open Start,
   depending on how the key is forwarded. You can still open the Launcher
   from the Dock.
 - **Space affects Explorer?** Turn off **Quick Look in Explorer**
   (`QuickLookExplorer=0`). Quick Look inside Finder stays available.
-  With both options off, MacDock disables its keyboard hook.
+  With both options off, EDRIONYX disables its keyboard hook.
 - **Defender or SmartScreen shows a warning?** The EXEs are unsigned.
   Do not restore files, add exclusions or bypass the warning. Record
   the SHA-256, time and DetectionID if shown and see

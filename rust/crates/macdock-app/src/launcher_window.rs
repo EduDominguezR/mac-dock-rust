@@ -2213,7 +2213,7 @@ pub fn run_launcher_window(
     let cols0 = grid_cols(width, scale);
     let Some(mut window) = LayeredWindow::create(
         "MacDockLauncher",
-        "Lanzador",
+        "Lanzador de EDRIONYX",
         x,
         y,
         width,

@@ -1,4 +1,4 @@
-# Compila MacDock (Rust) y deja el paquete en dist-rust\ y Releases-rust\ con SHA-256 verificado
+# Compila EDRIONYX y deja el paquete en dist-rust\ y Releases-rust\ con SHA-256 verificado
 # (smoke test Ola 0 previo a publicar: escaneo Defender, arranque real con --datos, ventana y --exit).
 # Uso:  .\build-rust.ps1
 # -SoloCompilar deja el ejecutable en el target, sin ejecutar ni empaquetar.
@@ -56,11 +56,12 @@ if ($windres) {
         '  BEGIN',
         '    BLOCK "0C0A04B0"',
         '    BEGIN',
-        '      VALUE "CompanyName", "MacDock"',
-        '      VALUE "FileDescription", "MacDock"',
+        '      VALUE "CompanyName", ""',
+        '      VALUE "FileDescription", L"EDRIONYX \x2014 A modern desktop experience for Windows."',
         '      VALUE "FileVersion", "3.7.0.0"',
-        '      VALUE "OriginalFilename", "MacDock.exe"',
-        '      VALUE "ProductName", "MacDock"',
+        '      VALUE "OriginalFilename", "Edrionyx.exe"',
+        '      VALUE "InternalName", "Edrionyx.exe"',
+        '      VALUE "ProductName", "EDRIONYX"',
         '      VALUE "ProductVersion", "3.7.0.0"',
         '    END',
         '  END',
@@ -89,32 +90,32 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "cargo build/rustc --release fallo." }
 } finally { Pop-Location }
 
-$exe = Join-Path $env:CARGO_TARGET_DIR "release\MacDock.exe"
+$exe = Join-Path $env:CARGO_TARGET_DIR "release\Edrionyx.exe"
 if (-not (Test-Path $exe)) { throw "No se encontro el exe compilado: $exe" }
 $hashExe = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash
 if ($SoloCompilar) {
     Get-Item -LiteralPath $exe | Select-Object FullName, Length
-    Write-Host "SHA-256 MacDock.exe = $hashExe"
+    Write-Host "SHA-256 Edrionyx.exe = $hashExe"
     return
 }
 New-Item -ItemType Directory -Force $dist, $releases | Out-Null
 
 # Rollback: conservar el paquete anterior en Releases-rust\anteriores antes de sobrescribir.
-$prevExe = Join-Path $dist "MacDock.exe"
+$prevExe = Join-Path $dist "Edrionyx.exe"
 if (Test-Path $prevExe) {
     $prevHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $prevExe).Hash.Substring(0, 8)
     $anteriores = Join-Path $releases "anteriores"
     New-Item -ItemType Directory -Force $anteriores | Out-Null
-    Copy-Item -LiteralPath $prevExe (Join-Path $anteriores ("MacDock-" + $prevHash + ".exe")) -Force
-    $prevZip = Join-Path $releases "MacDock-Portable.zip"
-    if (Test-Path $prevZip) { Copy-Item -LiteralPath $prevZip (Join-Path $anteriores ("MacDock-Portable-" + $prevHash + ".zip")) -Force }
+    Copy-Item -LiteralPath $prevExe (Join-Path $anteriores ("Edrionyx-" + $prevHash + ".exe")) -Force
+    $prevZip = Join-Path $releases "Edrionyx-Portable.zip"
+    if (Test-Path $prevZip) { Copy-Item -LiteralPath $prevZip (Join-Path $anteriores ("Edrionyx-Portable-" + $prevHash + ".zip")) -Force }
 }
 
 # Smoke test Ola 0: Defender, copia temporal, arranque real, ventana y --exit.
 $smokeRoot = Join-Path $env:TEMP "opencode\ola0-smoke"
 if (Test-Path $smokeRoot) { Remove-Item $smokeRoot -Recurse -Force }
 New-Item -ItemType Directory -Force (Join-Path $smokeRoot "datos") | Out-Null
-$smokeExe = Join-Path $smokeRoot "MacDock.exe"
+$smokeExe = Join-Path $smokeRoot "Edrionyx.exe"
 Copy-Item -LiteralPath $exe $smokeExe -Force
 try {
     Start-MpScan -ScanPath $smokeExe -ScanType CustomScan
@@ -157,11 +158,11 @@ Start-Sleep -Seconds 10
 if ($smokeProc.HasExited) { throw ("Smoke: el proceso salio antes de 10 s (codigo " + $smokeProc.ExitCode + ").") }
 # EnumWindows por pid: FindWindow desde PowerShell (virtualizado a 96 DPI)
 # no ve ventanas de procesos PerMonitorV2.
-if (-not [SmokeGui]::HasTitle([uint32]$smokeProc.Id, "MacDockWindow")) {
+if (-not [SmokeGui]::HasTitle([uint32]$smokeProc.Id, "EDRIONYX")) {
     Stop-Process -Id $smokeProc.Id -Force -ErrorAction SilentlyContinue
-    throw "Smoke: no se encontro la ventana MacDockWindow."
+    throw "Smoke: no se encontro la ventana EDRIONYX."
 }
-Write-Host "Smoke: ventana MacDockWindow presente."
+Write-Host "Smoke: ventana EDRIONYX presente."
 $exitProc = Start-Process -FilePath $smokeExe -ArgumentList "--datos", $smokeDatos, "--exit" -PassThru
 if (-not $exitProc.WaitForExit(10000)) { throw "Smoke: --exit no termino en 10 s." }
 if (-not $smokeProc.WaitForExit(10000)) { throw "Smoke: el proceso principal no salio tras --exit." }
@@ -171,32 +172,32 @@ Write-Host "Smoke: --exit correcto (salida 0)."
 Remove-Item $smokeRoot -Recurse -Force
 
 # dist-rust\
-Copy-Item -LiteralPath $exe (Join-Path $dist "MacDock.exe") -Force
-Copy-Item -LiteralPath (Join-Path $srcDir "MacDock.manifest") $dist -Force
+Copy-Item -LiteralPath $exe (Join-Path $dist "Edrionyx.exe") -Force
+Copy-Item -LiteralPath (Join-Path $srcDir "MacDock.manifest") (Join-Path $dist "Edrionyx.manifest") -Force
 Copy-Item -LiteralPath (Join-Path $srcDir "dock.ico") $dist -Force
 Copy-Item -LiteralPath (Join-Path $srcDir "fonts\OFL.txt") (Join-Path $dist "Inter-licencia-OFL.txt") -Force
 $leeme = Join-Path $root "tools\README-usuario.txt"
 Copy-Item -LiteralPath $leeme -Destination (Join-Path $dist "LEEME.txt") -Force
 
 # Verificación SHA-256 archivo a archivo
-$hashDist = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $dist "MacDock.exe")).Hash
-if ($hashExe -ne $hashDist) { throw "SHA-256 de dist-rust\MacDock.exe no coincide con el compilado." }
-Write-Host "SHA-256 MacDock.exe = $hashExe"
+$hashDist = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $dist "Edrionyx.exe")).Hash
+if ($hashExe -ne $hashDist) { throw "SHA-256 de dist-rust\Edrionyx.exe no coincide con el compilado." }
+Write-Host "SHA-256 Edrionyx.exe = $hashExe"
 
-# Releases-rust\MacDock-Portable.zip
+# Releases-rust\Edrionyx-Portable.zip
 $stage = Join-Path $env:CARGO_TARGET_DIR "portable-stage"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
-Copy-Item -LiteralPath $exe (Join-Path $stage "MacDock.exe") -Force
-Copy-Item -LiteralPath (Join-Path $srcDir "MacDock.manifest") $stage -Force
+Copy-Item -LiteralPath $exe (Join-Path $stage "Edrionyx.exe") -Force
+Copy-Item -LiteralPath (Join-Path $srcDir "MacDock.manifest") (Join-Path $stage "Edrionyx.manifest") -Force
 Copy-Item -LiteralPath (Join-Path $srcDir "dock.ico") $stage -Force
 Copy-Item -LiteralPath (Join-Path $srcDir "fonts\OFL.txt") (Join-Path $stage "Inter-licencia-OFL.txt") -Force
 Copy-Item -LiteralPath $leeme -Destination (Join-Path $stage "LEEME.txt") -Force
-$portableZip = Join-Path $releases "MacDock-Portable.zip"
+$portableZip = Join-Path $releases "Edrionyx-Portable.zip"
 Remove-Item $portableZip -ErrorAction SilentlyContinue
-$package = "MacDock.exe", "LEEME.txt", "Inter-licencia-OFL.txt", "MacDock.manifest", "dock.ico" |
+$package = "Edrionyx.exe", "LEEME.txt", "Inter-licencia-OFL.txt", "Edrionyx.manifest", "dock.ico" |
     ForEach-Object { Join-Path $stage $_ }
 Compress-Archive -LiteralPath $package -DestinationPath $portableZip
 $hashZip = (Get-FileHash -Algorithm SHA256 -LiteralPath $portableZip).Hash
-Write-Host "Listo: $dist\MacDock.exe"
+Write-Host "Listo: $dist\Edrionyx.exe"
 Write-Host "Listo: $portableZip (SHA-256 $hashZip)"

@@ -22,7 +22,7 @@ members = [
 version = "3.7.0"
 edition = "2021"
 license = "MIT"
-description = "MacDock en Rust — puerto de MacDock (C# WinForms/GDI+)"
+description = "EDRIONYX: A modern desktop experience for Windows."
 
 [profile.release]
 opt-level = "z"

@@ -3,6 +3,7 @@
 //! Nada de esto escribe en el registro ni en el Inicio real.
 
 pub const RELEASE_VERSION: &str = "3.7.0.0";
+pub const EXE_NAME: &str = "Edrionyx.exe";
 pub const LEGACY_RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\MacDock";
 pub const RUNTIME_CONFIG: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<configuration>\r\n  <startup><supportedRuntime version=\"v4.0\" sku=\".NETFramework,Version=v4.8\"/></startup>\r\n  <runtime><gcConcurrent enabled=\"false\"/><legacyUnhandledExceptionPolicy enabled=\"1\"/></runtime>\r\n</configuration>\r\n";
@@ -12,7 +13,7 @@ pub fn same_path(a: &str, b: &str) -> bool {
 }
 
 pub fn exe_path(dir: &str) -> String {
-    format!("{dir}\\MacDock.exe")
+    format!("{dir}\\{EXE_NAME}")
 }
 
 pub fn uninstall_command(dir: &str) -> String {
@@ -73,10 +74,10 @@ pub fn maintenance_error(
         return Some("No se permite instalar o desinstalar con --datos.".to_string());
     }
     if window_exists {
-        return Some("Cierra MacDock antes de continuar.".to_string());
+        return Some("Cierra EDRIONYX antes de continuar.".to_string());
     }
     if dir_is_link {
-        return Some("La carpeta de MacDock no puede ser un vínculo de carpetas.".to_string());
+        return Some("La carpeta de EDRIONYX no puede ser un vínculo de carpetas.".to_string());
     }
     None
 }
@@ -134,15 +135,15 @@ pub fn install_plan(dir: &str, self_path: &str, exe_len: u64, auto_start: bool) 
     });
     steps.push(PlanStep::RemoveLegacyRun);
     steps.push(PlanStep::MenuLinks(vec![
-        ("MacDock.lnk".into(), exe.clone(), String::new(), true),
+        ("EDRIONYX.lnk".into(), exe.clone(), String::new(), true),
         (
-            "Desinstalar MacDock.lnk".into(),
+            "Desinstalar EDRIONYX.lnk".into(),
             exe.clone(),
             "--uninstall".into(),
             true,
         ),
         (
-            "Finder de MacDock.lnk".into(),
+            "Finder de EDRIONYX.lnk".into(),
             exe.clone(),
             "--finder".into(),
             true,
@@ -155,17 +156,13 @@ pub fn install_plan(dir: &str, self_path: &str, exe_len: u64, auto_start: bool) 
 pub fn uninstall_values(dir: &str, exe_len: u64) -> Vec<(String, RegKind, String)> {
     let exe = exe_path(dir);
     vec![
-        (
-            "DisplayName".into(),
-            RegKind::String,
-            "MacDock (dock estilo Mac)".into(),
-        ),
+        ("DisplayName".into(), RegKind::String, "EDRIONYX".into()),
         (
             "DisplayVersion".into(),
             RegKind::String,
             RELEASE_VERSION.into(),
         ),
-        ("Publisher".into(), RegKind::String, "MacDock".into()),
+        ("Publisher".into(), RegKind::String, "EDRIONYX".into()),
         ("DisplayIcon".into(), RegKind::String, exe.clone()),
         ("InstallLocation".into(), RegKind::String, dir.to_string()),
         (
@@ -201,15 +198,15 @@ pub fn uninstall_plan(
         PlanStep::DeleteLink("<Inicio>\\MacDock.lnk".into()),
         PlanStep::RemoveLegacyRun,
         PlanStep::MenuLinks(vec![
-            ("MacDock.lnk".into(), exe.clone(), String::new(), false),
+            ("EDRIONYX.lnk".into(), exe.clone(), String::new(), false),
             (
-                "Desinstalar MacDock.lnk".into(),
+                "Desinstalar EDRIONYX.lnk".into(),
                 exe.clone(),
                 "--uninstall".into(),
                 false,
             ),
             (
-                "Finder de MacDock.lnk".into(),
+                "Finder de EDRIONYX.lnk".into(),
                 exe.clone(),
                 "--finder".into(),
                 false,
@@ -240,7 +237,7 @@ mod tests {
         assert_eq!(estimated_size_kb(0), 0);
         assert_eq!(
             uninstall_command(r"C:\Users\x\AppData\Local\MacDock"),
-            r#""C:\Users\x\AppData\Local\MacDock\MacDock.exe" --uninstall"#
+            r#""C:\Users\x\AppData\Local\MacDock\Edrionyx.exe" --uninstall"#
         );
     }
 
@@ -282,7 +279,7 @@ mod tests {
         );
         assert!(maintenance_error(true, true, false)
             .unwrap()
-            .contains("Cierra MacDock"));
+            .contains("Cierra EDRIONYX"));
         assert!(maintenance_error(true, false, true)
             .unwrap()
             .contains("vínculo"));
@@ -292,12 +289,12 @@ mod tests {
     #[test]
     fn plans_shape() {
         let dir = r"C:\Users\x\AppData\Local\MacDock";
-        let install = install_plan(dir, r"C:\tmp\Instalar MacDock.exe", 1_066_496, true);
+        let install = install_plan(dir, r"C:\tmp\Instalar Edrionyx.exe", 1_066_496, true);
         assert!(matches!(install[0], PlanStep::CreateDirectory(_)));
         assert!(install
             .iter()
             .any(|s| matches!(s, PlanStep::CopySelfToExe { .. })));
-        let uninstall = uninstall_plan(dir, r"C:\tmp\Desinstalar MacDock.exe", true, true);
+        let uninstall = uninstall_plan(dir, r"C:\tmp\Desinstalar Edrionyx.exe", true, true);
         assert!(matches!(uninstall[0], PlanStep::RestoreSettingsDryRun));
         assert!(matches!(
             uninstall.last().unwrap(),

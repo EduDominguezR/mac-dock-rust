@@ -93,7 +93,7 @@ impl WindowsUi {
             plan_label: "Leyendo el plan activo.".to_string(),
             load_error: None,
             status: "Sin cambios de esta página en esta sesión.".to_string(),
-            link_status: "Abre Configuración. MacDock no cambia estos ajustes por su cuenta."
+            link_status: "Abre Configuración. EDRIONYX no cambia estos ajustes por su cuenta."
                 .to_string(),
             scroll: 0.0,
             drafts: Vec::new(),
@@ -1102,7 +1102,7 @@ mod tests {
         assert_eq!(opened, vec!["ms-settings:sound"]);
         assert_eq!(
             ui.link_status,
-            "Abre Configuración. MacDock no cambia estos ajustes por su cuenta."
+            "Abre Configuración. EDRIONYX no cambia estos ajustes por su cuenta."
         );
         let mut calls: Vec<String> = Vec::new();
         ui.click_link(5, &mut |u: &str| {

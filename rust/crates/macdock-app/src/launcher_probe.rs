@@ -227,7 +227,7 @@ pub(super) fn start(
             return i32::from(!matches!(wait("cerrar", Instant::now()), Reply::Closed));
         }
         if let Some((scale, _)) = matrix_case() {
-            let dock = macdock_native::find_window(None, Some("MacDockWindow")).filter(|dock| {
+            let dock = macdock_native::find_window(None, Some("EDRIONYX")).filter(|dock| {
                 macdock_native::win32::window_process_id(*dock) == std::process::id()
             });
             let focus_ok = dock.is_some_and(|dock| {
