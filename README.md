@@ -8,22 +8,18 @@ MacDock es un Dock inspirado en macOS para Windows, escrito en Rust.
 Es un proyecto independiente, sin afiliación con Apple. El código C#
 original se conserva como referencia.
 
-## Requisitos y descarga
+## Requisitos y estado de la descarga
 
 - Windows 11 x64: probado en el entorno descrito en [las pruebas](docs/RUST-PRUEBAS-FINAL.md).
   Windows 10: **NO VERIFICADO**.
-- La entrega es **v28**. Consulta sus [notas de publicación](docs/NOTAS-v28.md).
-- Descarga `MacDock-Portable.zip` y `SHA256SUMS.txt` de la misma entrega
-  en [Releases-rust](Releases-rust/). En la carpeta de descarga, ejecuta
-  `Get-FileHash -Algorithm SHA256 .\MacDock-Portable.zip` en PowerShell
-  y compara el resultado con la línea del ZIP en el manifiesto.
-- Extrae el ZIP completo y abre `MacDock.exe`. El portable no necesita
-  instalarse. Cierra MacDock desde su menú antes de sustituir el EXE.
-- `MacDock-Instalador.zip` contiene ejecutables de mantenimiento por
-  usuario. Con `--dry-run` muestran el plan; sin él, la confirmación
-  puede escribir archivos, el registro HKCU y accesos del menú Inicio.
-  Instalación, actualización y desinstalación reales: **NO VERIFICADAS**.
-  Usa el portable si no necesitas esos cambios.
+- **v35 es un candidato de evaluación.** El EXE pasó un escaneo
+  estático de Defender. Las animaciones en pantalla y la regresión
+  en ejecución siguen **NO VERIFICADAS**.
+- Consulta las [notas de v35 y el SHA-256 del ZIP](docs/NOTAS-v35.md).
+  El ZIP está preparado localmente; este README no enlaza a una descarga
+  de GitHub Releases aún no publicada.
+- Defender puso en cuarentena los EXE de v32. Véase el
+  [registro del incidente](docs/RUST-DEFENDER.md#detecciones-de-v32-y-cuarentena).
 
 ## Primer inicio y controles
 
@@ -66,7 +62,7 @@ suelo exigido de una captura por segundo durante cambios sostenidos.
 El binario de prueba midió **0,244949 % de CPU** con fondo cambiante:
 **NO APROBADA**. Consulta [el comparativo y sus límites](docs/RUST-PRUEBAS-FINAL.md#vivo-con-fondo-cambiante).
 Las [pruebas de v31](docs/RUST-PRUEBAS-FINAL.md#ronda-v31) corresponden
-a una compilación de evaluación. La entrega actual es v32.
+a una compilación de evaluación.
 
 Con un fondo animado, elige Esmerilado o Estático si quieres
 reducir el uso de CPU. En el [banco de v32](docs/INFORME-CIERRE-V32.md),
@@ -123,7 +119,7 @@ de desarrollo que puede requerir elevación) se excluyen de la entrega.
 - `rust/crates/`: aplicación Rust y sus módulos; `src/`: referencia C#.
 - `docs/`: [estado](docs/RUST-PROGRESO.md), [inventario](docs/RUST-INVENTARIO.md),
   [pruebas](docs/RUST-PRUEBAS-FINAL.md) y [publicación](docs/RUST-RELEASE.md).
-- `dist-rust/`: archivos sueltos; `Releases-rust/`: paquetes y manifiestos.
+- `dist-rust/` y `Releases-rust/`: salidas locales ignoradas por Git.
 - [MIT](LICENSE), basado en [Cristhianmcc/macdock](https://github.com/Cristhianmcc/macdock).
   Inter es de The Inter Project Authors y se distribuye bajo
   [SIL Open Font License 1.1](src/fonts/OFL.txt).
@@ -138,23 +134,18 @@ MacDock is a macOS-inspired dock for Windows, written in Rust.
 It is an independent project with no affiliation to Apple. The
 original C# code remains in the repository as a reference.
 
-### Requirements and download
+### Requirements and download status
 
 - Windows 11 x64 was tested in the environment described in the
   [test report](docs/RUST-PRUEBAS-FINAL.md). Windows 10 is **UNVERIFIED**.
-- This release is **v28**. See its [release notes](docs/NOTAS-v28.md).
-- Download `MacDock-Portable.zip` and `SHA256SUMS.txt` from the same
-  release in [Releases-rust](Releases-rust/). From the download folder
-  in PowerShell, run `Get-FileHash -Algorithm SHA256 .\MacDock-Portable.zip`
-  and compare the result with the ZIP entry in the manifest.
-- Extract the entire archive and open `MacDock.exe`. The portable
-  build needs no installation. Exit MacDock from its menu before
-  replacing the executable.
-- `MacDock-Instalador.zip` contains per-user setup tools. With
-  `--dry-run` they show the plan. Without it, confirming can write
-  files, HKCU registry entries and Start menu shortcuts.
-  Real installation, updating and removal are **UNVERIFIED**. Use
-  the portable build if you do not need those changes.
+- **v35 is an evaluation candidate.** The EXE passed a static Defender
+  scan. On-screen animations and runtime regression tests remain
+  **UNVERIFIED**.
+- See the [v35 notes and ZIP SHA-256](docs/NOTAS-v35.md). The archive
+  is staged locally; there is no published GitHub Releases download
+  linked here.
+- Defender quarantined the v32 executables. See the
+  [incident record](docs/RUST-DEFENDER.md#detecciones-de-v32-y-cuarentena).
 
 ### First run and controls
 
@@ -197,7 +188,7 @@ floor of one capture per second during sustained changes. The test
 binary used **0.244949% CPU** with a changing backdrop: **NOT APPROVED**.
 See [the comparison and its limits](docs/RUST-PRUEBAS-FINAL.md#vivo-con-fondo-cambiante).
 The [v31 test results](docs/RUST-PRUEBAS-FINAL.md#ronda-v31) are for an
-evaluation build. The current release is v32.
+evaluation build.
 
 With animated wallpaper, choose Frosted or Static to reduce CPU
 use. In the [v32 benchmark](docs/INFORME-CIERRE-V32.md), using the
@@ -253,7 +244,7 @@ maintenance tools that may require elevation) are excluded from releases.
 - `rust/crates/`: Rust application and modules; `src/`: C# reference.
 - `docs/`: [status](docs/RUST-PROGRESO.md), [inventory](docs/RUST-INVENTARIO.md),
   [tests](docs/RUST-PRUEBAS-FINAL.md) and [release notes](docs/RUST-RELEASE.md).
-- `dist-rust/`: unpacked files; `Releases-rust/`: packages and manifests.
+- `dist-rust/` and `Releases-rust/`: local build outputs ignored by Git.
 - [MIT](LICENSE), based on [Cristhianmcc/macdock](https://github.com/Cristhianmcc/macdock).
   Inter is by The Inter Project Authors and is distributed under the
   [SIL Open Font License 1.1](src/fonts/OFL.txt).
