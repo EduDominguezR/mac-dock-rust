@@ -4,6 +4,7 @@
 /Releases/
 /dist-rust/
 /Releases-rust/
+/referencias/
 *.log
 modenginecrash.log
 /Entrega/
