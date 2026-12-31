@@ -15,15 +15,7 @@ pub struct WindowAnimationConfig {
 
 impl Default for WindowAnimationConfig {
     fn default() -> Self {
-        WindowAnimationConfig {
-            anim_ventanas: false,
-            anim_abrir_scale: true,
-            anim_min_genie: true,
-            anim_genie_vel: -1,
-            anim_cerrar_scale: true,
-            diagnostico: false,
-            client_area_animation: true,
-        }
+        Self::from_config(&macdock_core::Config::default())
     }
 }
 
@@ -229,6 +221,9 @@ mod tests {
         assert_eq!(WindowAnimationConfig::duration_for_genie(99), 290);
         let on = WindowAnimationConfig {
             anim_ventanas: true,
+            anim_abrir_scale: true,
+            anim_min_genie: true,
+            anim_cerrar_scale: true,
             ..WindowAnimationConfig::default()
         };
         assert!(on.abrir_enabled() && on.genie_enabled() && on.cerrar_enabled());

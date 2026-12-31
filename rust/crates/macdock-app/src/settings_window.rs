@@ -6,6 +6,7 @@
 //! Dock en caliente) llegan con la integración final: aquí se
 //! persiste y el Dock relee la configuración al cerrar Ajustes.
 
+use crate::settings_icons::SidebarIcons;
 use crate::settings_windows::{self, WindowsHit, WindowsUi};
 use macdock_core::config::Config;
 use macdock_core::power::{confirm_text, confirm_title, needs_confirm, PowerKind};
@@ -154,6 +155,7 @@ fn cfg_bool(cfg: &Config, field: &str) -> bool {
         "anim_abrir_scale" => cfg.anim_abrir_scale,
         "anim_min_genie" => cfg.anim_min_genie,
         "anim_cerrar_scale" => cfg.anim_cerrar_scale,
+        "anim_launch_bounce" => cfg.anim_launch_bounce,
         "vista_previa" => cfg.vista_previa,
         "use_finder" => cfg.use_finder,
         "spotlight_key" => cfg.spotlight_key,
@@ -301,6 +303,7 @@ fn set_cfg_bool(cfg: &mut Config, field: &str, v: bool) {
         "anim_abrir_scale" => cfg.anim_abrir_scale = v,
         "anim_min_genie" => cfg.anim_min_genie = v,
         "anim_cerrar_scale" => cfg.anim_cerrar_scale = v,
+        "anim_launch_bounce" => cfg.anim_launch_bounce = v,
         "vista_previa" => cfg.vista_previa = v,
         "use_finder" => cfg.use_finder = v,
         "spotlight_key" => cfg.spotlight_key = v,
@@ -774,11 +777,13 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
             "Animaciones".into(),
             vec![
                 Toggle("Animar ventanas / Animate windows", "anim_ventanas"),
+                Info("Efectos apagados por defecto; actívalos aquí. / Off by default; turn them on here.".into()),
                 Info("Requiere «Efectos de animación» de Windows.".into()),
                 Info("Requires Windows Animation effects.".into()),
                 Toggle("Abrir y restaurar / Open and restore", "anim_abrir_scale"),
                 Toggle("Minimizar con Genie / Genie minimize", "anim_min_genie"),
                 Toggle("Cerrar con escala / Scale on close", "anim_cerrar_scale"),
+                Toggle("Rebote al lanzar / Bounce on launch", "anim_launch_bounce"),
                 Toggle("Vista previa de ventanas", "vista_previa"),
                 Choice(
                     "Velocidad de Genie / Genie speed",
@@ -1234,6 +1239,7 @@ fn toggle_field(row: &Row) -> Option<&str> {
 struct SettingsState {
     cfg: Config,
     sections: Vec<(String, Vec<Row>)>,
+    sidebar_icons: SidebarIcons,
     section: usize,
     dock_advanced: bool,
     scroll: f32,
@@ -1468,7 +1474,7 @@ impl SettingsState {
                         || matches!(
                             row,
                             Row::Slider(_, "isla_expandir_hover_ms" | "isla_aviso_seg", _, _)
-                                | Row::Toggle(_, "anim_abrir_scale")
+                                | Row::Toggle(_, "anim_abrir_scale" | "anim_launch_bounce")
                                 | Row::Choice(_, "anim_genie_vel" | "volume_hud_duration_ms", _)
                                 | Row::Button(
                                     _,
@@ -2195,14 +2201,25 @@ fn draw_settings(canvas: &Canvas, st: &SettingsState, width: i32, height: i32, s
                 8.0 * s,
             );
         }
+        let icon_size = (18.0 * s).round();
+        st.sidebar_icons.draw(
+            canvas,
+            name,
+            RectF {
+                x: (20.0 * s).round(),
+                y: (sy + (step - icon_size) / 2.0).round(),
+                width: icon_size,
+                height: icon_size,
+            },
+        );
         canvas.draw_text(
             name,
             FontKind::Regular,
             13.0 * s,
             RectF {
-                x: 20.0 * s,
+                x: 46.0 * s,
                 y: sy + (step - 20.0 * s) / 2.0,
-                width: sw - 32.0 * s,
+                width: sw - 58.0 * s,
                 height: 20.0 * s,
             },
             if i == st.section {
@@ -2883,6 +2900,7 @@ pub fn run_settings_window(
     let state = Rc::new(RefCell::new(SettingsState {
         cfg,
         sections: sections(data_dir),
+        sidebar_icons: SidebarIcons::default(),
         section: 0,
         dock_advanced: false,
         scroll: 0.0,
@@ -3725,23 +3743,36 @@ mod tests {
 
     #[test]
     fn window_animation_controls_round_trip_to_ini() {
-        let mut cfg = Config::default();
-        assert!(!cfg_bool(&cfg, "anim_ventanas"));
-        let toggles = [
-            ("anim_ventanas", true),
-            ("anim_abrir_scale", false),
-            ("anim_min_genie", false),
-            ("anim_cerrar_scale", false),
+        let effects = [
+            "anim_abrir_scale",
+            "anim_min_genie",
+            "anim_cerrar_scale",
+            "anim_launch_bounce",
         ];
-        for (field, value) in toggles {
-            set_cfg_bool(&mut cfg, field, value);
+        for mut cfg in [Config::default(), Config::parse("IconSize=48\n")] {
+            assert!(!cfg.anim_apertura);
+            assert!(!cfg_bool(&cfg, "anim_ventanas"));
+            assert!(effects.iter().all(|field| !cfg_bool(&cfg, field)));
+
+            set_cfg_bool(&mut cfg, "anim_ventanas", true);
+            assert!(effects.iter().all(|field| !cfg_bool(&cfg, field)));
+            for field in effects {
+                set_cfg_bool(&mut cfg, field, true);
+            }
+            set_cfg_bool(&mut cfg, "anim_ventanas", false);
+            assert!(effects.iter().all(|field| cfg_bool(&cfg, field)));
+            assert!(effects
+                .iter()
+                .all(|field| cfg_bool(&Config::parse(&cfg.to_ini_text()), field)));
+            for field in effects {
+                set_cfg_bool(&mut cfg, field, false);
+            }
+            set_cfg_int(&mut cfg, "anim_genie_vel", 3);
+            let saved = Config::parse(&cfg.to_ini_text());
+            assert!(!cfg_bool(&saved, "anim_ventanas"));
+            assert!(effects.iter().all(|field| !cfg_bool(&saved, field)));
+            assert_eq!(cfg_int(&saved, "anim_genie_vel"), 3);
         }
-        set_cfg_int(&mut cfg, "anim_genie_vel", 3);
-        let saved = Config::parse(&cfg.to_ini_text());
-        for (field, value) in toggles {
-            assert_eq!(cfg_bool(&saved, field), value);
-        }
-        assert_eq!(cfg_int(&saved, "anim_genie_vel"), 3);
     }
 
     #[test]
@@ -3784,6 +3815,7 @@ mod tests {
             text_buf: String::new(),
             cfg: Config::default(),
             sections: sections(&std::env::temp_dir().to_string_lossy()),
+            sidebar_icons: SidebarIcons::default(),
             section: 0,
             dock_advanced: false,
             scroll: 0.0,
@@ -3809,6 +3841,35 @@ mod tests {
             exit_code: 0,
             windows: WindowsUi::new(&std::env::temp_dir().to_string_lossy()),
         }
+    }
+
+    #[test]
+    fn sidebar_sections_have_embedded_badges_within_budget() {
+        use crate::settings_icons::{badge_index, BADGES};
+
+        let st = test_state();
+        assert_eq!(st.sections.len(), BADGES.len() + 1);
+        assert!(st.sections.iter().any(|(name, _)| name == "Sistema"));
+        assert_eq!(badge_index("Sistema"), badge_index("Windows y energía"));
+        for ((name, _), (label, pngs)) in st
+            .sections
+            .iter()
+            .filter(|(name, _)| name != "Sistema")
+            .zip(BADGES)
+        {
+            assert_eq!(name, label);
+            for (png, size) in pngs.into_iter().zip([18_u32, 36]) {
+                assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+                assert_eq!(&png[16..20], &size.to_be_bytes());
+                assert_eq!(&png[20..24], &size.to_be_bytes());
+            }
+        }
+        let bytes: usize = BADGES
+            .iter()
+            .flat_map(|(_, pngs)| pngs)
+            .map(|png| png.len())
+            .sum();
+        assert!(bytes <= 32 * 1024, "{bytes} bytes");
     }
 
     #[test]

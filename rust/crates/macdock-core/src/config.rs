@@ -204,6 +204,7 @@ pub struct Config {
     pub anim_ventanas: bool,
     pub anim_abrir_scale: bool,
     pub anim_min_genie: bool,
+    pub anim_launch_bounce: bool,
     pub anim_genie_vel: i32,
     pub vista_previa: bool,
     pub anim_cerrar_scale: bool,
@@ -336,11 +337,12 @@ impl Default for Config {
             clock12h: false,
             anim_apertura: false,
             anim_ventanas: false,
-            anim_abrir_scale: true,
-            anim_min_genie: true,
+            anim_abrir_scale: false,
+            anim_min_genie: false,
+            anim_launch_bounce: false,
             anim_genie_vel: -1,
             vista_previa: true,
-            anim_cerrar_scale: true,
+            anim_cerrar_scale: false,
             magnify: true,
             diagnostico: false,
             volume_hud: false,
@@ -540,6 +542,7 @@ impl Config {
                 }
                 "animabrirscale" => cfg.anim_abrir_scale = is1,
                 "animmingenie" => cfg.anim_min_genie = is1,
+                "animlaunchbounce" => cfg.anim_launch_bounce = is1,
                 "animgenievel" => {
                     if let Some(i) = iv {
                         if (0..=2).contains(&i) {
@@ -1078,6 +1081,7 @@ impl Config {
         line("AnimVentanas", b(self.anim_ventanas).to_string());
         line("AnimAbrirScale", b(self.anim_abrir_scale).to_string());
         line("AnimMinGenie", b(self.anim_min_genie).to_string());
+        line("AnimLaunchBounce", b(self.anim_launch_bounce).to_string());
         if self.anim_genie_vel >= 0 {
             line("AnimGenieVel", self.anim_genie_vel.to_string());
         }
