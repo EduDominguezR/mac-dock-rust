@@ -1,5 +1,17 @@
 # RUST-RELEASE — Distribución Rust (experimental hasta paridad)
 
+## v35: candidato de evaluación
+
+`MacDock-v35.zip` está preparado localmente en `dist-rust/` y
+`Releases-rust/`. Esas carpetas están ignoradas por Git; el ZIP
+no forma parte del repositorio. Si se publica en GitHub, debe
+adjuntarse como archivo de una **prepublicación** (*pre-release*),
+no presentarse como versión estable.
+
+Para la descripción de GitHub Releases, véanse las
+[notas bilingües de v35](NOTAS-v35.md), que incluyen los SHA-256,
+y el [informe de validación](INFORME-CIERRE-V35.md).
+
 ## Ronda v33
 
 v32 permanece publicada. La [detección de Defender en el EXE
