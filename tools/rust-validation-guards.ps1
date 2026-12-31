@@ -218,6 +218,7 @@ function Assert-ValidationSession([string]$ReportDir) {
     }
 }
 
+# IDs históricos investigados y aceptados por DetectionID exacto.
 $script:KnownDefenderDetectionIds = @(
     '{8054F2C7-FCFB-4F6C-913B-4E25DB98644D}',
     '{1AB1877A-5BB1-4ED6-A8B4-E5EE7F8C51FA}',
@@ -232,7 +233,12 @@ $script:KnownDefenderDetectionIds = @(
     '{BD0EC4BF-4988-4F09-8FE7-C997704614A9}',
     '{EA30628D-E5B5-4314-BCDD-85803F30696F}',
     '{9C275541-D703-4AB4-A6D3-9B6FB000622D}',
-    '{0D808DD2-0A78-47C0-BDD0-6AB610B3D13A}'
+    '{0D808DD2-0A78-47C0-BDD0-6AB610B3D13A}',
+    # v32, 29/12/2026, ThreatID 2147814524. Cuarentenas completadas.
+    # Véase docs/RUST-DEFENDER.md, «Detecciones de v32 y cuarentena».
+    '{5D7D8B88-CBD3-4379-BA93-458CFA6689AD}', # Portable extraído.
+    '{98638357-567C-4FD0-A1F1-76F4A4282581}', # dist-rust.
+    '{98FBDB5D-4198-4BB9-A5F1-8DF3C249C85A}'  # Releases-rust.
 )
 
 function Get-UnknownDefenderDetections($Detections) {

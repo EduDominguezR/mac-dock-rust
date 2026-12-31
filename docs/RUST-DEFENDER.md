@@ -1,5 +1,29 @@
 # MacDock Rust y Microsoft Defender
 
+## Ronda v39: lista histórica de 17 ID
+
+La lista de IDs históricos investigados y aceptados de
+`tools/rust-validation-guards.ps1` pasa de 14 a 17. Solo se agregaron
+los tres ID de [las cuarentenas v32](#detecciones-de-v32-y-cuarentena).
+Los tres corresponden a `Trojan:Script/Wacatac.H!ml`, ThreatID `2147814524`.
+Horas locales del 29/12/2026, UTC−08:00, según `Get-MpThreatDetection`
+y los eventos operativos 1116/1117:
+
+| DetectionID | Copia | Detección | Cuarentena completada |
+| --- | --- | --- | --- |
+| `{5D7D8B88-CBD3-4379-BA93-458CFA6689AD}` | Portable extraído | 08:52:29.600 | 08:52:53.714 |
+| `{98638357-567C-4FD0-A1F1-76F4A4282581}` | `dist-rust` | 09:10:00.294 | 09:10:22.223 |
+| `{98FBDB5D-4198-4BB9-A5F1-8DF3C249C85A}` | `Releases-rust` | 09:10:11.444 | 09:10:38.492 |
+
+Los tres registros tienen `ThreatStatusID=3`, `ActionSuccess=True` y
+ThreatID inactivo. El historial consultado no registró un cuarto ID ni
+eventos de desactivación de tiempo real en la ventana consultada. En
+v39 la protección estaba activa con firmas `1.469.58.0`; las consultas
+discretas no acreditan vigilancia continua. La regla de parada para
+cualquier ID desconocido, el escaneo por ruta y el cotejo del hash se
+mantienen. La lista de pruebas no cambia las preferencias de Defender
+ni el estado de las cuarentenas.
+
 ## Ronda v38b
 
 La guardia compartida volvió a rechazar los tres DetectionID históricos
