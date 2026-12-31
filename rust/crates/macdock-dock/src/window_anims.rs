@@ -745,11 +745,7 @@ mod tests {
 
     #[test]
     fn quick_minimize_replaces_open_and_repeated_restore_leaves_no_deadline() {
-        let cfg = WindowAnimationConfig {
-            anim_ventanas: true,
-            ..Default::default()
-        };
-        let mut core = AnimCore::new(cfg);
+        let mut core = AnimCore::new(cfg_on());
         let facts = facts("Fixture");
         let hwnd = 7;
         for cycle in 0..300 {
@@ -831,6 +827,9 @@ mod tests {
     fn cfg_on() -> WindowAnimationConfig {
         WindowAnimationConfig {
             anim_ventanas: true,
+            anim_abrir_scale: true,
+            anim_min_genie: true,
+            anim_cerrar_scale: true,
             ..Default::default()
         }
     }

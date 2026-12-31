@@ -1882,7 +1882,10 @@ fn draw_dock(
         // Rebote tras lanzar (BounceSeconds: descargas 0.9 s, resto 1.6 s).
         let bounce = {
             let it = &state.items[i];
-            if it.launch_at_ms > 0 && state.motion_allowed {
+            if it.launch_at_ms > 0
+                && state.motion_allowed
+                && (state.cfg.anim_launch_bounce || it.kind == ItemKind::Downloads)
+            {
                 let dur = bounce_duration_ms(it) as f64 / 1000.0;
                 macdock_dock::layout::bounce_offset(
                     (now - it.launch_at_ms) as f64 / 1000.0,
@@ -2803,6 +2806,7 @@ fn activate(state: &mut DockState, index: usize, win_x: i32, win_y: i32, data_di
                     let result = execute_app_action(&other, &mut RealAppBackend);
                     if result
                         && state.motion_allowed
+                        && state.cfg.anim_launch_bounce
                         && !entry_is_explorer(&state.items[index])
                         && matches!(other, AppAction::LaunchLnk(_) | AppAction::LaunchExe { .. })
                     {
@@ -6015,9 +6019,13 @@ fn burst_loop_inner(
         let frame_ms = crate::anim_engine::now_ms();
         let mut bounce_frame = false;
         let mut bouncing = false;
+        let launch_bounce = st.cfg.anim_launch_bounce;
         for item in st.items.iter_mut().filter(|it| it.launch_at_ms > 0) {
             bounce_frame = true;
-            if !allowed || item.running || frame_ms - item.launch_at_ms >= bounce_duration_ms(item)
+            if !allowed
+                || (!launch_bounce && item.kind != ItemKind::Downloads)
+                || item.running
+                || frame_ms - item.launch_at_ms >= bounce_duration_ms(item)
             {
                 item.launch_at_ms = 0;
             } else {

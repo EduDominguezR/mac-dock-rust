@@ -70,6 +70,8 @@ con el mismo fondo cambiante y tres ventanas por modo, las medianas
 fueron 0,445 % en Vivo, 0,028 % en Esmerilado y 0,016 % en Estático.
 Son resultados del candidato v32 con ese fondo de prueba.
 
+En el código del candidato v36, las animaciones de ventana están
+desactivadas por defecto. Se activan en **Ajustes → Animaciones**.
 Las animaciones de ventana requieren el interruptor de MacDock y
 «Efectos de animación» de Windows. La visibilidad del candidato
 v33 con ambos activados sigue [sin verificar](docs/INFORME-CIERRE-V33.md).
@@ -196,6 +198,8 @@ same changing backdrop and three measurement windows per mode,
 median CPU was 0.445% for Live, 0.028% for Frosted, and 0.016% for
 Static. These results are for the v32 candidate with that test backdrop.
 
+Window animations are off by default in the v36 candidate code.
+Turn them on in **Settings → Animations**.
 Window animations require both the MacDock switch and Windows
 Animation effects. The v33 candidate's visibility with both
 enabled is still [unverified](docs/INFORME-CIERRE-V33.md).

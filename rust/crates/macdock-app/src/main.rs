@@ -29,6 +29,7 @@ mod modal_loop;
 mod panel_motion;
 mod player_window;
 mod power_ui;
+mod settings_icons;
 mod settings_window;
 mod settings_windows;
 mod taskbar;
@@ -3268,6 +3269,9 @@ fn test_anim_window(data_dir: &str) -> i32 {
 
     let mut engine = anim_engine::AnimEngine::new(WindowAnimationConfig {
         anim_ventanas: true,
+        anim_abrir_scale: true,
+        anim_min_genie: true,
+        anim_cerrar_scale: true,
         ..WindowAnimationConfig::default()
     });
     engine.log = true;
@@ -4059,6 +4063,28 @@ mod tests {
             format_log_line("01/01/2026 00:00:00", "hola"),
             "01/01/2026 00:00:00  hola\r\n\r\n"
         );
+    }
+
+    #[test]
+    fn first_run_writes_window_animation_effects_off() -> std::io::Result<()> {
+        let root = std::env::temp_dir().join("opencode").join("v36");
+        std::fs::create_dir_all(&root)?;
+        let dir = root.join(format!("config-nueva-{}", std::process::id()));
+        std::fs::create_dir(&dir)?;
+        let cfg = load_or_create_config(&dir.to_string_lossy());
+        let path = dir.join("config.ini");
+        let ini = std::fs::read_to_string(&path);
+        std::fs::remove_file(path)?;
+        std::fs::remove_dir(dir)?;
+        for config in [cfg, Config::parse(&ini?)] {
+            assert!(!config.anim_apertura);
+            assert!(!config.anim_ventanas);
+            assert!(!config.anim_abrir_scale);
+            assert!(!config.anim_min_genie);
+            assert!(!config.anim_cerrar_scale);
+            assert!(!config.anim_launch_bounce);
+        }
+        Ok(())
     }
 
     #[test]
