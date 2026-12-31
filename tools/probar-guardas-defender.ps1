@@ -5,25 +5,25 @@ $script:fakeDetections = @()
 function Get-MpThreatDetection { $script:fakeDetections }
 function Get-MpThreat { @([pscustomobject]@{ ThreatID = 1; ThreatName = 'Prueba' }) }
 
-$script:fakeDetections = @([pscustomobject]@{
-    DetectionID = '{6CD31911-0361-4A03-A086-CE5C18C84DFE}'
+if ($script:KnownDefenderDetectionIds.Count -ne 17 -or
+    @($script:KnownDefenderDetectionIds | Sort-Object -Unique).Count -ne 17) {
+    throw 'La linea base debe tener 17 DetectionID distintos.'
+}
+
+$unknown = [pscustomobject]@{
+    DetectionID = '{FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF}'
     InitialDetectionTime = [datetimeoffset]'2026-12-21T23:17:23-08:00'
     ThreatID = 1
     ProcessName = 'proceso-de-prueba.exe'
     Resources = @('file:_C:\prueba\MacDock.exe')
-})
-Assert-ValidationDefender ([datetime]::MinValue) @('C:\prueba\MacDock.exe')
-$script:fakeDetections[0].DetectionID = '{EA30628D-E5B5-4314-BCDD-85803F30696F}'
-Assert-ValidationDefender ([datetime]::MinValue) @('C:\prueba\MacDock.exe')
-
-$script:fakeDetections = @([pscustomobject]@{
-    DetectionID = '{FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF}'
-    InitialDetectionTime = [datetime]'2026-12-21T23:17:23'
-    ThreatID = 1
-    ProcessName = 'proceso-de-prueba.exe'
-    Resources = @('file:_C:\prueba\MacDock.exe')
+}
+$unknown.InitialDetectionTime = [datetime]'2026-12-21T23:17:23'
+$script:fakeDetections = @(foreach ($id in $script:KnownDefenderDetectionIds) {
+    [pscustomobject]@{ DetectionID = $id }
 })
 $path = 'C:\prueba\MacDock.exe'
+Assert-ValidationDefender ([datetime]::MinValue) @($path)
+$script:fakeDetections += $unknown
 $hash = 'A' * 64
 foreach ($registered in $false, $true) {
     if ($registered) { $script:ValidationBinaryHashes[$path] = $hash }
