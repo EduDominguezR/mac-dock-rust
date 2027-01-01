@@ -157,6 +157,7 @@ fn cfg_bool(cfg: &Config, field: &str) -> bool {
         "anim_cerrar_scale" => cfg.anim_cerrar_scale,
         "anim_launch_bounce" => cfg.anim_launch_bounce,
         "vista_previa" => cfg.vista_previa,
+        "mostrar_aplicaciones_abiertas" => cfg.mostrar_aplicaciones_abiertas,
         "use_finder" => cfg.use_finder,
         "spotlight_key" => cfg.spotlight_key,
         "spotlight_history" => cfg.spotlight_history,
@@ -305,6 +306,7 @@ fn set_cfg_bool(cfg: &mut Config, field: &str, v: bool) {
         "anim_cerrar_scale" => cfg.anim_cerrar_scale = v,
         "anim_launch_bounce" => cfg.anim_launch_bounce = v,
         "vista_previa" => cfg.vista_previa = v,
+        "mostrar_aplicaciones_abiertas" => cfg.mostrar_aplicaciones_abiertas = v,
         "use_finder" => cfg.use_finder = v,
         "spotlight_key" => cfg.spotlight_key = v,
         "spotlight_history" => cfg.spotlight_history = v,
@@ -787,6 +789,7 @@ fn sections(data_dir: &str) -> Vec<(String, Vec<Row>)> {
                 Toggle("Cerrar con escala / Scale on close", "anim_cerrar_scale"),
                 Toggle("Rebote al lanzar / Bounce on launch", "anim_launch_bounce"),
                 Toggle("Vista previa de ventanas", "vista_previa"),
+                Toggle("Mostrar aplicaciones abiertas", "mostrar_aplicaciones_abiertas"),
                 Choice(
                     "Velocidad de Genie / Genie speed",
                     "anim_genie_vel",

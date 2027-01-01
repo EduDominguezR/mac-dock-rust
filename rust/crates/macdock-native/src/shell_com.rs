@@ -433,6 +433,11 @@ unsafe fn type_icon_pixels(
 }
 
 /// `Shell.GetIcon`: píxeles ARGB del icono del elemento (32bpp).
+pub fn window_icon_pixels(hwnd: Hwnd) -> Option<(i32, i32, Vec<u32>)> {
+    let bitmap = crate::gdiplus::BitmapImage::from_hicon(crate::win32::window_icon(hwnd)?)?;
+    Some((bitmap.width, bitmap.height, bitmap.read_argb_pixels()?))
+}
+
 pub fn shell_icon(path: &str, px: i32, flags: u32) -> Option<(i32, i32, Vec<u32>)> {
     if !ensure_com() {
         return None;

@@ -1085,14 +1085,11 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
     /// Arranque del runtime real (`SetupTaskbar` + `WinWatch.Add`).
     pub fn setup(&mut self, hide_taskbar: bool, diag: bool) {
         self.set_diagnostics(diag);
-        if !self.active {
-            return;
+        if self.active {
+            self.restore_stale();
+            self.apply_policy(hide_taskbar, diag, false);
         }
-        self.restore_stale();
-        self.apply_policy(hide_taskbar, diag, false);
-        self.event_hook = self
-            .backend
-            .set_win_event_hook(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE);
+        self.event_hook = self.backend.set_win_event_hook(0x8000, EVENT_OBJECT_HIDE);
         self.foreground_hook = self
             .backend
             .set_win_event_hook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND);
@@ -1103,17 +1100,12 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
             return;
         }
         self.motion_events = enabled;
-        self.backend.unhook_win_event(self.event_hook);
         self.backend.unhook_win_event(self.foreground_hook);
-        let first_object = if enabled { 0x8000 } else { EVENT_OBJECT_SHOW };
         let last_system = if enabled {
             0x0017
         } else {
             EVENT_SYSTEM_FOREGROUND
         };
-        self.event_hook = self
-            .backend
-            .set_win_event_hook(first_object, EVENT_OBJECT_HIDE);
         self.foreground_hook = self
             .backend
             .set_win_event_hook(EVENT_SYSTEM_FOREGROUND, last_system);
@@ -1122,12 +1114,14 @@ impl<B: TaskbarBackend> TaskbarRuntime<B> {
     /// Cierre normal (`SafeRestore`: estilos, política y hook).
     pub fn restore(&mut self) {
         self.overflow.invalidate();
-        if !self.active || self.restored {
+        if self.restored {
             return;
         }
         self.restored = true;
-        self.restore_tray_hiding();
-        self.restore_taskbar_policy();
+        if self.active {
+            self.restore_tray_hiding();
+            self.restore_taskbar_policy();
+        }
         if self.event_hook != 0 {
             self.backend.unhook_win_event(self.event_hook);
             self.event_hook = 0;
