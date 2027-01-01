@@ -1,5 +1,7 @@
 # A. Interpretación adoptada
 
+La versión actual se abre en [`docs/index.html`](../docs/index.html). GitHub Pages puede servirla desde `main` → `/docs`; sus capturas están en `docs/capturas/`. Las rutas `site/` del resto de este informe corresponden a las rondas anteriores.
+
 Crear una página local bilingüe que explique EDRIONYX mediante una ilustración interactiva del escritorio, con afirmaciones respaldadas por el repositorio. El producto no forma parte de la ejecución.
 
 Fase 0: repositorio canónico confirmado. Rama `main`, HEAD inicial `71eea6d1eb49935beaada86d1c378462872dfbc4`. No había `site/`, ni cambios preparados o modificaciones de archivos rastreados. Existían cuatro documentos sin seguimiento: `docs/INFORME-CIERRE-V39.md`, `docs/NOTAS-v39.md`, `docs/RUST-FONDO-BLOQUEO-V39.md` y `docs/RUST-PENDIENTES-V39.md`. No aparecieron procesos de Git ni de compilación Rust en la comprobación inicial. Se usó la guía del encargo; la guía externa era opcional y no se clonó.
