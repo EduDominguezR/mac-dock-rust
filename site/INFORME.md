@@ -99,3 +99,67 @@ Se comprobó el HEAD inicial de la fase 0 antes de preparar el commit. El conjun
 ## L. Límites
 
 Las comprobaciones móviles usan emulación; no se probó un dispositivo físico. La página no distribuye ejecutables ni reproduce la interfaz instalada. Las pruebas descritas comprueban la web, no el producto.
+
+## V2 · 31/12/2026
+
+### Fase 0: base y alcance
+
+Repositorio canónico confirmado, rama `main`, HEAD inicial `af801dc6ec4596b092a732680ae667a8eb5be8d3`. `site/` ya existía y no tenía cambios. No había archivos preparados ni cambios rastreados; seguían sin seguimiento los cuatro documentos v39 de la fase 0 anterior. No se observaron procesos Git, Cargo o rustc en la comprobación inicial. Se leyó la página y este informe como base de contenido; el aviso de Defender, la declaración de independencia y las afirmaciones sobre el programa se conservan.
+
+### Pase 1: diseño
+
+| Color | HEX | Función |
+|---|---|---|
+| Pizarra de escritorio | `#B8CADA` | Lienzo frío predominante |
+| Azul intermedio | `#63849B` | Pliegues y bordes del fondo |
+| Cristal de hielo | `#DFEDF5` | Superficies con alfa variable y desenfoque detrás |
+| Tinta de interfaz | `#172D40` | Texto, planos de contraste y pie |
+| Petróleo del Dock | `#087D78` | Acción, foco y selección; tomado de la insignia original |
+| Blanco frío | `#F4FAFF` | Texto sobre petróleo y tinta; brillos localizados |
+
+Segoe UI Variable Display y Segoe UI, con respaldo de sistema, para que el nombre y el texto se lean como parte de un escritorio. Energía 2, ritmo 3, movimiento 1.
+
+```text
+Barra de navegación / idioma
+Nombre y entrada        Escritorio en capas / Dock
+Cristal                 Tres láminas sobre un fondo compartido
+Finder y Centro         Ventanas cruzadas con una vista previa
+Ajustes                 Insignias en tiras flotantes escalonadas
+Compatibilidad          Aviso de Defender
+```
+
+El mismo motivo de pliegues de escritorio ayuda a ver el efecto de cada material. El texto y los iconos se separan del vidrio con velos de contraste. Las ventanas y las insignias cambian de orden espacial sin alterar el orden de lectura; el Dock concentra el movimiento.
+
+### Pase 2: crítica antes de escribir
+
+- Se rechaza el papel crema, el cobre y la serif de V1. El fondo será azul grisáceo y la acción verde petróleo, con titulares de sistema.
+- Se rechaza sustituir ese aspecto por negro y un color ácido: el lienzo sigue siendo claro y cromático, y el petróleo de la insignia es moderado.
+- Se rechazan las tarjetas clonadas: el muestrario usa tres láminas escalonadas, las funciones usan dos ventanas solapadas y las insignias se organizan en tiras cortas con distintos anchos.
+- Se rechaza concentrar el vidrio en el Dock. Las láminas, las ventanas y Ajustes tendrán fondos translúcidos con `backdrop-filter` sobre motivos visibles. Los perfiles son muestras visuales de la web, no una reproducción del motor ni controles del programa.
+
+### Resultado y comprobaciones
+
+La composición final muestra cuatro usos del vidrio: escritorio y Dock, láminas de los perfiles, ventanas de Finder y Centro de Control, y tres tiras escalonadas de Ajustes. Los pliegues del fondo pasan de nítidos a difusos al cruzar las superficies. Estático es opaco y no aplica filtro; Esmerilado y Vivo tienen desenfoques CSS distintos (21 y 7 px). Son valores de la ilustración. Las diez insignias originales pasaron a símbolos SVG internos, cotejados con los archivos de V1; esos archivos se conservaron intactos. El HTML es autónomo incluso si se separa de la carpeta de insignias.
+
+**Accesibilidad.** En Edge Chromium 159 en modo headless se probaron 360, 390, 768, 1024 y 1440 px, en ambos idiomas, sin desbordamiento ni texto cortado en los elementos comprobados. Los botones de la demo y de idioma conservan un mínimo de 44 × 44 px. Se verificaron el orden de Tab, Mayús+Tab, activación con Enter y Espacio, focos de 3 px, toque emulado, desplazamiento de iconos vecinos con ratón, `aria-pressed`, selección persistente al cambiar de idioma y actualización de nombres accesibles. El modo de movimiento reducido deja los iconos quietos. No se probó con lector de pantalla ni con móvil físico.
+
+| Par comprobado | Contraste |
+|---|---:|
+| Tinta sobre lienzo | 8,41:1 |
+| Tinta sobre vidrio, tomando como fondo la tinta más oscura del motivo | 7,19:1 |
+| Tinta sobre el vidrio Vivo en el mismo caso desfavorable | 5,40:1 |
+| Blanco sobre acción petróleo | 4,74:1 |
+| Blanco sobre tinta | 13,44:1 |
+| Marco de selección y foco sobre vidrio en el caso desfavorable | 7,19:1 |
+
+El primer ensayo dio 2,54:1 para el petróleo sobre el vidrio más oscuro. Se reservó el petróleo para la raya interior, sobre blanco, y se cambió el marco exterior a tinta.
+
+**Puerta técnica y revisión de contenido.** Se probaron `file://`, las anclas, los seis botones, los enlaces internos de SVG, el cambio de idioma y los filtros efectivos. Con el navegador sin red se registró una sola solicitud local (el documento), cero errores de consola y cero recursos fallidos. Solo GitHub queda como navegación externa intencionada; no se abrió durante la prueba. El texto de producto, el carácter opcional de las animaciones, las limitaciones y los avisos de Defender e independencia se mantuvieron. No se ejecutó la aplicación. La revisión de capturas confirmó la jerarquía, las diferencias entre láminas, el solapamiento de ventanas y la disposición móvil. Sigue disponible la vista estática sin JavaScript.
+
+**Capturas nuevas, sin incluir en Git:**
+
+- `%TEMP%\opencode\site-v2\escritorio-1440.png`
+- `%TEMP%\opencode\site-v2\capas-1440.png`
+- `%TEMP%\opencode\site-v2\movil-390.png`
+
+**Git.** Los únicos archivos del rediseño son `site/index.html` y `site/INFORME.md`. Se verificaron HEAD e índice antes del commit; los cuatro documentos v39 siguen ajenos al cambio. El hash del commit que incorpora esta sección se consulta con `git log -1 --format=%H -- site/INFORME.md`. No se contactó con el remoto ni se publicó el sitio.
