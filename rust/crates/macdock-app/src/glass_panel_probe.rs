@@ -50,6 +50,7 @@ fn sample(hwnd: Hwnd, hover: bool) -> Option<([u64; 7], FrameStats)> {
 
 fn compare(
     title: &str,
+    class: &str,
     profile: GlassMode,
     scale: f32,
     open: impl FnOnce(&AtomicBool),
@@ -61,11 +62,7 @@ fn compare(
             let started = Instant::now();
             let mut window = None;
             while started.elapsed() < Duration::from_secs(5) {
-                window = macdock_native::find_window(None, Some(title)).filter(|&hwnd| {
-                    win32::window_process_id(hwnd) == std::process::id()
-                        && win32::is_window_visible(hwnd)
-                        && foreground_owned()
-                });
+                window = crate::owned_test_window(class).filter(|_| foreground_owned());
                 if window.is_some() || finished.load(Ordering::Relaxed) {
                     break;
                 }
@@ -121,38 +118,56 @@ pub(crate) fn run(data_dir: &str) -> i32 {
     ) else {
         return 1;
     };
-    let launcher = compare("Lanzador", mode(&cfg, Surface::Launcher), scale, |done| {
-        crate::launcher_window::run_launcher_window(
-            data_dir,
-            &|| done.load(Ordering::Relaxed),
-            &|| {},
-            &|| false,
-            &|| false,
-        );
-    });
+    let launcher = compare(
+        "Lanzador",
+        "MacDockLauncher",
+        mode(&cfg, Surface::Launcher),
+        scale,
+        |done| {
+            crate::launcher_window::run_launcher_window(
+                data_dir,
+                &|| done.load(Ordering::Relaxed),
+                &|| {},
+                &|| false,
+                &|| false,
+            );
+        },
+    );
     let center_profile = mode(&cfg, Surface::Center);
-    let center = compare("Centro de Control", center_profile, scale, |done| {
-        let mut center_cfg = cfg.clone();
-        crate::centro_window::run_centro_window(
-            &mut center_cfg,
-            scale,
-            light,
-            (screen.0 + screen.2 - 10, screen.1 + 40),
-            true,
-            screen,
-            &[],
-            &|| done.load(Ordering::Relaxed),
-            data_dir,
-            &|| false,
-            &|| {},
-            &|| false,
-        );
-    });
+    let center = compare(
+        "Centro de Control",
+        "MacDockCentro",
+        center_profile,
+        scale,
+        |done| {
+            let mut center_cfg = cfg.clone();
+            crate::centro_window::run_centro_window(
+                &mut center_cfg,
+                scale,
+                light,
+                (screen.0 + screen.2 - 10, screen.1 + 40),
+                true,
+                screen,
+                &[],
+                &|| done.load(Ordering::Relaxed),
+                data_dir,
+                &|| false,
+                &|| {},
+                &|| false,
+            );
+        },
+    );
     anchor.show_no_activate();
     anchor.activate();
-    let popup = compare("Volumen por aplicación", center_profile, scale, |done| {
-        crate::volume_popup::run_glass_hover(&cfg, light, done);
-    });
+    let popup = compare(
+        "Volumen por aplicación",
+        "MacDockAppVolume",
+        center_profile,
+        scale,
+        |done| {
+            crate::volume_popup::run_glass_hover(&cfg, light, done);
+        },
+    );
     let mut ok = true;
     let mut report = String::from(
         "solicitudes,sondas,capturas,procesados,captura_us,desenfoques,desenfoque_us\n",

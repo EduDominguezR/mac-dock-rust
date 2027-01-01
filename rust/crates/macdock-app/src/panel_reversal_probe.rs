@@ -1,4 +1,4 @@
-use macdock_native::{find_window, post_message, win32, window::WM_CLOSE, Rect};
+use macdock_native::{post_message, win32, window::WM_CLOSE, Rect};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -37,13 +37,13 @@ pub(super) fn run(data_dir: &str) -> i32 {
     };
     let mut cfg = crate::load_or_create_config(data_dir);
     let mut success = true;
-    for title in [
-        "Centro de Control",
-        "Lanzador",
-        "Finder",
-        "Spotlight",
-        "Volumen por aplicación",
-        "Periféricos",
+    for (title, class) in [
+        ("Centro de Control", "MacDockCentro"),
+        ("Lanzador", "MacDockLauncher"),
+        ("Finder", "MacDockFinder"),
+        ("Spotlight", "MacDockSpotlight"),
+        ("Volumen por aplicación", "MacDockVolume"),
+        ("Periféricos", "MacDockBatteryPopupRt"),
     ] {
         for delay in [30, 80, 130] {
             if win32::session_locked() {
@@ -55,10 +55,7 @@ pub(super) fn run(data_dir: &str) -> i32 {
                 let request = request.clone();
                 let consumed = consumed.clone();
                 thread::spawn(move || {
-                    let own_window = || {
-                        find_window(None, Some(title))
-                            .filter(|&hwnd| win32::window_process_id(hwnd) == std::process::id())
-                    };
+                    let own_window = || crate::owned_test_window(class);
                     let deadline = Instant::now() + Duration::from_secs(3);
                     let hwnd = loop {
                         if win32::session_locked() || Instant::now() >= deadline {

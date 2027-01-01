@@ -2291,23 +2291,19 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
                     std::thread::sleep(std::time::Duration::from_millis(200));
                     continue;
                 }
-                let titles = [
-                    "Lanzador",
-                    "Centro de Control",
-                    "Finder",
-                    "Spotlight",
-                    "Ajustes",
-                    "Quick Look",
-                    "Periféricos",
-                    "Volumen por aplicación",
+                let panels = [
+                    ("Lanzador", "MacDockLauncher"),
+                    ("Centro de Control", "MacDockCentro"),
+                    ("Finder", "MacDockFinder"),
+                    ("Spotlight", "MacDockSpotlight"),
+                    ("Ajustes", "MacDockSettings"),
+                    ("Quick Look", "MacDockQuickLook"),
+                    ("Periféricos", "MacDockBatteryPopupRt"),
+                    ("Volumen por aplicación", "MacDockVolume"),
                 ];
-                let found = titles.iter().find_map(|title| {
-                    macdock_native::find_window(None, Some(title))
-                        .filter(|&h| {
-                            macdock_native::win32::window_process_id(h) == std::process::id()
-                        })
-                        .map(|h| (h, *title))
-                });
+                let found = panels
+                    .into_iter()
+                    .find_map(|(title, class)| owned_test_window(class).map(|hwnd| (hwnd, title)));
                 match found {
                     Some((h, title)) => match seen {
                         Some((hh, t, tt)) if hh == h && tt == title => {
@@ -2732,6 +2728,25 @@ fn test_stability_cycles(cycles: usize, data_dir: &str) -> i32 {
 }
 
 #[cfg(feature = "test-harness")]
+fn owned_test_window(class: &str) -> Option<macdock_native::Hwnd> {
+    use macdock_native::win32;
+
+    let mut found = None;
+    win32::enum_windows(|hwnd| {
+        if win32::window_process_id(hwnd) != std::process::id() || !win32::is_window_visible(hwnd) {
+            return true;
+        }
+        let name = win32::class_name(hwnd);
+        if name.rsplit_once('_').map(|(base, _)| base) != Some(class) {
+            return true;
+        }
+        found = Some(hwnd);
+        false
+    });
+    found
+}
+
+#[cfg(feature = "test-harness")]
 fn desktop_test_window(title: &str) -> Option<macdock_native::Hwnd> {
     macdock_native::find_window(None, Some(title)).filter(|&hwnd| {
         let ex = macdock_native::win32::get_window_long_ptr(hwnd, -20);
@@ -2876,19 +2891,19 @@ fn test_stability_switch(data_dir: &str) -> i32 {
     let ms = tpost.elapsed().as_millis();
     lines.push(format!("MODAL ajustes salio en {ms} ms rc={rc}"));
     ok &= rc == 0 && ms < 2500;
-    fn close_by_title(title: &str, timeout: std::time::Duration) -> bool {
+    fn close_by_class(class: &str, timeout: std::time::Duration) -> bool {
         let t0 = std::time::Instant::now();
         while t0.elapsed() < timeout {
-            if let Some(hwnd) = macdock_native::find_window(None, Some(title)) {
+            if let Some(hwnd) = owned_test_window(class) {
                 return macdock_native::post_message(hwnd, 0x0010, 0, 0);
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         false
     }
-    let mut modal_leg = |name: &str, title: &str, h: std::thread::JoinHandle<i32>| {
+    let mut modal_leg = |name: &str, class: &str, h: std::thread::JoinHandle<i32>| {
         let t0 = std::time::Instant::now();
-        let found = close_by_title(title, std::time::Duration::from_secs(8));
+        let found = close_by_class(class, std::time::Duration::from_secs(8));
         let rc = h.join().unwrap_or(-1);
         let ms = t0.elapsed().as_millis();
         lines.push(format!(
@@ -2899,13 +2914,13 @@ fn test_stability_switch(data_dir: &str) -> i32 {
     let dd = data_dir.to_string();
     ok &= modal_leg(
         "finder",
-        "Finder",
+        "MacDockFinder",
         std::thread::spawn(move || finder_window::run_finder_window(&dd)),
     );
     let dd = data_dir.to_string();
     ok &= modal_leg(
         "spotlight",
-        "Spotlight",
+        "MacDockSpotlight",
         std::thread::spawn(move || run_spotlight_window(&dd)),
     );
     let quick_path = std::path::Path::new(data_dir).join("modal-quicklook.txt");
@@ -2913,12 +2928,12 @@ fn test_stability_switch(data_dir: &str) -> i32 {
     let quick_path = quick_path.to_string_lossy().into_owned();
     ok &= modal_leg(
         "quicklook",
-        "Quick Look",
+        "MacDockQuickLook",
         std::thread::spawn(move || finder_window::run_quicklook(&quick_path, true)),
     );
     ok &= modal_leg(
         "perifericos",
-        "Periféricos",
+        "MacDockBatteryPopupRt",
         std::thread::spawn(move || {
             let (_wl, _wt, _ww, _wh, scale) = primary_work();
             battery_popup::run_battery_popup_window(&[], scale, true, (100, 100))
