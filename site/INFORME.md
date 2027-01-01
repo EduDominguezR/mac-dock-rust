@@ -179,3 +179,17 @@ Las tres imágenes locales en `site/capturas/` proceden de pruebas del programa:
 Los pies distinguen las capturas de la demo interactiva y no las presentan como una versión distribuida. Se usaron archivos existentes sin ejecutar el programa. El sitio conserva una sola entrada HTML y funciona sin conexión con las tres imágenes locales.
 
 En Edge headless, por `file://`, se comprobaron español e inglés a 360, 390, 768, 1024 y 1440 px: imágenes cargadas, controles de al menos 44 px, sin recortes ni desbordamiento horizontal. Se comprobó activación con Enter, conservación de la selección y traducción de las descripciones al cambiar de idioma, y ausencia de transición con movimiento reducido. Cuatro solicitudes locales y cero errores de consola o solicitudes externas. Contrastes: texto en el lienzo 11,48:1; texto sobre la mezcla más clara de la superficie de cristal comprobada 7,26:1; texto en el botón principal 6,98:1; foco sobre cristal 5,93:1; texto secundario de la captura 7,89:1. Se revisó la captura de validación `%TEMP%\opencode\site-oscuro\escritorio.png`.
+
+## V3 — 2026-12-31
+
+1. **Fondo.** Los pliegues SVG quedan solo en el escritorio de la portada. La bandeja de cristal, las capturas y Ajustes usan un fondo liso.
+2. **Enlace a la demo.** Se quitó la flecha final. El texto bilingüe, el destino, el borde y el estado al pasar el puntero se conservan.
+3. **Insignias.** Las tres filas de Ajustes arrancan en el mismo margen en todos los tamaños. Se mantuvieron el orden y los iconos.
+4. **Elevación.** La sombra principal queda en el escritorio y la barra del Dock. Las capturas tienen una sombra más corta y las insignias, una sombra de contacto. La muestra Vivo ya no lleva sombra.
+5. **Composición.** «Todo cerca del Dock» presenta el texto encima de la galería. En pantallas anchas, la Isla se inclina un grado y pisa el marco del Centro de Control sin tapar la captura ni el pie. En móvil, las figuras se apilan sin inclinación ni solapamiento.
+
+**Verificación.** Edge headless, `file://` sin conexión, español e inglés a 360, 390, 768, 1024 y 1440 px: sin desbordamiento ni texto cortado en los elementos comprobados. Tab recorrió las anclas, el selector de idioma, los cinco botones del Dock y el enlace a GitHub con un foco visible de 3 px; Mayús+Tab retrocedió. Enter activó las anclas y el idioma; Espacio seleccionó la Isla y actualizó el estado anunciado. Los cinco botones actualizaron la selección. El Dock conservó la ampliación y el desplazamiento de vecinos por ratón y foco, y desactivó ambos efectos con movimiento reducido. Las tres imágenes cargaron; cuatro solicitudes locales, cero errores de consola y cero solicitudes externas. Se comprobó el destino de GitHub sin abrirlo.
+
+**Contraste recalculado:** texto/lienzo 11,48:1; texto/botón principal 6,98:1; texto/cristal Vivo 9,74:1; foco/cristal del Dock tomando el tono más claro de los pliegues 6,49:1; pie del Dock 7,89:1; pie de las capturas en la galería 9,30:1.
+
+**Capturas revisadas:** `%TEMP%\opencode\site-v3\secciones-1440.png` y `%TEMP%\opencode\site-v3\espacio-390.png`.
