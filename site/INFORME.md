@@ -163,3 +163,19 @@ El primer ensayo dio 2,54:1 para el petróleo sobre el vidrio más oscuro. Se re
 - `%TEMP%\opencode\site-v2\movil-390.png`
 
 **Git.** Los únicos archivos del rediseño son `site/index.html` y `site/INFORME.md`. Se verificaron HEAD e índice antes del commit; los cuatro documentos v39 siguen ajenos al cambio. El hash del commit que incorpora esta sección se consulta con `git log -1 --format=%H -- site/INFORME.md`. No se contactó con el remoto ni se publicó el sitio.
+
+## Tema oscuro y capturas del proyecto
+
+El lienzo es `#101923`; el fondo más profundo, `#0C141C`; el cristal, `#1D303F` con transparencias; y el texto, `#C4D2DD`. Las superficies de la web no usan fondos claros. Se preservaron los colores originales de los iconos y las capturas. No se añadió conmutador de tema.
+
+Las tres imágenes locales en `site/capturas/` proceden de pruebas del programa:
+
+| Imagen | Procedencia |
+|---|---|
+| `dock-lupa-rust.png` | Recorte de `docs/img/rust-vs-original/lupa-rust.png`, la toma del Dock de Rust con la lupa activa. |
+| `centro-capsulas-rust.png` | Copia de `%TEMP%\opencode\v39\escritorio-Centro-154728645\capsulas-oscuro-static-100-con-mascara.png`. |
+| `isla-compacta-rust.png` | Recorte convertido a PNG de `%TEMP%\opencode\v39\escritorio-Isla-155038997\isla-compacta.bmp`. |
+
+Los pies distinguen las capturas de la demo interactiva y no las presentan como una versión distribuida. Se usaron archivos existentes sin ejecutar el programa. El sitio conserva una sola entrada HTML y funciona sin conexión con las tres imágenes locales.
+
+En Edge headless, por `file://`, se comprobaron español e inglés a 360, 390, 768, 1024 y 1440 px: imágenes cargadas, controles de al menos 44 px, sin recortes ni desbordamiento horizontal. Se comprobó activación con Enter, conservación de la selección y traducción de las descripciones al cambiar de idioma, y ausencia de transición con movimiento reducido. Cuatro solicitudes locales y cero errores de consola o solicitudes externas. Contrastes: texto en el lienzo 11,48:1; texto sobre la mezcla más clara de la superficie de cristal comprobada 7,26:1; texto en el botón principal 6,98:1; foco sobre cristal 5,93:1; texto secundario de la captura 7,89:1. Se revisó la captura de validación `%TEMP%\opencode\site-oscuro\escritorio.png`.
