@@ -7,105 +7,108 @@
   <title>EDRIONYX · Una experiencia de escritorio moderna para Windows</title>
   <style>
     :root {
-      color-scheme: light;
-      --canvas: #b8cada;
-      --ridge: #63849b;
-      --glass: #dfedf5;
-      --ink: #172d40;
-      --accent: #087d78;
-      --white: #f4faff;
-      --edge: #f4faffad;
-      --shadow: 0 20px 42px #172d4033, 0 2px 5px #172d4020;
+      color-scheme: dark;
+      --canvas: #101923;
+      --ridge: #354e62;
+      --glass: #1d303f;
+      --base: #0c141c;
+      --ink: #c4d2dd;
+      --muted: #9cabb8;
+      --accent: #12453f;
+      --focus: #92c7bb;
+      --edge: #446073;
+      --shadow: 0 20px 42px #060b114d, 0 2px 5px #060b1138;
       --display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
       --body: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
     }
     *, *::before, *::after { box-sizing: border-box; }
     [hidden] { display: none !important; }
     body { margin: 0; background: var(--canvas); color: var(--ink); font: 1rem/1.6 var(--body); }
-    svg { display: block; max-inline-size: 100%; }
+    svg, img { display: block; max-inline-size: 100%; }
+    img { height: auto; }
     a { color: inherit; text-underline-offset: .24em; }
     button { font: inherit; color: inherit; }
-    :focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+    :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
     h1, h2, h3, p, figure, dl, dd { margin: 0; }
     h1, h2 { font-family: var(--display); font-weight: 690; letter-spacing: -.05em; line-height: 1.03; }
     h2 { font-size: clamp(2rem, 3.7vw, 3.45rem); text-wrap: balance; }
     h3 { font-size: 1.18rem; line-height: 1.28; }
     .wrap { width: min(82rem, calc(100% - 2 * clamp(1rem, 4.3vw, 4rem))); margin-inline: auto; }
-    .skip { position: absolute; top: .65rem; left: .65rem; z-index: 5; padding: .65rem 1rem; background: var(--white); transform: translateY(-160%); }
+    .skip { position: absolute; top: .65rem; left: .65rem; z-index: 5; padding: .65rem 1rem; background: var(--base); transform: translateY(-160%); }
     .skip:focus { transform: none; }
     .sr { position: absolute; inline-size: 1px; block-size: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .badge-icon { width: 2rem; height: 2rem; }
-    .pane { border: 1px solid var(--edge); border-radius: 14px; background: #dfedf5eb; }
+    .pane { border: 1px solid var(--edge); border-radius: 14px; background: var(--glass); }
     @supports (backdrop-filter: blur(1px)) {
-      .pane { background: var(--tint, #dfedf5bd); backdrop-filter: blur(var(--blur, 14px)); }
+      .pane { background: var(--tint, #1d303fd9); backdrop-filter: blur(var(--blur, 14px)); }
     }
 
-    .masthead { display: grid; align-items: center; grid-template-columns: 1fr auto 1fr; gap: .3rem 1rem; padding-block: .65rem; border-bottom: 1px solid #172d403b; }
+    .masthead { display: grid; align-items: center; grid-template-columns: 1fr auto 1fr; gap: .3rem 1rem; padding-block: .65rem; border-bottom: 1px solid var(--edge); }
     .brand { justify-self: start; display: inline-flex; gap: .55rem; align-items: center; text-decoration: none; font-weight: 750; letter-spacing: .045em; min-height: 44px; }
     .brand .badge-icon { width: 1.75rem; height: 1.75rem; }
     nav { display: flex; flex-wrap: wrap; gap: .2rem 1.4rem; }
     nav a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; font-weight: 560; }
     nav a:hover, .brand:hover { text-decoration: underline; }
-    .language { justify-self: end; min-height: 44px; min-width: 50px; padding-inline: .75rem; border: 1px solid var(--ink); border-radius: 6px; background: #dfedf57a; font-weight: 700; cursor: pointer; }
+    .language { justify-self: end; min-height: 44px; min-width: 50px; padding-inline: .75rem; border: 1px solid var(--muted); border-radius: 6px; background: var(--base); font-weight: 700; cursor: pointer; }
     .language:hover { background: var(--glass); }
 
     .hero { display: grid; grid-template-columns: minmax(0,.83fr) minmax(0,1.17fr); align-items: center; gap: clamp(1.5rem, 4vw, 4rem); padding-block: clamp(2.2rem,5.7vw,5.8rem) clamp(2.8rem,6vw,5.8rem); }
     .hero h1 { font-size: clamp(2.7rem,5.8vw,6.3rem); line-height: .95; letter-spacing: -.067em; font-weight: 750; }
     .tagline { font: 590 clamp(1.35rem,2.55vw,2.4rem)/1.16 var(--display); letter-spacing: -.03em; margin-top: 1rem; max-width: 24ch; }
     .intro { margin-top: 1.2rem; max-width: 40ch; font-size: 1.03rem; }
-    .primary { display: inline-flex; align-items: center; gap: .68rem; min-height: 48px; background: var(--accent); color: var(--white); border: 1px solid var(--ink); border-radius: 8px; padding: .66rem 1.05rem; margin-top: 1.5rem; text-decoration: none; font-weight: 670; }
-    .primary:hover { background: var(--ink); text-decoration: underline; }
+    .primary { display: inline-flex; align-items: center; gap: .68rem; min-height: 48px; background: var(--accent); border: 1px solid var(--focus); border-radius: 8px; padding: .66rem 1.05rem; margin-top: 1.5rem; text-decoration: none; font-weight: 670; }
+    .primary:hover { background: var(--glass); text-decoration: underline; }
     .primary svg { width: 1rem; height: 1rem; }
     .demo { min-width: 0; }
-    .desktop { position: relative; isolation: isolate; border: 1px solid var(--edge); border-radius: 22px; background: var(--ridge); padding: clamp(.8rem,2.1vw,1.7rem); min-height: 30rem; display: grid; grid-template-rows: auto 1fr auto; justify-items: start; gap: 1.6rem; box-shadow: var(--shadow); }
+    .desktop { position: relative; isolation: isolate; border: 1px solid var(--edge); border-radius: 22px; background: var(--base); padding: clamp(.8rem,2.1vw,1.7rem); display: grid; justify-items: start; gap: 1rem; box-shadow: var(--shadow); }
     .wall { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; border-radius: inherit; }
-    .desktop-label { border-radius: 5px; background: var(--ink); color: var(--white); padding: .29rem .58rem; font-size: .82rem; font-weight: 620; }
-    .ghost { position: absolute; z-index: -1; inset: 14% 8% 30% 34%; box-shadow: var(--shadow); --blur: 5px; }
-    .ghost::before { content: ""; display: block; height: 2rem; border-bottom: 1px solid var(--edge); background: #f4faff3d; border-radius: 14px 14px 0 0; }
-    .preview { align-self: center; width: min(100%,22rem); min-height: 11.3rem; margin-left: clamp(0rem,4vw,3rem); box-shadow: var(--shadow); padding: 1.15rem; --blur: 19px; }
-    .preview-top { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: .9rem; }
-    .preview-top .badge-icon { width: 2.5rem; height: 2.5rem; }
-    .chrome-mark { width: 1.35rem; height: .48rem; border-block: 1px solid var(--ridge); }
-    .preview p { line-height: 1.44; margin-top: .34rem; }
+    .capture-dock { width: 100%; overflow: hidden; background: var(--base); border: 1px solid var(--edge); border-radius: 12px; }
+    .capture-dock img { width: 100%; }
+    .capture-dock figcaption { margin-top: 0; padding: .5rem .72rem; color: var(--muted); }
+    .desktop-label { border-radius: 5px; background: var(--base); padding: .29rem .58rem; font-size: .82rem; font-weight: 620; }
+    .preview { width: min(100%,27rem); padding: .9rem; --blur: 19px; display: grid; grid-template-columns: auto minmax(0,1fr); align-items: start; gap: .3rem .7rem; }
+    .preview .badge-icon { grid-row: span 2; width: 2.15rem; height: 2.15rem; }
+    .preview p { line-height: 1.44; }
     .dock { display: flex; justify-content: center; justify-self: center; max-width: 100%; gap: clamp(3px,1vw,11px); padding: .46rem clamp(.38rem,1.4vw,.9rem); border-radius: 19px; box-shadow: var(--shadow); --blur: 17px; }
     .dock button { display: grid; place-items: center; inline-size: clamp(44px,5vw,62px); block-size: clamp(44px,5vw,62px); padding: .24rem; border: 2px solid transparent; border-radius: 11px; background: transparent; cursor: pointer; transition: transform 150ms ease-out, background-color 150ms ease-out; }
     .dock button .badge-icon { width: min(100%,2.7rem); height: auto; aspect-ratio: 1; }
     .dock button:disabled { opacity: 1; cursor: default; }
-    .dock button[aria-pressed="true"] { border-color: var(--ink); background: var(--white); box-shadow: inset 0 -3px var(--accent); }
+    .dock button[aria-pressed="true"] { border-color: var(--focus); background: var(--accent); }
     .dock button.is-neighbor { transform: translateX(var(--shift)); }
     .dock button.is-preview { transform: translateY(-8px) scale(1.14); }
     .dock button:focus-visible { outline-offset: 1px; }
-    figcaption { margin-top: .85rem; font-size: .9rem; }
+    figcaption { margin-top: .65rem; font-size: .9rem; }
 
     .section { padding-block: clamp(2.6rem,6vw,6rem); }
-    .materials { border-block: 1px solid #172d403b; padding-block: clamp(2.5rem,5.3vw,4.6rem); }
+    .materials { border-block: 1px solid var(--edge); padding-block: clamp(2.5rem,5.3vw,4.6rem); }
     .materials-head { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,.66fr); align-items: end; gap: .9rem 3rem; margin-bottom: 1.6rem; }
     .materials-head p { max-width: 47ch; }
-    .tray { position: relative; isolation: isolate; padding: clamp(.95rem,3vw,2.6rem); border: 1px solid var(--edge); border-radius: 19px; background: var(--ridge); }
+    .tray { position: relative; isolation: isolate; padding: clamp(.95rem,3vw,2.6rem); border: 1px solid var(--edge); border-radius: 19px; background: var(--base); }
     .modes { display: grid; grid-template-columns: minmax(0,.91fr) minmax(0,1.04fr) minmax(0,1.12fr); align-items: start; gap: .65rem; }
     .mode { min-width: 0; padding: clamp(.8rem,1.6vw,1.3rem); }
     .mode dt { font-weight: 730; font-size: 1.17rem; }
     .mode dd { margin-top: .35rem; line-height: 1.45; }
     .mode::before { content: ""; display: block; height: 2.55rem; border: 1px solid var(--edge); border-radius: 7px; margin-bottom: .9rem; }
     .mode.static { margin-top: 2rem; background: var(--glass); backdrop-filter: none; }
-    .static::before { background: #63849b48; }
+    .static::before { background: var(--base); }
     .mode.frosted { margin-top: .95rem; --blur: 21px; }
-    .mode.live { --blur: 7px; --tint: #dfedf59c; box-shadow: var(--shadow); }
-    .frosted::before, .live::before { background: #f4faff18; }
+    .mode.live { --blur: 7px; --tint: #1d303fb8; box-shadow: var(--shadow); }
+    .frosted::before, .live::before { background: #0c141c45; }
     .live::before { border-color: var(--ridge); }
     .tray-caption { margin-top: .65rem; font-size: .88rem; }
 
     .workspace { display: grid; grid-template-columns: minmax(0,.95fr) minmax(0,1.05fr); align-items: center; gap: 2rem clamp(2rem,7vw,7rem); }
     .body-copy { display: grid; gap: 1.12rem; max-width: 55ch; }
     .body-copy h3 { margin-bottom: .26rem; }
-    .file-art { position: relative; isolation: isolate; min-height: 23rem; background: var(--ridge); border: 1px solid var(--edge); border-radius: 19px; padding: 4rem 13% 2.1rem 5%; }
-    .center-layer { position: absolute; z-index: -1; inset: 1.45rem 5% auto 46%; padding: .75rem; min-height: 9rem; --blur: 10px; }
-    .center-layer svg { width: 1.65rem; height: 1.65rem; margin-left: auto; }
-    .file-window { min-height: 16.5rem; overflow: hidden; box-shadow: var(--shadow); --blur: 15px; }
-    .file-window svg { width: 100%; }
-    .settings { display: grid; grid-template-columns: minmax(0,.79fr) minmax(0,1.21fr); align-items: center; gap: 1.8rem 4rem; border-block: 1px solid #172d403b; }
-    .badge-stage { position: relative; isolation: isolate; display: grid; gap: .55rem; padding: clamp(.8rem,2.3vw,1.75rem); border: 1px solid var(--edge); border-radius: 19px; background: var(--ridge); }
-    .badge-stage h3 { justify-self: start; padding: .29rem .58rem; border-radius: 5px; background: var(--ink); color: var(--white); font-size: .86rem; }
+    .screens { position: relative; isolation: isolate; display: grid; justify-items: center; gap: 1.2rem; background: var(--base); border: 1px solid var(--edge); border-radius: 19px; padding: clamp(.85rem,3vw,2rem); }
+    .screens figure { padding: .6rem; box-shadow: var(--shadow); }
+    .screens figure img { border-radius: 8px; margin-inline: auto; }
+    .screens figure:first-of-type { width: min(100%,22rem); }
+    .screens figure + figure { width: min(100%,18rem); }
+    .screens figcaption { margin: .4rem .2rem .1rem; }
+    .settings { display: grid; grid-template-columns: minmax(0,.79fr) minmax(0,1.21fr); align-items: center; gap: 1.8rem 4rem; border-block: 1px solid var(--edge); }
+    .badge-stage { position: relative; isolation: isolate; display: grid; gap: .55rem; padding: clamp(.8rem,2.3vw,1.75rem); border: 1px solid var(--edge); border-radius: 19px; background: var(--base); }
+    .badge-stage h3 { justify-self: start; padding: .29rem .58rem; border-radius: 5px; background: var(--base); font-size: .86rem; }
     .badge-row { list-style: none; padding: 0; margin: 0; display: flex; gap: .4rem; flex-wrap: wrap; }
     .badge-row:nth-of-type(2) { margin-left: 5%; }
     .badge-row:nth-of-type(3) { margin-left: 12%; }
@@ -114,26 +117,22 @@
     .badge-row .badge-icon { flex: none; }
     .badge-row .lead .badge-icon { width: 2.55rem; height: 2.55rem; }
     .status { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,.94fr); gap: 1.4rem 4rem; align-items: start; }
-    .disclosure { background: #dfedf5a6; padding: 1.2rem 1.35rem; border-left: 3px solid var(--ridge); border-radius: 0 8px 8px 0; }
+    .disclosure { background: var(--glass); padding: 1.2rem 1.35rem; border-left: 3px solid var(--ridge); border-radius: 0 8px 8px 0; }
     .disclosure p { margin-top: .5rem; }
-    footer { color: var(--white); background: var(--ink); padding-block: 2.4rem; }
+    footer { background: var(--base); padding-block: 2.4rem; }
     footer .wrap { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: .95rem 2rem; }
     .footer-name { font: 700 2rem/1.15 var(--display); letter-spacing: -.045em; }
     footer a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 650; }
-    footer :focus-visible { outline-color: var(--white); }
     .independent { max-width: 51ch; align-self: center; }
 
     @media (max-width: 64rem) {
-      .desktop { min-height: 25rem; }
-      .preview { margin-left: 0; }
       .workspace { gap: 1.7rem; }
     }
     @media (max-width: 52rem) {
       .hero, .workspace, .settings { grid-template-columns: 1fr; }
       .hero h1 { font-size: clamp(2.7rem,10vw,5.2rem); }
       .intro { max-width: 55ch; }
-      .desktop { min-height: 24rem; }
-      .file-art { width: min(100%,32rem); grid-row: 2; min-height: 0; }
+      .screens { width: min(100%,32rem); grid-row: 2; }
     }
     @media (max-width: 38rem) {
       .masthead { grid-template-columns: minmax(0,1fr) auto; }
@@ -141,15 +140,11 @@
       nav { grid-row: 2; grid-column: 1; gap: .15rem .72rem; }
       .language { grid-row: 2; grid-column: 2; }
       .materials-head, .status, footer .wrap { grid-template-columns: 1fr; }
-      .desktop { min-height: 21rem; }
-      .preview { width: min(100%,19rem); padding: .9rem; }
       .modes { grid-template-columns: 1fr; }
       .mode.static, .mode.frosted { margin-top: 0; }
       .mode.frosted { margin-left: 3%; }
       .mode.live { margin-left: 6%; }
       .mode::before { height: 1.35rem; margin-bottom: .4rem; }
-      .file-art { padding-top: 3rem; }
-      .file-window { min-height: 0; }
       .badge-row:nth-of-type(2) { margin-left: 2%; }
       .badge-row:nth-of-type(3) { margin-left: 4%; }
     }
@@ -162,15 +157,15 @@
 <body id="inicio">
   <svg class="sr" aria-hidden="true" focusable="false">
     <defs>
-      <linearGradient id="light" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#f4faff"/><stop offset="1" stop-color="#63849b"/></linearGradient>
+      <linearGradient id="light" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#354e62"/><stop offset="1" stop-color="#172634"/></linearGradient>
       <symbol id="folds" viewBox="0 0 720 460" preserveAspectRatio="xMidYMid slice">
-        <rect width="720" height="460" fill="#63849b"/>
-        <path d="M178-45C182 46 250 89 383 119s203 83 242 182L776 64 704-75Z" fill="#172d40" opacity=".46"/>
-        <path d="M-64 360C58 281 109 295 207 325s167 100 300 81c97-14 156-67 239-175v250H-64Z" fill="#172d40" opacity=".54"/>
+        <rect width="720" height="460" fill="#111e2a"/>
+        <path d="M178-45C182 46 250 89 383 119s203 83 242 182L776 64 704-75Z" fill="#1d303f"/>
+        <path d="M-64 360C58 281 109 295 207 325s167 100 300 81c97-14 156-67 239-175v250H-64Z" fill="#0c141c"/>
         <path d="M90-45C129 104 221 156 370 181c152 25 218 102 241 218 25-47 51-95 106-137-38-102-95-144-227-177C355 51 291 26 260-45Z" fill="url(#light)"/>
-        <path d="M-52 202C53 159 126 169 227 215c102 47 141 94 245 103 56 5 116-15 171-48-49 95-105 126-190 133-103 9-186-64-290-96-81-25-148-24-215 14Z" fill="#b8cada"/>
-        <path d="M-28 221C78 185 137 198 230 238s157 103 263 100c65-2 119-25 162-58M171-8c37 93 126 119 240 142s200 71 235 152" fill="none" stroke="#f4faff" stroke-opacity=".74" stroke-width="2"/>
-        <path d="M144-10c32 80 128 124 259 150s207 78 238 165M129-10c35 91 132 135 260 163s204 77 239 164M114-10c33 98 130 148 260 176s205 79 239 168M-20 248c85-36 163-27 240 12 103 52 177 108 277 96" fill="none" stroke="#172d40" stroke-opacity=".35"/>
+        <path d="M-52 202C53 159 126 169 227 215c102 47 141 94 245 103 56 5 116-15 171-48-49 95-105 126-190 133-103 9-186-64-290-96-81-25-148-24-215 14Z" fill="#263d50"/>
+        <path d="M-28 221C78 185 137 198 230 238s157 103 263 100c65-2 119-25 162-58M171-8c37 93 126 119 240 142s200 71 235 152" fill="none" stroke="#446073" stroke-width="2"/>
+        <path d="M144-10c32 80 128 124 259 150s207 78 238 165M129-10c35 91 132 135 260 163s204 77 239 164M114-10c33 98 130 148 260 176s205 79 239 168M-20 248c85-36 163-27 240 12 103 52 177 108 277 96" fill="none" stroke="#446073" opacity=".6"/>
       </symbol>
       <symbol id="badge-dock" viewBox="0 0 24 24">
         <rect width="24" height="24" rx="5.5" fill="#087D78"/>
@@ -234,10 +229,13 @@
       <figure class="demo" id="demo" aria-labelledby="demo-caption">
         <div class="desktop">
           <svg class="wall" aria-hidden="true"><use href="#folds" width="100%" height="100%"/></svg>
-          <div class="ghost pane" aria-hidden="true"></div>
-          <span class="desktop-label" data-en="Illustrated desktop">Escritorio ilustrado</span>
+          <figure class="capture-dock">
+            <img src="capturas/dock-lupa-rust.png" width="997" height="175" alt="Icono del Explorador de archivos ampliado entre los demás iconos" data-en-alt="Enlarged File Explorer icon among the other icons">
+            <figcaption data-en="Rust Dock in a project test, with magnification active.">Dock de Rust en una prueba del proyecto, con la lupa activa.</figcaption>
+          </figure>
+          <span class="desktop-label" data-en="Interactive demo">Demostración interactiva</span>
           <div class="preview pane">
-            <div class="preview-top" aria-hidden="true"><svg class="badge-icon"><use id="preview-icon" href="#badge-dock"/></svg><span class="chrome-mark"></span></div>
+            <svg class="badge-icon" aria-hidden="true"><use id="preview-icon" href="#badge-dock"/></svg>
             <h3 id="preview-title" data-en="Your apps, within reach">Tus apps, a mano</h3>
             <p id="preview-description" data-en="Open or switch to a window from the Dock and rearrange the favorites you use most.">Abre o activa una ventana desde el Dock y reordena los favoritos que más usas.</p>
           </div>
@@ -276,24 +274,17 @@
     </section>
 
     <section class="section workspace wrap" aria-labelledby="espacio">
-      <figure class="file-art">
+      <div class="screens">
         <svg class="wall" aria-hidden="true"><use href="#folds" width="100%" height="100%"/></svg>
-        <div class="center-layer pane" aria-hidden="true"><svg class="badge-icon"><use href="#badge-control-center"/></svg></div>
-        <div class="file-window pane">
-          <svg viewBox="0 0 408 256" role="img" aria-labelledby="illustration-title">
-          <title id="illustration-title" data-en="Illustration of files arranged in columns with a preview pane">Ilustración de archivos organizados en columnas, con un panel de vista previa</title>
-          <path d="M0 0h408v43H0zM0 44h90v212H0z" fill="#f4faff" fill-opacity=".31"/>
-          <path d="M0 44h408M90 44v212m117-212v212" fill="none" stroke="#63849b" stroke-opacity=".65"/>
-          <use href="#badge-storage" x="15" y="12" width="20" height="20"/>
-          <path d="M46 22h58m261 0h23" stroke="#172d40" stroke-width="5" stroke-linecap="round"/>
-          <rect x="11" y="61" width="65" height="27" rx="5" fill="#f4faff"/>
-          <path d="M21 75h38m-38 35h26m-26 28h31M106 76h63m-63 36h49m-49 35h54m-54 35h37" fill="none" stroke="#172d40" stroke-width="4" stroke-linecap="round"/>
-          <rect x="224" y="63" width="167" height="128" rx="9" fill="#63849b"/>
-          <svg x="224" y="66" width="167" height="122" viewBox="0 0 720 460"><use href="#folds" width="100%" height="100%"/></svg>
-          <path d="M225 213h111m-111 16h65" stroke="#172d40" stroke-width="4" stroke-linecap="round"/>
-          </svg>
-        </div>
-      </figure>
+        <figure class="pane">
+          <img src="capturas/centro-capsulas-rust.png" width="388" height="411" loading="lazy" alt="Panel con controles de Wi-Fi, brillo, sonido y reproducción" data-en-alt="Panel with Wi-Fi, brightness, sound and playback controls">
+          <figcaption data-en="Control Center in the dark Capsules layout. Project test screenshot.">Centro de Control en Cápsulas oscuras. Captura de una prueba del proyecto.</figcaption>
+        </figure>
+        <figure class="pane">
+          <img src="capturas/isla-compacta-rust.png" width="192" height="54" loading="lazy" alt="Cápsula oscura con dos ojos y un indicador del tiempo" data-en-alt="Dark capsule with two eyes and a weather indicator">
+          <figcaption data-en="Compact desktop capsule. Project test screenshot.">Isla compacta. Captura de una prueba del proyecto.</figcaption>
+        </figure>
+      </div>
       <div class="body-copy">
         <h2 id="espacio" data-en="Find your way around">Todo cerca del Dock</h2>
         <div><h3 data-en="Launcher and Spotlight">Lanzador y Spotlight</h3><p data-en="Open the Launcher from the Dock and type to find an app. Spotlight gives you a separate place to search and make calculations.">Abre el Lanzador desde el Dock y escribe para encontrar una aplicación. Spotlight ofrece otro espacio para buscar y hacer cálculos.</p></div>
@@ -361,12 +352,13 @@
         island: ['Isla', 'Pasa de la cápsula compacta a la vista expandida.', 'Desktop capsule', 'Switch between the compact capsule and the expanded view.']
       };
       const languageButton = document.querySelector('#language');
-      const translations = [...document.querySelectorAll('[data-en], [data-en-label]')]
+      const translations = [...document.querySelectorAll('[data-en], [data-en-label], [data-en-alt]')]
         .filter(element => !element.id.startsWith('preview-'))
         .map(element => ({
           element,
           text: element.textContent,
-          label: element.getAttribute('aria-label')
+          label: element.getAttribute('aria-label'),
+          alt: element.getAttribute('alt')
         }));
       const buttons = [...document.querySelectorAll('[data-panel]')];
       const previewIcon = document.querySelector('#preview-icon');
@@ -420,9 +412,10 @@
       languageButton.addEventListener('click', () => {
         language = language === 'es' ? 'en' : 'es';
         document.documentElement.lang = language;
-        for (const { element, text, label } of translations) {
+        for (const { element, text, label, alt } of translations) {
           if (element.dataset.en !== undefined) element.textContent = language === 'en' ? element.dataset.en : text;
           if (label !== null) element.setAttribute('aria-label', language === 'en' ? element.dataset.enLabel : label);
+          if (alt !== null) element.alt = language === 'en' ? element.dataset.enAlt : alt;
         }
         document.title = `EDRIONYX · ${document.querySelector('.tagline').textContent.replace(/\.$/, '')}`;
         show(selected, true);
