@@ -5,117 +5,153 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
   <title>EDRIONYX · Una experiencia de escritorio moderna para Windows</title>
-  <link rel="icon" href="insignias/dock.svg" type="image/svg+xml">
   <style>
     :root {
       color-scheme: light;
-      --paper: #f2f0e9;
-      --ink: #182c27;
-      --green: #203c34;
-      --sage: #afc3aa;
-      --copper: #ffc991;
-      --white: #fffdf6;
-      --line: #a9ae9f;
-      --display: Georgia, "Times New Roman", serif;
-      --body: "Segoe UI", system-ui, sans-serif;
+      --canvas: #b8cada;
+      --ridge: #63849b;
+      --glass: #dfedf5;
+      --ink: #172d40;
+      --accent: #087d78;
+      --white: #f4faff;
+      --edge: #f4faffad;
+      --shadow: 0 20px 42px #172d4033, 0 2px 5px #172d4020;
+      --display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+      --body: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
     }
     *, *::before, *::after { box-sizing: border-box; }
     [hidden] { display: none !important; }
-    body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.6 var(--body); }
-    img, svg { display: block; max-inline-size: 100%; }
+    body { margin: 0; background: var(--canvas); color: var(--ink); font: 1rem/1.6 var(--body); }
+    svg { display: block; max-inline-size: 100%; }
     a { color: inherit; text-underline-offset: .24em; }
     button { font: inherit; color: inherit; }
-    :focus-visible { outline: 3px solid var(--ink); outline-offset: 4px; }
+    :focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
     h1, h2, h3, p, figure, dl, dd { margin: 0; }
-    h1, h2, h3 { overflow-wrap: anywhere; }
-    h1, h2 { font-family: var(--display); font-weight: 400; letter-spacing: -.055em; line-height: 1.04; }
-    h2 { font-size: clamp(2.1rem, 4.2vw, 4rem); }
-    h3 { font-size: 1.22rem; line-height: 1.3; }
-    .wrap { width: min(82rem, calc(100% - 2 * clamp(1.15rem, 4vw, 4rem))); margin-inline: auto; }
+    h1, h2 { font-family: var(--display); font-weight: 690; letter-spacing: -.05em; line-height: 1.03; }
+    h2 { font-size: clamp(2rem, 3.7vw, 3.45rem); text-wrap: balance; }
+    h3 { font-size: 1.18rem; line-height: 1.28; }
+    .wrap { width: min(82rem, calc(100% - 2 * clamp(1rem, 4.3vw, 4rem))); margin-inline: auto; }
     .skip { position: absolute; top: .65rem; left: .65rem; z-index: 5; padding: .65rem 1rem; background: var(--white); transform: translateY(-160%); }
     .skip:focus { transform: none; }
     .sr { position: absolute; inline-size: 1px; block-size: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .badge-icon { width: 2rem; height: 2rem; }
+    .pane { border: 1px solid var(--edge); border-radius: 14px; background: #dfedf5eb; }
+    @supports (backdrop-filter: blur(1px)) {
+      .pane { background: var(--tint, #dfedf5bd); backdrop-filter: blur(var(--blur, 14px)); }
+    }
 
-    .masthead { display: flex; align-items: center; justify-content: space-between; gap: .4rem 1rem; flex-wrap: wrap; padding-block: .85rem; border-bottom: 1px solid var(--line); }
-    .brand { display: inline-flex; gap: .65rem; align-items: center; text-decoration: none; font-weight: 750; letter-spacing: .06em; min-height: 44px; }
-    .brand img { inline-size: 29px; }
-    nav { display: flex; flex-wrap: wrap; gap: .25rem 1.35rem; }
-    nav a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
+    .masthead { display: grid; align-items: center; grid-template-columns: 1fr auto 1fr; gap: .3rem 1rem; padding-block: .65rem; border-bottom: 1px solid #172d403b; }
+    .brand { justify-self: start; display: inline-flex; gap: .55rem; align-items: center; text-decoration: none; font-weight: 750; letter-spacing: .045em; min-height: 44px; }
+    .brand .badge-icon { width: 1.75rem; height: 1.75rem; }
+    nav { display: flex; flex-wrap: wrap; gap: .2rem 1.4rem; }
+    nav a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; font-weight: 560; }
     nav a:hover, .brand:hover { text-decoration: underline; }
-    .language { min-height: 44px; min-width: 50px; padding-inline: .75rem; border: 1px solid var(--green); border-radius: 6px; background: transparent; font-weight: 700; cursor: pointer; }
-    .language:hover { background: var(--sage); }
+    .language { justify-self: end; min-height: 44px; min-width: 50px; padding-inline: .75rem; border: 1px solid var(--ink); border-radius: 6px; background: #dfedf57a; font-weight: 700; cursor: pointer; }
+    .language:hover { background: var(--glass); }
 
-    .hero { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); align-items: center; gap: clamp(1.6rem, 4vw, 4.75rem); padding-block: clamp(2.2rem, 6vw, 6rem) clamp(2.7rem, 7vw, 6rem); }
-    .hero h1 { font-size: clamp(2.55rem, 6vw, 5.65rem); }
-    .tagline { font: 400 clamp(1.35rem, 2.55vw, 2.3rem)/1.18 var(--display); margin-top: .65rem; max-width: 25ch; }
-    .intro { margin-top: 1.15rem; max-width: 39ch; font-size: 1.08rem; }
-    .primary { display: inline-flex; align-items: center; min-height: 48px; background: var(--ink); color: var(--white); border-radius: 7px; padding: .65rem 1.15rem; margin-top: 1.5rem; text-decoration: none; font-weight: 650; }
-    .primary:hover { background: var(--green); text-decoration: underline; }
+    .hero { display: grid; grid-template-columns: minmax(0,.83fr) minmax(0,1.17fr); align-items: center; gap: clamp(1.5rem, 4vw, 4rem); padding-block: clamp(2.2rem,5.7vw,5.8rem) clamp(2.8rem,6vw,5.8rem); }
+    .hero h1 { font-size: clamp(2.7rem,5.8vw,6.3rem); line-height: .95; letter-spacing: -.067em; font-weight: 750; }
+    .tagline { font: 590 clamp(1.35rem,2.55vw,2.4rem)/1.16 var(--display); letter-spacing: -.03em; margin-top: 1rem; max-width: 24ch; }
+    .intro { margin-top: 1.2rem; max-width: 40ch; font-size: 1.03rem; }
+    .primary { display: inline-flex; align-items: center; gap: .68rem; min-height: 48px; background: var(--accent); color: var(--white); border: 1px solid var(--ink); border-radius: 8px; padding: .66rem 1.05rem; margin-top: 1.5rem; text-decoration: none; font-weight: 670; }
+    .primary:hover { background: var(--ink); text-decoration: underline; }
+    .primary svg { width: 1rem; height: 1rem; }
     .demo { min-width: 0; }
-    .desktop { position: relative; isolation: isolate; border: 1px solid var(--ink); border-radius: 21px; background: var(--green); padding: clamp(.8rem, 2.6vw, 2rem); min-height: 27rem; display: grid; grid-template-rows: auto 1fr auto; justify-items: start; gap: 1.6rem; color: var(--white); }
+    .desktop { position: relative; isolation: isolate; border: 1px solid var(--edge); border-radius: 22px; background: var(--ridge); padding: clamp(.8rem,2.1vw,1.7rem); min-height: 30rem; display: grid; grid-template-rows: auto 1fr auto; justify-items: start; gap: 1.6rem; box-shadow: var(--shadow); }
     .wall { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; border-radius: inherit; }
-    .desktop-label { border-radius: 5px; background: var(--ink); padding: .28rem .55rem; font-size: .83rem; font-weight: 600; }
-    .preview { align-self: center; width: min(100%, 19rem); min-height: 10.6rem; background: var(--white); color: var(--ink); border: 1px solid var(--ink); border-radius: 12px; box-shadow: 0 18px 30px #182c274c; padding: 1.05rem; }
-    .preview img { width: 36px; height: 36px; margin-bottom: .65rem; }
-    .preview p { line-height: 1.43; margin-top: .28rem; }
-    .dock { display: flex; justify-content: center; justify-self: center; max-width: 100%; gap: clamp(3px, 1vw, 13px); padding: .48rem clamp(.38rem, 1.4vw, .9rem); border-radius: 17px; background: #182c27ee; backdrop-filter: blur(12px); border: 1px solid var(--sage); }
-    .dock button { display: grid; place-items: center; inline-size: clamp(44px, 5vw, 63px); block-size: clamp(44px, 5vw, 63px); padding: .28rem; border: 2px solid transparent; border-radius: 11px; background: transparent; cursor: pointer; transition: transform 150ms ease-out, background-color 150ms ease-out; }
-    .dock button img { width: 100%; max-width: 45px; border-radius: 7px; }
+    .desktop-label { border-radius: 5px; background: var(--ink); color: var(--white); padding: .29rem .58rem; font-size: .82rem; font-weight: 620; }
+    .ghost { position: absolute; z-index: -1; inset: 14% 8% 30% 34%; box-shadow: var(--shadow); --blur: 5px; }
+    .ghost::before { content: ""; display: block; height: 2rem; border-bottom: 1px solid var(--edge); background: #f4faff3d; border-radius: 14px 14px 0 0; }
+    .preview { align-self: center; width: min(100%,22rem); min-height: 11.3rem; margin-left: clamp(0rem,4vw,3rem); box-shadow: var(--shadow); padding: 1.15rem; --blur: 19px; }
+    .preview-top { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: .9rem; }
+    .preview-top .badge-icon { width: 2.5rem; height: 2.5rem; }
+    .chrome-mark { width: 1.35rem; height: .48rem; border-block: 1px solid var(--ridge); }
+    .preview p { line-height: 1.44; margin-top: .34rem; }
+    .dock { display: flex; justify-content: center; justify-self: center; max-width: 100%; gap: clamp(3px,1vw,11px); padding: .46rem clamp(.38rem,1.4vw,.9rem); border-radius: 19px; box-shadow: var(--shadow); --blur: 17px; }
+    .dock button { display: grid; place-items: center; inline-size: clamp(44px,5vw,62px); block-size: clamp(44px,5vw,62px); padding: .24rem; border: 2px solid transparent; border-radius: 11px; background: transparent; cursor: pointer; transition: transform 150ms ease-out, background-color 150ms ease-out; }
+    .dock button .badge-icon { width: min(100%,2.7rem); height: auto; aspect-ratio: 1; }
     .dock button:disabled { opacity: 1; cursor: default; }
-    .dock button[aria-pressed="true"] { border-color: var(--copper); background: var(--green); }
+    .dock button[aria-pressed="true"] { border-color: var(--ink); background: var(--white); box-shadow: inset 0 -3px var(--accent); }
     .dock button.is-neighbor { transform: translateX(var(--shift)); }
     .dock button.is-preview { transform: translateY(-8px) scale(1.14); }
-    .dock button:focus-visible { outline-color: var(--copper); outline-offset: 2px; }
-    figcaption { margin-top: .68rem; font-size: .9rem; }
+    .dock button:focus-visible { outline-offset: 1px; }
+    figcaption { margin-top: .85rem; font-size: .9rem; }
 
-    .materials { background: var(--green); color: var(--white); padding-block: clamp(2.7rem, 5.5vw, 5rem); }
-    .materials-inner { display: grid; grid-template-columns: minmax(0, .7fr) minmax(0, 1.3fr); gap: 1.8rem 4.7rem; }
-    .materials p { margin-top: .75rem; max-width: 42ch; }
-    .modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
-    .modes dt { font-weight: 700; margin-bottom: .28rem; }
-    .modes dt::before { content: ""; display: block; height: .72rem; border-radius: 3px; margin-bottom: .7rem; background: var(--sage); }
-    .frosted dt::before { background: repeating-linear-gradient(120deg, var(--sage) 0 11px, #738f78 11px 21px); }
-    .live dt::before { background: repeating-linear-gradient(120deg, var(--sage) 0 11px, var(--copper) 11px 21px); }
-    .section { padding-block: clamp(2.5rem, 5.8vw, 5.4rem); }
-    .section + .section { border-top: 1px solid var(--line); }
-    .workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); align-items: center; gap: 2rem clamp(2rem, 6vw, 6.8rem); }
-    .body-copy { display: grid; gap: 1.1rem; max-width: 55ch; }
+    .section { padding-block: clamp(2.6rem,6vw,6rem); }
+    .materials { border-block: 1px solid #172d403b; padding-block: clamp(2.5rem,5.3vw,4.6rem); }
+    .materials-head { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,.66fr); align-items: end; gap: .9rem 3rem; margin-bottom: 1.6rem; }
+    .materials-head p { max-width: 47ch; }
+    .tray { position: relative; isolation: isolate; padding: clamp(.95rem,3vw,2.6rem); border: 1px solid var(--edge); border-radius: 19px; background: var(--ridge); }
+    .modes { display: grid; grid-template-columns: minmax(0,.91fr) minmax(0,1.04fr) minmax(0,1.12fr); align-items: start; gap: .65rem; }
+    .mode { min-width: 0; padding: clamp(.8rem,1.6vw,1.3rem); }
+    .mode dt { font-weight: 730; font-size: 1.17rem; }
+    .mode dd { margin-top: .35rem; line-height: 1.45; }
+    .mode::before { content: ""; display: block; height: 2.55rem; border: 1px solid var(--edge); border-radius: 7px; margin-bottom: .9rem; }
+    .mode.static { margin-top: 2rem; background: var(--glass); backdrop-filter: none; }
+    .static::before { background: #63849b48; }
+    .mode.frosted { margin-top: .95rem; --blur: 21px; }
+    .mode.live { --blur: 7px; --tint: #dfedf59c; box-shadow: var(--shadow); }
+    .frosted::before, .live::before { background: #f4faff18; }
+    .live::before { border-color: var(--ridge); }
+    .tray-caption { margin-top: .65rem; font-size: .88rem; }
+
+    .workspace { display: grid; grid-template-columns: minmax(0,.95fr) minmax(0,1.05fr); align-items: center; gap: 2rem clamp(2rem,7vw,7rem); }
+    .body-copy { display: grid; gap: 1.12rem; max-width: 55ch; }
     .body-copy h3 { margin-bottom: .26rem; }
-    .file-art { background: #d9e3d3; border-radius: 16px; padding: clamp(.6rem, 2.8vw, 2.1rem); }
-    .file-art svg { width: 100%; height: auto; }
-    .settings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 1.8rem 4rem; }
-    .badges { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.1rem .75rem; }
-    .badges li { display: grid; justify-items: center; align-content: start; text-align: center; font-size: .9rem; line-height: 1.33; overflow-wrap: anywhere; }
-    .badges img { width: clamp(40px, 6vw, 65px); height: auto; margin-bottom: .4rem; }
-    .status { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .94fr); gap: 1.4rem 3rem; align-items: start; }
-    .disclosure { background: var(--white); padding: 1.2rem 1.35rem; border: 1px solid var(--line); border-radius: 9px; }
+    .file-art { position: relative; isolation: isolate; min-height: 23rem; background: var(--ridge); border: 1px solid var(--edge); border-radius: 19px; padding: 4rem 13% 2.1rem 5%; }
+    .center-layer { position: absolute; z-index: -1; inset: 1.45rem 5% auto 46%; padding: .75rem; min-height: 9rem; --blur: 10px; }
+    .center-layer svg { width: 1.65rem; height: 1.65rem; margin-left: auto; }
+    .file-window { min-height: 16.5rem; overflow: hidden; box-shadow: var(--shadow); --blur: 15px; }
+    .file-window svg { width: 100%; }
+    .settings { display: grid; grid-template-columns: minmax(0,.79fr) minmax(0,1.21fr); align-items: center; gap: 1.8rem 4rem; border-block: 1px solid #172d403b; }
+    .badge-stage { position: relative; isolation: isolate; display: grid; gap: .55rem; padding: clamp(.8rem,2.3vw,1.75rem); border: 1px solid var(--edge); border-radius: 19px; background: var(--ridge); }
+    .badge-stage h3 { justify-self: start; padding: .29rem .58rem; border-radius: 5px; background: var(--ink); color: var(--white); font-size: .86rem; }
+    .badge-row { list-style: none; padding: 0; margin: 0; display: flex; gap: .4rem; flex-wrap: wrap; }
+    .badge-row:nth-of-type(2) { margin-left: 5%; }
+    .badge-row:nth-of-type(3) { margin-left: 12%; }
+    .badge-row li { display: inline-flex; gap: .48rem; align-items: center; min-height: 3.1rem; max-width: 100%; padding: .34rem .68rem .34rem .36rem; border-radius: 10px; font-weight: 620; font-size: .93rem; line-height: 1.25; box-shadow: 0 7px 13px #172d4029; overflow-wrap: anywhere; --blur: 9px; }
+    .badge-row li.lead { padding: .45rem .95rem .45rem .45rem; font-size: 1.08rem; --blur: 18px; }
+    .badge-row .badge-icon { flex: none; }
+    .badge-row .lead .badge-icon { width: 2.55rem; height: 2.55rem; }
+    .status { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,.94fr); gap: 1.4rem 4rem; align-items: start; }
+    .disclosure { background: #dfedf5a6; padding: 1.2rem 1.35rem; border-left: 3px solid var(--ridge); border-radius: 0 8px 8px 0; }
     .disclosure p { margin-top: .5rem; }
     footer { color: var(--white); background: var(--ink); padding-block: 2.4rem; }
-    footer .wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .95rem 2rem; }
-    .footer-name { font: 400 2rem/1.15 var(--display); }
+    footer .wrap { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: .95rem 2rem; }
+    .footer-name { font: 700 2rem/1.15 var(--display); letter-spacing: -.045em; }
     footer a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 650; }
-    footer :focus-visible { outline-color: var(--copper); }
+    footer :focus-visible { outline-color: var(--white); }
     .independent { max-width: 51ch; align-self: center; }
 
-    @media (max-width: 57rem) {
-      .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 1.5rem; }
-      .desktop { min-height: 23rem; }
-      .materials-inner { grid-template-columns: 1fr; }
-      .workspace { gap: 1.65rem; }
-      .badges { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    @media (max-width: 64rem) {
+      .desktop { min-height: 25rem; }
+      .preview { margin-left: 0; }
+      .workspace { gap: 1.7rem; }
     }
-    @media (max-width: 44rem) {
-      .hero, .workspace, .settings, .status, footer .wrap { grid-template-columns: 1fr; }
-      .hero { align-items: start; }
-      .hero h1 { font-size: clamp(2.55rem, 11vw, 4.1rem); }
-      nav { order: 2; flex-basis: 100%; gap: .25rem 1rem; }
+    @media (max-width: 52rem) {
+      .hero, .workspace, .settings { grid-template-columns: 1fr; }
+      .hero h1 { font-size: clamp(2.7rem,10vw,5.2rem); }
+      .intro { max-width: 55ch; }
+      .desktop { min-height: 24rem; }
+      .file-art { width: min(100%,32rem); grid-row: 2; min-height: 0; }
+    }
+    @media (max-width: 38rem) {
+      .masthead { grid-template-columns: minmax(0,1fr) auto; }
+      .brand { grid-column: 1 / -1; }
+      nav { grid-row: 2; grid-column: 1; gap: .15rem .72rem; }
+      .language { grid-row: 2; grid-column: 2; }
+      .materials-head, .status, footer .wrap { grid-template-columns: 1fr; }
       .desktop { min-height: 21rem; }
-      .settings .badges { grid-row: 2; }
-    }
-    @media (max-width: 29rem) {
+      .preview { width: min(100%,19rem); padding: .9rem; }
       .modes { grid-template-columns: 1fr; }
-      .modes > div { padding-inline-start: 2.85rem; position: relative; }
-      .modes dt::before { position: absolute; width: 2.1rem; inset-inline-start: 0; top: .48rem; }
+      .mode.static, .mode.frosted { margin-top: 0; }
+      .mode.frosted { margin-left: 3%; }
+      .mode.live { margin-left: 6%; }
+      .mode::before { height: 1.35rem; margin-bottom: .4rem; }
+      .file-art { padding-top: 3rem; }
+      .file-window { min-height: 0; }
+      .badge-row:nth-of-type(2) { margin-left: 2%; }
+      .badge-row:nth-of-type(3) { margin-left: 4%; }
     }
     @media (prefers-reduced-motion: reduce) {
       .dock button { transition: none; }
@@ -124,9 +160,62 @@
   </style>
 </head>
 <body id="inicio">
+  <svg class="sr" aria-hidden="true" focusable="false">
+    <defs>
+      <linearGradient id="light" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#f4faff"/><stop offset="1" stop-color="#63849b"/></linearGradient>
+      <symbol id="folds" viewBox="0 0 720 460" preserveAspectRatio="xMidYMid slice">
+        <rect width="720" height="460" fill="#63849b"/>
+        <path d="M178-45C182 46 250 89 383 119s203 83 242 182L776 64 704-75Z" fill="#172d40" opacity=".46"/>
+        <path d="M-64 360C58 281 109 295 207 325s167 100 300 81c97-14 156-67 239-175v250H-64Z" fill="#172d40" opacity=".54"/>
+        <path d="M90-45C129 104 221 156 370 181c152 25 218 102 241 218 25-47 51-95 106-137-38-102-95-144-227-177C355 51 291 26 260-45Z" fill="url(#light)"/>
+        <path d="M-52 202C53 159 126 169 227 215c102 47 141 94 245 103 56 5 116-15 171-48-49 95-105 126-190 133-103 9-186-64-290-96-81-25-148-24-215 14Z" fill="#b8cada"/>
+        <path d="M-28 221C78 185 137 198 230 238s157 103 263 100c65-2 119-25 162-58M171-8c37 93 126 119 240 142s200 71 235 152" fill="none" stroke="#f4faff" stroke-opacity=".74" stroke-width="2"/>
+        <path d="M144-10c32 80 128 124 259 150s207 78 238 165M129-10c35 91 132 135 260 163s204 77 239 164M114-10c33 98 130 148 260 176s205 79 239 168M-20 248c85-36 163-27 240 12 103 52 177 108 277 96" fill="none" stroke="#172d40" stroke-opacity=".35"/>
+      </symbol>
+      <symbol id="badge-dock" viewBox="0 0 24 24">
+        <rect width="24" height="24" rx="5.5" fill="#087D78"/>
+        <g fill="#fff"><rect x="6" y="9" width="3" height="4" rx="0.8"/><rect x="10.5" y="7" width="3" height="6" rx="0.8"/><rect x="15" y="9" width="3" height="4" rx="0.8"/></g>
+        <polyline points="5,15 6.5,17 17.5,17 19,15" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </symbol>
+      <symbol id="badge-launcher" viewBox="0 0 24 24">
+        <rect width="24" height="24" rx="5.5" fill="#526AB7"/>
+        <g fill="#fff"><rect x="6" y="6" width="5" height="5" rx="1.25"/><rect x="13" y="6" width="5" height="5" rx="1.25"/><rect x="6" y="13" width="5" height="5" rx="1.25"/><rect x="13" y="13" width="5" height="5" rx="1.25"/></g>
+      </symbol>
+      <symbol id="badge-storage" viewBox="0 0 24 24">
+        <rect width="24" height="24" rx="5.5" fill="#8A6C27"/>
+        <g fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="7" width="13" height="10.5" rx="1.5"/><line x1="6" y1="10.5" x2="18" y2="10.5"/><line x1="10" y1="14" x2="14" y2="14"/></g>
+      </symbol>
+      <symbol id="badge-control-center" viewBox="0 0 24 24">
+        <rect width="24" height="24" rx="5.5" fill="#0B7C61"/>
+        <rect x="5.5" y="6" width="13" height="4" rx="2" fill="#fff"/><rect x="5.5" y="12" width="5" height="6" rx="1.5" fill="#fff"/><rect x="13" y="12.5" width="5" height="5" rx="1.2" fill="none" stroke="#fff" stroke-width="2"/>
+      </symbol>
+      <symbol id="badge-island" viewBox="0 0 24 24">
+        <rect width="24" height="24" rx="5.5" fill="#8B5AA5"/><rect x="5" y="9" width="14" height="6" rx="3" fill="#fff"/><circle cx="15.8" cy="12" r="1.25" fill="#8B5AA5"/><line x1="9" y1="18" x2="15" y2="18" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+      </symbol>
+      <symbol id="badge-appearance" viewBox="0 0 24 24">
+        <rect width="24" height="24" rx="5.5" fill="#A84E81"/>
+        <g fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><polygon points="6,14 13,5.5 18.5,10 11.5,18.5 7.5,19"/><line x1="9.5" y1="10" x2="14.5" y2="14"/></g><circle cx="9.5" cy="15.5" r="1.15" fill="#fff"/>
+      </symbol>
+      <symbol id="badge-glass" viewBox="0 0 24 24">
+        <rect width="24" height="24" rx="5.5" fill="#60748B"/>
+        <g fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5.5,10 12,6 18.5,10 12,14"/><polyline points="5.5,14 12,18 18.5,14"/></g>
+      </symbol>
+      <symbol id="badge-search" viewBox="0 0 24 24">
+        <rect width="24" height="24" rx="5.5" fill="#14799B"/>
+        <g fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9,16 5.5,16 5.5,7 9,7 10.5,8.5 13,8.5"/><circle cx="14" cy="12.8" r="3"/><line x1="16.2" y1="15" x2="19" y2="18"/></g>
+      </symbol>
+      <symbol id="badge-player" viewBox="0 0 24 24">
+        <rect width="24" height="24" rx="5.5" fill="#A45679"/><polyline points="10,16 10,8 17,6 17,14" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><ellipse cx="8" cy="16" rx="2.8" ry="2.1" fill="#fff"/><ellipse cx="15" cy="14" rx="2.8" ry="2.1" fill="#fff"/>
+      </symbol>
+      <symbol id="badge-animation" viewBox="0 0 24 24">
+        <rect width="24" height="24" rx="5.5" fill="#B95139"/>
+        <g stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="10,7 18,12 10,17" fill="#fff"/><line x1="5.5" y1="9.5" x2="6.5" y2="9.5"/><line x1="5.5" y1="14.5" x2="6.5" y2="14.5"/></g>
+      </symbol>
+    </defs>
+  </svg>
   <a class="skip" href="#principal" data-en="Skip to content">Ir al contenido</a>
   <header class="masthead wrap">
-    <a class="brand" href="#inicio"><img src="insignias/dock.svg" alt="" width="29" height="29">EDRIONYX</a>
+    <a class="brand" href="#inicio"><svg class="badge-icon" aria-hidden="true"><use href="#badge-dock"/></svg>EDRIONYX</a>
     <nav aria-label="Navegación principal" data-en-label="Main navigation">
       <a href="#experiencia" data-en="Desktop">Escritorio</a>
       <a href="#ajustes" data-en="Settings">Ajustes</a>
@@ -140,32 +229,24 @@
         <h1 id="producto">EDRIONYX</h1>
         <p class="tagline" data-en="A modern desktop experience for Windows.">Una experiencia de escritorio moderna para Windows.</p>
         <p class="intro" data-en="Keep your favorite apps in a Dock with magnification. Open your files, find an app or check what’s playing from the desktop.">Ten tus aplicaciones favoritas a mano en un Dock con lupa. Abre tus archivos, busca una aplicación o consulta qué está sonando desde el escritorio.</p>
-        <a class="primary" href="#demo" data-en="Try the Dock demo">Probar la demo del Dock</a>
+        <a class="primary" href="#demo"><span data-en="Try the Dock demo">Probar la demo del Dock</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11m-4-4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
       </div>
       <figure class="demo" id="demo" aria-labelledby="demo-caption">
         <div class="desktop">
-          <svg class="wall" viewBox="0 0 640 450" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-            <rect width="640" height="450" fill="#203c34"/>
-            <path d="M624 -90C367 -47 303 166 393 305C443 384 567 427 682 375L682 -90Z" fill="#afc3aa"/>
-            <path d="M656 -43C469 -21 387 118 428 227C460 312 566 371 664 342L656 -43Z" fill="#718d75"/>
-            <path d="M669 24C520 18 458 111 476 191C491 259 573 313 672 286Z" fill="#203c34"/>
-            <path d="M676 87C565 72 518 129 530 180C543 233 612 258 681 238Z" fill="#ffc991"/>
-            <path d="M-45 361C119 374 210 323 301 354C394 385 438 470 697 438L697 501H-45Z" fill="#182c27"/>
-            <path d="M-30 344C121 366 207 302 318 342C438 385 460 460 673 419" fill="none" stroke="#afc3aa" stroke-opacity=".55"/>
-            <path d="M348 -48C266 93 287 216 369 296C431 357 496 406 634 414" fill="none" stroke="#afc3aa" stroke-opacity=".63"/>
-          </svg>
+          <svg class="wall" aria-hidden="true"><use href="#folds" width="100%" height="100%"/></svg>
+          <div class="ghost pane" aria-hidden="true"></div>
           <span class="desktop-label" data-en="Illustrated desktop">Escritorio ilustrado</span>
-          <div class="preview">
-            <img id="preview-icon" src="insignias/dock.svg" width="36" height="36" alt="">
+          <div class="preview pane">
+            <div class="preview-top" aria-hidden="true"><svg class="badge-icon"><use id="preview-icon" href="#badge-dock"/></svg><span class="chrome-mark"></span></div>
             <h3 id="preview-title" data-en="Your apps, within reach">Tus apps, a mano</h3>
             <p id="preview-description" data-en="Open or switch to a window from the Dock and rearrange the favorites you use most.">Abre o activa una ventana desde el Dock y reordena los favoritos que más usas.</p>
           </div>
-          <div class="dock" role="group" aria-label="Demostración del Dock" data-en-label="Dock demonstration">
-            <button type="button" data-panel="dock" aria-label="Dock" data-en-label="Dock" aria-pressed="true" disabled><img src="insignias/dock.svg" alt="" width="45" height="45"></button>
-            <button type="button" data-panel="launcher" aria-label="Lanzador" data-en-label="Launcher" aria-pressed="false" disabled><img src="insignias/launcher.svg" alt="" width="45" height="45"></button>
-            <button type="button" data-panel="storage" aria-label="Finder" data-en-label="Finder" aria-pressed="false" disabled><img src="insignias/storage.svg" alt="" width="45" height="45"></button>
-            <button type="button" data-panel="control-center" aria-label="Centro de Control" data-en-label="Control Center" aria-pressed="false" disabled><img src="insignias/control-center.svg" alt="" width="45" height="45"></button>
-            <button type="button" data-panel="island" aria-label="Isla" data-en-label="Desktop capsule" aria-pressed="false" disabled><img src="insignias/island.svg" alt="" width="45" height="45"></button>
+          <div class="dock pane" role="group" aria-label="Demostración del Dock" data-en-label="Dock demonstration">
+            <button type="button" data-panel="dock" aria-label="Dock" data-en-label="Dock" aria-pressed="true" disabled><svg class="badge-icon" aria-hidden="true"><use href="#badge-dock"/></svg></button>
+            <button type="button" data-panel="launcher" aria-label="Lanzador" data-en-label="Launcher" aria-pressed="false" disabled><svg class="badge-icon" aria-hidden="true"><use href="#badge-launcher"/></svg></button>
+            <button type="button" data-panel="storage" aria-label="Finder" data-en-label="Finder" aria-pressed="false" disabled><svg class="badge-icon" aria-hidden="true"><use href="#badge-storage"/></svg></button>
+            <button type="button" data-panel="control-center" aria-label="Centro de Control" data-en-label="Control Center" aria-pressed="false" disabled><svg class="badge-icon" aria-hidden="true"><use href="#badge-control-center"/></svg></button>
+            <button type="button" data-panel="island" aria-label="Isla" data-en-label="Desktop capsule" aria-pressed="false" disabled><svg class="badge-icon" aria-hidden="true"><use href="#badge-island"/></svg></button>
           </div>
           <p class="sr" role="status" id="dock-status"></p>
         </div>
@@ -175,36 +256,44 @@
     </section>
 
     <section class="materials" id="experiencia" aria-labelledby="cristal">
-      <div class="materials-inner wrap">
-        <div>
+      <div class="wrap">
+        <div class="materials-head">
           <h2 id="cristal" data-en="Glass, surface by surface">Cristal, superficie por superficie</h2>
           <p data-en="Choose a glass profile for each supported surface. Live can use more CPU when the background keeps changing.">Elige el perfil de cristal en cada superficie compatible. Vivo puede consumir más CPU cuando el fondo cambia continuamente.</p>
         </div>
-        <dl class="modes">
-          <div><dt data-en="Static">Estático</dt><dd data-en="Draws the glass without capturing the background.">Dibuja el cristal sin capturar el fondo.</dd></div>
-          <div class="frosted"><dt data-en="Frosted">Esmerilado</dt><dd data-en="Refreshes the background when the surface appears or moves.">Actualiza el fondo al mostrar o mover la superficie.</dd></div>
-          <div class="live"><dt data-en="Live">Vivo</dt><dd data-en="Samples the background again while the surface is visible.">Vuelve a tomar muestras del fondo mientras la superficie está visible.</dd></div>
-        </dl>
+        <figure>
+          <div class="tray">
+            <svg class="wall" aria-hidden="true"><use href="#folds" width="100%" height="100%"/></svg>
+            <dl class="modes">
+              <div class="mode static pane"><dt data-en="Static">Estático</dt><dd data-en="Draws the glass without capturing the background.">Dibuja el cristal sin capturar el fondo.</dd></div>
+              <div class="mode frosted pane"><dt data-en="Frosted">Esmerilado</dt><dd data-en="Refreshes the background when the surface appears or moves.">Actualiza el fondo al mostrar o mover la superficie.</dd></div>
+              <div class="mode live pane"><dt data-en="Live">Vivo</dt><dd data-en="Samples the background again while the surface is visible.">Vuelve a tomar muestras del fondo mientras la superficie está visible.</dd></div>
+            </dl>
+          </div>
+          <figcaption class="tray-caption" data-en="Illustrated material samples.">Muestras ilustradas de los materiales.</figcaption>
+        </figure>
       </div>
     </section>
 
     <section class="section workspace wrap" aria-labelledby="espacio">
-      <div class="file-art">
-        <svg viewBox="0 0 460 310" role="img" aria-labelledby="illustration-title">
+      <figure class="file-art">
+        <svg class="wall" aria-hidden="true"><use href="#folds" width="100%" height="100%"/></svg>
+        <div class="center-layer pane" aria-hidden="true"><svg class="badge-icon"><use href="#badge-control-center"/></svg></div>
+        <div class="file-window pane">
+          <svg viewBox="0 0 408 256" role="img" aria-labelledby="illustration-title">
           <title id="illustration-title" data-en="Illustration of files arranged in columns with a preview pane">Ilustración de archivos organizados en columnas, con un panel de vista previa</title>
-          <rect x="54" y="20" width="378" height="227" rx="17" fill="#203c34" stroke="#182c27" stroke-width="2"/>
-          <path d="M77 47h130m159 0h37" fill="none" stroke="#afc3aa" stroke-width="6" stroke-linecap="round"/>
-          <rect x="20" y="66" width="387" height="223" rx="15" fill="#fffdf6" stroke="#182c27" stroke-width="2"/>
-          <path d="M20 107h387M105 107v182m111-182v182" fill="none" stroke="#a9ae9f" stroke-width="2"/>
-          <path d="M39 85h79" stroke="#203c34" stroke-width="7" stroke-linecap="round"/>
-          <rect x="31" y="125" width="63" height="30" rx="5" fill="#afc3aa"/>
-          <path d="M43 140h36m-36 35h26m-26 27h31M127 141h56m-56 36h49m-49 37h53" fill="none" stroke="#203c34" stroke-width="5" stroke-linecap="round"/>
-          <rect x="238" y="127" width="145" height="103" rx="8" fill="#afc3aa"/>
-          <path d="M239 215l41-37 24 18 24-26 54 45v14H239Z" fill="#203c34"/>
-          <circle cx="349" cy="151" r="11" fill="#ffc991"/>
-          <path d="M241 251h102m-102 15h66" stroke="#203c34" stroke-width="5" stroke-linecap="round"/>
-        </svg>
-      </div>
+          <path d="M0 0h408v43H0zM0 44h90v212H0z" fill="#f4faff" fill-opacity=".31"/>
+          <path d="M0 44h408M90 44v212m117-212v212" fill="none" stroke="#63849b" stroke-opacity=".65"/>
+          <use href="#badge-storage" x="15" y="12" width="20" height="20"/>
+          <path d="M46 22h58m261 0h23" stroke="#172d40" stroke-width="5" stroke-linecap="round"/>
+          <rect x="11" y="61" width="65" height="27" rx="5" fill="#f4faff"/>
+          <path d="M21 75h38m-38 35h26m-26 28h31M106 76h63m-63 36h49m-49 35h54m-54 35h37" fill="none" stroke="#172d40" stroke-width="4" stroke-linecap="round"/>
+          <rect x="224" y="63" width="167" height="128" rx="9" fill="#63849b"/>
+          <svg x="224" y="66" width="167" height="122" viewBox="0 0 720 460"><use href="#folds" width="100%" height="100%"/></svg>
+          <path d="M225 213h111m-111 16h65" stroke="#172d40" stroke-width="4" stroke-linecap="round"/>
+          </svg>
+        </div>
+      </figure>
       <div class="body-copy">
         <h2 id="espacio" data-en="Find your way around">Todo cerca del Dock</h2>
         <div><h3 data-en="Launcher and Spotlight">Lanzador y Spotlight</h3><p data-en="Open the Launcher from the Dock and type to find an app. Spotlight gives you a separate place to search and make calculations.">Abre el Lanzador desde el Dock y escribe para encontrar una aplicación. Spotlight ofrece otro espacio para buscar y hacer cálculos.</p></div>
@@ -219,16 +308,24 @@
         <p data-en="The Settings categories have their own badges. Use them to find Dock, appearance, glass and playback options.">Las categorías de Ajustes tienen sus propias insignias. Úsalas para localizar las opciones del Dock, la apariencia, el cristal o la reproducción.</p>
         <div><h3 data-en="Window animations are opt-in">Animaciones de ventana opcionales</h3><p data-en="Window animations start off. Open Settings → Animations to enable effects for opening, minimizing with Genie, or closing. They also require Animation effects in Windows.">Las animaciones de ventana vienen apagadas. Abre Ajustes → Animaciones para activar los efectos de apertura, minimización con Genie o cierre. También requieren Efectos de animación en Windows.</p></div>
       </div>
-      <ul class="badges" aria-label="Insignias originales de Ajustes" data-en-label="Original Settings badges">
-        <li><img src="insignias/dock.svg" alt="" width="64" height="64">Dock</li>
-        <li><img src="insignias/appearance.svg" alt="" width="64" height="64"><span data-en="Appearance">Apariencia</span></li>
-        <li><img src="insignias/glass.svg" alt="" width="64" height="64"><span data-en="Glass">Cristal</span></li>
-        <li><img src="insignias/island.svg" alt="" width="64" height="64"><span data-en="Desktop capsule">Isla</span></li>
-        <li><img src="insignias/search.svg" alt="" width="64" height="64"><span data-en="Spotlight and Finder">Spotlight y Finder</span></li>
-        <li><img src="insignias/control-center.svg" alt="" width="64" height="64"><span data-en="Control Center">Centro de Control</span></li>
-        <li><img src="insignias/player.svg" alt="" width="64" height="64"><span data-en="Player">Reproductor</span></li>
-        <li><img src="insignias/animation.svg" alt="" width="64" height="64"><span data-en="Animations">Animaciones</span></li>
-      </ul>
+      <div class="badge-stage" role="group" aria-labelledby="badge-label">
+        <svg class="wall" aria-hidden="true"><use href="#folds" width="100%" height="100%"/></svg>
+        <h3 id="badge-label" data-en="Original Settings badges">Insignias originales de Ajustes</h3>
+        <ul class="badge-row" role="list">
+          <li class="pane lead"><svg class="badge-icon" aria-hidden="true"><use href="#badge-dock"/></svg>Dock</li>
+          <li class="pane"><svg class="badge-icon" aria-hidden="true"><use href="#badge-appearance"/></svg><span data-en="Appearance">Apariencia</span></li>
+          <li class="pane"><svg class="badge-icon" aria-hidden="true"><use href="#badge-glass"/></svg><span data-en="Glass">Cristal</span></li>
+        </ul>
+        <ul class="badge-row" role="list">
+          <li class="pane"><svg class="badge-icon" aria-hidden="true"><use href="#badge-island"/></svg><span data-en="Desktop capsule">Isla</span></li>
+          <li class="pane"><svg class="badge-icon" aria-hidden="true"><use href="#badge-search"/></svg><span data-en="Spotlight and Finder">Spotlight y Finder</span></li>
+          <li class="pane"><svg class="badge-icon" aria-hidden="true"><use href="#badge-control-center"/></svg><span data-en="Control Center">Centro de Control</span></li>
+        </ul>
+        <ul class="badge-row" role="list">
+          <li class="pane"><svg class="badge-icon" aria-hidden="true"><use href="#badge-player"/></svg><span data-en="Player">Reproductor</span></li>
+          <li class="pane"><svg class="badge-icon" aria-hidden="true"><use href="#badge-animation"/></svg><span data-en="Animations">Animaciones</span></li>
+        </ul>
+      </div>
     </section>
 
     <section class="section status wrap" id="compatibilidad" aria-labelledby="pruebas">
@@ -283,7 +380,7 @@
       function show(button, announce = false) {
         const panel = button.dataset.panel;
         const offset = language === 'en' ? 2 : 0;
-        previewIcon.src = `insignias/${panel}.svg`;
+        previewIcon.setAttribute('href', `#badge-${panel}`);
         previewTitle.textContent = panels[panel][offset];
         previewDescription.textContent = panels[panel][offset + 1];
         if (announce) status.textContent = `${previewTitle.textContent}. ${previewDescription.textContent}`;
