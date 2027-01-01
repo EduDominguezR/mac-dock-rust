@@ -207,6 +207,7 @@ pub struct Config {
     pub anim_launch_bounce: bool,
     pub anim_genie_vel: i32,
     pub vista_previa: bool,
+    pub mostrar_aplicaciones_abiertas: bool,
     pub anim_cerrar_scale: bool,
     pub magnify: bool,
     pub diagnostico: bool,
@@ -342,6 +343,7 @@ impl Default for Config {
             anim_launch_bounce: false,
             anim_genie_vel: -1,
             vista_previa: true,
+            mostrar_aplicaciones_abiertas: true,
             anim_cerrar_scale: false,
             magnify: true,
             diagnostico: false,
@@ -551,6 +553,7 @@ impl Config {
                     }
                 }
                 "vistaprevia" => cfg.vista_previa = is1,
+                "mostraraplicacionesabiertas" => cfg.mostrar_aplicaciones_abiertas = is1,
                 "animcerrarscale" | "animcerrascale" => cfg.anim_cerrar_scale = is1,
                 "diagnostico" => cfg.diagnostico = is1,
                 "isla" => cfg.isla = is1,
@@ -1086,6 +1089,10 @@ impl Config {
             line("AnimGenieVel", self.anim_genie_vel.to_string());
         }
         line("VistaPrevia", b(self.vista_previa).to_string());
+        line(
+            "MostrarAplicacionesAbiertas",
+            b(self.mostrar_aplicaciones_abiertas).to_string(),
+        );
         line("AnimCerrarScale", b(self.anim_cerrar_scale).to_string());
         line("Diagnostico", b(self.diagnostico).to_string());
         line("VolumeHud", b(self.volume_hud).to_string());

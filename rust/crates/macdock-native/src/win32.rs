@@ -849,6 +849,23 @@ extern "system" {
         timeout: u32,
         result: *mut usize,
     ) -> isize;
+    fn GetClassLongPtrW(hwnd: Hwnd, index: i32) -> usize;
+}
+
+/// El icono pertenece a la ventana. No se debe destruir.
+pub fn window_icon(hwnd: Hwnd) -> Option<isize> {
+    let mut icon = 0;
+    unsafe {
+        if SendMessageTimeoutW(hwnd, 0x007f, 1, 0, 0x0003, 30, &mut icon) != 0 && icon != 0 {
+            return Some(icon as isize);
+        }
+        // GCLP_HICON y GCLP_HICONSM.
+        [-14, -34]
+            .into_iter()
+            .map(|index| GetClassLongPtrW(hwnd, index))
+            .find(|&icon| icon != 0)
+            .map(|icon| icon as isize)
+    }
 }
 
 /// `N.BroadcastSetting`: avisa a las ventanas del cambio de tema

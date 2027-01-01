@@ -409,6 +409,7 @@ struct DockState {
     cfg: Config,
     scale: f32,
     items: Vec<DockEntry>,
+    running_refresh_pending: bool,
     placed: Vec<PlacedItem>,
     mouse_x: f32,
     mag: f32,
@@ -685,8 +686,7 @@ fn load_items(
         });
     }
     // Transitorias tras las ancladas (Compose: pinned + transient).
-    let transients = collect_transients(&mut items);
-    items.extend(transients);
+    refresh_running(&mut items, cfg.mostrar_aplicaciones_abiertas);
     items.push(DockEntry {
         name: String::new(),
         target: String::new(),
@@ -986,7 +986,6 @@ fn apply_settings(
     let utilities = state.borrow().utilities.clone();
     let items = load_items(&cfg, data_dir, scale, &peripherals, utilities.as_ref());
     let motion_allowed = crate::anim_engine::motion_allowed(&cfg);
-    let (wl, wt, ww, wh, _scale) = crate::primary_work();
     let mut st = state.borrow_mut();
     st.taskbar = taskbar;
     st.island = island;
@@ -1001,6 +1000,19 @@ fn apply_settings(
     st.light = light;
     st.icon_bitmaps.clear();
     st.bg_column = None;
+    st.hover = None;
+    st.mag = 0.0;
+    st.mag_x = -1000.0;
+    resize_dock(&mut st, window);
+    drop(st);
+    if old.game_mode != cfg.game_mode {
+        update_game_mode(state, window, data_dir);
+    }
+    None
+}
+
+fn resize_dock(st: &mut DockState, window: &LayeredWindow) -> Option<Rc<DockRender>> {
+    let (wl, wt, ww, wh, _) = crate::primary_work();
     let metrics = dock_metrics(st.cfg.icon_size as f32, st.scale);
     let peripheral_count = if st.cfg.perifericos_dock {
         st.peripherals.len().min(4)
@@ -1032,27 +1044,18 @@ fn apply_settings(
     let (width, height) = dock_window_size(rest, &metrics, st.scale, max_mag, ww);
     let x = wl + (ww - width) / 2;
     let y = wt + wh - height;
+    let surface = macdock_native::LayeredSurface::create(window.hwnd(), width, height)?;
+    let canvas = Canvas::from_hdc(surface.dc())?;
+    let view = Rc::new(DockRender {
+        canvas,
+        surface,
+        bounds: (x, y, width, height),
+    });
     st.window_w = width;
     st.window_h = height;
-    st.hover = None;
-    st.mag = 0.0;
-    st.mag_x = -1000.0;
-    drop(st);
-    if old.game_mode != cfg.game_mode {
-        update_game_mode(state, window, data_dir);
-    }
-    if let Some(surface) = macdock_native::LayeredSurface::create(window.hwnd(), width, height) {
-        if let Some(canvas) = Canvas::from_hdc(surface.dc()) {
-            let previous = state.borrow_mut().reflow.replace(Rc::new(DockRender {
-                canvas,
-                surface,
-                bounds: (x, y, width, height),
-            }));
-            drop(previous);
-            win32::set_window_pos(window.hwnd(), 0, x, y, width, height, 0x0004 | 0x0010);
-        }
-    }
-    None
+    st.reflow = Some(view.clone());
+    win32::set_window_pos(window.hwnd(), 0, x, y, width, height, 0x0004 | 0x0010);
+    Some(view)
 }
 
 fn update_game_mode(state: &RefCell<DockState>, window: &LayeredWindow, data_dir: &str) {
@@ -2773,7 +2776,7 @@ fn activate(state: &mut DockState, index: usize, win_x: i32, win_y: i32, data_di
             record("clic en Explorador");
             let action = {
                 let item = &state.items[index];
-                let hwnds = find_item_windows(item);
+                let hwnds = find_item_windows(&state.items, index);
                 let fg_owns = !hwnds.is_empty()
                     && owns_window(&hwnds, win32::foreground_window(), root_owner);
                 if trace.is_some() {
@@ -2783,7 +2786,11 @@ fn activate(state: &mut DockState, index: usize, win_x: i32, win_y: i32, data_di
                         state.cfg.use_finder
                     ));
                 }
-                plan_app_action(item, &hwnds, state.cfg.use_finder, fg_owns)
+                if item.lnk_path.is_none() && hwnds.is_empty() {
+                    AppAction::None
+                } else {
+                    plan_app_action(item, &hwnds, state.cfg.use_finder, fg_owns)
+                }
             };
             match action {
                 AppAction::OpenFinder => {
@@ -2834,6 +2841,11 @@ enum AppAction {
 fn plan_launch_action(item: &DockEntry) -> AppAction {
     if let Some(lnk) = item.lnk_path.as_ref().filter(|p| !p.is_empty()) {
         AppAction::LaunchLnk(lnk.clone())
+    } else if packaged_target(&item.target) {
+        AppAction::LaunchExe {
+            file: "explorer.exe".into(),
+            args: item.target.clone(),
+        }
     } else if !item.target.is_empty() {
         AppAction::LaunchExe {
             file: item.target.clone(),
@@ -2842,6 +2854,10 @@ fn plan_launch_action(item: &DockEntry) -> AppAction {
     } else {
         AppAction::None
     }
+}
+
+fn packaged_target(target: &str) -> bool {
+    target.starts_with(macdock_native::shell_com::PACKAGED_PREFIX)
 }
 
 /// Decisión de `Dock.cs:4737-4754 Activate` para una app anclada.
@@ -3075,13 +3091,19 @@ struct DockWindowFacts {
     owned: bool,
     tool: bool,
     titled: bool,
+    icon: bool,
     cloaked: bool,
     sized: bool,
 }
 
 impl DockWindowFacts {
     fn accepts(&self) -> bool {
-        self.visible && !self.owned && !self.tool && self.titled && !self.cloaked && self.sized
+        self.visible
+            && !self.owned
+            && !self.tool
+            && (self.titled || self.icon)
+            && !self.cloaked
+            && self.sized
     }
 }
 
@@ -3089,15 +3111,20 @@ fn dock_window_eligible(hwnd: isize, own_finder: bool) -> bool {
     if !win32::is_window_visible(hwnd) {
         return false;
     }
-    DockWindowFacts {
+    let ex = win32::get_window_long_ptr(hwnd, -20);
+    let mut facts = DockWindowFacts {
         visible: true,
-        owned: win32::window_owner(hwnd).is_some(),
-        tool: !own_finder && win32::get_window_long_ptr(hwnd, -20) & 0x80 != 0,
+        owned: win32::window_owner(hwnd).is_some_and(win32::is_window_visible),
+        tool: !own_finder && ex & 0x80 != 0 && ex & 0x40000 == 0,
         titled: !win32::window_text(hwnd).is_empty(),
+        icon: false,
         cloaked: dwm::dwm_get_window_attribute_i32(hwnd, 14).unwrap_or(0) != 0,
         sized: win32::get_window_rect(hwnd).is_some_and(|r| r.right > r.left && r.bottom > r.top),
+    };
+    if !facts.titled && !facts.owned && !facts.tool && !facts.cloaked && facts.sized {
+        facts.icon = win32::window_icon(hwnd).is_some();
     }
-    .accepts()
+    facts.accepts()
 }
 
 fn explorer_window_class(class: &str) -> bool {
@@ -3118,43 +3145,16 @@ fn assign_running_windows(item: &mut DockEntry, windows: Vec<isize>) -> bool {
 }
 
 /// Ventanas actuales del item, sin depender de la instantánea de arranque.
-fn find_item_windows(item: &DockEntry) -> Vec<isize> {
-    let mut out = Vec::new();
-    let my_pid = std::process::id();
-    let explorer_target = entry_is_explorer(item);
-    win32::enum_windows(|h| {
-        let pid = win32::window_process_id(h);
-        let own_finder =
-            pid == my_pid && explorer_target && finder_window_class(&win32::class_name(h));
-        if !dock_window_eligible(h, own_finder) {
-            return true;
-        }
-        if own_finder {
-            out.push(h);
-        }
-        if pid == 0 || pid == my_pid {
-            return true;
-        }
-        if explorer_target && !explorer_window_class(&win32::class_name(h)) {
-            return true;
-        }
-        let path = win32::process_path(pid).unwrap_or_default();
-        let lp = path.to_lowercase();
-        let matched = if explorer_target {
-            lp.ends_with("\\explorer.exe")
-        } else {
-            // Las apps empaquetadas usan explorer.exe como lanzador; sus
-            // ventanas no son las del Explorador ni deben coincidir por ruta.
-            !lp.ends_with("\\explorer.exe")
-                && !item.target.is_empty()
-                && norm_path(&path) == norm_path(&item.target)
-        };
-        if matched {
-            out.push(h);
-        }
-        true
-    });
-    out
+fn find_item_windows(items: &[DockEntry], index: usize) -> Vec<isize> {
+    let item = &items[index];
+    running_windows()
+        .into_iter()
+        .filter(|window| match matching_pin(items, window) {
+            Some(pin) => pin == index,
+            None => item.lnk_path.is_none() && window.matches(item),
+        })
+        .map(|window| window.hwnd)
+        .collect()
 }
 
 struct PreviewGeom {
@@ -3224,7 +3224,7 @@ fn open_preview(state: &DockState, idx: usize, x: i32, y: i32) -> Option<Preview
         item.name.clone()
     };
     let hwnds = if item.windows.is_empty() {
-        find_item_windows(item)
+        find_item_windows(&state.items, idx)
     } else {
         item.windows.clone()
     };
@@ -4815,7 +4815,7 @@ fn build_menu_items(state: &DockState, hit: Option<usize>) -> Vec<MenuItem> {
                     first.bold = !item.running;
                     items.push(first);
                     let hwnds = if item.windows.is_empty() {
-                        find_item_windows(item)
+                        find_item_windows(&state.items, idx)
                     } else {
                         item.windows.clone()
                     };
@@ -5402,11 +5402,22 @@ fn execute_menu_action(
                 .collect();
             let apps_dir = Path::new(data_dir).join("Apps");
             let _ = std::fs::create_dir_all(&apps_dir);
-            let lnk_name = format!("{clean}.lnk");
+            let lnk_name = (1..)
+                .map(|number| match number {
+                    1 => format!("{clean}.lnk"),
+                    _ => format!("{clean} ({number}).lnk"),
+                })
+                .find(|name| !apps_dir.join(name).exists())
+                .unwrap_or_default();
+            let (file, args) = if packaged_target(&target) {
+                ("explorer.exe", Some(target.as_str()))
+            } else {
+                (target.as_str(), None)
+            };
             if macdock_native::shell_com::create_lnk(
                 &apps_dir.join(&lnk_name),
-                Path::new(&target),
-                None,
+                Path::new(file),
+                args,
             ) {
                 let order_path = Path::new(data_dir).join("order.txt");
                 let mut lines: Vec<String> = std::fs::read_to_string(&order_path)
@@ -6755,35 +6766,26 @@ fn burst_loop_inner(
             } else {
                 st.window_animations = None;
             }
-            if !events.is_empty() {
-                let mut changed = language_changed;
-                for item in st.items.iter_mut().filter(|it| it.kind == ItemKind::App) {
-                    if entry_is_explorer(item) {
-                        let related = foreground_changed
-                            || events.iter().any(|(_, hwnd)| {
-                                item.windows.contains(hwnd) || {
-                                    let class = win32::class_name(*hwnd);
-                                    explorer_window_class(&class) || finder_window_class(&class)
-                                }
-                            });
-                        if related {
-                            let windows = find_item_windows(item);
-                            changed |= assign_running_windows(item, windows);
-                        }
-                    } else if !item.windows.is_empty() {
-                        let old_count = item.windows.len();
-                        item.windows
-                            .retain(|&hwnd| dock_window_eligible(hwnd, false));
-                        item.running = !item.windows.is_empty();
-                        changed |= item.windows.len() != old_count;
+            let own_pid = std::process::id();
+            st.running_refresh_pending |= st.taskbar_created
+                || events.iter().any(|&(event, hwnd)| {
+                    if matches!(event, 0x8001 | 0x8003)
+                        && st.items.iter().any(|item| item.windows.contains(&hwnd))
+                    {
+                        return true;
                     }
-                }
-                if changed {
-                    draw_dock(canvas, window, &mut st, stats);
-                    let m = dock_metrics(st.cfg.icon_size as f32, st.scale);
-                    let offset = (st.slide * (m.bottom_m + m.bar_h + 8.0 * st.scale)) as i32;
-                    present(x, y + offset);
-                }
+                    let pid = win32::window_process_id(hwnd);
+                    pid != 0
+                        && (pid != own_pid || finder_window_class(&win32::class_name(hwnd)))
+                        && win32::get_ancestor(hwnd, 2) == hwnd
+                        && (event == 0x0003
+                            || (matches!(event, 0x8000 | 0x8002) && win32::is_window_visible(hwnd)))
+                });
+            if language_changed {
+                draw_dock(canvas, window, &mut st, stats);
+                let m = dock_metrics(st.cfg.icon_size as f32, st.scale);
+                let offset = (st.slide * (m.bottom_m + m.bar_h + 8.0 * st.scale)) as i32;
+                present(x, y + offset);
             }
             if foreground_changed && !effects.static_glass {
                 #[cfg(feature = "test-harness")]
@@ -7069,6 +7071,44 @@ fn burst_loop_inner(
                 };
                 drop(st);
                 present(x, y + spy);
+            }
+        }
+        {
+            let mut st = state.borrow_mut();
+            // Los menús y el arrastre guardan índices de la composición actual.
+            if st.running_refresh_pending
+                && !crate::game_mode::effects().pause_updates
+                && st.menu.is_none()
+                && st.pressed.is_none()
+                && !st.dragging
+            {
+                st.running_refresh_pending = false;
+                let show_open = st.cfg.mostrar_aplicaciones_abiertas;
+                let count = st.items.len();
+                let (layout_changed, dots_changed) = refresh_running(&mut st.items, show_open);
+                if layout_changed {
+                    st.preview = None;
+                    st.hover = None;
+                    st.hover_since = None;
+                    st.last_cursor = (i32::MIN, i32::MIN);
+                }
+                let view = if st.items.len() != count {
+                    resize_dock(&mut st, window)
+                } else {
+                    None
+                };
+                if layout_changed || dots_changed {
+                    let m = dock_metrics(st.cfg.icon_size as f32, st.scale);
+                    let offset = (st.slide * (m.bottom_m + m.bar_h + 8.0 * st.scale)) as i32;
+                    if let Some(view) = view {
+                        let (x, y, _, _) = view.bounds;
+                        draw_dock(&view.canvas, window, &mut st, stats);
+                        view.surface.present_existing(x, y + offset, 255);
+                    } else {
+                        draw_dock(canvas, window, &mut st, stats);
+                        present(x, y + offset);
+                    }
+                }
             }
         }
         if let Some(d) = duration_ms {
@@ -7490,6 +7530,7 @@ fn setup_dock(
         osd_painted: false,
         scale,
         items,
+        running_refresh_pending: false,
         placed: Vec::new(),
         mouse_x: -1000.0,
         mag: 0.0,
@@ -9772,6 +9813,11 @@ pub fn run_dock_window(data_dir: &str, system_integration: bool, foreground: boo
     let window = Rc::new(window);
     let canvas = Rc::new(canvas);
     if foreground {
+        if !system_integration {
+            let mut st = state.borrow_mut();
+            let diag = st.cfg.diagnostico;
+            st.taskbar.setup(false, diag);
+        }
         window.activate();
     }
     {
@@ -10296,158 +10342,204 @@ fn name_from_aumid(aumid: &str) -> String {
     s.to_string()
 }
 
-/// `RefreshRunning` (Dock.cs:3378): enumera ventanas visibles y agrupa
-/// por AUMID/ruta/exe; las no ancladas se vuelven transitorias.
-fn collect_transients(items: &mut [DockEntry]) -> Vec<DockEntry> {
-    struct Win {
-        hwnd: isize,
-        path: String,
-        cls: String,
-        aumid: String,
+struct RunningWindow {
+    hwnd: Hwnd,
+    path: String,
+    aumid: String,
+    explorer: bool,
+    packaged: bool,
+}
+
+fn running_process_eligible(pid: u32, own_pid: u32, class: &str) -> bool {
+    pid != 0 && (pid != own_pid || finder_window_class(class))
+}
+
+impl RunningWindow {
+    fn matches(&self, item: &DockEntry) -> bool {
+        if self.explorer || entry_is_explorer(item) {
+            return self.explorer && entry_is_explorer(item);
+        }
+        let same_id = !self.aumid.is_empty() && self.aumid.eq_ignore_ascii_case(&item.aumid);
+        let same_path = !self.packaged && norm_path(&self.path) == norm_path(&item.target);
+        same_id || same_path
     }
-    let mut wins: Vec<Win> = Vec::new();
+}
+
+fn running_windows() -> Vec<RunningWindow> {
+    let mut wins = Vec::new();
+    let mut paths = std::collections::HashMap::new();
     let my_pid = std::process::id();
     win32::enum_windows(|h| {
         let pid = win32::window_process_id(h);
-        let own_finder = pid == my_pid && finder_window_class(&win32::class_name(h));
+        let own_class = (pid == my_pid).then(|| win32::class_name(h));
+        if !running_process_eligible(pid, my_pid, own_class.as_deref().unwrap_or_default()) {
+            return true;
+        }
+        let own_finder = pid == my_pid;
         if !dock_window_eligible(h, own_finder) {
             return true;
         }
         if own_finder {
-            if let Some(item) = items.iter_mut().find(|it| entry_is_explorer(it)) {
-                item.running = true;
-                item.windows.push(h);
-            }
-        }
-        if pid == 0 || pid == my_pid {
+            wins.push(RunningWindow {
+                hwnd: h,
+                path: String::new(),
+                aumid: String::new(),
+                explorer: true,
+                packaged: false,
+            });
             return true;
         }
-        let path = win32::process_path(pid).unwrap_or_default();
-        let cls = win32::class_name(h);
-        if path.to_lowercase().ends_with("\\explorer.exe") && !explorer_window_class(&cls) {
+        let Some(path) = paths.entry(pid).or_insert_with(|| win32::process_path(pid)) else {
             return true;
-        }
-        let aumid = if path.is_empty() {
-            String::new()
-        } else {
-            macdock_native::shell_com::window_aumid(h).unwrap_or_default()
         };
-        if aumid.is_empty()
-            && (cls.eq_ignore_ascii_case("ApplicationFrameHost")
-                || exe_file_name(&path).eq_ignore_ascii_case("ApplicationFrameHost.exe"))
-        {
+        let exe = exe_file_name(path);
+        let explorer = exe.eq_ignore_ascii_case("explorer.exe");
+        if explorer && !explorer_window_class(&win32::class_name(h)) {
             return true;
         }
-        wins.push(Win {
+        let aumid = macdock_native::shell_com::window_aumid(h).unwrap_or_default();
+        let frame = exe.eq_ignore_ascii_case("ApplicationFrameHost.exe");
+        if frame && aumid.is_empty() {
+            return true;
+        }
+        wins.push(RunningWindow {
             hwnd: h,
-            path,
-            cls,
+            path: path.clone(),
+            packaged: frame || aumid.contains('!'),
             aumid,
+            explorer,
         });
         true
     });
+    wins
+}
 
-    let mut transients: Vec<DockEntry> = Vec::new();
-    for w in &wins {
-        if w.path.is_empty() {
-            continue;
-        }
-        let explorer_win = w.path.to_lowercase().ends_with("\\explorer.exe");
-        // 1) Explorador: solo marca en ejecución la ancla de Explorer.
-        if explorer_win {
-            if let Some(it) = items.iter_mut().find(|it| entry_is_explorer(it)) {
-                it.running = true;
-                it.windows.push(w.hwnd);
-            }
-            continue;
-        }
-        // 2) Coincidencia con ancladas por AUMID (no guardamos AUMID en ancladas:
-        // se compara por exe abajo si no hay) o por ruta normalizada o por exe único.
-        let np = norm_path(&w.path);
-        let matched = items.iter_mut().find(|it| {
-            it.kind == ItemKind::App
-                && !entry_is_explorer(it)
-                && !it.target.is_empty()
-                && norm_path(&it.target) == np
-        });
-        if let Some(item) = matched {
-            item.running = true;
-            item.windows.push(w.hwnd);
-            continue;
-        }
-        let exe = exe_file_name(&w.path);
-        let by_exe: Vec<&DockEntry> = items
+fn matching_pin(items: &[DockEntry], window: &RunningWindow) -> Option<usize> {
+    let pins = || {
+        items
             .iter()
-            .filter(|it| {
-                it.kind == ItemKind::App
-                    && !entry_is_explorer(it)
-                    && exe_file_name(&it.target).eq_ignore_ascii_case(&exe)
-            })
-            .collect();
-        let by_exe_single = by_exe.len() == 1;
-        if by_exe_single {
-            // Marca en ejecución la ancla coincidente (ruta o exe unico).
-            for it in items.iter_mut() {
-                if it.kind == ItemKind::App
-                    && (norm_path(&it.target) == np
-                        || (by_exe_single
-                            && !entry_is_explorer(it)
-                            && exe_file_name(&it.target).eq_ignore_ascii_case(&exe)))
-                {
-                    it.running = true;
-                    it.windows.push(w.hwnd);
-                }
-            }
-            continue;
+            .enumerate()
+            .filter(|(_, item)| item.kind == ItemKind::App && item.lnk_path.is_some())
+    };
+    if !window.aumid.is_empty() && !window.explorer {
+        if let Some((index, _)) = pins().find(|(_, item)| {
+            !entry_is_explorer(item) && window.aumid.eq_ignore_ascii_case(&item.aumid)
+        }) {
+            return Some(index);
         }
-        // 3) Transitoria: agrupar por AUMID o ruta.
-        let frame = w.cls.eq_ignore_ascii_case("ApplicationFrameHost")
-            || w.path
-                .to_lowercase()
-                .ends_with("\\applicationframehost.exe");
-        let already = transients.iter().any(|t: &DockEntry| {
-            (!w.aumid.is_empty() && t.aumid.eq_ignore_ascii_case(&w.aumid))
-                || norm_path(&t.target) == np
-        });
-        if already {
-            if let Some(t) = transients.iter_mut().find(|t| {
-                (!w.aumid.is_empty() && t.aumid.eq_ignore_ascii_case(&w.aumid))
-                    || norm_path(&t.target) == np
-            }) {
-                t.windows.push(w.hwnd);
-            }
-            continue;
-        }
-        let packed = !w.aumid.is_empty() && (w.aumid.contains('!') || frame);
-        let (target, name) = if packed {
-            (
-                format!("shell:AppsFolder\\{}", w.aumid),
-                name_from_aumid(&w.aumid),
-            )
-        } else {
-            let stem = Path::new(&w.path)
+    }
+    if let Some((index, _)) = pins().find(|(_, item)| window.matches(item)) {
+        return Some(index);
+    }
+    if window.explorer || window.packaged {
+        return None;
+    }
+    let exe = exe_file_name(&window.path);
+    let mut candidates = pins().filter(|(_, item)| {
+        !entry_is_explorer(item)
+            && (exe_file_name(&item.target).eq_ignore_ascii_case(&exe)
+                || item
+                    .args
+                    .split_ascii_whitespace()
+                    .zip(item.args.split_ascii_whitespace().skip(1))
+                    .any(|(flag, name)| {
+                        flag.eq_ignore_ascii_case("--processStart")
+                            && name.trim_matches('"').eq_ignore_ascii_case(&exe)
+                    }))
+    });
+    let (index, _) = candidates.next()?;
+    candidates.next().is_none().then_some(index)
+}
+
+fn transient_entry(window: &RunningWindow) -> DockEntry {
+    let (target, name) = if window.packaged {
+        (
+            format!("shell:AppsFolder\\{}", window.aumid),
+            name_from_aumid(&window.aumid),
+        )
+    } else {
+        let name = win32::file_description(&window.path).unwrap_or_else(|| {
+            Path::new(&window.path)
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| exe.clone());
-            (w.path.clone(), stem)
-        };
-        let icon = macdock_native::shell_com::shell_icon(&target, 128, 4);
-        transients.push(DockEntry {
-            name,
-            target,
-            args: String::new(),
-            lnk_name: None,
-            lnk_path: None,
-            kind: ItemKind::App,
-            icon,
-            running: true,
-            windows: vec![w.hwnd],
-            badge: 0,
-            launch_at_ms: 0,
-            aumid: w.aumid.clone(),
+                .unwrap_or_else(|| exe_file_name(&window.path))
         });
+        (window.path.clone(), name)
+    };
+    // La misma imagen del Shell que usa el juez; el HWND sirve de respaldo.
+    let icon = macdock_native::shell_com::shell_icon(&target, 128, 4)
+        .or_else(|| macdock_native::shell_com::window_icon_pixels(window.hwnd));
+    DockEntry {
+        name,
+        target,
+        args: String::new(),
+        lnk_name: None,
+        lnk_path: None,
+        kind: ItemKind::App,
+        icon,
+        running: true,
+        windows: Vec::new(),
+        badge: 0,
+        launch_at_ms: 0,
+        aumid: window.aumid.clone(),
     }
-    transients
+}
+
+fn refresh_running(items: &mut Vec<DockEntry>, show_open: bool) -> (bool, bool) {
+    merge_running(items, running_windows(), show_open, transient_entry)
+}
+
+fn merge_running(
+    items: &mut Vec<DockEntry>,
+    windows: Vec<RunningWindow>,
+    show_open: bool,
+    make_transient: impl Fn(&RunningWindow) -> DockEntry,
+) -> (bool, bool) {
+    let mut transients: Vec<_> = items
+        .extract_if(.., |item| {
+            item.kind == ItemKind::App && item.lnk_path.is_none()
+        })
+        .collect();
+    for item in &mut transients {
+        item.windows.clear();
+    }
+    let mut pins = vec![Vec::new(); items.len()];
+    let mut layout_changed = false;
+    for window in windows {
+        if let Some(index) = matching_pin(items, &window) {
+            pins[index].push(window.hwnd);
+            continue;
+        }
+        if !show_open || window.explorer {
+            continue;
+        }
+        if let Some(item) = transients.iter_mut().find(|item| window.matches(item)) {
+            item.windows.push(window.hwnd);
+        } else {
+            let mut item = make_transient(&window);
+            item.windows.push(window.hwnd);
+            transients.push(item);
+            layout_changed = true;
+        }
+    }
+    let count = transients.len();
+    transients.retain(|item| !item.windows.is_empty());
+    layout_changed |= count != transients.len();
+    let mut dots_changed = false;
+    for (item, windows) in items
+        .iter_mut()
+        .zip(pins)
+        .filter(|(item, _)| item.kind == ItemKind::App)
+    {
+        dots_changed |= item.running == windows.is_empty();
+        assign_running_windows(item, windows);
+    }
+    let separator = items
+        .iter()
+        .position(|item| item.kind == ItemKind::Separator)
+        .unwrap_or(items.len());
+    items.splice(separator..separator, transients);
+    (layout_changed, dots_changed)
 }
 
 fn save_screen_rect(hwnd: Hwnd, dir: &Path, name: &str) -> bool {
@@ -10472,6 +10564,155 @@ fn save_screen_rect(hwnd: Hwnd, dir: &Path, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn running_apps_follow_windows_without_reordering_survivors() {
+        let window = |hwnd, path: &str| RunningWindow {
+            hwnd,
+            path: path.into(),
+            aumid: String::new(),
+            explorer: false,
+            packaged: false,
+        };
+        let pinned = r"C:\Apps\Fija.exe";
+        let first = r"C:\Apps\Primera.exe";
+        let second = r"C:\Apps\Segunda.exe";
+        let mut separator = app_entry("", None, "");
+        separator.kind = ItemKind::Separator;
+        let mut items = vec![app_entry(pinned, Some("Fija.lnk"), "Fija"), separator];
+        let mock_icon = |w: &RunningWindow| {
+            let mut item = app_entry(&w.path, None, &w.path);
+            item.aumid.clone_from(&w.aumid);
+            item.running = true;
+            item
+        };
+        assert_eq!(
+            merge_running(
+                &mut items,
+                vec![window(1, pinned), window(2, first)],
+                true,
+                mock_icon
+            ),
+            (true, true)
+        );
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].windows, [1]);
+        assert!(items[0].running);
+        assert_eq!(items[1].target, first);
+
+        assert_eq!(
+            merge_running(
+                &mut items,
+                vec![
+                    window(3, second),
+                    window(4, first),
+                    window(2, first),
+                    window(1, pinned)
+                ],
+                true,
+                mock_icon
+            ),
+            (true, false)
+        );
+        assert_eq!(items[1].windows, [4, 2]);
+        assert_eq!(items[2].target, second);
+        assert!(items[3].kind == ItemKind::Separator);
+        assert_eq!(
+            merge_running(
+                &mut items,
+                vec![window(3, second), window(4, first), window(1, pinned)],
+                true,
+                mock_icon
+            ),
+            (false, false)
+        );
+        assert_eq!(items[1].windows, [4]);
+        assert_eq!(
+            merge_running(&mut items, vec![window(3, second)], true, mock_icon),
+            (true, true)
+        );
+        assert!(!items[0].running);
+        assert_eq!(items[1].target, second);
+
+        assert_eq!(
+            merge_running(
+                &mut items,
+                vec![window(3, second), window(5, pinned)],
+                false,
+                mock_icon
+            ),
+            (true, true)
+        );
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].windows, [5]);
+        assert_eq!(
+            merge_running(
+                &mut items,
+                vec![window(3, second), window(5, pinned)],
+                true,
+                mock_icon
+            ),
+            (true, false)
+        );
+        assert_eq!(items[1].windows, [3]);
+    }
+
+    #[test]
+    fn running_apps_exclude_own_panels_and_keep_packaged_identities_separate() {
+        for class in [
+            "MacDockDock",
+            "MacDockSettings",
+            "MacDockLauncher",
+            "MacDockCentro",
+            "MacDockIsla",
+        ] {
+            assert!(!running_process_eligible(42, 42, class));
+        }
+        assert!(running_process_eligible(43, 42, ""));
+        assert!(!running_process_eligible(0, 42, ""));
+        let mut explorer = app_entry(r"C:\Windows\explorer.exe", Some("Explorer.lnk"), "Explorer");
+        explorer.aumid = "Microsoft.Windows.Explorer".into();
+        assert!(running_process_eligible(42, 42, "MacDockFinder_1"));
+        let finder = RunningWindow {
+            hwnd: 1,
+            path: String::new(),
+            aumid: String::new(),
+            explorer: true,
+            packaged: false,
+        };
+        assert_eq!(matching_pin(&[explorer], &finder), Some(0));
+
+        let path = r"C:\Windows\ApplicationFrameHost.exe";
+        let mut item = app_entry(path, Some("UWP.lnk"), "Uno");
+        item.aumid = "Paquete!Uno".into();
+        let one = RunningWindow {
+            hwnd: 2,
+            path: path.into(),
+            aumid: "PAQUETE!UNO".into(),
+            explorer: false,
+            packaged: true,
+        };
+        let two = RunningWindow {
+            hwnd: 3,
+            aumid: "Paquete!Dos".into(),
+            ..one
+        };
+        assert_eq!(matching_pin(std::slice::from_ref(&item), &two), None);
+        assert!(!two.matches(&item));
+        let same = RunningWindow {
+            aumid: "paquete!uno".into(),
+            ..two
+        };
+        assert_eq!(matching_pin(&[item], &same), Some(0));
+    }
+
+    #[test]
+    fn running_apps_default_on_and_persist_opt_out() {
+        assert!(Config::default().mostrar_aplicaciones_abiertas);
+        assert!(Config::parse("VistaPrevia=0\n").mostrar_aplicaciones_abiertas);
+        let disabled = Config::parse("MostrarAplicacionesAbiertas=0\n");
+        assert!(!Config::parse(&disabled.to_ini_text()).mostrar_aplicaciones_abiertas);
+    }
 
     fn bmp() -> BitmapImage {
         BitmapImage::new_argb_allocated(4, 4).expect("bitmap de prueba")
